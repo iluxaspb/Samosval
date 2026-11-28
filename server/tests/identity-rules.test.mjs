@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {identityClaims,registrationDraft,normalizeIdentityOperation,profileView,roleView} from '../src/identity-rules.mjs';
+test('new no-return permission is accepted for the existing senior_foreman role',()=>{
+  const normalized=normalizeIdentityOperation({id:'nr-permission',type:'permissions.replace',role:'senior_foreman',expectedRevision:1,permissions:{tabs:['line'],actions:['action_no_return']}});
+  assert.deepEqual(normalized.permissions,{tabs:['line'],actions:['action_no_return']});
+  assert.equal(roleView('senior_foreman',[{action:'action_no_return',allowed:true}]).actions.includes('action_no_return'),true);
+});
 test('already verified claims expose UID/email only, not token role or client authority',()=>{
   assert.deepEqual(identityClaims({uid:'verified',email:'new@example.test',email_verified:false,role:'admin'}),{uid:'verified',email:'new@example.test',emailVerified:false});
   for(const decoded of [null,{}, {uid:1},{uid:''},{uid:'x'.repeat(129)}])assert.equal(identityClaims(decoded),null);

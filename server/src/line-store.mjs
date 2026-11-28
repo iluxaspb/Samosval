@@ -3,7 +3,7 @@ import {recordLineHistory} from './history-store.mjs';
 import { applyLineOperation, validateLineOperation } from './line-rules.mjs';
 
 const WORKSPACE_ID = process.env.WORKSPACE_ID || 'main_workspace';
-const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'admin_only' };
+const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'line_timer_reset', 'no-return': 'action_no_return' };
 const REPLAY_FIELDS = ['id','type','truckId','shiftId','createdAt','expectedRevision','expectedTtnRevision',
   'arrivalTimestamp','lastLoadTimestamp','wantArrived','collect','cycleMinutes','logId'];
 const forbidden = () => Object.assign(new Error('Forbidden'), {status:403,code:'forbidden'});
@@ -22,13 +22,12 @@ export async function submitLineOperation(pool, uid, input) {
       [uid])).rows[0];
     if (!profile || profile.status !== 'active') throw forbidden();
     const admin = profile.role === 'admin';
-    if (op.type === 'reset' && !admin) throw forbidden();
-    if (!admin) {
-      const permitted = (await client.query(
-        'SELECT allowed FROM role_permissions WHERE role=$1 AND action=$2 FOR SHARE',
-        [profile.role, ACTIONS[op.type]])).rows[0]?.allowed;
-      if (permitted !== true) throw forbidden();
-    }
+    // Все операции линии, включая сброс таймера ходки, проходят через матрицу
+    // role_permissions с default deny; администратор сохраняет полный доступ.
+    const permitted = (await client.query(
+      'SELECT allowed FROM role_permissions WHERE role=$1 AND action=$2 FOR SHARE',
+      [profile.role, ACTIONS[op.type]])).rows[0]?.allowed;
+    if (!admin && permitted !== true) throw forbidden();
 
     // A unique receipt serializes *same-ID* retries, even across API replicas.
     const receiptInsert = await client.query(
@@ -47,6 +46,9 @@ export async function submitLineOperation(pool, uid, input) {
     const shift = (await client.query(
       'SELECT is_active,payload FROM shifts WHERE workspace_id=$1 AND shift_id=$2 FOR SHARE',
       [WORKSPACE_ID,op.shiftId])).rows[0];
+    // Восстановленная для правок архивная смена не является линией: операции
+    // самосвалов к ней не применяются и активную линию не затрагивают.
+    const restored=shift?.payload?.restored===true;
     const statusRow = (await client.query(
       'SELECT payload FROM line_truck_statuses WHERE workspace_id=$1 AND truck_id=$2 FOR UPDATE',
       [WORKSPACE_ID,op.truckId])).rows[0];
@@ -58,12 +60,13 @@ export async function submitLineOperation(pool, uid, input) {
       [WORKSPACE_ID])).rows[0];
     const before = statusRow?.payload || {};
     let result;
-    if (!shift?.is_active || shift.payload?.closing) result = {outcome:'rejected',reason:'shift-changed',status:before};
+    if (restored) result = {outcome:'rejected',reason:'restored-shift-readonly',status:before};
+    else if (!shift?.is_active || shift.payload?.closing) result = {outcome:'rejected',reason:'shift-changed',status:before};
     else if (!statusRow || !truckRow || truckRow.payload.deleted || !before.onLine || before.shiftId!==op.shiftId)
       result = {outcome:'rejected',reason:'truck-not-on-line',status:before};
     else result = applyLineOperation({
       op, before, truck:truckRow.payload,
-      actor:{name:profile.display_name,email:profile.email,isAdmin:admin},
+      actor:{name:profile.display_name,email:profile.email,isAdmin:admin,canResetTimer:admin||permitted===true},
       cycleMinutes:workspace?.cycle_minutes||15,
       now:Date.now()
     });
