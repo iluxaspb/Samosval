@@ -19,6 +19,11 @@ test('no-return: право, отметка в статусе, история и
     await pool.query('INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,$4,$5)',
       [uid,'ci-nr@example.test','CI Foreman','foreman','active']);
     await pool.query("INSERT INTO role_permissions(role,action,allowed) VALUES ('foreman','action_no_return',true) ON CONFLICT (role,action) DO UPDATE SET allowed=true");
+    // Полная матрица прораба как в рабочей базе: без неё сервер честно
+    // отказывает погрузке и ТТН по праву, и проверка «машина отсутствует»
+    // не доходит до правила линии.
+    for(const action of ['action_arrive','action_load','action_ttn'])
+      await pool.query('INSERT INTO role_permissions(role,action,allowed) VALUES ($1,$2,true) ON CONFLICT (role,action) DO UPDATE SET allowed=true',['foreman',action]);
     // Смена на канонической схеме 025: строгий триггер принимает только
     // опубликованный v2-документ из 14 ключей с доказуемыми датой и автором.
     const startedAt = Date.now() - 3600000;

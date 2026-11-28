@@ -41,6 +41,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://samosval_test:ci_only_password@localhost:5432/samosval_test
       FIREBASE_PROJECT_ID: samosval-test
+      LINE_NO_RETURN_DB: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
