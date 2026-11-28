@@ -100,7 +100,7 @@
     .truck-card .info-row.info-arrive b { color: #f59e0b !important; }
     .truck-card .action-row {
       flex: 0 0 44px !important; height: 44px !important; margin: 0 !important;
-      display: grid !important; grid-template-columns: auto 1fr 48px 48px !important;
+      display: grid !important; grid-template-columns: auto 1fr 46px 46px !important;
       gap: 5px !important; align-items: stretch !important;
     }
     .truck-card .btn {
@@ -110,9 +110,27 @@
     }
     .truck-card .btn-arrive .idle-timer { font-size: 14px !important; }
     .truck-card .btn-arrive .idle-label { font-size: 8px !important; }
-    .truck-card .btn-ttn, .truck-card .btn-no-return { font-size: 0 !important; padding: 2px !important; }
-    .truck-card .btn-ttn svg, .truck-card .btn-no-return svg { width: 100% !important; height: 100% !important; display: block !important; }
-    .truck-card .btn-ttn.active-ttn, .truck-card .btn-no-return.active-no-return { background: #166534 !important; border: 1px solid #4ade80 !important; }
+    .truck-card .btn-ttn, .truck-card .btn-no-return {
+      font-size: 0 !important; padding: 2px !important; background: #4b5563 !important;
+      color: #fff !important;
+    }
+    .truck-card .btn-ttn { border: 1px solid #94a3b8 !important; }
+    .truck-card .btn-no-return { border: 1px solid #6b7280 !important; }
+    .truck-card .btn-ttn svg, .truck-card .btn-no-return svg {
+      width: 100% !important; height: 100% !important; display: block !important;
+    }
+    .truck-card .btn-ttn.active-ttn, .truck-card .btn-no-return.active-no-return {
+      background: #166534 !important; border: 1px solid #4ade80 !important;
+    }
+    .truck-card .btn:disabled {
+      background: #475569 !important; color: #cbd5e1 !important;
+      border-color: transparent !important; opacity: 0.6 !important;
+    }
+    .truck-card .btn-ttn.active-ttn:disabled,
+    .truck-card .btn-no-return.active-no-return:disabled {
+      background: #166534 !important; border: 1px solid #4ade80 !important;
+      opacity: 1 !important;
+    }
     .truck-card.anim-up { z-index: 100 !important; }
     .truck-card.anim-down { z-index: 1 !important; }
     .truck-card.anim-loading {
