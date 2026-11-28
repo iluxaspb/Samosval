@@ -1185,6 +1185,17 @@ const firebaseConfig = {
           if(!live())return;
           // HTTP/auth/transport failures have no business receipt. Keep the intent.
           reportSyncError('nas',error);
+          // Постоянный отказ клиента (действие не поддержано этой сборкой) не
+          // пройдёт никогда: помечаем операцию отклонённой. Иначе очередь
+          // повторяется на каждом серверном снимке — индикатор синхронизации
+          // «скачет», а оператор не понимает, что происходит.
+          const permanent=/^invalid-/.test(String(error.code||''))||error.status===400;
+          if(permanent){
+            offlineResolve(op.id,'rejected',String(error.code||'invalid-operation'));
+            offlineProjectState();refreshLineViews();
+            showToastEl('⚠️ '+escapeHtml(offlineReasonLabel(String(error.code||'invalid-operation'))),true);
+            continue;
+          }
           if(error.retryable||error.uncertain)offlineTransportFailed(error);
           break;
         }
@@ -3579,7 +3590,8 @@ function addTruckPhone(id){
       'duplicate':'Повторный рейс не добавлен',
       'already-exists':'Рейс с таким номером уже существует',
       'shift-changed':'Смена завершена или изменена',
-      'not-on-line':'Самосвал снят с линии'
+      'not-on-line':'Самосвал снят с линии',
+      'invalid-line-operation':'Действие не поддержано этой версией сервера. Сообщите администратору — действие не отправлено'
     };
     return reasons[reason]||('Ошибка: '+String(reason||'неизвестная'));
   }
