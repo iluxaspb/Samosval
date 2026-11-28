@@ -8,8 +8,12 @@ import {calculate,rewardSnapshot} from '../src/game-economy.mjs';
 import {settle,initialHead,initialPlayer,dayKey} from '../src/arcade-rules.mjs';
 import {themePrices} from '../src/theme-prices.mjs';
 const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
+// Каталог сборки меняется с каждым выпуском: берём его из version.json, иначе
+// тест ломается на первом же релизе (жёсткий хэш 0276b52f96207b6e уже устарел).
+const BUILD=JSON.parse(read('version.json')).build;
+const readBuild=f=>read('working-test/build/'+BUILD+'/'+f);
 test('server reward calculator matches the existing UI including undo, redo, penalties and versioned rates',()=>{
-  const source=read('working-test/build/0276b52f96207b6e/game-coins-v2.js'),ctx={window:{},state:{objects:[]}};vm.createContext(ctx);vm.runInContext(source.slice(0,source.indexOf('  let records='))+'})();',ctx);
+  const source=readBuild('game-coins-v2.js'),ctx={window:{},state:{objects:[]}};vm.createContext(ctx);vm.runInContext(source.slice(0,source.indexOf('  let records='))+'})();',ctx);
   const log={id:'load',shiftId:'s',truckId:'t',clientOperationId:'op',createdByEmail:'one@example.test',createdBy:'One',timestamp:10};
   const event={id:'history',eventType:'history',timestamp:10,userEmail:'one@example.test',history:{undone:false,gameRewards:{version:1,load:5,arrive:2,ttn:0},operations:[{collection:'logs',id:'load',before:null,after:log}]}};
   for(const undone of [false,true]){
@@ -20,9 +24,9 @@ test('server reward calculator matches the existing UI including undo, redo, pen
   assert.equal(JSON.stringify(rewardSnapshot(policy,{type:'load',id:'x',at:30},40)),JSON.stringify(ctx.window.__gameCoinsCore.rewardSnapshot(policy,{type:'load',id:'x',at:30},40)));
 });
 test('server arcade settlement and theme prices match the shipped UI',()=>{
-  const ctx={};vm.createContext(ctx);vm.runInContext(read('working-test/build/0276b52f96207b6e/road-arcade-core.js'),ctx);const ui=ctx.RoadArcadeCore;
+  const ctx={};vm.createContext(ctx);vm.runInContext(readBuild('road-arcade-core.js'),ctx);const ui=ctx.RoadArcadeCore;
   for(const roll of [0,1,99,100,1099,1100,4599,4600,9999])assert.equal(JSON.stringify(settle(initialHead(),initialPlayer('one','one@example.test','One'),{kind:'slot',roll},100,'2026-10-30')),JSON.stringify(ui.settle(ui.initialHead(),ui.initialPlayer('one','one@example.test','One'),{kind:'slot',roll},100,'2026-10-30')));
-  const prices=Object.fromEntries([...read('working-test/build/0276b52f96207b6e/road-shop-v1.js').matchAll(/\['([a-z-]+)','[^']*',([0-9]+),/g)].map(m=>[m[1],Number(m[2])]));assert.deepEqual(themePrices,prices);
+  const prices=Object.fromEntries([...readBuild('road-shop-v1.js').matchAll(/\['([a-z-]+)','[^']*',([0-9]+),/g)].map(m=>[m[1],Number(m[2])]));assert.deepEqual(themePrices,prices);
   assert.equal(dayKey(Date.parse('2026-10-29T21:01:00Z')),'2026-10-30');
 });
 test('game requests cannot select a payout, inject a price or mint a grant without a valid bounded intent',()=>{
