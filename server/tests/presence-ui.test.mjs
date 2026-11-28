@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nasPresence} from '../../test-app/tabel-v2/presence-nas.mjs';
+import {nasPresence} from '../../working-test/tabel-v2/presence-nas.mjs';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(remoteOverrides={}){
   const writes=[],removes=[],frames=[],events=new Map(),timers=new Map(),intervals=new Map();let n=0,leave,active=true;

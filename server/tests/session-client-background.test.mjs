@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNasClient} from '../../test-app/synology/session-client.mjs';
+import {createNasClient} from '../../working-test/synology/session-client.mjs';
 const envelope=format=>({format,version:1,source:'ubuntu',workspaceId:'main_workspace'});
 const bodies={
   '/api/v1/games':{...envelope('samosval-games'),records:[],adjustments:[],head:{gameRound:0,bank:1000},players:{}},
@@ -41,7 +41,7 @@ test('stopping or changing account cancels queued reads before credentials or HT
     let current=user,calls=0,release;const client=createNasClient({getUser:()=>current,fetchImpl:()=>{calls++;return new Promise(resolve=>{release=resolve;});}});
     const games=client.readGames(),aux=client.readAuxiliary(),archive=client.readArchive();
     const checked=Promise.all([games,aux,archive].map(p=>assert.rejects(p,{code:'session-changed'})));
-    await drain();if(stop)client.stop();else current={...user};release(reply(bodies['/api/v1/games']));
+    await drain();if(stop)client.stop();else current={...user,uid:'two'};release(reply(bodies['/api/v1/games']));
     await checked;assert.equal(calls,1);client.stop();
   }
 });

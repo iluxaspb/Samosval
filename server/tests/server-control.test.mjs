@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import pg from 'pg';import {randomUUID} from 'node:crypto';
 import {normalizeServerCommand,controlFresh,submitServerCommand,readServerControl} from '../src/server-control.mjs';
-import {createNasClient} from '../../test-app/synology/session-client.mjs';
+import {createNasClient} from '../../working-test/synology/session-client.mjs';
 const image='sha256:'+'a'.repeat(64);
 test('server commands are TEST-only, allowlisted and image fenced',()=>{
  for(const input of [{id:'x',type:'shell',channel:'test'},{id:'../x',type:'backup',channel:'test'},{id:'x',type:'backup',channel:'production'},{id:'x',type:'update',channel:'test',releaseId:'4.1.1',expectedImage:'latest'},{id:'x',type:'update',channel:'test',releaseId:'https://evil.test',expectedImage:image}])assert.throws(()=>normalizeServerCommand(input));

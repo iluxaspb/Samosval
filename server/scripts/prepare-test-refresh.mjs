@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {stableSnapshot,validateMigrationSnapshot} from '../../test-app/synology/migration-snapshot.mjs';
+import {stableSnapshot,validateMigrationSnapshot} from '../../working-test/synology/migration-snapshot.mjs';
 import {parseKey,map} from '../src/tabel-access.mjs';
 const text=x=>`convert_from(decode('${Buffer.from(String(x)).toString('hex')}','hex'),'UTF8')`;
 const json=x=>text(JSON.stringify(x))+'::jsonb';

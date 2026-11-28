@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {storageScope,tableRemote,sameTableSession,connectTable} from '../../test-app/tabel-v2/backend.mjs';
-import {createTabelRemote} from '../../test-app/synology/tabel-remote.mjs';
-import {Store} from '../../test-app/tabel-v2/store.mjs';
+import {storageScope,tableRemote,sameTableSession,connectTable} from '../../working-test/tabel-v2/backend.mjs';
+import {createTabelRemote} from '../../working-test/synology/tabel-remote.mjs';
+import {Store} from '../../working-test/tabel-v2/store.mjs';
 const session=(uid='one',origin='https://nas.test',workspaceId='main_workspace')=>({projectId:'samosval-offline',workspaceId,uid,provider:'synology',providerScope:JSON.stringify(['synology',origin,workspaceId,uid])});
 const response=value=>({ok:true,status:200,json:async()=>structuredClone(value)});
 test('Tabel NAS and Firebase queues stay separate while existing Firebase database names remain unchanged',()=>{

@@ -56,19 +56,11 @@ jobs:
           const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
           await client.connect();
           try {
-            await client.query(readFileSync('sql/001_init.sql','utf8'));
-            await client.query(readFileSync('sql/002_tabel.sql','utf8'));
-            await client.query(readFileSync('sql/003_shift_close.sql','utf8'));
-            await client.query(readFileSync('sql/004_objects.sql','utf8'));
-            await client.query(readFileSync('sql/005_controls.sql','utf8'));
-            await client.query(readFileSync('sql/006_identity.sql','utf8'));
-            await client.query(readFileSync('sql/007_line_history.sql','utf8'));
-            await client.query(readFileSync('sql/008_workspace_services.sql','utf8'));
-            await client.query(readFileSync('sql/009_auxiliary.sql','utf8'));
-            await client.query(readFileSync('sql/010_reports.sql','utf8'));
-            await client.query(readFileSync('sql/011_backups.sql','utf8'));
-            await client.query(readFileSync('sql/012_notifications.sql','utf8'));
-            await client.query(readFileSync('sql/013_server_control.sql','utf8'));
+            const { readdirSync } = await import('node:fs');
+            const migrations = readdirSync('sql').filter(name => /^\d{3}_.*\.sql$/.test(name)).sort();
+            for (const migration of migrations) {
+              await client.query(readFileSync(`sql/${migration}`, 'utf8'));
+            }
           } finally {
             await client.end();
           }

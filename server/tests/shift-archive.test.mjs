@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {linePeriod,buildShiftArchive,requireMaterialImport} from '../src/shift-archive.mjs';
-import {sourcePeriod} from '../../test-app/tabel-v2/material-transfer.mjs';
+import {sourcePeriod} from '../../working-test/tabel-v2/material-transfer.mjs';
 const shift={id:'shift',objectId:'site',objectName:'Объект',startDate:'30.10.2026',startedAt:Date.parse('2026-10-30T08:00:00+03:00'),closingStartedAt:1000000,closingBy:'Админ'};
 const log=(id,truckId,timestamp,extra={})=>({id,truckId,timestamp,shiftId:shift.id,volume:24,...extra});
 test('server calendar and day/night boundary match the existing material-transfer logic',()=>{

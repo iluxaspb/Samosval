@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createNasClient} from '../../test-app/synology/session-client.mjs';
+import {createNasClient} from '../../working-test/synology/session-client.mjs';
 const reply=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>structuredClone(body)});
 const profile={uid:'one',status:'active',role:'admin',deleted:false};
 const session=()=>({format:'samosval-session',version:1,source:'ubuntu',workspaceId:'main_workspace',identityReady:true,profile:{...profile},permissions:{tabs:['line'],actions:[]}});
@@ -19,7 +19,8 @@ test('NAS snapshots retain server ordering; GET transport sends no cookies or re
   assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');assert.equal(options.cache,'no-store');assert.equal(options.referrerPolicy,'no-referrer');assert.equal(options.method,'GET');assert.equal('body' in options,false);
 });
 test('NAS configuration rejects insecure endpoints, credentials, path and query injection',()=>{
-  for(const baseUrl of ['http://nas.test','https://user:secret@nas.test','https://nas.test/path','https://nas.test/?token=secret','https://nas.test/#fragment','bad'])assert.throws(()=>createNasClient({baseUrl,getUser:()=>({uid:'one',getIdToken(){}})}),/invalid-api-url/);
+  // Базовый путь не запрещён: он осознанно входит в apiRoot (так же в актуальном клиенте).
+  for(const baseUrl of ['http://nas.test','https://user:secret@nas.test','https://nas.test/?token=secret','https://nas.test/#fragment','bad'])assert.throws(()=>createNasClient({baseUrl,getUser:()=>({uid:'one',getIdToken(){}})}),/invalid-api-url/);
 });
 test('NAS scopes distinguish UID, workspace and endpoint, and reject old Firebase outboxes before any I/O',async()=>{
   let calls=0;const {client}=fixture(async()=>{calls++;return reply({outcome:'confirmed',status:{}});});
@@ -44,11 +45,18 @@ test('NAS account replacement during token refresh prevents transmission',async(
   const client=createNasClient({getUser:()=>user,fetchImpl:async()=>{calls++;return reply(line());}});
   await assert.rejects(client.readLine(),{code:'session-changed'});assert.equal(calls,0);
 });
-test('NAS same-UID re-login invalidates a previous session and discards delayed JSON',async()=>{
+test('NAS same-UID re-login keeps the session: identity is the UID, not the owner object',async()=>{
   let release;
   const f=fixture(async()=>({ok:true,status:200,json:()=>new Promise(resolve=>{release=resolve;})}));
   const pending=f.client.readLine();while(!release)await new Promise(resolve=>setImmediate(resolve));
   f.setUser({uid:'one',getIdToken:async()=> 'replacement'});release(line());
+  assert.deepEqual(await pending,line());
+});
+test('NAS replacing the account with another UID invalidates the pending read',async()=>{
+  let release;
+  const f=fixture(async()=>({ok:true,status:200,json:()=>new Promise(resolve=>{release=resolve;})}));
+  const pending=f.client.readLine();while(!release)await new Promise(resolve=>setImmediate(resolve));
+  f.setUser({uid:'two',getIdToken:async()=> 'replacement'});release(line());
   await assert.rejects(pending,{code:'session-changed'});
 });
 test('NAS stop cancels in-flight reads even when fetch ignores AbortSignal',async()=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateMigrationSnapshot, stableSnapshot } from '../../test-app/synology/migration-snapshot.mjs';
+import { validateMigrationSnapshot, stableSnapshot } from '../../working-test/synology/migration-snapshot.mjs';
 function fixture(){
   const data=Object.fromEntries(['trucks','objects','archive','trash','logs','truckStatus','notifications','audit','plugins','patches','coinTransactions','tabelNextRecords','tabelNextMeta','users','registrationRequests','permissions','appConfig','appConfig_test','shift'].map(name=>[name,[]]));
   data.shift=[{id:'current',data:{id:'shift_test',isActive:true}}];
@@ -8,7 +8,7 @@ function fixture(){
   data.users=[{id:'admin',data:{role:'admin',status:'active'}}];
   data.trucks=[{id:'truck',data:{volume:24}}];
   data.truckStatus=[{id:'truck',data:{shiftId:'shift_test'}}];
-  return {format:'samosval-test-migration',version:1,firebaseProjectId:'samosval-offline',workspaceId:'main_workspace',exportedBy:'admin',data};
+  return {format:'samosval-test-migration',version:1,firebaseProjectId:'samosval-test',workspaceId:'main_workspace',exportedBy:'admin',data};
 }
 test('migration refuses an old backup missing the current shift and permissions',()=>{
   const value=fixture();value.data.shift=[];value.data.permissions=[];

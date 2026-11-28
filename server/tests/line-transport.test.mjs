@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createLineTransport} from '../../test-app/synology/line-transport.mjs';
+import {createLineTransport} from '../../working-test/synology/line-transport.mjs';
 
 const op = () => ({id:'offline-123', type:'load', truckId:'t1', shiftId:'s1', createdAt:123});
 const confirmed = {outcome:'confirmed', status:{cycleRevision:2}, log:{id:'load1'}};

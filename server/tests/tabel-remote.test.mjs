@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTabelRemote} from '../../test-app/synology/tabel-remote.mjs';
+import {createTabelRemote} from '../../working-test/synology/tabel-remote.mjs';
 const baseUrl='https://nas.example.test:18443';
 const response=(value,status=200)=>({ok:status===200,status,json:async()=>value});
 const job={id:'op1',key:'site/config',data:{value:12},before:{revision:0,data:null},label:'TEST'};

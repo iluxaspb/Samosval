@@ -9,7 +9,7 @@ function fixture(){
   data.trucks=[{id:'truck',data:{volume:24}}];
   data.truckStatus=[{id:'truck',data:{shiftId:'shift_test'}}];
   data.logs=[{id:'log',data:{truckId:'truck',shiftId:'shift_test',timestamp:1}}];
-  return {format:'samosval-test-migration',version:1,firebaseProjectId:'samosval-offline',workspaceId:'main_workspace',exportedBy:'admin',exportedAt:1793310000000,data};
+  return {format:'samosval-test-migration',version:1,firebaseProjectId:'samosval-test',workspaceId:'main_workspace',exportedBy:'admin',exportedAt:1793310000000,data};
 }
 test('initial import requires an explicit cycle and rejects cross-shift data',()=>{
   const payload=fixture();assert.throws(()=>prepareImport(payload),/cycle minutes/);

@@ -44,5 +44,5 @@ test('Operation hash binds content and base, ignores map order and untrusted act
   assert.notEqual(jobHash(job),jobHash({...job,before:{revision:1,data:{}}}));
 });
 test('Server conflict merge remains exactly the tested client implementation',()=>{
-  assert.equal(readFileSync(new URL('../src/tabel-merge.mjs',import.meta.url),'utf8'),readFileSync(new URL('../../test-app/tabel-v2/merge-record.mjs',import.meta.url),'utf8'));
+  assert.equal(readFileSync(new URL('../src/tabel-merge.mjs',import.meta.url),'utf8'),readFileSync(new URL('../../working-test/tabel-v2/merge-record.mjs',import.meta.url),'utf8'));
 });

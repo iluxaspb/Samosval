@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { validateMigrationSnapshot } from '../../test-app/synology/migration-snapshot.mjs';
+import { validateMigrationSnapshot } from '../../working-test/synology/migration-snapshot.mjs';
 
 const json=value=>`convert_from(decode('${Buffer.from(JSON.stringify(value),'utf8').toString('hex')}','hex'),'UTF8')::jsonb`;
 const str=value=>`convert_from(decode('${Buffer.from(String(value),'utf8').toString('hex')}','hex'),'UTF8')`;
