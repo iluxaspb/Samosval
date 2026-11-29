@@ -260,9 +260,14 @@
     const holder = document.createElement('div');
     holder.innerHTML = '<div class="paper-report-container compact">' + html + '</div>';
     const paper = holder.firstElementChild;
+    // Отметка замороженного архива: PNG-хук direction-ui не должен принимать
+    // этот листок за текущую смену и перерисовывать его живыми рейсами.
+    if (paper) paper.setAttribute('data-frozen-archive', '1');
     // Лист ГАИ ведёт свой счётчик и не разбивается по направлениям — как и живой.
     if (!gai && paper && typeof window.decoratePaper === 'function') {
-      try { window.decoratePaper(paper, snapshot.logs, snapshot.activeIds, id => snapshot.trucks.get(id), materialName); }
+      // Пока название материала не прочитано из Табеля, не подставляем
+      // материал текущей смены: у архива свой объект.
+      try { window.decoratePaper(paper, snapshot.logs, snapshot.activeIds, id => snapshot.trucks.get(id), materialName === undefined ? '' : materialName); }
       catch (error) { console.warn('[archive] directions', error); }
     }
     return holder.innerHTML;

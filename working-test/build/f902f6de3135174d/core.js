@@ -2711,9 +2711,11 @@ function addTruckPhone(id){
       // Живой лист: «больше не приедет» — серверный флаг noReturn, буква Д кириллицей.
       // Закрытая смена сохраняет старый признак «рейсы есть, ТТН не забрана».
       let absent = !isClosed && st.noReturn === true;
-      let archivedDup = (typeof window.__closedShiftDupEnabled === 'function' && window.__closedShiftDupEnabled())
+      // ГАИ-лист дубликат по ТТН не печатает: у ГАИ-машин отметки ТТН нет,
+      // иначе «Д» встала бы всем подряд.
+      let archivedDup = type !== 'gai' && ((typeof window.__closedShiftDupEnabled === 'function' && window.__closedShiftDupEnabled())
         ? (isClosed && tLogs.length > 0 && savedTtn !== true && savedTtn !== 'pending')
-        : (isClosed && tLogs.length > 0 && st.ttnStatus !== true);
+        : (isClosed && tLogs.length > 0 && st.ttnStatus !== true));
       // Дубликат по ТТН в закрытой смене печатается той же схемой, что и
       // «больше не приедет» на живой линии: большая Д в графе сразу после
       // последнего рейса и маленькая красная Д у номера самосвала.
@@ -3366,7 +3368,7 @@ function addTruckPhone(id){
         const ttn={},line=[];
         Object.entries(statuses).forEach(([id,st])=>{if(st.onLine)line.push(id);if(st.ttnStatus!==undefined&&st.ttnStatus!==null)ttn[id]=st.ttnStatus;});
         const candidate={sourceShiftId:shiftId,objectName:shift.objectName||'',objectId:shift.objectId||'',date:shift.startDate||'',closedAt:shift.closingStartedAt,closedBy:shift.closingBy,
-          logs:logs.map(l=>({id:l.id,truckId:l.truckId,truckName:l.truckName||'',volume:l.volume??0,timeStr:l.timeStr||'',timestamp:l.timestamp,arrivalTimestamp:Number(l.arrivalTimestamp)||null,returnedAt:recordedTripReturn(l,logs,statuses,shiftId),createdBy:l.createdBy||'',createdByEmail:l.createdByEmail||'',isGAI:!!l.isGAI,comment:l.comment||''})),
+          logs:logs.map(l=>({id:l.id,truckId:l.truckId,truckName:l.truckName||'',volume:l.volume??0,timeStr:l.timeStr||'',timestamp:l.timestamp,arrivalTimestamp:Number(l.arrivalTimestamp)||null,returnedAt:recordedTripReturn(l,logs,statuses,shiftId),createdBy:l.createdBy||'',createdByEmail:l.createdByEmail||'',isGAI:!!l.isGAI,comment:l.comment||'',destination:l.destination||null,material:l.material||''})),
           activeLineIds:line,ttnStatus:ttn,totalVolume:logs.filter(l=>!l.isGAI).reduce((total,l)=>total+Number(l.volume||0),0),totalTrips:logs.filter(l=>!l.isGAI).length};
         archived=await tfAwait(db.runTransaction(async tx=>{
           const saved=await tx.get(archiveRef);

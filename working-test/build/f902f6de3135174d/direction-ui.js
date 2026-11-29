@@ -1427,6 +1427,9 @@
   function isCurrentShiftSheet(node) {
     if (!node || !node.classList || typeof node.classList.contains !== 'function') return false;
     if (!node.classList.contains('paper-report-container')) return false;
+    // Листок закрытой смены из архива — снимок, его нельзя перерисовывать
+    // данными живой смены, даже если даты совпали.
+    if (node.hasAttribute && node.hasAttribute('data-frozen-archive')) return false;
     if (typeof node.querySelector !== 'function') return false;
     var shift = stateRef().shift;
     if (!shift || !shift.startDate) return false;

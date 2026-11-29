@@ -29,6 +29,9 @@ SETUP = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true;
   document.body.setAttribute('data-perms-ready','1');
   window.__directionMaterialName=()=>'Гранулят Пушкин';
+  // Название материала архива читается из настроек его объекта, а не из
+  // текущей смены; в тесте объект 'o' отдаёт то же имя.
+  window.directionMaterialLabelFor=()=>Promise.resolve('Гранулят Пушкин');
   const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
   const now=Date.now();
   state.shift={id:'s',objectId:'o',objectName:'Сетевая ул.',startDate:'29.11.2026'};
@@ -80,7 +83,7 @@ SETUP = """(() => {
     id:'a1',objectId:'o',objectName:'Сетевая ул.',date:'29.11.2026',
     activeLineIds:['t1','t2','t3','g1','g2'],
     logs:state.logs.map(l=>({...l,truckName:(state.trucks.find(t=>t.id===l.truckId)||{}).brand+' '+((state.trucks.find(t=>t.id===l.truckId)||{}).number||'')})),
-    ttnStatus:{t2:true,t3:true,g1:true,g2:true}
+    ttnStatus:{t2:true,t3:true}
   };
   state.archive=[__archiveRecord];
   renderReport();
@@ -117,7 +120,8 @@ READ = """(sel) => {
       label: (tr.querySelector('.paper-dir-label')||{}).textContent||'',
       trips: [...tr.querySelectorAll('.paper-trip-num')].map(x=>x.textContent.trim())
     })),
-    dividers: root.querySelectorAll('tr.paper-dir-divider').length
+    dividers: root.querySelectorAll('tr.paper-dir-divider').length,
+    frozen: !!root.querySelector('[data-frozen-archive]')
   };
 }"""
 
@@ -172,6 +176,7 @@ def main():
                 check(failures, "строк сверху", len(archive["topRows"]), len(live["topRows"]))
                 check(failures, "нижних строк", len(archive["bottomRows"]), len(live["bottomRows"]))
                 check(failures, "разделителей", archive["dividers"], live["dividers"])
+                check(failures, "архив помечен как замороженный (PNG не перерисует)", archive["frozen"], True)
                 # В шапке две строки: материал по умолчанию и уехавшее «По месту».
                 check(failures, "шапка: две строки", len(archive["header"]), 2)
                 check(failures, "шапка: материал по умолчанию",
@@ -221,6 +226,10 @@ def main():
                 else:
                     check(failures, "архив ГАИ: строк", len(gai["topRows"]), 2)
                     check(failures, "архив ГАИ: шапки направлений нет", gai["header"], [])
+                    check(failures, "архив ГАИ: отметок Д нет",
+                          [m["text"] for r in gai["topRows"] for m in r["marks"]], [])
+                    check(failures, "архив ГАИ: бейджей Д нет",
+                          [r["badge"] for r in gai["topRows"]], [0, 0])
                 page.evaluate("() => toggleArchiveReportType()")
                 page.wait_for_timeout(300)
                 back = page.evaluate(READ, "#modalArchiveBody")
