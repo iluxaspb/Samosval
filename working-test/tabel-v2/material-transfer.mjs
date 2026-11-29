@@ -19,6 +19,47 @@ export function materialRecord(c,name,direction) {
   const found=c.materials.find(m=>m.name===name && m.direction===direction);
   return found || {id:D.uid(),name,direction,unit:'м³',section:'granulate'};
 }
+export const LOCAL_DIRECTION_LABEL='по месту';
+// A trip carries its destination as {mode:'default'|'local'|'object',label?}.
+// Missing destination keeps the old single-direction behaviour.
+export function directionKey(trip) {
+  const destination=trip?.destination;
+  if(destination?.mode==='local') return 'local';
+  if(destination?.mode==='object') {
+    const label=String(destination.label || '').trim();
+    if(label) return 'object:'+label;
+  }
+  return 'default';
+}
+export function directionLabel(trip,{objectLabel='',defaultLabel=''}={}) {
+  const fallback=String(defaultLabel || objectLabel || '').trim();
+  const destination=trip?.destination;
+  if(destination?.mode==='local') return LOCAL_DIRECTION_LABEL;
+  if(destination?.mode==='object') return String(destination.label || '').trim() || fallback;
+  return fallback;
+}
+// Group archive trips by destination. GAI trips stay in the archive but never
+// carry material volume, so they are excluded exactly like archive.totalVolume.
+export function directionGroups(logs,{objectLabel='',defaultLabel=''}={}) {
+  const groups=new Map();
+  for(const log of logs || []) {
+    if(!log || log.isGAI) continue;
+    const key=directionKey(log);
+    if(!groups.has(key))
+      groups.set(key,{key,mode:key==='default'?'default':key==='local'?'local':'object',label:directionLabel(log,{objectLabel,defaultLabel}),volume:0,trips:[]});
+    const group=groups.get(key),volume=Number(log.volume ?? 0);
+    if(!Number.isFinite(volume) || volume<0) throw Error('Некорректный объём рейса в архиве смены');
+    group.volume=Math.round((group.volume+volume)*1000)/1000;
+    group.trips.push(log);
+  }
+  const order=group=>group.mode==='default'?0:group.mode==='local'?1:2;
+  return [...groups.values()].sort((a,b)=>order(a)-order(b));
+}
+// The default direction keeps the historical shift.id key, so retries and
+// archives imported by the previous version stay valid.
+export function directionImportKey(shiftId,group) {
+  return group?.mode==='default' ? shiftId : shiftId+':'+group.key;
+}
 export function applyVolume(day,source,material,volume) {
   volume=D.numeric(volume);
   if(volume==null || volume<0) throw Error('Некорректный объём материала');
@@ -82,27 +123,43 @@ export async function transferClosedLine(host,shift,archive) {
     await store.prepareSync();
     const configKey=object.id+'/config',base=store.get(configKey),c=base.data || D.config(normalizedObject(object));
     const dayKey=object.id+'/'+D.dayKey(period.date,period.shift);
-    const existing=store.get(dayKey).data?.lineImports?.[shift.id];
-    if(existing) {
-      if(existing.volume!==Number(archive.totalVolume)) throw Error('Перенесённый объём отличается от архива');
+    const before=store.get(dayKey),day=before.data || D.createDay(c,period.date,period.shift);
+    let material=String(c.currentMaterial || '').trim();
+    let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
+    const groupsFor=label=>Array.isArray(archive.logs) && archive.logs.length
+      ? directionGroups(archive.logs,{objectLabel:object.name,defaultLabel:label})
+      : [{key:'default',mode:'default',label:label || String(object.name || '').trim(),volume:D.numeric(archive.totalVolume) ?? 0,trips:[]}];
+    const expected=groupsFor(direction),sum=expected.reduce((n,g)=>n+g.volume,0);
+    if(Math.abs(sum-Number(archive.totalVolume || 0))>0.0005) throw Error('Направления рейсов не сходятся с объёмом архива');
+    const imports=expected.map(group=>({group,key:directionImportKey(shift.id,group)}));
+    const previous=day.lineImports || {},done=imports.filter(x=>previous[x.key]);
+    if(done.length) {
+      const matches=done.length===imports.length && imports.every(x=>previous[x.key].volume===x.group.volume);
+      // Archives imported by the previous version hold one shift.id entry with the whole volume.
+      const legacy=imports.length>1 && done.length===1 && previous[shift.id]?.volume===Number(archive.totalVolume);
+      if(!matches && !legacy) throw Error('Перенесённый объём отличается от архива');
       await confirm();
       return;
     }
-    let material=String(c.currentMaterial || '').trim();
-    let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
     if(!material || !direction) ({material,direction}=await askMaterial(material,direction,period));
     guard();
     c.currentMaterial=material;c.lineDestination=direction;
-    if(!c.destinations?.includes(direction)) c.destinations=[...(c.destinations || []),direction];
-    const row=materialRecord(c,material,direction);
-    if(!c.materials.some(m=>m.id===row.id)) c.materials.push(row);
+    c.materials ||= [];
+    const destinations=[...(c.destinations || [])];
+    const plan=groupsFor(direction).map(group=>({group,key:directionImportKey(shift.id,group),material:materialRecord(c,material,group.label)}));
+    for(const item of plan) {
+      if(!c.materials.some(m=>m.id===item.material.id)) c.materials.push(item.material);
+      const label=String(item.material.direction || item.group.label || '').trim();
+      if(label && !destinations.includes(label)) destinations.push(label);
+    }
+    c.destinations=destinations;
     if(c.start>period.date)c.start=period.date;
     if(c.end && c.end<period.date)c.end=period.date;
     if(!await store.save(configKey,c,base,'Материал и направление с Линии')) throw Error('Конфликт настроек объекта; повторите закрытие');
-    const before=store.get(dayKey),day=before.data || D.createDay(c,period.date,period.shift);
-    const next=applyVolume(day,shift.id,row,archive.totalVolume);
+    let next=day;
+    for(const item of plan) next=applyVolume(next,item.key,item.material,item.group.volume);
     guard();
-    if(!await store.save(dayKey,next,before,'Материал с Линии: '+material+' → '+direction)) throw Error('Конфликт переноса материала; обе версии сохранены');
+    if(!await store.save(dayKey,next,before,'Материал с Линии: '+material+' → '+plan.map(x=>x.group.label).join(', '))) throw Error('Конфликт переноса материала; обе версии сохранены');
     await confirm();
   } finally {await store.close();}
 }

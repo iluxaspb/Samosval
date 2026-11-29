@@ -117,6 +117,66 @@ export function materialsForShift(c, day) {
     return !m.assignedOnly || day?.values?.[m.id]?.quantity != null;
   });
 }
+// A direction is any non-default destination of a material. The default
+// destination comes from the tabel setting and keeps the plain material row.
+export function materialDirection(m, defaultLabel) {
+  const direction = String(m?.direction || "").trim();
+  return direction && direction !== String(defaultLabel || "").trim()
+    ? direction
+    : "";
+}
+// Same fallback as the Line transfer: one configured destination is the default.
+// Without a proven default the table keeps the historical ungrouped layout.
+export function lineDefaultLabel(c) {
+  const configured = String(c?.lineDestination || "").trim();
+  if (configured) return configured;
+  const destinations = c?.destinations || [];
+  return destinations.length === 1 ? String(destinations[0] || "").trim() : "";
+}
+// Granulate rows stay ordered by material name: the base row first, then the
+// rows of its directions, so a new direction appears next to its material.
+export function granulateRows(c) {
+  const defaultLabel = lineDefaultLabel(c),
+    groups = new Map();
+  for (const m of (c?.materials || []).filter((m) => m.section !== "receipt")) {
+    const key = String(m.name || "");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    const base =
+      list.find((m) => !String(m.direction || "").trim()) ||
+      list.find((m) => String(m.direction || "").trim() === defaultLabel) ||
+      list[0];
+    out.push({ material: base, base: true, direction: "" });
+    for (const m of list) {
+      if (m === base) continue;
+      out.push({
+        material: m,
+        base: false,
+        direction: materialDirection(m, defaultLabel) || String(m.direction || "").trim(),
+      });
+    }
+  }
+  return out;
+}
+// The daily material total exists only when the day really has a direction.
+// Otherwise the section keeps its historical look without an extra row.
+export function materialTotal(row, d) {
+  if (!d) return null;
+  let sum = 0,
+    hasDirection = false;
+  for (const item of row?.items || []) {
+    const stored = d.values?.[item.id],
+      quantity = stored?.quantity,
+      direction = String(stored?.direction ?? item.direction ?? "").trim();
+    if (quantity != null && direction && direction !== row.defaultDirection)
+      hasDirection = true;
+    if (quantity != null) sum += Number(quantity) || 0;
+  }
+  return hasDirection ? Math.round(sum * 1000) / 1000 : null;
+}
 export const dayKey = (d, shift) => "day:" + date(d) + ":" + shift;
 export function createDay(c, d, shift = "day", previous = null) {
   date(d);
@@ -311,10 +371,12 @@ export function rows(c, shifts) {
         color: c.equipment.find((x) => x.id === e.id)?.color || e.color,
       }),
     );
-  const material = (m, i) =>
+  const material = (m, i, name) =>
     result.push({
       id: m.id,
-      name: m.name + " · " + m.unit + (m.direction ? " · " + m.direction : ""),
+      name:
+        name ||
+        m.name + " · " + m.unit + (m.direction ? " · " + m.direction : ""),
       kind: "value",
       entity: m.id,
       color:
@@ -322,9 +384,32 @@ export function rows(c, shifts) {
           ? "#ffdc70"
           : ["#ff9900", "#ffff00", "#00ee00"][i % 3],
     });
-  c.materials.filter((m) => m.section === "receipt").forEach(material);
+  const granulate = c.materials.filter((m) => m.section !== "receipt"),
+    defaultLabel = lineDefaultLabel(c);
+  c.materials.filter((m) => m.section === "receipt").forEach((m, i) => material(m, i));
   section("Гранулят");
-  c.materials.filter((m) => m.section !== "receipt").forEach(material);
+  if (!defaultLabel || !granulate.some((m) => materialDirection(m, defaultLabel)))
+    granulate.forEach((m, i) => material(m, i));
+  else {
+    granulateRows(c).forEach((item, i) =>
+      material(
+        item.material,
+        i,
+        item.base || !item.direction
+          ? undefined
+          : item.material.name + " · " + item.direction,
+      ),
+    );
+    result.push({
+      id: "total:granulate",
+      name: "Всего материала за день",
+      kind: "total",
+      total: "granulate",
+      items: granulate.map((m) => ({ id: m.id, direction: m.direction || "" })),
+      defaultDirection: defaultLabel,
+      color: "#f3f3f3",
+    });
+  }
   section("Объём работ");
   c.works.forEach((w) =>
     result.push({
@@ -357,6 +442,7 @@ export function rows(c, shifts) {
 }
 export function value(row, d) {
   if (!d) return null;
+  if (row.kind === "total") return materialTotal(row, d);
   if (row.kind === "value") return d.values[row.entity]?.quantity ?? null;
   const e = d[row.kind].find((e) => e.id === row.entity);
   if (
@@ -373,6 +459,8 @@ export function setValue(row, d, raw) {
     throw Error(
       "Будущая смена — план. Фактические часы и объёмы вводятся после наступления дня.",
     );
+  if (row.kind === "total")
+    throw Error("Итоговая строка не редактируется");
   const n = numeric(
     raw,
     row.kind === "people" || row.field === "hours" || row.field === "pumpHours"
@@ -670,6 +758,7 @@ export function linkedFormulaDays(c, shifts, sheet, deleted = new Set()) {
         String(overlay || "").startsWith("=") &&
         row &&
         !row.section &&
+        row.kind !== "total" &&
         d &&
         col > 0
       )
@@ -681,7 +770,7 @@ export function linkedFormulaDays(c, shifts, sheet, deleted = new Set()) {
     if (typeof n !== "number") continue;
     if (row.kind === "value")
       d.values[row.entity] = { ...d.values[row.entity], quantity: n };
-    else {
+    else if (row.kind !== "total") {
       const e = d[row.kind].find((e) => e.id === row.entity);
       if (e) e[row.field] = n;
     }

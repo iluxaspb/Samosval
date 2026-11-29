@@ -323,6 +323,7 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
         : D.createDay(s.config(), d.date, d.shift);
     if (
       row.kind !== "value" &&
+      row.kind !== "total" &&
       !next[row.kind].some((e) => e.id === row.entity)
     )
       throw Error(

@@ -804,6 +804,8 @@ export async function mount(s, host) {
         throw Error(
           "Диапазон включает заголовок. Выберите только ячейки факта.",
         );
+      if (row.kind === "total")
+        throw Error("Итоговая строка не редактируется");
       const key = s.key(D.dayKey(day.date, day.shift));
       let item = changes.get(key);
       if (!item) {
@@ -954,7 +956,7 @@ export async function mount(s, host) {
   function openHours(k) {
     if (document.querySelector("dialog.tn-hours-dialog[open]")) return;
     const { row, day, p } = linkedAt(k);
-    if (!row || !day || row.section || p.c === 0) return;
+    if (!row || !day || row.section || row.kind === "total" || p.c === 0) return;
     try {
       s.require("table", "edit");
     } catch (e) {
