@@ -11,8 +11,11 @@ import {fileURLToPath} from 'node:url';
 // повторная декорация идемпотентна. Взаимодействие с настоящим core.js
 // проверяет tests/direction/report-redraw-browser.py в Chromium.
 const root = fileURLToPath(new URL('../..', import.meta.url));
+// Каталог сборки берём из version.json (как server/tests/line-operation-types.test.mjs):
+// после пересборки номер build меняется, и жёсткий путь проверял бы устаревшую копию.
+const build = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).build;
 const source = readFileSync(
-  path.join(root, 'working-test', 'build', '7e91d334d2262c18', 'direction-ui.js'), 'utf8');
+  path.join(root, 'working-test', 'build', build, 'direction-ui.js'), 'utf8');
 
 // ---------- Минимальный DOM: только то, что нужно шапке листка ----------
 

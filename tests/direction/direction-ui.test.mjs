@@ -8,7 +8,10 @@ import {fileURLToPath} from 'node:url';
 // Загружаем его в минимальное окружение без DOM: чистые функции обязаны
 // работать, а браузерные обёртки — молча пропускаться.
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const source = readFileSync(path.join(root, 'working-test', 'build', '7e91d334d2262c18', 'direction-ui.js'), 'utf8');
+// Каталог сборки берём из version.json (как server/tests/line-operation-types.test.mjs):
+// после пересборки номер build меняется, и жёсткий путь проверял бы устаревшую копию.
+const build = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).build;
+const source = readFileSync(path.join(root, 'working-test', 'build', build, 'direction-ui.js'), 'utf8');
 
 function loadModule() {
   const fakeWindow = {};

@@ -14,12 +14,16 @@
 """
 import argparse
 import http.server
+import json
 import threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_BUILD = ROOT / "working-test" / "build" / "7e91d334d2262c18"
+# Каталог сборки берём из version.json: после пересборки номер build меняется,
+# и жёсткий путь проверял бы устаревшую копию канала.
+DEFAULT_BUILD = ROOT / "working-test" / "build" / json.loads(
+    (ROOT / "version.json").read_text(encoding="utf-8"))["build"]
 
 FIX = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true;
