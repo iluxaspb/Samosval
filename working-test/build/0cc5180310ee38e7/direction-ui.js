@@ -140,7 +140,9 @@
   function tripCompare(a, b) {
     var ta = Number(a && a.timestamp) || 0, tb = Number(b && b.timestamp) || 0;
     if (ta !== tb) return ta - tb;
-    return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+    var byId = String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+    if (byId) return byId;
+    return Number(a && a.__archiveOrder) - Number(b && b.__archiveOrder);
   }
 
   // Рейсы одного самосвала в порядке времени — нумерация как в сводке.
@@ -362,33 +364,83 @@
   // Разбивка в шапке: сначала материалы (материал по умолчанию и добавленные),
   // затем направления. Материал по умолчанию печатается чёрным, остальные
   // материалы — нейтральные, направления — своим цветом.
+  // Пары «материал + направление»: одна строка шапки на каждое сочетание.
+  // Материал и направление не смешиваются: рейс с чужим материалом в строку
+  // материала по умолчанию не попадает, а строка направления показывает
+  // только рейсы своего материала.
+  function materialDirectionTotals(logs) {
+    var groups = new Map();
+    (logs || []).forEach(function (log) {
+      if (!log || log.isGAI) return;
+      var material = tripMaterial(log);
+      var key = directionKey(log.destination);
+      var mapKey = JSON.stringify([material, key]);
+      var group = groups.get(mapKey);
+      if (!group) {
+        group = { material: material, key: key, label: directionLabel(log.destination), volume: 0 };
+        groups.set(mapKey, group);
+      }
+      group.volume += Number(log.volume) || 0;
+    });
+    var out = Array.from(groups.values());
+    out.forEach(function (group) { group.volume = Math.round(group.volume * 100) / 100; });
+    out.sort(function (a, b) {
+      if (!a.material !== !b.material) return a.material ? 1 : -1;
+      if (a.material !== b.material) return a.material.localeCompare(b.material, 'ru');
+      var delta = directionOrder(a.key) - directionOrder(b.key);
+      if (delta) return delta;
+      return String(a.label).localeCompare(String(b.label), 'ru');
+    });
+    return out;
+  }
+
   function directionHeaderHtml(totals, materialNameValue, logs) {
     var colors = directionColorMap(totals);
     var rows = [];
-    // Без рейсов (старый вызов) материал берём из итогов направления: так шапка
-    // не теряет строку «По умолчанию», даже если logs не передали.
-    var materials = materialTotals(logs);
-    if (!Array.isArray(logs)) {
+    if (Array.isArray(logs)) {
+      materialDirectionTotals(logs).forEach(function (group) {
+        var isDefaultMaterial = !group.material;
+        var isDefaultDirection = group.key === 'default';
+        if (isDefaultMaterial && isDefaultDirection) {
+          rows.push('<div class="paper-direction-line is-default">'
+            + '<span class="paper-dir-name">' + esc(defaultDirectionLabel(materialNameValue)) + '</span>'
+            + '<span class="paper-dir-dots" aria-hidden="true"></span>'
+            + '<span class="paper-dir-vol">' + volumeText(group.volume) + ' м³</span></div>');
+          return;
+        }
+        if (isDefaultDirection) {
+          rows.push('<div class="paper-direction-line is-material">'
+            + '<span class="paper-dir-name">' + esc(group.material) + '</span>'
+            + '<span class="paper-dir-dots" aria-hidden="true"></span>'
+            + '<span class="paper-dir-vol">' + volumeText(group.volume) + ' м³</span></div>');
+          return;
+        }
+        var color = directionColor(colors, group.key);
+        var label = capitalize(group.label) + (isDefaultMaterial ? '' : ' · ' + group.material);
+        rows.push('<div class="paper-direction-line">'
+          + '<span class="paper-dir-swatch" style="background:' + color.accent + '"></span>'
+          + '<span class="paper-dir-name" style="color:' + color.accent + '">' + esc(label) + '</span>'
+          + '<span class="paper-dir-dots" style="border-bottom-color:' + color.accent + '66" aria-hidden="true"></span>'
+          + '<span class="paper-dir-vol" style="color:' + color.accent + '">' + volumeText(group.volume) + ' м³</span></div>');
+      });
+    } else {
+      // Старый вызов без рейсов: строка материала по умолчанию из итогов
+      // направлений, затем сами направления.
       var fallback = (totals || []).find(function (group) { return group.key === 'default'; });
-      materials = [{ key: '', label: '', volume: fallback ? fallback.volume : 0, trips: [] }];
-    }
-    materials.forEach(function (group) {
-      var isDefault = !group.key;
-      var label = isDefault ? defaultDirectionLabel(materialNameValue) : group.label;
-      rows.push('<div class="paper-direction-line' + (isDefault ? ' is-default' : ' is-material') + '">'
-        + '<span class="paper-dir-name">' + esc(label) + '</span>'
+      rows.push('<div class="paper-direction-line is-default">'
+        + '<span class="paper-dir-name">' + esc(defaultDirectionLabel(materialNameValue)) + '</span>'
         + '<span class="paper-dir-dots" aria-hidden="true"></span>'
-        + '<span class="paper-dir-vol">' + volumeText(group.volume) + ' м³</span></div>');
-    });
-    (totals || []).forEach(function (group) {
-      if (group.key === 'default' || !group.trips || !group.trips.length) return;
-      var color = directionColor(colors, group.key);
-      rows.push('<div class="paper-direction-line">'
-        + '<span class="paper-dir-swatch" style="background:' + color.accent + '"></span>'
-        + '<span class="paper-dir-name" style="color:' + color.accent + '">' + esc(capitalize(group.label)) + '</span>'
-        + '<span class="paper-dir-dots" style="border-bottom-color:' + color.accent + '66" aria-hidden="true"></span>'
-        + '<span class="paper-dir-vol" style="color:' + color.accent + '">' + volumeText(group.volume) + ' м³</span></div>');
-    });
+        + '<span class="paper-dir-vol">' + volumeText(fallback ? fallback.volume : 0) + ' м³</span></div>');
+      (totals || []).forEach(function (group) {
+        if (group.key === 'default' || !group.trips || !group.trips.length) return;
+        var color = directionColor(colors, group.key);
+        rows.push('<div class="paper-direction-line">'
+          + '<span class="paper-dir-swatch" style="background:' + color.accent + '"></span>'
+          + '<span class="paper-dir-name" style="color:' + color.accent + '">' + esc(capitalize(group.label)) + '</span>'
+          + '<span class="paper-dir-dots" style="border-bottom-color:' + color.accent + '66" aria-hidden="true"></span>'
+          + '<span class="paper-dir-vol" style="color:' + color.accent + '">' + volumeText(group.volume) + ' м³</span></div>');
+      });
+    }
     if (!rows.length) return '';
     return '<div class="paper-direction-totals">' + rows.join('') + '</div>';
   }
@@ -618,6 +670,16 @@
   // Текущее назначение самосвала: направление и материал вместе. Материал
   // едет в том же плане, что и направление, поэтому и читается рядом.
   function directionForTruck(truckId) {
+    var currentShift = stateRef().shift || {};
+    var lastTrip = currentShift.id ? (stateRef().logs || []).map(function (log, index) {
+      return log ? Object.assign({ __archiveOrder: index }, log) : log;
+    }).filter(function (log) {
+      return log && !log.isGAI && log.truckId === truckId && log.shiftId === currentShift.id;
+    }).sort(tripCompare).pop() : null;
+    if (lastTrip) {
+      var lastDestination = normalizeDestination(lastTrip.destination);
+      return Object.assign(lastDestination, { material: tripMaterial(lastTrip) });
+    }
     var pending = pendingDirectionIntent(truckId);
     if (pending) return { mode: pending.direction.mode, label: pending.direction.label, material: pending.material };
     var status = (stateRef().truckStatus || {})[truckId] || {};
@@ -1165,10 +1227,10 @@
     var isGai = !!(objectName && /\(ГАИ\)/.test(objectName.textContent || ''));
     var totalInfo = header.querySelector('.paper-total-info');
     if (!isGai && totalInfo) {
-      // «Общий объём» — это материал по умолчанию: чужие материалы считаются
-      // отдельными строками ниже, чтобы итог не смешивал разные материалы.
-      var defaultLogs = standardLogs.filter(function (log) { return !tripMaterial(log); });
-      var totalVolume = defaultLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
+      // Общий объём относится к материалу по умолчанию (пустой material),
+      // но включает все направления; прочие материалы показаны отдельно.
+      var defaultMaterialLogs = standardLogs.filter(function (log) { return !tripMaterial(log); });
+      var totalVolume = defaultMaterialLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
       var doc = totalInfo.ownerDocument || (typeof document !== 'undefined' ? document : null);
       // Ядро держит живую ссылку #paperTotalVolume и пишет в неё на каждой
       // отрисовке сводки. Узел нельзя пересоздавать: сохраняем его, меняем
@@ -1199,8 +1261,8 @@
           totalInfo.appendChild(tripCountNode);
         }
         if (tripCountNode) {
-          tripCountNode.textContent = ' · ' + defaultLogs.length + ' '
-            + plural(defaultLogs.length, 'рейс', 'рейса', 'рейсов');
+          tripCountNode.textContent = ' · ' + defaultMaterialLogs.length + ' '
+            + plural(defaultMaterialLogs.length, 'рейс', 'рейса', 'рейсов');
         }
       }
     }

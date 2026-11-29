@@ -111,14 +111,16 @@ def main():
                 names = [line["name"] for line in data["lines"]]
                 volumes = [line["volume"] for line in data["lines"]]
 
-                # Шапка: сначала материалы (по умолчанию и добавленные), затем направления.
-                if names[:3] != ["По умолчанию (Пушкин АБЗ-1 Пушкин)", "Обочина", "Песок"]:
-                    failures.append("порядок материалов в шапке: " + repr(names))
-                if volumes[:3] != ["64 м³", "18 м³", "23 м³"]:
-                    failures.append("объёмы материалов: " + repr(volumes))
-                if "По месту" not in names or "Карьер" not in names:
-                    failures.append("направления в шапке потеряны: " + repr(names))
-                # «Общий объём» — только материал по умолчанию.
+                # Шапка: отдельные строки для каждой пары «материал + направление».
+                expected = [
+                    ("По умолчанию (Пушкин АБЗ-1 Пушкин)", "46 м³"),
+                    ("По месту", "18 м³"),
+                    ("Обочина", "18 м³"),
+                    ("Карьер · Песок", "23 м³"),
+                ]
+                if list(zip(names, volumes)) != expected:
+                    failures.append("разбивка материала и направления: " + repr(list(zip(names, volumes))))
+                # «Общий объём» — материал по умолчанию по всем его направлениям.
                 if "64 м³" not in data["total"] or "3 рейса" not in data["total"]:
                     failures.append("общий объём не по материалу по умолчанию: " + repr(data["total"]))
                 # Нижние плашки: материал рядом с направлением.
@@ -136,10 +138,8 @@ def main():
                     failures.append("рейс «по месту» не ушёл в нижнюю часть: " + repr(data["rows"]))
                 if errors:
                     failures.append("pageerror: " + repr(errors[:3]))
-                try:
-                    page.locator('#paperReportContainer').screenshot(path='/tmp/opencode/sheet-material.png')
-                except Exception as shot:
-                    print('снимок листка не сделан:', shot)
+                # Это пользовательский print-only листок и он скрыт вне режима печати;
+                # скриншот обычным Locator.screenshot здесь недоступен. Проверки DOM выше — основной контракт.
             finally:
                 browser.close()
     finally:

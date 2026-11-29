@@ -98,9 +98,9 @@ def main():
                         failures.append("нет материала рейса: " + repr(view["chipTexts"]))
                     if "Все следующие" not in view["chipTexts"]:
                         failures.append("нет охвата «Все следующие»: " + repr(view["chipTexts"]))
-                    # У машины нет плана: материал рейса не равен плану, поэтому
-                    # «сейчас» — материал по умолчанию без повтора направления.
-                    if view["subtitle"] != "Мерседес к670хм199 · сейчас: По умолчанию (Пушкин АБЗ-1)":
+                    # «Сейчас» показывает назначение последнего фактического
+                    # рейса текущей смены, включая его явный материал.
+                    if view["subtitle"] != "Мерседес к670хм199 · сейчас: Обочина":
                         failures.append("подзаголовок окна: " + repr(view["subtitle"]))
                     if view["cardHeight"] > view["viewportHeight"] - 16:
                         failures.append("окно выше экрана: " + repr(view["cardHeight"]))

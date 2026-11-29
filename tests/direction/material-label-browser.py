@@ -56,7 +56,8 @@ SETUP = """(() => {
 
 READ = """() => {
   const root=document.getElementById('paperReportContainer');
-  const line=root.querySelector('.paper-direction-line');
+  const lines=[...root.querySelectorAll('.paper-direction-line')];
+  const line=lines.find(item=>(item.querySelector('.paper-dir-name')||{}).textContent==='По умолчанию (Гранулят Пушкин)');
   return {
     name: line ? (line.querySelector('.paper-dir-name')||{}).textContent : null,
     volume: line ? (line.querySelector('.paper-dir-vol')||{}).textContent : null
@@ -96,9 +97,9 @@ def main():
                 sheet = page.evaluate(READ)
                 if sheet["name"] != "По умолчанию (Гранулят Пушкин)":
                     failures.append("подпись материала по умолчанию не из Табеля: " + repr(sheet["name"]))
-                # «Общий объём» считается только по материалу по умолчанию: оба
-                # рейса без своего материала, значит в итог входят оба.
-                if sheet["volume"] != "46 м³":
+                # Строка «По умолчанию» содержит только рейсы с этим
+                # направлением; второй рейс «по месту» выводится отдельно.
+                if sheet["volume"] != "23 м³":
                     failures.append("объём материала по умолчанию: " + repr(sheet["volume"]))
                 # Базы-двойники с удвоенным префиксом появляться не должны:
                 # их создаёт открытие физического имени через патченный open.
