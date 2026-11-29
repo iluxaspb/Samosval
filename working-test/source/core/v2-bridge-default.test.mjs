@@ -19,6 +19,26 @@ import vm from 'node:vm';
 
 const runtimeFile = fileURLToPath(new URL('./21-nas-runtime.js', import.meta.url));
 const runtimeSource = readFileSync(runtimeFile, 'utf8');
+const formattingSource = readFileSync(fileURLToPath(new URL('./03-formatting.js', import.meta.url)), 'utf8');
+
+// Тело функции по балансу скобок: параметры вида {force=true}={} содержат свои
+// фигурные скобки, поэтому тело ищется после закрывающей скобки параметров.
+function functionBody(src, name) {
+  const start = src.indexOf('function ' + name);
+  if (start < 0) throw new Error('нет функции ' + name);
+  const parens = src.indexOf('(', start);
+  let depth = 0, bodyOpen = -1;
+  for (let i = parens; i < src.length && bodyOpen < 0; i++) {
+    if (src[i] === '(') depth++;
+    else if (src[i] === ')') { depth--; if (!depth) bodyOpen = src.indexOf('{', i); }
+  }
+  let d = 0, end = bodyOpen;
+  for (let i = bodyOpen; i < src.length; i++) {
+    if (src[i] === '{') d++;
+    else if (src[i] === '}') { d--; if (!d) { end = i; break; } }
+  }
+  return src.slice(start, end + 1);
+}
 
 function harness() {
   const reported = [];
@@ -68,16 +88,34 @@ function harness() {
     },
     navigator: { onLine: true },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    // Зависимости настоящего getSyncStatus (03-formatting.js): без них шапку
+    // в этом харнессе не проверить.
+    offlinePendingCount: () => 0,
+    offlineServerUnreachable: false,
+    offlineStatusSince: 0,
+    OFFLINE_UI_GRACE_MS: 3000,
+    pendingOps: 0,
+    offlineUnreviewedFailures: () => [],
     reportSyncError: (source, error) => reported.push({ source, error }),
+    // Повторяет наблюдаемую часть настоящего markSync из 03-formatting.js:
+    // успешное чтение снимает ошибку источника и подтверждает его.
     markSync: (source, fromCache, hasPending, count) => {
       marked.push({ source, fromCache, hasPending, count });
-      if (!fromCache) delete c.syncState.errors[source];
+      if (fromCache) c.syncState.fromCache[source] = true;
+      else { delete c.syncState.errors[source]; c.syncState.everConnected[source] = true; }
+      c.syncState.docCount[source] = count || 0;
     },
     updateSyncUI() {}
   };
   vm.createContext(c);
   vm.runInContext(runtimeSource, c, { filename: runtimeFile });
   return { c, reported, marked, warns, events };
+}
+
+// Реальная шапка приложения: тот же getSyncStatus, что рисует «Загрузка данных
+// и прав…» / «Ошибка загрузки: …» / «Всё на сервере».
+function syncStatus(h) {
+  return vm.runInContext(functionBody(formattingSource, 'getSyncStatus') + '\ngetSyncStatus()', h.c);
 }
 
 // Мост поднимается вручную: фейковые store и транспорт повторяют контракт
@@ -215,4 +253,121 @@ test('непринятый снимок v2 не подтверждает лин�
   const fake = bridge(h, { rows: [{ shiftId: 'shift_a', state: 'active' }], context });
   fake.state.handlers.onSnapshot({ generation: 4, shiftId: 'shift_a', revision: 2, applied: false, visible: true });
   assert.deepEqual(h.marked, [], 'отказ применения (устаревшая ревизия) не считается подтверждением');
+});
+
+// Жалоба владельца 29.11.2026 (отладочная роль master на живом тестовом DB):
+// в workspace открыты ДВЕ активные смены, пользователь не участник ни одной.
+// v2-список для него пуст, v1-снимок законно отвечает 409 multiple-active-shifts.
+// Прежнее правило «пустой список → читаем v1» держало шапку на «Загрузка данных
+// и прав…» (initialized никогда не становился true), а вариант «показать 409»
+// ещё хуже: «Ошибка загрузки: nas» каждые 4 секунды.
+//
+// Правильная семантика: пустой успешный v2-список — это подтверждённый ответ
+// «видимой смены у пользователя нет». Линия пуста по факту, первичная загрузка
+// завершается без выдуманного снимка, а 409 не превращается в вечную ошибку.
+// Не-участнику данные линии через v1 в multi-shift режиме не выдаются: сервер
+// их и не отдаёт, а клиент не должен выдавать отказ за сбой загрузки.
+test('пустой v2-список (2+ смены, не участник) завершает загрузку пустой линией', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  // Сеанс и права уже пришли (так и бывает: шапка живёт, а линия — нет).
+  for (const source of ['profile', 'permissions', 'trucks']) h.c.syncState.everConnected[source] = true;
+  h.c.permissionsLoaded = true;
+  // rows пуст: пользователь без членства, глобально открыто две смены.
+  const fake = bridge(h, { rows: [] });
+  const before = syncStatus(h);
+  assert.equal(before.state, 'init', 'до ответа моста шапка ещё ждёт линию');
+  assert.equal(before.text, 'Загрузка данных и прав…', 'именно этот текст и «зависал»');
+  // Мост уже ответил один раз — с этого момента он владелец линии.
+  fake.state.handlers.onList({ listGeneration: 1, items: [], nextCursor: null });
+  const counts = Object.fromEntries(h.marked.map(entry => [entry.source, entry.count]));
+  for (const source of ['nas', 'shift', 'status', 'logs']) {
+    assert.equal(counts[source], 0, 'источник линии ' + source + ' подтверждён нулём');
+  }
+  assert.equal(h.c.syncState.everConnected.shift, true, 'смена подтверждена сервером');
+  assert.equal(h.c.syncState.everConnected.status, true, 'статусы машин подтверждены сервером');
+  assert.equal(vm.runInContext('initialized', h.c), true,
+    'первичная загрузка завершена, шапка не висит на «Загрузка данных и прав…»');
+  assert.equal(syncStatus(h).state, 'ok', 'шапка успокаивается: ' + JSON.stringify(syncStatus(h)));
+  assert.equal(h.c.state.shift, null, 'снимок не выдуман: смены нет');
+  assert.deepEqual(h.c.state.logs, [], 'рейсов нет');
+  assert.deepEqual(h.c.state.truckStatus, {}, 'статусов машин нет');
+  assert.deepEqual(h.reported, [], 'ошибок нет');
+
+  // Тот же 409, что отдаёт v1 при двух открытых сменах.
+  const refusal = Object.assign(new Error('multiple-active-shifts'), {
+    code: 'api-http-409', serverCode: 'multiple-active-shifts', status: 409
+  });
+  h.c.nasLegacyLineError(refusal);
+  assert.deepEqual(h.reported, [], '409 при живом мосте не красит шапку «Ошибка загрузки: nas»');
+  assert.equal(h.c.syncState.errors.nas, undefined, 'ошибка «nas» не записывается');
+  assert.equal(vm.runInContext('nasLegacyLineReadAllowed()', h.c), false,
+    'повторять заведомо конфликтный v1-запрос каждые 4 секунды не нужно');
+  // Отказ не вечен: вторую смену закрыли — линия снова одна, v1 должен ожить.
+  vm.runInContext('nasV2LineRefusedAt=Date.now()-NAS_V2_LINE_REFUSED_RETRY_MS-1000;', h.c);
+  assert.equal(vm.runInContext('nasLegacyLineReadAllowed()', h.c), true,
+    'через паузу v1 спрашивается снова: отказ не превращается в «линии нет никогда»');
+});
+
+test('пустой v2-список подтверждает линию один раз, а не на каждом опросе', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [] });
+  fake.state.handlers.onList({ listGeneration: 1, items: [], nextCursor: null });
+  const after = h.marked.length;
+  fake.state.handlers.onList({ listGeneration: 2, items: [], nextCursor: null });
+  fake.state.handlers.onList({ listGeneration: 3, items: [], nextCursor: null });
+  assert.equal(h.marked.length, after, 'повторный пустой список не подтверждает источники заново');
+});
+
+test('непустой v2-список ничего не подтверждает до успешного снимка смены', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const context = {
+    shiftId: 'shift_a',
+    shift: { shiftId: 'shift_a', state: 'active' },
+    snapshot: { logs: [{ id: 'l1' }], statuses: [{ id: 't1' }] }
+  };
+  const fake = bridge(h, { rows: [{ shiftId: 'shift_a', state: 'active' }], context });
+  fake.state.handlers.onList({ listGeneration: 1, items: [{ shiftId: 'shift_a' }], nextCursor: null });
+  assert.deepEqual(h.marked, [], 'список смен — не снимок: линию он не подтверждает');
+  assert.equal(vm.runInContext('initialized', h.c), false, 'первичная загрузка ждёт снимок');
+  assert.equal(h.c.state.shift, null, 'данные линии из списка не выдумываются');
+});
+
+test('старый сервер без маршрутов v2: 409 остаётся видимой ошибкой', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [] });
+  fake.state.handlers.onError(Object.assign(new Error('api-http-404'), { code: 'api-http-404', status: 404 }));
+  assert.equal(vm.runInContext('nasV2Unsupported', h.c), true, 'старый сервер распознан');
+  h.c.nasLegacyLineError(Object.assign(new Error('multiple-active-shifts'), {
+    code: 'api-http-409', serverCode: 'multiple-active-shifts', status: 409
+  }));
+  assert.equal(h.reported.length, 1, 'без v2 отказ v1 — настоящая ошибка, её видно');
+  assert.equal(h.reported[0].source, 'nas');
+  assert.equal(vm.runInContext('nasV2LineRefused', h.c), false, 'флаг отказа не ставится');
+});
+
+test('мост ещё не ответил: 409 остаётся видимой ошибкой', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  bridge(h, { rows: [] });
+  h.c.nasLegacyLineError(Object.assign(new Error('multiple-active-shifts'), {
+    code: 'api-http-409', serverCode: 'multiple-active-shifts', status: 409
+  }));
+  assert.equal(h.reported.length, 1, 'пока линия не подтверждена мостом, отказ честно виден');
+});
+
+test('пустой v2-список не перебивает линию, уже подтверждённую v1 (не мигрированная смена)', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [] });
+  // v1 отдал настоящую смену, которой нет в v2-списке: линия уже есть.
+  h.c.state.shift = { id: 'legacy_shift', shiftId: 'legacy_shift' };
+  h.c.syncState.everConnected.shift = true;
+  h.c.syncState.docCount.shift = 1;
+  fake.state.handlers.onList({ listGeneration: 1, items: [], nextCursor: null });
+  assert.deepEqual(h.marked, [], 'нули не перебивают подтверждённую v1-линию');
+  assert.equal(h.c.syncState.docCount.shift, 1, 'количество смен осталось прежним');
 });

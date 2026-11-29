@@ -86,7 +86,7 @@ test('v2: legacy-снимок выключается сразу после ст�
     'мост объявляет себя владельцем линии при старте');
   assert.match(runtimeSrc, /status===404\|\|status===405\|\|status===426\|\|status===501\)nasV2Unsupported=true/,
     'старый сервер без v2-маршрутов возвращает линию на v1');
-  assert.match(runtimeSrc, /nasV2BridgeLive=false;nasV2LineRefused=false;\n\s*nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;/,
+  assert.match(runtimeSrc, /nasV2BridgeLive=false;nasV2LineRefused=false;[\s\S]{0,90}?nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;/,
     'при остановке моста политика сбрасывается');
   assert.match(runtimeSrc, /nasV2LineRefused=true/,
     'ожидаемый отказ v1 фиксируется, чтобы не повторять бессмысленный запрос');
@@ -109,7 +109,10 @@ test('v2: пустой список смен не блокирует v1-сним
       nasV2Unsupported: state.unsupported === true,
       nasV2Visible: state.visible === true,
       nasV2LineRefused: state.refused === true,
+      nasV2LineRefusedAt: state.refusedAt ?? 0,
+      NAS_V2_LINE_REFUSED_RETRY_MS: 60000,
       nasV2BridgeLive: state.live === true,
+      Date,
     };
     const body = functionBody(runtimeSrc, 'nasV2ShiftsEnabled') + '\n'
       + functionBody(runtimeSrc, 'nasLegacyLineReadAllowed') + '\nnasLegacyLineReadAllowed()';
@@ -119,31 +122,48 @@ test('v2: пустой список смен не блокирует v1-сним
     'мост поднят, но видимых смен нет: линию читает v1-снимок');
   assert.equal(run({ visible: true }), false,
     'у пользователя есть видимая смена: линию ведёт v2-мост');
-  assert.equal(run({ visible: false, refused: true }), false,
-    'сервер уже ответил multiple-active-shifts: бессмысленный повтор не нужен');
+  assert.equal(run({ visible: false, refused: true, refusedAt: Date.now() }), false,
+    'свежий отказ multiple-active-shifts: запрос отложен, а не повторяется каждые 4 с');
+  assert.equal(run({ visible: false, refused: true, refusedAt: Date.now() - 61000 }), true,
+    'отказ не вечен: через минуту v1 спрашивается снова (смену могли закрыть)');
   assert.equal(run({ visible: false, unsupported: true }), true,
     'старый сервер без v2: линия всегда на v1');
   assert.equal(run({ visible: true, v2: false }), true,
     'флаг параллельных смен выключен: линия на v1');
-  assert.match(runtimeSrc, /nasV2Visible=Array\.isArray\(list\?\.items\)&&list\.items\.length>0;/,
+  assert.match(runtimeSrc, /nasV2Visible=visible;/,
     'мост сообщает, есть ли у пользователя видимая смена');
 });
 
 // Жалоба владельца 29.11.2026 (debug-роль master): при ДВУХ активных сменах
 // legacy v1-чтение линии отвечает 409 multiple-active-shifts, а у пользователя
-// с пустым v2-списком (не участник) мост не даёт снапшот. Вечный флаг отказа
-// оставлял шапку на «Загрузка данных и прав…». Правила:
-// 1) флаг «v1-линию не читать» ставится только когда мост жив и у пользователя
-//    есть видимая v2-смена (там линию действительно ведёт мост);
-// 2) как только v2-список пустеет (вышел из смены, смену закрыли), флаг
-//    сбрасывается — v1-снимок снова читает линию.
-test('v2: 409 multiple-active-shifts не вечен при пустом v2-списке', () => {
+// с пустым v2-списком (не участник) мост не даёт снапшот. Итог: обязательные
+// shift/status не подтверждались никогда, initialized оставался false, и шапка
+// навсегда висела на «Загрузка данных и прав…»; вариант «просто показать 409»
+// ещё хуже — «Ошибка загрузки: nas» каждые 4 секунды.
+//
+// Правила, которые держит этот файл (функциональная проверка — в
+// v2-bridge-default.test.mjs):
+// 1) пустой успешный v2-список = подтверждённое «видимой смены нет»: источники
+//    линии отмечаются нулями, initialized=true, выдуманного снимка нет;
+// 2) непустой список ничего не подтверждает до успешного снимка смены;
+// 3) 409 при живом мосте не красит шапку и откладывает v1-запрос, но не навсегда;
+// 4) без ответа моста (старый сервер) 409 остаётся видимой ошибкой.
+test('v2: пустой список подтверждает линию, а 409 не становится вечной ошибкой', () => {
   assert.match(runtimeSrc,
-    /nasV2Shifts\(\)&&nasV2Visible&&\(error\?\.serverCode\|\|error\?\.code\)===['"]multiple-active-shifts['"]\)\{nasV2LineRefused=true;return;\}/,
-    'отказ v1 фиксируется только при живом мосте с видимой v2-сменой');
+    /else if\(!nasV2EmptyLineConfirmed\)\{[\s\S]*?for\(const source of \['nas','shift','status','logs'\]\)markSync\(source,false,false,0\);[\s\S]*?initialized=true;/,
+    'пустой v2-список подтверждает источники линии нулями и завершает первичную загрузку');
   assert.match(runtimeSrc,
-    /onList:list=>\{if\(!live\(\)\)return;[\s\S]*?nasV2Visible=[\s\S]*?if\(!nasV2Visible\)nasV2LineRefused=false;/,
-    'пустой v2-список сбрасывает отказ: v1-снимок снова читает линию');
+    /if\(!state\.shift&&!syncState\?\.everConnected\?\.shift\)\{/,
+    'уже подтверждённую v1-линию (не мигрированная смена) пустой список не перебивает');
+  assert.match(runtimeSrc,
+    /if\(visible\)\{nasV2EmptyLineConfirmed=false;\}/,
+    'непустой список снимает подтверждение пустой линии: ждём снимок смены');
+  assert.match(runtimeSrc,
+    /multiShift&&nasV2Shifts\(\)&&nasV2BridgeLive&&!nasV2Unsupported\)\{\s*nasV2LineRefused=true;nasV2LineRefusedAt=Date\.now\(\);return;/,
+    '409 при живом мосте откладывает v1-запрос вместо ошибки «nas»');
+  assert.match(runtimeSrc,
+    /if\(nasV2LineRefused&&Date\.now\(\)-nasV2LineRefusedAt<NAS_V2_LINE_REFUSED_RETRY_MS\)return false;/,
+    'отложенный запрос повторяется по истечении паузы, а не на каждом опросе');
   // Политика в достижимых состояниях: свежий запуск без флага — обычные
   // правила (не участник → v1 читает, участник → v2-мост ведёт линию).
   const run = (state) => {
@@ -153,7 +173,10 @@ test('v2: 409 multiple-active-shifts не вечен при пустом v2-сп
       nasV2Unsupported: state.unsupported === true,
       nasV2Visible: state.visible === true,
       nasV2LineRefused: state.refused === true,
+      nasV2LineRefusedAt: state.refusedAt ?? 0,
+      NAS_V2_LINE_REFUSED_RETRY_MS: 60000,
       nasV2BridgeLive: state.live === true,
+      Date,
     };
     const body = functionBody(runtimeSrc, 'nasV2ShiftsEnabled') + '\n'
       + functionBody(runtimeSrc, 'nasLegacyLineReadAllowed') + '\nnasLegacyLineReadAllowed()';

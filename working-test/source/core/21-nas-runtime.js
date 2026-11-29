@@ -18,9 +18,16 @@
   // v2, а v1-снимок (ровно одна смена по контракту) больше не спрашиваем.
   let nasV2BridgeLive = false;
   // Сервер уже отказал v1-снимку линии кодом multiple-active-shifts: это не
-  // временный сбой, а контракт (линия одна). Повторять запрос бессмысленно,
-  // даже если мост ещё не подтвердился.
-  let nasV2LineRefused = false;
+  // временный сбой, а контракт (линия одна). Пока отказ свежий, запрос не
+  // повторяем. Отказ не вечный: глобальный режим смен меняется и без изменения
+  // списка этого пользователя (вторую смену закрыли — линия снова одна),
+  // поэтому раз в NAS_V2_LINE_REFUSED_RETRY_MS v1 спрашивается заново.
+  let nasV2LineRefused = false, nasV2LineRefusedAt = 0;
+  const NAS_V2_LINE_REFUSED_RETRY_MS = 60000;
+  // Пустой успешный список v2 уже подтвердил, что видимой смены у пользователя
+  // нет: источники линии отмечены нулями, первичная загрузка завершена.
+  // Флаг не даёт повторять это подтверждение на каждом опросе (каждые 4 с).
+  let nasV2EmptyLineConfirmed = false;
   // Мост поднят и отвечает за линию. v1-снимок в этом режиме не запрашивается
   // вовсе: иначе первая же секунда после входа давала лишний 409 в консоли.
   let nasV2BridgeActive = false;
@@ -409,14 +416,34 @@
     // смена не открыта) не должен гасить v1-снимок: без него линия не грузится
     // вовсе, шапка висит на «Загрузка данных и прав…» и ошибок нет.
     if(nasV2BridgeActive&&!nasV2Unsupported){
-      if(nasV2LineRefused)return false;
+      // Отказ v1 (409 multiple-active-shifts) откладывает запрос, но не
+      // отменяет его навсегда: смену могли закрыть, и линия снова одна.
+      if(nasV2LineRefused&&Date.now()-nasV2LineRefusedAt<NAS_V2_LINE_REFUSED_RETRY_MS)return false;
       return !nasV2Visible;
     }
     return !nasV2BridgeLive&&!nasV2LineRefused;
   }
+  // Отказ подписки v1-линии. Вынесен отдельной функцией: правило проверяется
+  // без браузера (v2-bridge-default.test.mjs), а не только регулярным выражением.
+  //
+  // 409 multiple-active-shifts — не сбой связи, а контракт v1: линия одна, а
+  // открыто две смены, и выбрать владельца сервер не имеет права. Если v2-мост
+  // уже ответил списком, линию ведёт он: участнику — снимком смены, не-участнику
+  // — подтверждённым пустым списком. Тогда отказ не красит шапку «Ошибка
+  // загрузки: nas» и не повторяется каждые 4 секунды: запрос откладывается, но
+  // не навсегда (см. nasLegacyLineReadAllowed). Без ответа моста (старый сервер,
+  // сбой маршрутов v2) отказ остаётся видимым: там он настоящий.
+  function nasLegacyLineError(error){
+    const multiShift=(error?.serverCode||error?.code)==='multiple-active-shifts';
+    if(multiShift&&nasV2Shifts()&&nasV2BridgeLive&&!nasV2Unsupported){
+      nasV2LineRefused=true;nasV2LineRefusedAt=Date.now();return;
+    }
+    reportSyncError('nas',error);
+  }
   function nasStopV2Shifts(){
     try{nasV2Bridge?.handle?.close?.();}catch(_){}
     nasV2Bridge=null;nasV2BridgeErrorLogged=false;nasV2BridgeLive=false;nasV2LineRefused=false;
+    nasV2LineRefusedAt=0;nasV2EmptyLineConfirmed=false;
     nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;
     nasRestoredV1=[];nasRestoredContexts=[];nasRestoredRead=null;nasRestoredReadAt=0;
   }
@@ -687,10 +714,33 @@
       intervalMs:4000,
       onList:list=>{if(!live())return;
         nasV2BridgeSynced(store);
-        nasV2Visible=Array.isArray(list?.items)&&list.items.length>0;
-        // Список пустеет (вышел из смены, смену закрыли) — отказ v1-линии
-        // больше не актуален: v1-снимок снова становится источником линии.
-        if(!nasV2Visible)nasV2LineRefused=false;
+        const visible=Array.isArray(list?.items)&&list.items.length>0;
+        // Состав списка изменился (вошёл в смену, вышел, смену открыли или
+        // закрыли) — прежний отказ v1-линии больше не актуален. Сбрасываем
+        // флаг только на переходе: пустой список приходит каждые 4 секунды, и
+        // сброс на каждом опросе заново разрешал v1-запрос, возвращая тот же
+        // 409 с той же частотой.
+        if(visible!==nasV2Visible)nasV2LineRefused=false;
+        nasV2Visible=visible;
+        // Непустой список ничего не подтверждает: линию подтвердит только
+        // снимок выбранной смены (onSnapshot). Пустой успешный список — это
+        // подтверждённый ответ сервера «видимой смены у этого пользователя
+        // нет»: линия пуста по факту, а не из-за сбоя. Отмечаем источники
+        // линии нулями и завершаем первичную загрузку — без выдуманного
+        // снимка. Иначе обязательные shift/status не подтверждались никогда,
+        // а v1 при двух открытых сменах отвечал 409: шапка навсегда оставалась
+        // «Загрузка данных и прав…» (жалоба владельца 29.11.2026, роль master).
+        if(visible){nasV2EmptyLineConfirmed=false;}
+        else if(!nasV2EmptyLineConfirmed){
+          nasV2EmptyLineConfirmed=true;
+          // Уже подтверждённую линию не перебиваем нулями: на старом сервере
+          // v1 отдаёт смену, которой нет в v2-списке (не мигрированные смены),
+          // и тогда источником линии остаётся v1-снимок.
+          if(!state.shift&&!syncState?.everConnected?.shift){
+            for(const source of ['nas','shift','status','logs'])markSync(source,false,false,0);
+            initialized=true;
+          }
+        }
         try{window.dispatchEvent(new CustomEvent('samosval-working-test-shifts',{detail:{generation:list.listGeneration,items:list.items,nextCursor:list.nextCursor}}));}catch(_){}
       },
       onSnapshot:result=>{if(!live())return;
@@ -755,22 +805,11 @@
           if(session.identityReady&&!session.profile&&!registering){registering=true;void ensureNasPendingAccount(user).catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-registration',error);}).finally(()=>{registering=false;});}
           if(session.profile?.status==='active'&&(session.permissions.tabs.includes('line')||session.permissions.tabs.includes('trucks')||session.permissions.tabs.includes('timesheet')))void refreshNasObjects().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-objects',error);});
           if(canAdmin())void refreshNasAdministration().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-admin',error);});},
-        onSnapshot:snapshot=>{if(epoch!==nasRuntimeEpoch)return;acceptNasLineSnapshot(snapshot);void replayNasOfflineJournal().catch(()=>{});},
-        onError:error=>{if(epoch!==nasRuntimeEpoch)return;
-          // Пока открыты две смены, legacy-чтение линии отвечает 409
-          // `multiple-active-shifts`: линия одна по контракту v1, и выбрать
-          // владельца сервер не имеет права. Линию в этом режиме ведёт v2-мост,
-          // поэтому постоянная плашка «Перечитываем: nas» была бы ложью о сбое.
-          // Без моста (старый клиент) отказ остаётся видимым: там он настоящий.
-          // Постоянный флаг ставится только когда v2-мост жив и у пользователя
-          // есть видимая v2-смена: тогда линию действительно ведёт мост, и
-          // повторять конфликтный v1-запрос незачем. При пустом v2-списке
-          // (не участник активной смены) 409 — не «линии нет никогда»: состав
-          // участников меняется, смена закрывается, а v1-снимок остаётся
-          // единственным источником линии. Вечный флаг здесь оставлял шапку
-          // на «Загрузка данных и прав…» (жалоба владельца 29.11.2026).
-          if(nasV2Shifts()&&nasV2Visible&&(error?.serverCode||error?.code)==='multiple-active-shifts'){nasV2LineRefused=true;return;}
-          reportSyncError('nas',error);}
+        onSnapshot:snapshot=>{if(epoch!==nasRuntimeEpoch)return;
+          // v1 только что отдал линию — значит, отказа больше нет.
+          nasV2LineRefused=false;
+          acceptNasLineSnapshot(snapshot);void replayNasOfflineJournal().catch(()=>{});},
+        onError:error=>{if(epoch!==nasRuntimeEpoch)return;nasLegacyLineError(error);}
       });};nasResumePolling();
       // Отсчёт тишины подписки начинается сразу: иначе до первого сеанса
       // надзиратель каждые 2,5 секунды заново перезапускал бы подписку.
