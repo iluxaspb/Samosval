@@ -62,11 +62,12 @@ FIX = """(() => {
   return true;
 })()"""
 
-# Добавить рейс самосвалу t1 («по месту») и перерисовать сводку.
+# Добавить обычный рейс самосвалу t1 (направление по умолчанию) и перерисовать
+# сводку: «Общий объём» считается только по рейсам верхней таблицы.
 GROW = """
   const next=window.__dirLogs.length+1;
   window.__dirLogs.push({id:'l'+next,truckId:'t1',truckName:'КАМАЗ',volume:12,timeStr:'13:00',
-    timestamp:Date.now()-600000,shiftId:'s',createdBy:'П',createdByEmail:'e',destination:{mode:'local'}});
+    timestamp:Date.now()-600000,shiftId:'s',createdBy:'П',createdByEmail:'e',destination:{mode:'default'}});
   state.logs=window.__dirLogs.slice();
   renderReport();
 """
@@ -168,7 +169,7 @@ def main():
                 if first["volumeNodes"] != 1:
                     failures.append("после первой отрисовки узлов #paperTotalVolume: "
                                     + str(first["volumeNodes"]))
-                if first["totalInfo"] != "Общий объём: 32 м³ · 3 рейса":
+                if first["totalInfo"] != "Общий объём: 12 м³ · 1 рейс":
                     failures.append("шапка после первой отрисовки: " + str(first["totalInfo"]))
                 if len(first["dirLines"]) != 3:
                     failures.append("в шапке не три направления: " + repr(first["dirLines"]))
@@ -193,10 +194,10 @@ def main():
                     failures.append("разбивка задублировалась: блоков "
                                     + str(second["dirBlocks"]) + ", счётчиков "
                                     + str(second["countNodes"]))
-                if second["volumeText"] != "32 м³":
+                if second["volumeText"] != "12 м³":
                     failures.append("объём в живом узле: " + str(second["volumeText"]))
 
-                # 3. Рост числа рейсов: 3 → 4, объём 32 → 44.
+                # 3. Рост числа рейсов в верхней таблице: 1 → 2, объём 12 → 24.
                 draw_error = draw(page, GROW)
                 page.wait_for_timeout(200)
                 if draw_error:
@@ -204,15 +205,15 @@ def main():
                 grown = page.evaluate(SHEET)
                 if errors:
                     failures.append("pageerror после добавления рейса: " + repr(errors[:3]))
-                if grown["totalInfo"] != "Общий объём: 44 м³ · 4 рейса":
+                if grown["totalInfo"] != "Общий объём: 24 м³ · 2 рейса":
                     failures.append("шапка после роста рейсов: " + str(grown["totalInfo"]))
-                if grown["volumeText"] != "44 м³":
+                if grown["volumeText"] != "24 м³":
                     failures.append("объём после роста рейсов: " + str(grown["volumeText"]))
                 if grown["dirBlocks"] != 1 or grown["countNodes"] != 1:
                     failures.append("разбивка задублировалась после роста: блоков "
                                     + str(grown["dirBlocks"]) + ", счётчиков "
                                     + str(grown["countNodes"]))
-                if ["По месту", "24 м³"] not in grown["dirLines"]:
+                if ["По месту", "12 м³"] not in grown["dirLines"]:
                     failures.append("«по месту» не пересчитано: " + repr(grown["dirLines"]))
                 if grown["groups"] != 2 or grown["dividers"] != 1:
                     failures.append("нижние строки не пересобраны: строк "
@@ -243,7 +244,7 @@ def main():
                 back = page.evaluate(SHEET)
                 if errors:
                     failures.append("pageerror после возврата рейсов: " + repr(errors[:3]))
-                if back["totalInfo"] != "Общий объём: 44 м³ · 4 рейса":
+                if back["totalInfo"] != "Общий объём: 24 м³ · 2 рейса":
                     failures.append("шапка после возврата рейсов: " + str(back["totalInfo"]))
                 if back["dirBlocks"] != 1 or back["groups"] != 2:
                     failures.append("разбивка не восстановилась: блоков "

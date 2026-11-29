@@ -316,9 +316,36 @@ test('шапка: материалы сверху, направления ниж
   const totals = api.directionTotals(materialLogs, trucks);
   const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', materialLogs);
   const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'Песок', 'По месту']);
+  // Материалы считаются только по рейсам верхней таблицы (направление по
+  // умолчанию). Рейс «по месту» с материалом «Песок» печатается строкой
+  // направления и второй раз в материале не учитывается.
+  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'По месту']);
   const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual(volumes, ['16 м³', '10 м³', '6 м³', '12 м³']);
+  assert.deepEqual(volumes, ['10 м³', '10 м³', '12 м³']);
+  // Сумма строк шапки равна объёму смены: ни один рейс не посчитан дважды.
+  assert.equal(volumes.reduce((sum, text) => sum + Number.parseFloat(text), 0), 32);
   // У материалов нет цветного квадратика, у направлений — есть.
   assert.equal((html.match(/paper-dir-swatch/g) || []).length, 1);
+});
+
+test('рейс «по месту» не попадает ни в материал, ни в общий объём', () => {
+  // Смена 29.11 «Сетевая ул.»: 9 рейсов по умолчанию (207 м³) и 3 рейса
+  // «по месту» (69 м³). В шапке должно быть 207, а не 276.
+  const trips = [];
+  for (let i = 0; i < 9; i += 1) {
+    trips.push({id: 'd' + i, truckId: 't1', timestamp: 1000 + i, volume: 23, destination: {mode: 'default'}});
+  }
+  for (let i = 0; i < 3; i += 1) {
+    trips.push({id: 'l' + i, truckId: 't2', timestamp: 2000 + i, volume: 23, destination: {mode: 'local'}});
+  }
+  const totals = api.directionTotals(trips, trucks);
+  const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', trips);
+  const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
+  const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
+  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'По месту']);
+  assert.deepEqual(volumes, ['207 м³', '69 м³']);
+
+  const defaultLogs = api.defaultDirectionLogs(trips).filter(log => !api.tripMaterial(log));
+  assert.equal(defaultLogs.length, 9);
+  assert.equal(defaultLogs.reduce((sum, log) => sum + log.volume, 0), 207);
 });

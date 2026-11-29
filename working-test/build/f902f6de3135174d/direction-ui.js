@@ -265,6 +265,15 @@
     return out;
   }
 
+  // Рейсы, которые остаются в верхней таблице листка: направление по умолчанию.
+  // Всё, что ушло «по месту» или на другой объект, считается только в нижних
+  // строках направлений — иначе объём задваивается (207 + 69 давало 276 + 69).
+  function defaultDirectionLogs(logs) {
+    return (logs || []).filter(function (log) {
+      return log && !log.isGAI && normalizeDestination(log.destination).mode === 'default';
+    });
+  }
+
   // Есть ли в смене рейсы с материалом, отличным от материала по умолчанию.
   function hasMaterialBreakdown(materials) {
     return (materials || []).some(function (group) {
@@ -367,7 +376,10 @@
     var rows = [];
     // Без рейсов (старый вызов) материал берём из итогов направления: так шапка
     // не теряет строку «По умолчанию», даже если logs не передали.
-    var materials = materialTotals(logs);
+    // Материалы считаются только по рейсам, которые остаются в верхней таблице:
+    // рейс, уехавший «по месту» или на объект, печатается строкой направления
+    // (там же, где его материал), и второй раз в материале не учитывается.
+    var materials = materialTotals(defaultDirectionLogs(logs));
     if (!Array.isArray(logs)) {
       var fallback = (totals || []).find(function (group) { return group.key === 'default'; });
       materials = [{ key: '', label: '', volume: fallback ? fallback.volume : 0, trips: [] }];
@@ -1174,9 +1186,10 @@
     var isGai = !!(objectName && /\(ГАИ\)/.test(objectName.textContent || ''));
     var totalInfo = header.querySelector('.paper-total-info');
     if (!isGai && totalInfo) {
-      // «Общий объём» — это материал по умолчанию: чужие материалы считаются
-      // отдельными строками ниже, чтобы итог не смешивал разные материалы.
-      var defaultLogs = standardLogs.filter(function (log) { return !tripMaterial(log); });
+      // «Общий объём» — это материал по умолчанию, и только по рейсам верхней
+      // таблицы: чужие материалы и направления считаются отдельными строками
+      // ниже, чтобы итог не смешивал разные материалы и не задваивал объём.
+      var defaultLogs = defaultDirectionLogs(standardLogs).filter(function (log) { return !tripMaterial(log); });
       var totalVolume = defaultLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
       var doc = totalInfo.ownerDocument || (typeof document !== 'undefined' ? document : null);
       // Ядро держит живую ссылку #paperTotalVolume и пишет в неё на каждой
@@ -1603,6 +1616,7 @@
     normalizeMaterialName: normalizeMaterialName,
     tripMaterial: tripMaterial,
     materialTotals: materialTotals,
+    defaultDirectionLogs: defaultDirectionLogs,
     hasMaterialBreakdown: hasMaterialBreakdown,
     assignmentText: assignmentText,
     defaultDirectionLabel: defaultDirectionLabel,
