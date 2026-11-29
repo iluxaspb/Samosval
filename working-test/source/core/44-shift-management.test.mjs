@@ -366,3 +366,20 @@ test('describe покрывает стабильные коды v2 и не па�
   assert.equal(management.describe(undefined), management.describe('unknown'), 'undefined не роняет describe');
   assert.equal(management.describe({}), management.describe('unknown'), 'пустой объект не роняет describe');
 });
+
+test('участники: отказ по роли и отказ без права названы по-человечески', () => {
+  const { management } = setup({});
+  // Серверный member-not-eligible раньше падал в UNKNOWN_MESSAGE. Теперь у
+  // него есть собственный текст: роль не участник смены, кто может добавить.
+  const ineligible = management.describe({ code: 'member-not-eligible' });
+  assert.ok(!ineligible.includes('Не удалось выполнить действие'),
+    'member-not-eligible не должен выглядеть как неизвестная ошибка: ' + ineligible);
+  assert.match(ineligible, /роли|роль|участник/i);
+  assert.match(ineligible, /прораб|мастер/i, 'текст называет, кого можно добавить: ' + ineligible);
+  // Локальный отказ без права manage_shift_members больше не «Обратитесь к
+  // администратору»: текст называет право и того, кто добавляет участника.
+  const forbidden = management.describe({ code: 'forbidden', details: { right: 'manage_shift_members' } });
+  assert.ok(!forbidden.includes('Обратитесь к администратору'),
+    'отказ без права не должен отправлять к администратору: ' + forbidden);
+  assert.match(forbidden, /участник|добавить/i, 'текст про управление участниками: ' + forbidden);
+});

@@ -129,6 +129,42 @@ test('v2: пустой список смен не блокирует v1-сним
     'мост сообщает, есть ли у пользователя видимая смена');
 });
 
+// Жалоба владельца 29.11.2026 (debug-роль master): при ДВУХ активных сменах
+// legacy v1-чтение линии отвечает 409 multiple-active-shifts, а у пользователя
+// с пустым v2-списком (не участник) мост не даёт снапшот. Вечный флаг отказа
+// оставлял шапку на «Загрузка данных и прав…». Правила:
+// 1) флаг «v1-линию не читать» ставится только когда мост жив и у пользователя
+//    есть видимая v2-смена (там линию действительно ведёт мост);
+// 2) как только v2-список пустеет (вышел из смены, смену закрыли), флаг
+//    сбрасывается — v1-снимок снова читает линию.
+test('v2: 409 multiple-active-shifts не вечен при пустом v2-списке', () => {
+  assert.match(runtimeSrc,
+    /nasV2Shifts\(\)&&nasV2Visible&&\(error\?\.serverCode\|\|error\?\.code\)===['"]multiple-active-shifts['"]\)\{nasV2LineRefused=true;return;\}/,
+    'отказ v1 фиксируется только при живом мосте с видимой v2-сменой');
+  assert.match(runtimeSrc,
+    /onList:list=>\{if\(!live\(\)\)return;[\s\S]*?nasV2Visible=[\s\S]*?if\(!nasV2Visible\)nasV2LineRefused=false;/,
+    'пустой v2-список сбрасывает отказ: v1-снимок снова читает линию');
+  // Политика в достижимых состояниях: свежий запуск без флага — обычные
+  // правила (не участник → v1 читает, участник → v2-мост ведёт линию).
+  const run = (state) => {
+    const context = {
+      WORKING_TEST_V2_SHIFTS: state.v2 !== false,
+      nasV2BridgeActive: state.bridgeActive !== false,
+      nasV2Unsupported: state.unsupported === true,
+      nasV2Visible: state.visible === true,
+      nasV2LineRefused: state.refused === true,
+      nasV2BridgeLive: state.live === true,
+    };
+    const body = functionBody(runtimeSrc, 'nasV2ShiftsEnabled') + '\n'
+      + functionBody(runtimeSrc, 'nasLegacyLineReadAllowed') + '\nnasLegacyLineReadAllowed()';
+    return vm.runInNewContext(body, context);
+  };
+  assert.equal(run({ visible: false }), true,
+    'не участник активной смены: линию читает v1-снимок');
+  assert.equal(run({ visible: true }), false,
+    'у участника смены линия принадлежит v2-мосту');
+});
+
 test('баннер: повторная ошибка источника после успешного чтения не показывает «Ошибка загрузки»', () => {
   const st = runGetSyncStatus({ errors: { 'nas-games': { code: 'unknown', message: 'x', at: 1 } }, everConnected: { 'nas-games': true } });
   assert.equal(st.state, 'degraded', 'фоновый сбой уже читавшегося источника — degraded, а не error');

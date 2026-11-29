@@ -130,6 +130,18 @@ ALLOWED_NEW_FILES = {
     'server/tests/migration-registry.test.mjs',
     # 1.10.6: кнопка «Дубликат» — операция линии no-return и право action_no_return.
     'server/sql/031_no_return_permission.sql',
+    # 1.10.12+: роль master становится участником смены (миграция 032) и
+    # тексты отказов участников/права человекопонятны.
+    'server/sql/032_master_shift_member.sql',
+    'server/src/shift-members-v2.mjs',
+    'server/tests/v2-shift-members-db.test.mjs',
+    'server/tests/v2-shift-access.test.mjs',
+    'server/tests/db-test-manifest.mjs',
+    'working-test/source/core/21-nas-runtime.js',
+    'working-test/source/core/44-shift-management.js',
+    'working-test/source/core/44-shift-management.test.mjs',
+    'working-test/source/core/39-line-calm.test.mjs',
+    'docs/superpowers/specs/2026-11-23-parallel-shifts-design.md',
     'server/src/line-rules.mjs',
     'server/src/line-store.mjs',
     'server/src/line-store-v2.mjs',

@@ -50,6 +50,7 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
     admin: prefix + '_admin',
     foreman: prefix + '_foreman',
     foreman2: prefix + '_foreman2',
+    master: prefix + '_master',
     worker: prefix + '_worker',
     driver: prefix + '_driver',
     disabled: prefix + '_disabled',
@@ -62,6 +63,7 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
     e: prefix + '_object_e',
     f: prefix + '_object_f',
     g: prefix + '_object_g',
+    h: prefix + '_object_h',
     deleted: prefix + '_object_deleted',
     disabled: prefix + '_object_disabled',
   };
@@ -114,12 +116,14 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
   });
 
   try {
-    await applyMigrationsThrough(27);
+    // 032 заменяет триггер участника: master — тоже участник смены.
+    await applyMigrationsThrough(32);
     await pool.query('INSERT INTO workspaces(id) VALUES ($1) ON CONFLICT(id) DO NOTHING', [WORKSPACE]);
     for (const [uid, name, role, status] of [
       [ids.admin, 'Members admin', 'admin', 'active'],
       [ids.foreman, 'Members foreman', 'foreman', 'active'],
       [ids.foreman2, 'Members foreman two', 'foreman', 'active'],
+      [ids.master, 'Members master', 'master', 'active'],
       [ids.worker, 'Members worker', 'worker', 'active'],
       [ids.driver, 'Members driver', 'driver', 'active'],
       [ids.disabled, 'Members disabled', 'foreman', 'disabled'],
@@ -137,6 +141,7 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
       [object.e, {}],
       [object.f, {}],
       [object.g, {}],
+      [object.h, {}],
       [object.deleted, {deleted: true}],
       [object.disabled, {disabled: true}],
     ]) {
@@ -456,6 +461,39 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
       ));
       assert.ok(direct, 'the 025 member-role trigger must refuse a direct worker insert');
       assert.equal(direct.code, '23514');
+    });
+
+    await t.test('master_becomes_a_member', async () => {
+      // The master role joins the membership set (032): the server accepts it,
+      // and the row is a normal member row that remove can retire again. The
+      // command path and the raw trigger share one shift each, so the direct
+      // write below cannot collide with the membership added above.
+      const created = await createShift(pool, actors[ids.foreman], {workspaceId: WORKSPACE, ...createBody(object.h, 'night', {cycleMinutes: 30})});
+      const shiftId = created.result.shift.shiftId;
+      const added = await addShiftMember(pool, actors[ids.foreman], {
+        workspaceId: WORKSPACE, shiftId, operationId: operationId('member_master'), protocolVersion: 2,
+        uid: ids.master, expectedShiftRevision: 1, expectedMembershipRevision: null,
+      });
+      assert.equal(added.result.membership.uid, ids.master);
+      assert.equal(added.result.membership.revision, 1);
+      assert.equal(await membershipCount(shiftId), 2);
+      const member = await membershipRow(shiftId, ids.master);
+      assert.ok(member);
+      assert.equal(member.removed_at, null);
+      // The 032 trigger is the last line of defence: a raw write of an eligible
+      // role passes exactly like the command path (second shift of the day).
+      const twin = await createShift(pool, actors[ids.foreman], {workspaceId: WORKSPACE, ...createBody(object.h, 'day', {cycleMinutes: 30})});
+      const twinId = twin.result.shift.shiftId;
+      const direct = await capture(pool.query(
+        `INSERT INTO shift_members(workspace_id,shift_id,uid,assigned_at,assigned_by_uid)
+         VALUES($1,$2,$3,now(),$4)`,
+        [WORKSPACE, twinId, ids.master, ids.foreman],
+      ));
+      assert.equal(direct, null, 'the 032 member-role trigger must accept a master insert');
+      // The foreman creator is a member of the twin too, so two rows total.
+      assert.equal(await membershipCount(twinId), 2);
+      assert.ok(await membershipRow(twinId, ids.master));
+      assert.equal(Number((await shiftRow(twinId)).revision), 1, 'direct trigger-path write does not bump the shift revision');
     });
 
     await t.test('creation_has_no_legacy_shortcut', async () => {

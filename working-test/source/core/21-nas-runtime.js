@@ -688,6 +688,9 @@
       onList:list=>{if(!live())return;
         nasV2BridgeSynced(store);
         nasV2Visible=Array.isArray(list?.items)&&list.items.length>0;
+        // Список пустеет (вышел из смены, смену закрыли) — отказ v1-линии
+        // больше не актуален: v1-снимок снова становится источником линии.
+        if(!nasV2Visible)nasV2LineRefused=false;
         try{window.dispatchEvent(new CustomEvent('samosval-working-test-shifts',{detail:{generation:list.listGeneration,items:list.items,nextCursor:list.nextCursor}}));}catch(_){}
       },
       onSnapshot:result=>{if(!live())return;
@@ -759,7 +762,14 @@
           // владельца сервер не имеет права. Линию в этом режиме ведёт v2-мост,
           // поэтому постоянная плашка «Перечитываем: nas» была бы ложью о сбое.
           // Без моста (старый клиент) отказ остаётся видимым: там он настоящий.
-          if(nasV2Shifts()&&(error?.serverCode||error?.code)==='multiple-active-shifts'){nasV2LineRefused=true;return;}
+          // Постоянный флаг ставится только когда v2-мост жив и у пользователя
+          // есть видимая v2-смена: тогда линию действительно ведёт мост, и
+          // повторять конфликтный v1-запрос незачем. При пустом v2-списке
+          // (не участник активной смены) 409 — не «линии нет никогда»: состав
+          // участников меняется, смена закрывается, а v1-снимок остаётся
+          // единственным источником линии. Вечный флаг здесь оставлял шапку
+          // на «Загрузка данных и прав…» (жалоба владельца 29.11.2026).
+          if(nasV2Shifts()&&nasV2Visible&&(error?.serverCode||error?.code)==='multiple-active-shifts'){nasV2LineRefused=true;return;}
           reportSyncError('nas',error);}
       });};nasResumePolling();
       // Отсчёт тишины подписки начинается сразу: иначе до первого сеанса

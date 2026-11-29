@@ -72,7 +72,7 @@ Shift одновременно является линией. Назначени
 
 Создатель становится активным участником в транзакции создания. Реактивация ранее снятого участника обновляет ту же строку: очищает `removed_*`, обновляет `assigned_*`, увеличивает `revision`; новая строка не создаётся.
 
-Назначать можно только активных пользователей ролей `senior_foreman` и `foreman`. `worker`, `driver` и прочие роли не являются прорабами и участниками линии. Admin имеет обход membership для управления, но не обязан добавляться.
+Назначать участниками можно только активных пользователей ролей `senior_foreman`, `foreman` и `master` (032_master_shift_member.sql). `worker`, `driver` и прочие роли не являются прорабами, мастерами и участниками линии. Admin имеет обход membership для управления, но не обязан добавляться.
 
 Последнего активного участника обычный участник снять не может. Admin может снять последнего для исправления осиротевшей смены; после этого запись доступна только admin до нового назначения. Снятый участник немедленно теряет active read/write, включая finish уже начатого им close; finish выполняет оставшийся участник с правом либо admin.
 
@@ -790,7 +790,7 @@ Rollback:
 - Malformed timestamp/object/date и v2 missing UID/type fail closed; active v1 missing type никогда не становится day.
 - Две смены разных объектов; day/night одного object/date; точный duplicate блокируется конкурентно.
 - Первый confirmed arrive атомарно lock object; до него change проходит, после него всегда `object-locked`, включая после удаления рейса.
-- Creator membership; реактивация обновляет строку; роли worker/driver отклоняются.
+- Creator membership; реактивация обновляет строку; роли worker/driver отклоняются, роль `master` принимается (032).
 - Foreman видит только membership, admin все; removed member немедленно теряет доступ и не finish close.
 - Один current truck status не добавляется в две смены при race; обычный foreman получает предупреждение и не может обойти конфликт.
 - Незавершённый цикл блокирует обычный remove; завершённый допускает двухшаговый transfer.
@@ -892,7 +892,7 @@ Full exact provenance bundle, pre-mutation selective rejection и единств
 - Snapshot имеет workspaceId/shiftId/shiftRevision; late response — shiftId+requestGeneration.
 - Membership мягко удаляется; реактивация обновляет строку.
 - `activeShiftId` хранится по uid/workspace; нижняя полоса смен атомарно переключает весь клиентский context, presence key — `workspace:shiftId`.
-- Только `senior_foreman`/`foreman` допустимы как участники; worker/driver — нет.
+- Только `senior_foreman`/`foreman`/`master` допустимы как участники; worker/driver — нет. Право `manage_shift_members` остаётся у прорабов: мастера добавляет прораб или admin.
 - Последнего участника снимает только admin; removed member не может finish close.
 - Restored archive допускает только trip/TTN edit/delete с отдельной revision/audit.
 - Close сохраняет history/memberships/logs/receipts и удаляет только current statuses своей смены.

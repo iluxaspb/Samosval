@@ -26,7 +26,10 @@ import {authorizeShift, hasAnyRight, loadActor} from './shift-access-v2.mjs';
 //                            membership rev+1 and shift rev+1
 
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
-const MEMBER_ROLES = Object.freeze(['senior_foreman', 'foreman']);
+// §3.2: участник смены — старший прораб, прораб или мастер. Мастер работает
+// на линии, но не управляет составом: `manage_shift_members` остаётся у
+// прорабов, поэтому добавить мастера в смену может прораб или admin.
+const MEMBER_ROLES = Object.freeze(['senior_foreman', 'foreman', 'master']);
 const SHIFT_TYPES = Object.freeze(['day', 'night']);
 // shift_id is derived from the operation id so a retry is stable even before a
 // receipt exists. The id stays an opaque token of the same shape as any other.
@@ -270,7 +273,8 @@ export async function createShift(pool, actor, input) {
       throw error;
     }
     // §3.2: the creator joins in the same transaction. Admin manages without a
-    // membership and is never forced into one; only foremen are members.
+    // membership and is never forced into one; only foremen and masters are
+    // members (a master is added by a foreman or admin, not by themselves).
     let membership = null;
     if (MEMBER_ROLES.includes(creator.role)) {
       membership = membershipView((await client.query(
