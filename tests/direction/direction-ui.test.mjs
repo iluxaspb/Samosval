@@ -41,9 +41,9 @@ test('модуль экспортирует функции и в window, и в m
   assert.equal(typeof fakeWindow.directionForTruck, 'function');
 });
 
-test('directionLabel: как все / по месту / название объекта', () => {
-  assert.equal(api.directionLabel(undefined), 'как все');
-  assert.equal(api.directionLabel({mode: 'default'}), 'как все');
+test('directionLabel: по умолчанию / по месту / название объекта', () => {
+  assert.equal(api.directionLabel(undefined), 'по умолчанию');
+  assert.equal(api.directionLabel({mode: 'default'}), 'по умолчанию');
   assert.equal(api.directionLabel({mode: 'local'}), 'по месту');
   assert.equal(api.directionLabel({mode: 'object', label: 'Новгородский пр.'}), 'Новгородский пр.');
   assert.equal(api.directionLabel({mode: 'object', label: '   '}), 'другой объект');
@@ -78,15 +78,15 @@ test('шапка листка: объём и число рейсов в одно
   const totals = api.directionTotals(logs, trucks);
   const lines = api.directionHeaderLines(totals, 'Гранулят Пушкин');
   assert.deepEqual(lines, [
-    'Гранулят Пушкин: 16 м³',
+    'По умолчанию (Гранулят Пушкин): 16 м³',
     'По месту: 16 м³',
     'Новгородский пр.: 8 м³'
   ]);
   const totalInfo = api.totalInfoHtml(40, 5);
   assert.equal(totalInfo, 'Общий объём: <b>40 м³</b> · 5 рейсов');
   const html = api.directionHeaderHtml(totals, 'Гранулят Пушкин');
-  assert.match(html, /paper-direction-line is-default"><span class="paper-dir-name">Гранулят Пушкин</, 'в шапке нет строки материала');
-  assert.match(html, /paper-dir-vol">16 м³</, 'объём «как все» не напечатан');
+  assert.match(html, /paper-direction-line is-default"><span class="paper-dir-name">По умолчанию \(Гранулят Пушкин\)</, 'в шапке нет строки материала по умолчанию');
+  assert.match(html, /paper-dir-vol">16 м³</, 'объём материала по умолчанию не напечатан');
   assert.match(html, /paper-dir-name" style="color:#b45309">По месту</);
   assert.match(html, /paper-dir-name" style="color:#1d4ed8">Новгородский пр\./);
   // Строка материала — не направление: у неё нет цветного квадратика.
@@ -101,7 +101,7 @@ test('шапка листка: объём и число рейсов в одно
 test('шапка без материала: подпись по умолчанию', () => {
   const totals = api.directionTotals(logs, trucks);
   const lines = api.directionHeaderLines(totals, '');
-  assert.equal(lines[0], 'Как все (объект смены): 16 м³');
+  assert.equal(lines[0], 'По умолчанию: 16 м³');
 });
 
 test('матрица листка: уехавший рейс оставляет пустую клетку на своём месте', () => {
@@ -123,7 +123,7 @@ test('матрица листка: уехавший рейс оставляет 
 
 test('нижние строки: «По месту», затем объекты, без «как все»', () => {
   const totals = api.directionTotals(logs, trucks);
-  const rows = api.directionSectionRows(totals);
+  const rows = api.directionSectionRows(totals, logs);
   assert.deepEqual(rows.map(row => row.label), ['По месту', 'По месту', 'Новгородский пр.']);
   // Порядок как в верхней таблице: кто раньше погрузился, тот выше.
   assert.deepEqual(rows.map(row => row.truckName), ['МАЗ в123ор77', 'КАМАЗ е456кх178', 'МАЗ в123ор77']);
@@ -134,7 +134,7 @@ test('нижние строки: «По месту», затем объекты,
   // Госномер печатает ядро (renderRussianPlate): в браузере это та же пластина,
   // что и в верхней таблице. В тесте подставляем его заглушку.
   fakeWindow.renderRussianPlate = number => '<div class="ru-plate">' + number + '</div>';
-  const html = api.directionSectionHtml(totals, 3, id => trucks.find(truck => truck.id === id));
+  const html = api.directionSectionHtml(totals, 3, id => trucks.find(truck => truck.id === id), logs);
   delete fakeWindow.renderRussianPlate;
   assert.ok(html.includes('paper-dir-divider'), 'перед нижними строками идёт разделитель');
   assert.ok(html.includes('paper-dir-row'));
@@ -173,7 +173,7 @@ test('цвета направлений: «по месту» первый, об�
 
 test('строка нижней части ставит рейс в свою колонку', () => {
   const totals = api.directionTotals(logs, trucks);
-  const html = api.directionSectionHtml(totals, 4, id => trucks.find(truck => truck.id === id));
+  const html = api.directionSectionHtml(totals, 4, id => trucks.find(truck => truck.id === id), logs);
   // Первая строка — разделитель на всю ширину, дальше строки машин.
   assert.match(html, /^<tr class="paper-dir-divider"><td colspan="6"><\/td><\/tr>/);
   const row = html.split('<tr class="paper-dir-row">')[1].split('</tr>')[0];
@@ -212,9 +212,9 @@ test('directionForTruck читает план и разовое направле
       t2: {direction: {mode: 'local', label: ''}, pendingDirection: {mode: 'object', label: 'Ямбург'}}
     }
   };
-  assert.deepEqual(api.directionForTruck('t1'), {mode: 'local', label: ''});
-  assert.deepEqual(api.directionForTruck('t2'), {mode: 'object', label: 'Ямбург'});
-  assert.deepEqual(api.directionForTruck('unknown'), {mode: 'default', label: ''});
+  assert.deepEqual(api.directionForTruck('t1'), {mode: 'local', label: '', material: ''});
+  assert.deepEqual(api.directionForTruck('t2'), {mode: 'object', label: 'Ямбург', material: ''});
+  assert.deepEqual(api.directionForTruck('unknown'), {mode: 'default', label: '', material: ''});
   assert.equal(api.directionScopeForTruck('t1'), 'following');
   fakeWindow.state = {};
 });
@@ -222,7 +222,7 @@ test('directionForTruck читает план и разовое направле
 test('разметка листка: шапка, пустая клетка уехавшего рейса и нижние строки', () => {
   const totals = api.directionTotals(logs, trucks);
   const header = '<div class="paper-header"><div class="paper-total-info">' + api.totalInfoHtml(40, 5) + '</div>'
-    + api.directionHeaderHtml(totals, 'Гранулят Пушкин') + '</div>';
+    + api.directionHeaderHtml(totals, 'Гранулят Пушкин', logs) + '</div>';
   const plan = api.directionMatrixPlan(logs, 't1');
   // Клетки строки самосвала: рейс 1 «как все», рейсы 2 и 3 уехали — пустые
   // клетки остаются на своих местах, чтобы номера рейсов не сдвинулись.
@@ -231,7 +231,7 @@ test('разметка листка: шапка, пустая клетка уе�
     return '<td><div class="paper-trip-num">' + slot.tripNo + '</div></td>';
   }).join('');
   const sheet = header + '<table class="paper-table"><tbody><tr>' + cells + '</tr>'
-    + api.directionSectionHtml(totals, 4, id => trucks.find(truck => truck.id === id)) + '</tbody></table>';
+    + api.directionSectionHtml(totals, 4, id => trucks.find(truck => truck.id === id), logs) + '</tbody></table>';
 
   assert.match(sheet, /5 рейсов/);
   assert.match(sheet, /Гранулят Пушкин/);
@@ -241,4 +241,84 @@ test('разметка листка: шапка, пустая клетка уе�
   assert.match(sheet, /<td><div class="paper-trip-num">1<\/div><\/td><td><\/td><td><\/td>/);
   assert.match(sheet, /paper-dir-divider/);
   assert.match(sheet, /paper-dir-row/);
+});
+
+// ===== Материал рейса =====
+const materialLogs = [
+  {id: 'm1', truckId: 't1', timestamp: 1000, volume: 10, destination: {mode: 'default'}},
+  {id: 'm2', truckId: 't1', timestamp: 2000, volume: 10, destination: {mode: 'default'}, material: 'Обочина'},
+  {id: 'm3', truckId: 't2', timestamp: 3000, volume: 6, destination: {mode: 'local'}, material: 'Песок'},
+  {id: 'm4', truckId: 't2', timestamp: 4000, volume: 6, destination: {mode: 'local'}}
+];
+
+test('название материала: обрезка, схлопывание пробелов и предел длины', () => {
+  assert.equal(api.normalizeMaterialName(undefined), '');
+  assert.equal(api.normalizeMaterialName(null), '');
+  assert.equal(api.normalizeMaterialName('   '), '');
+  assert.equal(api.normalizeMaterialName('  Обочина   грунт '), 'Обочина грунт');
+  assert.equal(api.normalizeMaterialName('x'.repeat(40)), 'x'.repeat(40));
+  assert.equal(api.normalizeMaterialName('x'.repeat(41)).length, 40);
+  assert.equal(api.tripMaterial({material: ' Песок '}), 'Песок');
+  assert.equal(api.tripMaterial({}), '');
+  assert.equal(api.tripMaterial(null), '');
+});
+
+test('материалы: по умолчанию первым, дальше по алфавиту, объёмы верные', () => {
+  const groups = api.materialTotals(materialLogs);
+  assert.deepEqual(groups.map(group => group.key), ['', 'Обочина', 'Песок']);
+  assert.deepEqual(groups.map(group => group.volume), [16, 10, 6]);
+  assert.equal(api.hasMaterialBreakdown(groups), true);
+  assert.equal(api.hasMaterialBreakdown(api.materialTotals([materialLogs[0]])), false);
+  // ГАИ в материалы не попадает: у него нет объёма.
+  assert.deepEqual(api.materialTotals([{truckId: 'g', volume: 0, isGAI: true}]), []);
+});
+
+test('подпись материала по умолчанию: название из Табеля в скобках', () => {
+  assert.equal(api.defaultDirectionLabel('Пушкин АБЗ-1'), 'По умолчанию (Пушкин АБЗ-1)');
+  assert.equal(api.defaultDirectionLabel(''), 'По умолчанию');
+  assert.equal(api.defaultDirectionLabel(undefined), 'По умолчанию');
+});
+
+test('подпись на карточке: материал, затем направление', () => {
+  assert.equal(api.assignmentText({mode: 'default', label: '', material: 'Обочина'}), 'Обочина');
+  assert.equal(api.assignmentText({mode: 'local', label: '', material: ''}), 'по месту');
+  assert.equal(api.assignmentText({mode: 'local', label: '', material: 'Песок'}), 'Песок · по месту');
+  assert.equal(api.assignmentText({mode: 'default', label: '', material: ''}), '');
+});
+
+test('рейс с чужим материалом уходит из верхней таблицы, как чужое направление', () => {
+  const plan = api.directionMatrixPlan(materialLogs, 't1');
+  assert.equal(plan.tripsCount, 2);
+  assert.equal(plan.defaultTrips, 1, 'в верхней таблице остаётся только рейс по материалу по умолчанию');
+  assert.equal(plan.defaultVolume, 10);
+  assert.deepEqual(api.matrixCellSlots(plan, 2).map(slot => slot.departed), [false, true]);
+});
+
+test('нижние строки: материал и направление в одной строке самосвала', () => {
+  const totals = api.directionTotals(materialLogs, trucks);
+  const rows = api.directionSectionRows(totals, materialLogs, id => trucks.find(truck => truck.id === id));
+  // Порядок как в листке: строка без направления (только материал) идёт первой,
+  // дальше направления по алфавиту, внутри — по материалу.
+  assert.deepEqual(rows.map(row => [row.label, row.material, row.volume]), [
+    ['', 'Обочина', 10],
+    ['По месту', '', 6],
+    ['По месту', 'Песок', 6]
+  ]);
+  assert.deepEqual(rows.map(row => row.tripsCount), [1, 1, 1]);
+  const html = api.directionSectionHtml(totals, 3, id => trucks.find(truck => truck.id === id), materialLogs);
+  assert.match(html, /paper-dir-label" style="[^"]*">Обочина</, 'материал без направления печатается в плашке');
+  assert.match(html, /paper-dir-label" style="[^"]*">По месту · Песок</);
+  assert.ok(!html.includes('По умолчанию · '), 'направление по умолчанию в плашке не печатается');
+  assert.ok(!html.includes('undefined'), 'счётчик рейсов обязан быть числом');
+});
+
+test('шапка: материалы сверху, направления ниже', () => {
+  const totals = api.directionTotals(materialLogs, trucks);
+  const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', materialLogs);
+  const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
+  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'Песок', 'По месту']);
+  const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
+  assert.deepEqual(volumes, ['16 м³', '10 м³', '6 м³', '12 м³']);
+  // У материалов нет цветного квадратика, у направлений — есть.
+  assert.equal((html.match(/paper-dir-swatch/g) || []).length, 1);
 });

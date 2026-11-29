@@ -139,8 +139,10 @@ def main():
                     failures.append("счётчик рейсов дублируется в разбивке")
                 if len(sheet["dirLines"]) != 3:
                     failures.append("в шапке не три направления: " + repr(sheet["dirLines"]))
-                if sheet["dirLines"][0] != ["Гранулят Пушкин", "12 м³"]:
-                    failures.append("строка «как все» в шапке: " + repr(sheet["dirLines"][:1]))
+                # Материал по умолчанию — все рейсы без своего материала, поэтому
+                # его объём совпадает с «Общим объёмом» листка.
+                if sheet["dirLines"][0] != ["По умолчанию (Гранулят Пушкин)", "32 м³"]:
+                    failures.append("строка материала по умолчанию в шапке: " + repr(sheet["dirLines"][:1]))
                 if sheet["dividers"] != 1:
                     failures.append("разделителей нижней части не один: " + str(sheet["dividers"]))
                 if sheet["sectionRows"] != 2:

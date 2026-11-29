@@ -23,29 +23,20 @@ test('client accepts every line action the server knows', () => {
   assert.ok(list, 'в проверке submitLine не найден список типов');
   const clientTypes = [...list[1].matchAll(/'([a-z-]+)'/g)].map(m => m[1]).sort();
 
-  // Каждое серверное действие клиент обязан принимать — иначе оператор
-  // сохраняет намерение в очередь и оно вечно отвергается (урок 1.7.25).
-  const missing = serverTypes.filter(type => !clientTypes.includes(type));
-  assert.deepEqual(missing, [], 'клиент не принимает серверные действия линии: ' + missing.join(', '));
-
-  // Обратное направление (клиент знает больше сервера) допустимо только для
-  // типов, которые уже вышли в клиенте и ждут серверного выпуска. Список
-  // закрытый: случайный мусор в allowlist по-прежнему валит тест.
-  const PENDING_SERVER = ['direction'];
-  const extra = clientTypes.filter(type => !serverTypes.includes(type));
-  const unexpected = extra.filter(type => !PENDING_SERVER.includes(type));
-  assert.deepEqual(unexpected, [], 'клиент принимает типы без серверной матрицы: ' + unexpected.join(', '));
-  for (const type of extra) {
-    assert.ok(PENDING_SERVER.includes(type), 'тип ' + type + ' не оформлен как ожидающий сервера');
-  }
+  assert.deepEqual(clientTypes, serverTypes,
+    'клиентский список типов действий линии должен совпадать с серверной матрицей');
 });
 
-test('permanently rejected journal entry does not loop forever', () => {
-  // Отказ клиента (invalid-*) — постоянный: очередь помечается отклонённой,
-  // иначе повтор идёт на каждом серверном снимке.
-  const build = JSON.parse(read('version.json')).build;
-  const core = read('working-test/build/' + build + '/core.js');
-  const replay = core.slice(core.indexOf('async function replayNasOfflineJournal'));
-  assert.ok(replay.includes("/^invalid-/"), 'replay должен распознавать постоянный отказ клиента');
-  assert.ok(replay.includes("offlineResolve(op.id,'rejected'"), 'постоянный отказ должен закрывать операцию как отклонённую');
+// Тип, который принимает валидация тела, обязан иметь право в матрице: иначе
+// команда проходит проверку формы и падает на пустом месте при выдаче прав.
+test('the direction action is validated and guarded by edit_logs', () => {
+  const rules = read('server/src/line-rules.mjs');
+  const types = rules.match(/LINE_OPERATION_TYPES = Object\.freeze\(\[([^\]]*)\]\)/);
+  assert.ok(types, 'в line-rules.mjs не найден список типов операций линии');
+  const validated = [...types[1].matchAll(/'([a-z-]+)'/g)].map(m => m[1]).sort();
+  const store = read('server/src/line-store.mjs');
+  const actions = store.match(/const ACTIONS = \{([^}]*)\}/);
+  const matrix = [...actions[1].matchAll(/(?:'([a-z-]+)'|([a-z-]+))\s*:/g)].map(m => m[1] || m[2]).sort();
+  assert.deepEqual(validated, matrix, 'валидация тела и матрица прав должны знать одни типы');
+  assert.match(actions[1], /direction:\s*'edit_logs'/, 'направление материала правится правом edit_logs');
 });

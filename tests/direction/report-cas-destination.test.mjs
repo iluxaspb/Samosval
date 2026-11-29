@@ -31,13 +31,13 @@ const buildClientVersion = new Function('log', `return (${expectedLiteral});`);
 
 // ---------- 2. Серверный reportVersion ----------
 
-// Серверная часть направления живёт в кандидате вне репозитория (в root-ветке
-// серверного направления пока нет). Если кандидат доступен, берём выражение
-// прямо из него; иначе используем модель из задачи и явно помечаем это.
-const candidateStore = '/tmp/opencode/cand-dir-1725/server/src/report-store.mjs';
+// Серверная часть направления теперь лежит в репозитории: выражение берём
+// прямо из server/src/report-store.mjs, чтобы клиент и сервер сверялись по
+// настоящему коду, а не по модели.
+const candidateStore = path.join(root, 'server', 'src', 'report-store.mjs');
 const candidateAvailable = existsSync(candidateStore);
 const SERVER_MODEL_LITERAL =
-  "{volume:x.volume,timestamp:x.timestamp,timeStr:x.timeStr,comment:x.comment||'',truckId:x.truckId,shiftId:x.shiftId,destination:normalizeDestination(x.destination)||{mode:'default'}}";
+  "{volume:x.volume,timestamp:x.timestamp,timeStr:x.timeStr,comment:x.comment||'',truckId:x.truckId,shiftId:x.shiftId,destination:normalizeDestination(x.destination)||{mode:'default'},material:normalizeMaterial(x.material||'')||''}";
 
 function extractServerLiteral(source) {
   const match = source.match(/export const reportVersion\s*=\s*x\s*=>\s*x\?(\{[^;]*\})\s*:\s*null/);
@@ -60,10 +60,17 @@ function normalizeDestination(input) {
   const label = input.label.trim();
   return label && label.length <= 64 ? {mode: 'object', label} : null;
 }
-const buildServerVersion = new Function('normalizeDestination', 'x', `return x ? (${serverLiteral}) : null;`);
+// Материал: свободная подпись, пусто — материал по умолчанию (как на сервере).
+function normalizeMaterial(input) {
+  if (input == null) return '';
+  if (typeof input !== 'string') return null;
+  const name = input.trim().replace(/\s+/g, ' ');
+  return name.length <= 40 ? name : null;
+}
+const buildServerVersion = new Function('normalizeDestination', 'normalizeMaterial', 'x', `return x ? (${serverLiteral}) : null;`);
 
 function serverVersion(log) {
-  return buildServerVersion(normalizeDestination, log);
+  return buildServerVersion(normalizeDestination, normalizeMaterial, log);
 }
 function clientVersion(log) {
   return buildClientVersion(log);
@@ -90,6 +97,7 @@ test('CAS-версия рейса содержит destination и совпада
 
   assert.deepEqual(clientKeys, serverKeys, 'клиент и сервер обязаны сравнивать одинаковый набор полей');
   assert.ok(clientKeys.includes('destination'), 'destination обязан входить в CAS-версию рейса');
+  assert.ok(clientKeys.includes('material'), 'material обязан входить в CAS-версию рейса');
   assert.equal(candidateAvailable, true, 'серверный кандидат с направлением должен быть доступен для сверки');
 });
 
@@ -139,4 +147,16 @@ test('в собранном комплекте нет другой сборки 
     }
   }
   assert.deepEqual(offenders, [], 'каждая сборка expected для рейса обязана содержать destination');
+});
+
+test('рейс с материалом: клиентская версия совпадает с серверной', () => {
+  for (const material of ['Обочина', '  Песок  карьерный ', '', undefined]) {
+    const log = trip({material, destination: {mode: 'local'}});
+    const expected = clientVersion(log);
+    assert.deepEqual(serverVersion(expected), serverVersion(log),
+      `версия рейса с материалом ${JSON.stringify(material)} обязана совпасть с серверной`);
+    if (material === undefined || material === '') assert.equal(serverVersion(expected).material, '');
+  }
+  // Материал участвует в CAS: версии, отличающиеся только им, не равны.
+  assert.notDeepEqual(serverVersion(trip({material: 'Песок'})), serverVersion(trip({material: 'Обочина'})));
 });

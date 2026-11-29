@@ -50,21 +50,46 @@ PROJECTION = """(() => {
   const before={onLine:true,shiftId:'s',cycleRevision:5,ttnRevision:1,arriveStatus:'09:00',
     arriveTimestamp:1000,lastLoadTimestamp:0};
   const following=offlineProjection(before,{type:'direction',shiftId:'s',truckId:'t1',
-    createdAt:Date.now(),scope:'following',direction:{mode:'local'},actor:'Прораб'});
+    createdAt:Date.now(),scope:'following',direction:{mode:'local'},material:' Обочина ',actor:'Прораб'});
   const trip=offlineProjection(before,{type:'direction',shiftId:'s',truckId:'t1',
-    createdAt:Date.now(),scope:'trip',direction:{mode:'object',label:'Ямбург'},actor:'Прораб'});
+    createdAt:Date.now(),scope:'trip',direction:{mode:'object',label:'Ямбург'},material:'Песок',actor:'Прораб'});
   const load=offlineProjection(trip.status,{type:'load',shiftId:'s',truckId:'t1',
+    createdAt:Date.now()+1,expectedRevision:6,actor:'Прораб',volume:12,truckName:'КАМАЗ'});
+  const plain=offlineProjection(before,{type:'direction',shiftId:'s',truckId:'t1',
+    createdAt:Date.now(),scope:'following',direction:{mode:'local'},material:'',actor:'Прораб'});
+  const emptyLoad=offlineProjection(plain.status,{type:'load',shiftId:'s',truckId:'t1',
     createdAt:Date.now()+1,expectedRevision:6,actor:'Прораб',volume:12,truckName:'КАМАЗ'});
   return {
     followingRevision: following.status.cycleRevision,
     followingMode: following.status.direction && following.status.direction.mode,
+    followingMaterial: following.status.direction && following.status.direction.material,
     followingPending: following.status.pendingDirection === null,
     tripRevision: trip.status.cycleRevision,
     tripPending: trip.status.pendingDirection && trip.status.pendingDirection.label,
+    tripMaterial: trip.status.pendingDirection && trip.status.pendingDirection.material,
     tripPlan: trip.status.direction || null,
     loadRevision: load.status.cycleRevision,
     loadDestination: load.log && load.log.destination,
-    loadPendingCleared: load.status.pendingDirection === null
+    loadMaterial: load.log && load.log.material,
+    loadPendingCleared: load.status.pendingDirection === null,
+    emptyLoadMaterial: emptyLoad.log && ('material' in emptyLoad.log ? emptyLoad.log.material : null)
+  };
+})()"""
+
+# 4. «Все за сегодня» переписывает уже записанные рейсы вместе с материалом.
+TODAY = """(() => {
+  const before={onLine:true,shiftId:'s',cycleRevision:5,ttnRevision:0,arriveStatus:null,
+    arriveTimestamp:null,lastLoadTimestamp:null,loadedAfterArrive:false};
+  offlineRemoteLogs=[
+    {id:'a',truckId:'t1',shiftId:'s',volume:12,timestamp:1,timeStr:'09:00',destination:{mode:'default'}},
+    {id:'b',truckId:'t1',shiftId:'s',volume:12,timestamp:2,timeStr:'10:00',destination:{mode:'local'},material:'Песок'}];
+  const today=offlineProjection(before,{type:'direction',shiftId:'s',truckId:'t1',
+    createdAt:Date.now(),scope:'today',direction:{mode:'local'},material:'Обочина',actor:'Прораб'});
+  const cleared=offlineProjection(before,{type:'direction',shiftId:'s',truckId:'t1',
+    createdAt:Date.now(),scope:'today',direction:{mode:'default'},material:'',actor:'Прораб'});
+  return {
+    logs: (today.logs||[]).map(l=>({id:l.id,material:l.material||'',mode:l.destination&&l.destination.mode})),
+    cleared: (cleared.logs||[]).map(l=>({id:l.id,material:l.material||'',mode:l.destination&&l.destination.mode}))
   };
 })()"""
 
@@ -169,6 +194,26 @@ def main():
                                     + repr(destination))
                 if not projection["loadPendingCleared"]:
                     failures.append("погрузка обязана снимать разовое направление")
+                if projection["followingMaterial"] != "Обочина":
+                    failures.append("план смены не сохранил материал: "
+                                    + repr(projection["followingMaterial"]))
+                if projection["tripMaterial"] != "Песок":
+                    failures.append("разовый рейс не сохранил материал: "
+                                    + repr(projection["tripMaterial"]))
+                if projection["loadMaterial"] != "Песок":
+                    failures.append("погрузка не получила материал разового рейса: "
+                                    + repr(projection["loadMaterial"]))
+                if projection["emptyLoadMaterial"] is not None:
+                    failures.append("рейс без своего материала не должен писать поле: "
+                                    + repr(projection["emptyLoadMaterial"]))
+
+                today = page.evaluate(TODAY)
+                if today["logs"] != [{"id": "a", "material": "Обочина", "mode": "local"},
+                                     {"id": "b", "material": "Обочина", "mode": "local"}]:
+                    failures.append("«все за сегодня» не переписало рейсы: " + repr(today["logs"]))
+                if today["cleared"] != [{"id": "a", "material": "", "mode": "default"},
+                                        {"id": "b", "material": "", "mode": "default"}]:
+                    failures.append("«все за сегодня» не очистило материал: " + repr(today["cleared"]))
 
                 chain = page.evaluate(CHAIN)
                 if chain["afterDirection"] != 6:

@@ -195,6 +195,23 @@ async def main():
 
             try:
                 # ---------- 0. страница и вход ----------
+                # Стенд обязан уметь вход по паролю: в ветке root серверного
+                # модуля входа нет (auth-local.mjs живёт только в образе
+                # кандидата), поэтому образ, собранный из root, отвечает на
+                # /api/v1/auth/login кодом 404, а страница пишет «Нет связи с
+                # сервером». Проверяем это сразу и говорим причину прямо,
+                # вместо 60 секунд ожидания исчезновения окна входа.
+                probe = await page.request.post(args.api + "/api/v1/auth/login",
+                                                data={"email": args.email,
+                                                      "password": args.password,
+                                                      "device": {"id": "probe"}})
+                if probe.status == 404:
+                    raise SystemExit("стенд " + args.api + " собран без серверного входа "
+                                     "(нет /api/v1/auth/login): поднимайте его из образа "
+                                     "кандидата, а изменённые файлы монтируйте поверх")
+                if probe.status == 401:
+                    raise SystemExit("стенд " + args.api + " не принял тестовый пароль "
+                                     "(401): проверьте --email/--password")
                 await page.goto(f"http://127.0.0.1:{page_port}/index.html?cb={int(time.time())}",
                                 wait_until="domcontentloaded")
                 await page.wait_for_selector("#authEmail", state="visible", timeout=60000)

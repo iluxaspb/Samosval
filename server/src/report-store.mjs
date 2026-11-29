@@ -1,15 +1,28 @@
 import {isDeepStrictEqual} from 'node:util';
 import {fail,map} from './tabel-access.mjs';
+import {normalizeDestination,normalizeMaterial} from './line-rules.mjs';
 import {serviceActor,serviceCommand,validId} from './service-command.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
-export const reportVersion=x=>x?{volume:x.volume,timestamp:x.timestamp,timeStr:x.timeStr,comment:x.comment||'',truckId:x.truckId,shiftId:x.shiftId}:null;
+// Направление и материал входят в версию рейса: CAS сравнивает их наравне с
+// объёмом. Отсутствие полей — «по умолчанию», поэтому старые версии совместимы.
+export const reportVersion=x=>x?{volume:x.volume,timestamp:x.timestamp,timeStr:x.timeStr,comment:x.comment||'',truckId:x.truckId,shiftId:x.shiftId,destination:normalizeDestination(x.destination)||{mode:'default'},material:normalizeMaterial(x.material||'')||''}:null;
 export function normalizeReport(input){
  if(!map(input)||!validId(input.id)||!['report.update','report.delete'].includes(input.type)||!validId(input.logId)||!map(input.expected))throw fail('invalid-report-operation');
  const op={id:input.id,type:input.type,logId:input.logId,expected:reportVersion(input.expected)};
  if(input.type==='report.update'){
   const d=input.data;if(!map(d)||!Number.isFinite(d.volume)||d.volume<0||d.volume>1000||typeof d.timeStr!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.timeStr)||typeof d.comment!=='string'||d.comment.length>2000)throw fail('invalid-report-data');
   op.data={volume:d.volume,timeStr:d.timeStr,comment:d.comment};
+  // Направление и материал необязательны: правка объёма не должна их стирать.
+  if(d.destination!==undefined){const destination=normalizeDestination(d.destination);if(!destination)throw fail('invalid-report-data');op.data.destination=destination;}
+  if(d.material!==undefined){const material=normalizeMaterial(d.material);if(material===null)throw fail('invalid-report-data');op.data.material=material;}
  }return op;
+}
+// Рейс после правки: время выводится из timeStr, остальное переносится как есть.
+// Правка только направления или материала сохраняет timeStr, поэтому
+// lastLoadTimestamp не едет.
+export function applyReportUpdate(beforeLog,data){
+ const [h,m]=data.timeStr.split(':').map(Number),timestamp=Math.floor((beforeLog.timestamp+10800000)/86400000)*86400000-10800000+(h*60+m)*60000;
+ return {...beforeLog,...data,timestamp};
 }
 const currentLog=async(c,ws,id)=>(await c.query('SELECT payload FROM line_logs WHERE workspace_id=$1 AND log_id=$2 FOR UPDATE',[ws,id])).rows[0]?.payload||null;
 const currentStatus=async(c,ws,id)=>(await c.query('SELECT payload FROM line_truck_statuses WHERE workspace_id=$1 AND truck_id=$2 FOR UPDATE',[ws,id])).rows[0]?.payload||null;
@@ -24,8 +37,7 @@ export function submitReport(pool,uid,input,ws=WS){
   const shift=(await c.query('SELECT is_active,payload FROM shifts WHERE workspace_id=$1 AND shift_id=$2 FOR SHARE',[ws,beforeLog.shiftId])).rows[0];if(!shift?.is_active||shift.payload.closing)throw fail('shift-changed',409);
   const beforeStatus=await currentStatus(c,ws,beforeLog.truckId);let log=null,status=beforeStatus;
   if(op.type==='report.update'){
-   const [h,m]=op.data.timeStr.split(':').map(Number),timestamp=Math.floor((beforeLog.timestamp+10800000)/86400000)*86400000-10800000+(h*60+m)*60000;
-   log={...beforeLog,...op.data,timestamp};
+   log=applyReportUpdate(beforeLog,op.data);
   }
   if(beforeStatus?.lastLoadLogId===op.logId||log&&log.timestamp>Number(beforeStatus?.lastLoadTimestamp||0)){
    const previous=(await c.query("SELECT log_id,payload FROM line_logs WHERE workspace_id=$1 AND truck_id=$2 AND shift_id=$3 AND log_id<>$4 ORDER BY (payload->>'timestamp')::bigint DESC,log_id DESC LIMIT 1",[ws,beforeLog.truckId,beforeLog.shiftId,op.logId])).rows[0];
