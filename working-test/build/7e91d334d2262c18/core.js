@@ -1185,15 +1185,18 @@ const firebaseConfig = {
           if(!live())return;
           // HTTP/auth/transport failures have no business receipt. Keep the intent.
           reportSyncError('nas',error);
-          // Постоянный отказ клиента (действие не поддержано этой сборкой) не
-          // пройдёт никогда: помечаем операцию отклонённой. Иначе очередь
-          // повторяется на каждом серверном снимке — индикатор синхронизации
-          // «скачет», а оператор не понимает, что происходит.
-          const permanent=/^invalid-/.test(String(error.code||''))||error.status===400;
+          // Постоянный отказ клиента (действие не поддержано этой сборкой,
+          // нет права или сервер отверг данные) не пройдёт никогда: помечаем
+          // операцию отклонённой. Иначе очередь повторяется на каждом серверном
+          // снимке — индикатор синхронизации «скачет», а оператор не понимает,
+          // что происходит.
+          const code=String(error.code||'invalid-operation');
+          const permanent=/^invalid-/.test(code)||error.status===400||error.status===403;
           if(permanent){
-            offlineResolve(op.id,'rejected',String(error.code||'invalid-operation'));
+            const reason=error.status===403?'permission-denied':(/^invalid-/.test(code)?code:'invalid-operation');
+            offlineResolve(op.id,'rejected',reason);
             offlineProjectState();refreshLineViews();
-            showToastEl('⚠️ '+escapeHtml(offlineReasonLabel(String(error.code||'invalid-operation'))),true);
+            showToastEl('⚠️ '+escapeHtml(offlineReasonLabel(reason)),true);
             continue;
           }
           if(error.retryable||error.uncertain)offlineTransportFailed(error);
@@ -3606,14 +3609,20 @@ function addTruckPhone(id){
       'already-exists':'Рейс с таким номером уже существует',
       'shift-changed':'Смена завершена или изменена',
       'not-on-line':'Самосвал снят с линии',
-      'invalid-line-operation':'Действие не поддержано этой версией сервера. Сообщите администратору — действие не отправлено'
+      'invalid-line-operation':'Действие не поддержано этой версией сервера. Сообщите администратору — действие не отправлено',
+      'invalid-operation':'Сервер не принял действие. Проверьте данные и повторите — действие не отправлено',
+      'invalid-direction':'Сервер не принял направление материала — действие не отправлено',
+      'invalid-scope':'Сервер не принял охват направления — действие не отправлено',
+      'revision-changed':'План линии изменился другим оператором — действие не отправлено',
+      'permission-denied':'Нет прав на изменение рейсов. Действие отменено, обратитесь к администратору',
+      'restored-shift-readonly':'Смена восстановлена из архива и доступна только для чтения'
     };
     return reasons[reason]||('Ошибка: '+String(reason||'неизвестная'));
   }
   function offlineLocalTicker(){
     if(!state.shift)return null;
     const op=offlinePendingOps().filter(x=>x.shiftId===state.shift.id).slice(-1)[0];if(!op)return null;
-    const label=op.type==='reset'?'🔄 Сброс таймера':op.type==='load'?'⚡ Погрузка':op.type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):op.type==='no-return'?'🚫 Больше не приедет':(op.wantArrived===false?'↩️ Снял прибытие':'🚛 Приехал');
+    const label=op.type==='reset'?'🔄 Сброс таймера':op.type==='load'?'⚡ Погрузка':op.type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):op.type==='no-return'?'🚫 Больше не приедет':op.type==='direction'?'🧭 Направление':(op.wantArrived===false?'↩️ Снял прибытие':'🚛 Приехал');
     return {id:op.id,type:'offline',offlinePending:true,createdByEmail:op.email,timestamp:op.createdAt,
       html:label+' · '+truckLabelHtml(op.truckId)+' <span style="color:#f59e0b;font-size:10px">☁️ ОФЛАЙН</span>'};
   }
@@ -3638,12 +3647,20 @@ function addTruckPhone(id){
     }else if(op.type==='load'){
       const timestamp=Math.max(t,Number(st.arriveTimestamp||0)+1,Number(st.lastLoadTimestamp||0)+1);
       const logId=op.logId||('load_'+op.truckId+'_'+op.shiftId+'_cycle_'+op.expectedRevision+'_'+op.arrivalTimestamp);
+      // Как на сервере: разовое направление приоритетнее плана смены и
+      // снимается этим рейсом. Без направления рейс идёт «как все».
+      const pending=st.pendingDirection&&typeof st.pendingDirection==='object'?st.pendingDirection:null;
+      const planned=pending||(st.direction&&typeof st.direction==='object'?st.direction:null);
+      const destination=planned?{mode:planned.mode==='local'?'local':planned.mode==='object'?'object':'default',
+        ...(planned.mode==='object'?{label:String(planned.label||'').trim()}:{})}:{mode:'default'};
       const log={id:'pending_'+op.id,offlinePending:true,shiftId:op.shiftId,truckId:op.truckId,
         truckName:op.truckName||truckName(op.truckId),volume:op.volume||0,isGAI:!!op.isGAI,
         timeStr:new Date(timestamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),
-        timestamp,arrivalTimestamp:Number(st.arriveTimestamp)||null,createdBy:op.actor,createdByEmail:op.email,comment:''};
+        timestamp,arrivalTimestamp:Number(st.arriveTimestamp)||null,createdBy:op.actor,createdByEmail:op.email,comment:'',
+        destination};
       st.lastLoadTimestamp=timestamp;st.lastLoadBy=op.actor;st.lastLoadLogId=logId;
       st.cycleRevision=Number(st.cycleRevision||0)+1;st.arriveStatus=null;st.arriveTimestamp=null;st.arriveBy=null;st.loadedAfterArrive=true;
+      if(pending)st.pendingDirection=null;
       if(st.ttnStatus==='pending'){st.ttnStatus=true;st.ttnLogId=logId;}
       return {status:st,log};
     }else if(op.type==='no-return'){
@@ -3654,6 +3671,19 @@ function addTruckPhone(id){
       st.ttnStatus=op.collect?(st.loadedAfterArrive&&st.lastLoadLogId?true:'pending'):null;
       st.ttnBy=op.collect?op.actor:null;st.ttnLogId=op.collect&&st.loadedAfterArrive?st.lastLoadLogId:null;
       st.ttnRevision=Number(st.ttnRevision||0)+1;
+    }else if(op.type==='direction'){
+      // Направление — план линии, а не факт ходки: сервер двигает только
+      // cycleRevision и ставит план либо разовое намерение. Локальная проекция
+      // обязана повторить это, иначе следующая погрузка уйдёт со старым
+      // expectedRevision и сервер отвергнет её по CAS.
+      const raw=op.direction&&typeof op.direction==='object'?op.direction:{mode:'default'};
+      const mode=raw.mode==='local'?'local':raw.mode==='object'?'object':'default';
+      const label=mode==='object'?String(raw.label||'').trim():'';
+      const scope=op.scope==='trip'||op.scope==='today'?op.scope:'following';
+      const stamp={mode,label,scope,setAt:t,setBy:op.actor};
+      if(scope==='trip')st.pendingDirection=stamp;
+      else{st.direction=stamp;st.pendingDirection=null;}
+      st.cycleRevision=Number(st.cycleRevision||0)+1;
     }
     return {status:st};
   }
@@ -3665,6 +3695,9 @@ function addTruckPhone(id){
       if(op.type==='reset'&&statuses[op.truckId].lastResetOperationId===op.id)continue;
       if(op.type==='load'&&(statuses[op.truckId].lastLoadLogId===op.logId||logs.some(l=>l.id===op.logId)))continue;
       if(op.type==='arrive'&&op.wantArrived!==false&&Number(statuses[op.truckId].arriveTimestamp||0)===Math.max(Number(op.createdAt),Number(op.lastLoadTimestamp||0)+1)&&statuses[op.truckId].arriveBy===op.actor)continue;
+      // direction проверяется по CAS, как на сервере: применяем только поверх
+      // той ревизии, на которую операция рассчитана, иначе двойной счёт.
+      if(op.type==='direction'&&Number(statuses[op.truckId].cycleRevision||0)!==Number(op.expectedRevision||0))continue;
       const p=offlineProjection(statuses[op.truckId],op);statuses[op.truckId]=p.status;
       if(p.log&&!logs.some(l=>l.id===op.logId))logs.push(p.log);
     }
@@ -3693,7 +3726,7 @@ function addTruckPhone(id){
       items.push(op);offlineJournalWrite(items); // Commit locally first; never silently lose an action.
       try{window.__gameCoinQueued?.(op);}catch(e){console.warn('[game animation]',e);}
       const old=state.truckStatus[id];offlineProjectState();signalLineTransition(id,old,state.truckStatus[id]);refreshLineViews();
-      const label=type==='reset'?'🔄 Сброс таймера':type==='load'?'⚡ Погрузка':type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):type==='no-return'?'🚫 Больше не приедет':(op.wantArrived?'🚛 Приехал':'↩️ Снял прибытие');
+      const label=type==='reset'?'🔄 Сброс таймера':type==='load'?'⚡ Погрузка':type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):type==='no-return'?'🚫 Больше не приедет':type==='direction'?'🧭 Направление':(op.wantArrived?'🚛 Приехал':'↩️ Снял прибытие');
       showToastEl(label+' · '+truckLabelHtml(id),false);
       if(navigator.onLine)offlineReplayJournal();
       return true;
@@ -3726,7 +3759,7 @@ function addTruckPhone(id){
     try{
       const ref=refs.notifications.doc('offline_'+op.id),snap=await ref.get({source:'server'});
       if(!snap.exists){
-        const label=op.type==='reset'?'🔄 Сброс таймера':op.type==='load'?'⚡ Погрузка':op.type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):(op.wantArrived?'🚛 Приехал':'↩️ Снял прибытие');
+        const label=op.type==='reset'?'🔄 Сброс таймера':op.type==='load'?'⚡ Погрузка':op.type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):op.type==='no-return'?'🚫 Больше не приедет':op.type==='direction'?'🧭 Направление':(op.wantArrived?'🚛 Приехал':'↩️ Снял прибытие');
         await ref.set({...offlineUndoFields(op,result.beforeStatus||op.beforeStatus),gamePenaltyKey:window.__gamePenaltyKey(op.type,op.truckId,result.status||{},result.log?.id,op.id),type:op.type,truckId:op.truckId,logId:result.log?.id||null,
           createdBy:op.actor,createdByEmail:op.email||'',timestamp:op.createdAt,shiftId:op.shiftId,objectId:op.objectId||'',objectName:op.objectName||'',
           html:label+' · '+truckLabelHtml(op.truckId)});
@@ -3736,7 +3769,8 @@ function addTruckPhone(id){
       const ref=refs.audit.doc('offline_'+op.id),snap=await ref.get({source:'server'});
       if(!snap.exists){
         const names={reset:'🔄 Сброс таймера',arrive:op.wantArrived?'🚛 Прибытие на линию':'↩️ Снято прибытие на линию',
-          load:'⚡ Погрузка самосвала',ttn:op.collect?'📄 Забрана ТТН':'↩️ Снята отметка ТТН'};
+          load:'⚡ Погрузка самосвала',ttn:op.collect?'📄 Забрана ТТН':'↩️ Снята отметка ТТН',
+          'no-return':'🚫 Самосвал больше не приедет',direction:'🧭 Направление материала'};
         await ref.set({text:(names[op.type]||op.type)+': '+op.truckName,
           timeStr:new Date(op.createdAt).toLocaleString('ru-RU'),
           objectName:state.shift?.objectName||'—',objectId:state.shift?.objectId||'',

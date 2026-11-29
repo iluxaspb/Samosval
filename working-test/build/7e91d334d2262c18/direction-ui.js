@@ -468,6 +468,11 @@
     } catch (error) {
       return { ok: false, error: (error && error.message) || String(error) };
     }
+    // Локальная проекция core.js пересчитывает статусы из журнала: без неё
+    // план не виден сразу, а следующая погрузка ушла бы со старым
+    // expectedRevision и сервер отверг бы её по CAS.
+    var project = G('offlineProjectState');
+    if (project) { try { project(); } catch (error) { console.warn('[direction] projection', error); } }
     return { ok: true, op: op };
   }
 
@@ -731,7 +736,40 @@
     var totalInfo = header.querySelector('.paper-total-info');
     if (!isGai && totalInfo) {
       var totalVolume = standardLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
-      totalInfo.innerHTML = totalInfoHtml(totalVolume, standardLogs.length);
+      var doc = totalInfo.ownerDocument || (typeof document !== 'undefined' ? document : null);
+      // Ядро держит живую ссылку #paperTotalVolume и пишет в неё на каждой
+      // отрисовке сводки. Узел нельзя пересоздавать: сохраняем его, меняем
+      // только текст объёма, а число рейсов печатаем отдельным соседним узлом.
+      var volumeNode = totalInfo.querySelector('#paperTotalVolume');
+      if (!volumeNode) {
+        // Листок для PNG собирает core.js без id — берём его собственный <b>,
+        // чтобы подпись «Общий объем:» осталась на месте.
+        var ownBold = totalInfo.querySelector('b');
+        if (ownBold && !ownBold.id) ownBold.id = 'paperTotalVolume';
+        volumeNode = ownBold || null;
+      }
+      if (!volumeNode && doc) {
+        volumeNode = doc.createElement('b');
+        volumeNode.id = 'paperTotalVolume';
+        totalInfo.appendChild(volumeNode);
+      }
+      var labelNode = totalInfo.firstChild;
+      if (labelNode && labelNode.nodeType === 3 && /объ[её]м/i.test(labelNode.nodeValue || '')) {
+        labelNode.nodeValue = 'Общий объём: ';
+      }
+      if (volumeNode) {
+        volumeNode.textContent = volumeText(totalVolume) + ' м³';
+        var tripCountNode = totalInfo.querySelector('.paper-trip-count');
+        if (!tripCountNode && doc) {
+          tripCountNode = doc.createElement('span');
+          tripCountNode.className = 'paper-trip-count';
+          totalInfo.appendChild(tripCountNode);
+        }
+        if (tripCountNode) {
+          tripCountNode.textContent = ' · ' + standardLogs.length + ' '
+            + plural(standardLogs.length, 'рейс', 'рейса', 'рейсов');
+        }
+      }
     }
     if (!hasDirectionBreakdown(totals)) return;
 
@@ -1029,6 +1067,7 @@
     hasDirectionBreakdown: hasDirectionBreakdown,
     directionForTruck: directionForTruck,
     directionScopeForTruck: directionScopeForTruck,
+    decoratePaper: decoratePaper,
     openDirectionModal: openDirectionModal,
     closeDirectionModal: closeDirectionModal,
     saveDirection: saveDirection,

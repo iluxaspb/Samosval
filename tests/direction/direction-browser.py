@@ -70,7 +70,11 @@ PROBE = """() => {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chromium", default=None)
+    parser.add_argument("--build", default=None,
+                        help="каталог сборки: core.js и direction-ui.js берутся из него, "
+                             "а не из index.html (проверка правленого модуля)")
     args = parser.parse_args()
+    build = Path(args.build).resolve() if args.build else None
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -90,6 +94,13 @@ def main():
                                               device_scale_factor=3, service_workers="block",
                                               accept_downloads=True)
                 page = context.new_page()
+                if build:
+                    page.route("**/core.js", lambda route: route.fulfill(
+                        status=200, content_type="application/javascript",
+                        body=(build / "core.js").read_text(encoding="utf-8")))
+                    page.route("**/direction-ui.js", lambda route: route.fulfill(
+                        status=200, content_type="application/javascript",
+                        body=(build / "direction-ui.js").read_text(encoding="utf-8")))
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
