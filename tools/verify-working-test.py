@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.12'
+REQUIRED_VERSION = '1.10.13'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -130,7 +130,7 @@ ALLOWED_NEW_FILES = {
     'server/tests/migration-registry.test.mjs',
     # 1.10.6: кнопка «Дубликат» — операция линии no-return и право action_no_return.
     'server/sql/031_no_return_permission.sql',
-    # 1.10.12+: роль master становится участником смены (миграция 032) и
+    # 1.10.13: роль master становится участником смены (миграция 032) и
     # тексты отказов участников/права человекопонятны.
     'server/sql/032_master_shift_member.sql',
     'server/src/shift-members-v2.mjs',
