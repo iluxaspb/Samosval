@@ -71,7 +71,7 @@ test('directionTotals: объекты идут по алфавиту после 
   assert.deepEqual(keys, ['default', 'local', 'object:Автово', 'object:Новгородский пр.', 'object:Ямбург']);
 });
 
-test('шапка листка: «M рейсов» и только непустые направления', () => {
+test('шапка листка: объём и число рейсов в одной строке, только непустые направления', () => {
   const totals = api.directionTotals(logs, trucks);
   const lines = api.directionHeaderLines(totals, 'Гранулят Пушкин');
   assert.deepEqual(lines, [
@@ -79,9 +79,11 @@ test('шапка листка: «M рейсов» и только непусты
     'По месту: 16 м³',
     'Новгородский пр.: 8 м³'
   ]);
+  const totalInfo = api.totalInfoHtml(40, 5);
+  assert.equal(totalInfo, 'Общий объём: <b>40 м³</b> · 5 рейсов');
   const html = api.directionHeaderHtml(totals, 'Гранулят Пушкин');
-  assert.match(html, /5 рейсов/);
   for (const line of lines) assert.ok(html.includes(line), 'в шапке нет строки ' + line);
+  assert.ok(!html.includes('рейсов'), 'счётчик рейсов не должен дублироваться в разбивке');
   assert.ok(!html.includes('Автово'));
 });
 
@@ -158,7 +160,7 @@ test('directionForTruck читает план и разовое направле
 
 test('разметка листка: шапка, пустая клетка уехавшего рейса и нижние группы', () => {
   const totals = api.directionTotals(logs, trucks);
-  const header = '<div class="paper-header"><div class="paper-total-info">Общий объем: <b>40 м³</b></div>'
+  const header = '<div class="paper-header"><div class="paper-total-info">' + api.totalInfoHtml(40, 5) + '</div>'
     + api.directionHeaderHtml(totals, 'Гранулят Пушкин') + '</div>';
   const plan = api.directionMatrixPlan(logs, 't1');
   // Клетки строки самосвала: рейс 1 «как все», рейсы 2 и 3 уехали — пустые

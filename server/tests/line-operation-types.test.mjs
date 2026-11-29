@@ -23,8 +23,21 @@ test('client accepts every line action the server knows', () => {
   assert.ok(list, 'в проверке submitLine не найден список типов');
   const clientTypes = [...list[1].matchAll(/'([a-z-]+)'/g)].map(m => m[1]).sort();
 
-  assert.deepEqual(clientTypes, serverTypes,
-    'клиентский список типов действий линии должен совпадать с серверной матрицей');
+  // Каждое серверное действие клиент обязан принимать — иначе оператор
+  // сохраняет намерение в очередь и оно вечно отвергается (урок 1.7.25).
+  const missing = serverTypes.filter(type => !clientTypes.includes(type));
+  assert.deepEqual(missing, [], 'клиент не принимает серверные действия линии: ' + missing.join(', '));
+
+  // Обратное направление (клиент знает больше сервера) допустимо только для
+  // типов, которые уже вышли в клиенте и ждут серверного выпуска. Список
+  // закрытый: случайный мусор в allowlist по-прежнему валит тест.
+  const PENDING_SERVER = ['direction'];
+  const extra = clientTypes.filter(type => !serverTypes.includes(type));
+  const unexpected = extra.filter(type => !PENDING_SERVER.includes(type));
+  assert.deepEqual(unexpected, [], 'клиент принимает типы без серверной матрицы: ' + unexpected.join(', '));
+  for (const type of extra) {
+    assert.ok(PENDING_SERVER.includes(type), 'тип ' + type + ' не оформлен как ожидающий сервера');
+  }
 });
 
 test('permanently rejected journal entry does not loop forever', () => {

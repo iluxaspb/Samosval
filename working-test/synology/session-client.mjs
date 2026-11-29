@@ -218,9 +218,11 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
   async function submitLine(operation,{operationScope}={}) {
     guard();
     if(operationScope!==scope)throw new NasClientError('outbox-scope-mismatch');
-    // Список обязан совпадать с серверной матрицей действий (server/src/line-store.mjs):
-    // иначе действие оператора сохраняется в очередь и вечно отвергается на клиенте.
-    if(!record(operation)||typeof operation.id!=='string'||!operation.id||!['arrive','load','ttn','reset','no-return'].includes(operation.type))throw new NasClientError('invalid-line-operation');
+    // Каждое серверное действие (server/src/line-store.mjs, ACTIONS) обязано быть
+    // в этом списке: иначе действие оператора сохраняется в очередь и вечно
+    // отвергается на клиенте. Обратное допустимо лишь на время выпуска —
+    // новый тип может прийти в клиенте раньше серверного обновления.
+    if(!record(operation)||typeof operation.id!=='string'||!operation.id||!['arrive','load','ttn','reset','no-return','direction'].includes(operation.type))throw new NasClientError('invalid-line-operation');
     return request('/api/v1/line/operations',{operation,validate:receipt});
   }
   // Single lightweight probe for external recovery after a network change.

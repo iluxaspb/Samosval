@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Chromium smoke: направление материала в шапке листка и в PNG.
+
+Проверяет то, что не видно юнит-тестам:
+  * общая шапка листка показывает объём и число рейсов одной строкой,
+    а разбивка по направлениям не повторяет счётчик;
+  * выгрузка PNG получает уже размеченный узел листка через реальный hook
+    html2pdf.Worker.prototype.from (core.js не правится).
+"""
+import argparse
+import http.server
+import threading
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+
+FIX = """(() => {
+  hasPermission=()=>true; hasTabAccess=()=>true;
+  state.shift={id:'s',objectId:'o',objectName:'Объект Пушкин',startDate:'29.11.2026'};
+  state.trucks=[
+    {id:'t1',brand:'КАМАЗ',number:'А001АА77',defaultVol:12,isGAI:false},
+    {id:'t2',brand:'VOLVO',number:'В002ВВ77',defaultVol:12,isGAI:false}
+  ];
+  state.logs=[
+    {id:'l1',truckId:'t1',truckName:'КАМАЗ',volume:12,timeStr:'10:00',timestamp:Date.now()-7200000,shiftId:'s',createdBy:'П',createdByEmail:'e',destination:{mode:'default'}},
+    {id:'l2',truckId:'t1',truckName:'КАМАЗ',volume:12,timeStr:'11:00',timestamp:Date.now()-3600000,shiftId:'s',createdBy:'П',createdByEmail:'e',destination:{mode:'local'}},
+    {id:'l3',truckId:'t2',truckName:'VOLVO',volume:8,timeStr:'12:00',timestamp:Date.now()-1800000,shiftId:'s',createdBy:'П',createdByEmail:'e',destination:{mode:'object',label:'Новгородский пр.'}}
+  ];
+  state.truckStatus={
+    t1:{onLine:true,shiftId:'s',arriveStatus:'09:00',arriveTimestamp:Date.now()-9000000,cycleRevision:2,ttnRevision:0},
+    t2:{onLine:true,shiftId:'s',arriveStatus:'09:30',arriveTimestamp:Date.now()-8000000,cycleRevision:1,ttnRevision:0}
+  };
+  document.querySelectorAll('.container').forEach(x=>x.style.display='block');
+  document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
+  const tab=document.getElementById('tab-report'); if(tab) tab.classList.add('active');
+  renderReport();
+  return true;
+})()"""
+
+SHEET = """() => {
+  const root=document.getElementById('paperReportContainer');
+  const info=root.querySelector('.paper-total-info');
+  const dir=root.querySelector('.paper-direction-totals');
+  return {
+    totalInfo: info?info.textContent.trim():null,
+    dirLines: dir?[...dir.children].map(x=>x.textContent.trim()):[],
+    countWordsInDir: dir?(dir.textContent.match(/рейс/g)||[]).length:0,
+    groups: root.querySelectorAll('.paper-direction-group').length
+  };
+}"""
+
+PROBE = """() => {
+  window.__from=[]; window.__err=[];
+  const showErr=window.showError; window.showError=(m)=>{window.__err.push(String(m));};
+  const proto=window.html2pdf.Worker.prototype, original=proto.from;
+  proto.from=function(src){
+    const result=original.apply(this,arguments);
+    const node=src&&src.querySelector?src:null;
+    window.__from.push({
+      hasDir:!!(node&&node.querySelector('.paper-direction-totals')),
+      hasGroups:!!(node&&node.querySelector('.paper-direction-groups')),
+      total:node?((node.querySelector('.paper-total-info')||{}).textContent||null):null
+    });
+    return result;
+  };
+}"""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--chromium", default=None)
+    args = parser.parse_args()
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(ROOT), **kw)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    failures = []
+    try:
+        with sync_playwright() as play:
+            browser = play.chromium.launch(executable_path=args.chromium, headless=True, chromium_sandbox=False)
+            try:
+                context = browser.new_context(viewport={"width": 393, "height": 852},
+                                              device_scale_factor=3, service_workers="block",
+                                              accept_downloads=True)
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{server.server_port}/index.html", wait_until="domcontentloaded")
+                page.wait_for_timeout(2500)
+                if not page.evaluate("() => !!(window.html2pdf && window.html2pdf.Worker && window.html2pdf.Worker.prototype.from.__directionWrapped)"):
+                    failures.append("hook html2pdf.Worker.prototype.from не установлен")
+                page.evaluate(FIX)
+                page.wait_for_timeout(400)
+
+                sheet = page.evaluate(SHEET)
+                if sheet["totalInfo"] != "Общий объём: 32 м³ · 3 рейса":
+                    failures.append("шапка листка: " + str(sheet["totalInfo"]))
+                if sheet["countWordsInDir"] != 0:
+                    failures.append("счётчик рейсов дублируется в разбивке")
+                if len(sheet["dirLines"]) != 3:
+                    failures.append("в шапке не три направления: " + repr(sheet["dirLines"]))
+                if sheet["groups"] != 2:
+                    failures.append("нижних групп не две: " + str(sheet["groups"]))
+
+                page.evaluate(PROBE)
+                page.evaluate("() => exportCurrentReportPNG('regular')")
+                page.wait_for_timeout(12000)
+                png = page.evaluate("() => ({from: window.__from, err: window.__err})")
+                if png["err"]:
+                    failures.append("ошибка PNG: " + repr(png["err"]))
+                if not png["from"]:
+                    failures.append("PNG не дошёл до html2pdf.from")
+                else:
+                    node = png["from"][0]
+                    if not node["hasDir"]:
+                        failures.append("в PNG нет разбивки по направлениям")
+                    if not node["hasGroups"]:
+                        failures.append("в PNG нет нижних групп")
+                    if node["total"] != "Общий объём: 32 м³ · 3 рейса":
+                        failures.append("шапка PNG: " + str(node["total"]))
+                if errors:
+                    failures.append("pageerror: " + repr(errors[:3]))
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    for problem in failures:
+        print("ПРОВАЛ:", problem)
+    print("ИТОГ:", "OK" if not failures else f"{len(failures)} провалов")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

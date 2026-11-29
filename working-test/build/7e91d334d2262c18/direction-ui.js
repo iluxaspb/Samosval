@@ -225,10 +225,6 @@
     return out;
   }
 
-  function totalsTrips(totals) {
-    return (totals || []).reduce(function (sum, group) { return sum + ((group.trips || []).length); }, 0);
-  }
-
   function hasDirectionBreakdown(totals) {
     return (totals || []).some(function (group) {
       return group.key !== 'default' && (group.trips || []).length > 0;
@@ -248,12 +244,17 @@
     return lines;
   }
 
+  // Общая шапка листка: объём и число рейсов в одной строке. Число рейсов
+  // печатается только здесь — отдельной строки-счётчика в разбивке нет.
+  function totalInfoHtml(totalVolume, tripsCount) {
+    return 'Общий объём: <b>' + volumeText(totalVolume) + ' м³</b> · '
+      + tripsCount + ' ' + plural(tripsCount, 'рейс', 'рейса', 'рейсов');
+  }
+
   function directionHeaderHtml(totals, materialNameValue) {
     var lines = directionHeaderLines(totals, materialNameValue);
     if (!lines.length) return '';
-    var count = totalsTrips(totals);
-    var html = '<div class="paper-direction-totals">'
-      + '<div class="paper-direction-line paper-direction-count">' + count + ' ' + plural(count, 'рейс', 'рейса', 'рейсов') + '</div>';
+    var html = '<div class="paper-direction-totals">';
     lines.forEach(function (line) {
       html += '<div class="paper-direction-line">' + esc(line) + '</div>';
     });
@@ -723,6 +724,15 @@
     if (!header || !table) return;
     var standardLogs = (logs || []).filter(function (l) { return l && !l.isGAI; });
     var totals = directionTotals(standardLogs, null, lookup);
+
+    // Лист ГАИ ведёт свой счётчик («Всего рейсов ГАИ») — его шапку не трогаем.
+    var objectName = header.querySelector('.paper-object-name');
+    var isGai = !!(objectName && /\(ГАИ\)/.test(objectName.textContent || ''));
+    var totalInfo = header.querySelector('.paper-total-info');
+    if (!isGai && totalInfo) {
+      var totalVolume = standardLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
+      totalInfo.innerHTML = totalInfoHtml(totalVolume, standardLogs.length);
+    }
     if (!hasDirectionBreakdown(totals)) return;
 
     header.insertAdjacentHTML('beforeend', directionHeaderHtml(totals, materialName()));
@@ -844,6 +854,54 @@
     return { mode: mode };
   }
 
+  // ===== PNG =====
+  // Сборку HTML для PNG (buildReportHTML) не трогаем: правка core.js запрещена.
+  // Реальная точка перехвата — растрировщик: core.js и просмотр листа отдают
+  // готовый узел листка в html2pdf().from(node) перед отрисовкой. Hook стоит на
+  // html2pdf.Worker.prototype.from — единственном месте, которое проходит любая
+  // выгрузка PNG. Внимание: html2pdf().set() возвращает НОВЫЙ worker (then),
+  // поэтому патч на объекте-экземпляре теряется; нужен именно прототип.
+  var pngHookStats = {calls: 0, decorated: 0};
+
+  function isCurrentShiftSheet(node) {
+    if (!node || !node.classList || typeof node.classList.contains !== 'function') return false;
+    if (!node.classList.contains('paper-report-container')) return false;
+    if (typeof node.querySelector !== 'function') return false;
+    var shift = stateRef().shift;
+    if (!shift || !shift.startDate) return false;
+    var header = node.querySelector('.paper-header');
+    if (!header) return false;
+    var objectName = header.querySelector('.paper-object-name');
+    if (objectName && /\(ГАИ\)/.test(objectName.textContent || '')) return false;
+    var title = header.querySelector('.paper-report-title');
+    if (!title) return false;
+    return String(title.textContent || '').trim() === String(shift.startDate).trim();
+  }
+
+  function decoratePngSource(node) {
+    pngHookStats.calls += 1;
+    if (!isCurrentShiftSheet(node)) return false;
+    decoratePaper(node, logsRef(), activeLineIdsRef(), findTruckRef);
+    pngHookStats.decorated += 1;
+    return true;
+  }
+
+  function installPngHook() {
+    if (!win || typeof win.html2pdf !== 'function') return false;
+    var worker = win.html2pdf.Worker;
+    var proto = worker && worker.prototype;
+    if (!proto || typeof proto.from !== 'function') return false;
+    if (proto.from.__directionWrapped) return true;
+    var originalFrom = proto.from;
+    var wrappedFrom = function (source) {
+      try { decoratePngSource(source); } catch (error) { console.warn('[direction] png', error); }
+      return originalFrom.apply(this, arguments);
+    };
+    wrappedFrom.__directionWrapped = true;
+    proto.from = wrappedFrom;
+    return true;
+  }
+
   // ===== Обёртки публичных функций core.js =====
   function installWrappers() {
     if (!win) return;
@@ -870,24 +928,7 @@
       win.renderReport = wrappedRenderReport;
     }
 
-    if (typeof win.buildReportHTML === 'function' && !win.buildReportHTML.__directionWrapped) {
-      var originalBuildReportHTML = win.buildReportHTML;
-      var wrappedBuildReportHTML = function (args) {
-        var html = originalBuildReportHTML.apply(this, arguments);
-        if (!args || args.type === 'gai' || typeof document === 'undefined') return html;
-        try {
-          var holder = document.createElement('div');
-          holder.innerHTML = html;
-          decoratePaper(holder, args.logs || [], args.activeLineIds || [], findTruckRef);
-          return holder.innerHTML;
-        } catch (error) {
-          console.warn('[direction] png', error);
-          return html;
-        }
-      };
-      wrappedBuildReportHTML.__directionWrapped = true;
-      win.buildReportHTML = wrappedBuildReportHTML;
-    }
+    installPngHook();
 
     if (typeof win.openEditLog === 'function' && !win.openEditLog.__directionWrapped) {
       var originalOpenEditLog = win.openEditLog;
@@ -960,7 +1001,6 @@
       '.dir-actions{flex-wrap:wrap}',
       '.paper-direction-totals{margin-top:6px;display:flex;flex-direction:column;gap:2px;font-family:sans-serif}',
       '.paper-direction-line{font-size:13px;color:#1a1a1a;line-height:1.3}',
-      '.paper-direction-count{color:#555;font-weight:800}',
       '.paper-direction-groups{margin-top:14px;display:flex;flex-direction:column;gap:10px;font-family:sans-serif}',
       '.paper-direction-group{border-top:2px dashed #999;padding-top:6px}',
       '.paper-direction-group-title{display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:800;color:#1a1a1a}',
@@ -980,6 +1020,7 @@
     directionTotals: directionTotals,
     directionHeaderLines: directionHeaderLines,
     directionHeaderHtml: directionHeaderHtml,
+    totalInfoHtml: totalInfoHtml,
     directionGroups: directionGroups,
     directionGroupsHtml: directionGroupsHtml,
     directionMatrixPlan: directionMatrixPlan,
@@ -991,7 +1032,9 @@
     openDirectionModal: openDirectionModal,
     closeDirectionModal: closeDirectionModal,
     saveDirection: saveDirection,
-    enqueueDirection: enqueueDirection
+    enqueueDirection: enqueueDirection,
+    pngHookStats: pngHookStats,
+    decoratePngSource: decoratePngSource
   };
 
   if (win) Object.assign(win, api);
