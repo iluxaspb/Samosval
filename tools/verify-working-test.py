@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.13'
+REQUIRED_VERSION = '1.10.14'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -418,7 +418,7 @@ def check_modules(entry_text, model, manifest, build_id):
     WT_ONLY_MODULES = {
         'undo-redo', 'analytics-v2', 'reset-hold', 'pretty-confirm',
         'ticker-name', 'nav-sort', 'fix-log-delete', 'anim-speeds',
-        'admin-compact', 'nas-connection',
+        'admin-compact', 'nas-connection', 'direction-ui',
         # Отладочная смена аккаунта — только в тестовом канале, в рабочей
         # версии её нет и быть не должно.
         'debug-accounts',

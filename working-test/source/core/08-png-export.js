@@ -35,11 +35,14 @@
   // === STYLUS ===
   // Ручное рисование отключено; маркер раздела сохранён для проверки PNG.
   // === ОТЧЕТ HTML ===
-  function buildReportHTML({ objectName, date, logs, activeLineIds, type, checkTTN, isClosed = false, reportTtnStatus = null }) {
+  // Лист один и тот же для смены и для архива. Архив передаёт свои снимки
+  // (имена машин на момент закрытия, отметки ТТН), живая сводка — ничего.
+  function buildReportHTML({ objectName, date, logs, activeLineIds, type, checkTTN, isClosed = false, reportTtnStatus = null, truckLookup = null, statusLookup = null }) {
+    const lookup = typeof truckLookup === 'function' ? truckLookup : findTruck;
     const filteredLogs = type === 'gai' ? logs.filter(l => l.isGAI) : logs.filter(l => !l.isGAI);
-    const activeIds = (activeLineIds || []).filter(id => { const t = findTruck(id); if (!t) return false; return type === 'gai' ? !!t.isGAI : !t.isGAI; });
+    const activeIds = (activeLineIds || []).filter(id => { const t = lookup(id); if (!t) return false; return type === 'gai' ? !!t.isGAI : !t.isGAI; });
     const truckIds = new Set(activeIds); filteredLogs.forEach(l => truckIds.add(l.truckId));
-    const trucks = Array.from(truckIds).map(id => { const t = findTruck(id); if (t) return t; const ref = filteredLogs.find(l => l.truckId === id); return { id, brand: (ref && ref.truckName) || 'Машина', number: '', defaultVol: 0 }; });
+    const trucks = Array.from(truckIds).map(id => { const t = lookup(id); if (t) return t; const ref = filteredLogs.find(l => l.truckId === id); return { id, brand: (ref && ref.truckName) || 'Машина', number: '', defaultVol: 0 }; });
     const firstTime = {}; filteredLogs.forEach(l => { if (firstTime[l.truckId] === undefined || l.timestamp < firstTime[l.truckId]) firstTime[l.truckId] = l.timestamp; });
     trucks.sort((a, b) => ((firstTime[a.id] === undefined) - (firstTime[b.id] === undefined)) || ((firstTime[a.id] || 0) - (firstTime[b.id] || 0)) || String(a.id).localeCompare(String(b.id)));
     let maxTrips = 8; trucks.forEach(t => { const c = filteredLogs.filter(l => l.truckId === t.id).length; if (c > maxTrips) maxTrips = c; });
@@ -50,15 +53,21 @@
     trucks.forEach((t, idx) => {
       const tLogs = filteredLogs.filter(l => l.truckId === t.id).slice().sort((a,b)=>(Number(a.timestamp)||0)-(Number(b.timestamp)||0) || String(a.id||'').localeCompare(String(b.id||'')));
       const sum = tLogs.reduce((s, l) => s + l.volume, 0);
-      let st = state.truckStatus[t.id] || {};
+      let st = statusLookup ? (statusLookup[t.id] || {}) : (state.truckStatus[t.id] || {});
       let savedTtn = reportTtnStatus ? reportTtnStatus[t.id] : st.ttnStatus;
       // Живой лист: латинской D больше нет, статус «больше не приедет» — серверный флаг.
       // Закрытая смена (isClosed) сохраняет архивный резервный признак «рейсы есть, ТТН не забрана».
       let absent = !isClosed && st.noReturn === true;
-      let archivedDup = (typeof window.__closedShiftDupEnabled === 'function' && window.__closedShiftDupEnabled())
+      // ГАИ-лист дубликат по ТТН не печатает: у ГАИ-машин отметки ТТН нет,
+      // иначе «Д» встала бы всем подряд.
+      let archivedDup = type !== 'gai' && ((typeof window.__closedShiftDupEnabled === 'function' && window.__closedShiftDupEnabled())
         ? (isClosed && tLogs.length > 0 && savedTtn !== true && savedTtn !== 'pending')
-        : (isClosed && tLogs.length > 0 && st.ttnStatus !== true);
-      let absentBadge = (absent || archivedDup) ? '<span class="paper-absent-badge" title="Самосвал больше не приедет" aria-label="Самосвал больше не приедет">Д</span>' : '';
+        : (isClosed && tLogs.length > 0 && st.ttnStatus !== true));
+      // Дубликат по ТТН в закрытой смене печатается той же схемой, что и
+      // «больше не приедет» на живой линии: большая Д в графе сразу после
+      // последнего рейса и маленькая красная Д у номера самосвала.
+      let dupMark = absent || archivedDup;
+      let absentBadge = dupMark ? '<span class="paper-absent-badge" title="Самосвал больше не приедет" aria-label="Самосвал больше не приедет">Д</span>' : '';
       const brandCell = type === 'gai' ? `${escapeHtml(t.brand)} <span class="paper-truck-volume">Рейсов: ${tLogs.length}</span>${t.number ? '' : absentBadge}` : `${escapeHtml(t.brand)} <span class="paper-truck-volume">${sum} м³ / ${tLogs.length} р</span>${t.number ? '' : absentBadge}`;
       html += `<tr><td style="font-weight:bold;">${idx + 1}</td><td class="truck-cell"><div class="paper-truck-brand">${brandCell}</div>${t.number ? renderRussianPlate(t.number) + absentBadge : ''}</td>`;
       for (let i = 0; i < maxTrips; i++) {
@@ -68,9 +77,9 @@
           const cH = (checkTTN && checkTTN(t.id, l.id, isLast)) ? '<div class="hand-drawn-circle"></div>' : '';
           let commHtml = l.comment ? `<div style="font-size:10px; color:#c2410c; margin-top:2px; font-family:sans-serif; line-height:1.1;">${escapeHtml(l.comment)}</div>` : '';
           // Свободной клетки после последнего рейса нет — Д поверх последней клетки.
-          const overMark = (absent && isLast && tLogs.length >= maxTrips) ? '<div class="paper-absent-mark overlay" title="Самосвал больше не приедет" aria-label="Самосвал больше не приедет">Д</div>' : '';
+          const overMark = (dupMark && isLast && tLogs.length >= maxTrips) ? '<div class="paper-absent-mark overlay" title="Самосвал больше не приедет" aria-label="Самосвал больше не приедет">Д</div>' : '';
           html += `<td><div class="cell-content">${cH}<div class="paper-time">${escapeHtml(l.timeStr)}</div><div class="paper-trip-num">${i + 1}</div><div class="paper-author">${escapeHtml(resolveUserDisplayName(l.createdByEmail, l.createdBy))}</div>${commHtml}${overMark}</div></td>`;
-        } else if (i === tLogs.length && absent) {
+        } else if (i === tLogs.length && dupMark) {
           html += '<td><div class="cell-content"><div class="paper-absent-mark" title="Самосвал больше не приедет" aria-label="Самосвал больше не приедет">Д</div></div></td>';
         } else if (type !== 'gai' && i === tLogs.length && st.ttnStatus === 'pending') {
           let dotHtml = st.arriveStatus ? `<div class="paper-time">${escapeHtml(st.arriveStatus)}</div><div class="paper-dot">•</div><div class="paper-author">${escapeHtml(resolveUserDisplayName(null, st.arriveBy))}</div>` : '';

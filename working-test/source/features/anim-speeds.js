@@ -57,16 +57,15 @@
       border-color: var(--warning) !important;
       box-shadow: 0 0 0 1px var(--warning), 0 0 10px rgba(245, 158, 11, 0.35) !important;
     }
-    /* Затемняется всё, кроме ряда кнопок: активное состояние («выполнено»)
-       должно остаться зелёным и читаемым, а не серым под общей прозрачностью. */
     .truck-card.faded:not(.arrived) { background: #131b2e !important; }
-    .truck-card.faded:not(.arrived) > :not(.action-row) {
-      opacity: 0.35 !important; filter: grayscale(50%) !important;
-    }
-    .truck-card.faded .action-row > .btn-arrive,
-    .truck-card.faded .action-row > .btn-quick {
-      opacity: 0.35 !important; filter: grayscale(50%) !important;
-    }
+    /* Затемняется содержимое карточки по частям, а не весь верхний блок:
+       надписи «Больше не приедет» и «ТТН забрал» остаются яркими, чтобы их
+       было видно сразу. */
+    .truck-card.faded:not(.arrived) .truck-top > .truck-info,
+    .truck-card.faded:not(.arrived) .truck-identity > :not(.absent-mark) { opacity: 0.35 !important; filter: grayscale(50%) !important; }
+    .truck-card.faded .absent-mark.ttn-mark { color: #4ade80 !important; }
+    .truck-card.faded:not(.arrived) .action-row > .btn-arrive,
+    .truck-card.faded:not(.arrived) .action-row > .btn-quick { opacity: 0.35 !important; filter: grayscale(50%) !important; }
     .truck-card .truck-top { flex: 1 1 auto !important; display: flex !important; gap: 12px !important; min-height: 0 !important; overflow: hidden !important; }
     .truck-card .truck-identity {
       flex: 0 0 130px !important; width: 130px !important;
@@ -397,7 +396,10 @@
       const inC = lastL > 0 && (now - lastL) < cyc;
       const ttn = st.ttnStatus;
       const absent = st.noReturn === true;
-      const faded = (ttn === true && !isA) || absent;
+      // ТТН забрана, а машина ещё на линии: карточка так же гаснет, но вместо
+      // «Больше не приедет» печатается своя надпись.
+      const ttnMark = ttn === true && !isA;
+      const faded = ttnMark || absent;
       const lTs = Math.max(Number(lastL)||0,...tLogs.map(log=>Number(log.timestamp)||0));
       const isGAI = !!t.isGAI;
       const tripsCount = tLogs.length;
@@ -437,7 +439,8 @@
         <div class="truck-top">
           <div class="truck-identity">
             <div class="truck-brand">${escapeHtml(t.brand)}</div>
-            ${absent ? '<span class="absent-mark">Больше не приедет</span>' : ''}
+            ${absent ? '<span class="absent-mark">Больше не приедет</span>'
+              : (ttnMark ? '<span class="absent-mark ttn-mark">ТТН забрал</span>' : '')}
             <div class="truck-plate-wrap">${renderRussianPlate(t.number)}</div>
             ${truckPhoneIcon(t)}
           </div>

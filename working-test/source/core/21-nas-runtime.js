@@ -913,7 +913,9 @@
       if(type==='report.delete')return nasRestoredTripDelete(restored);
       throw Error('Для восстановленной архивной смены доступны правка и удаление рейса');
     }
-    const expected={volume:log.volume,timestamp:log.timestamp,timeStr:log.timeStr,comment:log.comment||'',truckId:log.truckId,shiftId:log.shiftId};
+    // Направление и материал входят в серверную версию рейса (reportVersion):
+    // без них правка/удаление рейса с направлением отклонялись бы 409 report-changed.
+    const expected={volume:log.volume,timestamp:log.timestamp,timeStr:log.timeStr,comment:log.comment||'',truckId:log.truckId,shiftId:log.shiftId,destination:log.destination||{mode:'default'},material:String(log.material||'').trim()};
     const result=await nasBusinessCommand('report',log.id,{type,logId:log.id,expected,...(data?{data}:{})});
     await nasRefreshLine();await Promise.allSettled([refreshNasGames(),refreshNasAuxiliary()]);return result;
   }
@@ -1138,6 +1140,20 @@
           if(!live())return;
           // HTTP/auth/transport failures have no business receipt. Keep the intent.
           reportSyncError('nas',error);
+          // Постоянный отказ клиента (действие не поддержано этой сборкой,
+          // нет права или сервер отверг данные) не пройдёт никогда: помечаем
+          // операцию отклонённой. Иначе очередь повторяется на каждом серверном
+          // снимке — индикатор синхронизации «скачет», а оператор не понимает,
+          // что происходит.
+          const code=String(error.code||'invalid-operation');
+          const permanent=/^invalid-/.test(code)||error.status===400||error.status===403;
+          if(permanent){
+            const reason=error.status===403?'permission-denied':(/^invalid-/.test(code)?code:'invalid-operation');
+            offlineResolve(op.id,'rejected',reason);
+            offlineProjectState();refreshLineViews();
+            showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(reason)));
+            continue;
+          }
           if(error.retryable||error.uncertain)offlineTransportFailed(error);
           break;
         }

@@ -1,4 +1,5 @@
 import {fail} from './tabel-access.mjs';
+import {destinationKey,normalizeDestination,normalizeMaterial} from './line-rules.mjs';
 export function linePeriod(shift) {
   let date=String(shift.startDate||'').trim();
   const ru=/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(date);
@@ -32,11 +33,22 @@ export function buildShiftArchive(shift,logs,statuses,now=Date.now()) {
   }
   const ordinary=logs.filter(l=>!l.isGAI);
   return {sourceShiftId:shift.id,objectName:shift.objectName||'',objectId:shift.objectId||'',date:shift.startDate||'',closedAt:shift.closingStartedAt,closedBy:shift.closingBy,
-    logs:logs.map(l=>({id:l.id,truckId:l.truckId,truckName:l.truckName||'',volume:l.volume??0,timeStr:l.timeStr||'',timestamp:l.timestamp,arrivalTimestamp:Number(l.arrivalTimestamp)||null,returnedAt:returnedAt(l),createdBy:l.createdBy||'',createdByEmail:l.createdByEmail||'',isGAI:!!l.isGAI,comment:l.comment||''})),
+    logs:logs.map(l=>({id:l.id,truckId:l.truckId,truckName:l.truckName||'',volume:l.volume??0,timeStr:l.timeStr||'',timestamp:l.timestamp,arrivalTimestamp:Number(l.arrivalTimestamp)||null,returnedAt:returnedAt(l),createdBy:l.createdBy||'',createdByEmail:l.createdByEmail||'',isGAI:!!l.isGAI,comment:l.comment||'',destination:normalizeDestination(l.destination),material:normalizeMaterial(l.material||'')||''})),
     activeLineIds,ttnStatus,totalVolume:ordinary.reduce((sum,l)=>sum+Number(l.volume||0),0),totalTrips:ordinary.length};
 }
+// Ключ переноса материала: смена целиком (default) либо смена+направление.
+// Старый единственный ключ shift.id остаётся допустимым и читается как default.
+export function materialImportKey(shiftId,destination) {
+  const key=destinationKey(destination);
+  return key==='default'?shiftId:shiftId+':'+key;
+}
+// Переносов у смены может быть несколько (по направлениям), но их сумма обязана
+// покрывать объём архива: недобор — незакрытый материал, а не мелкая опечатка.
 export function requireMaterialImport(shift,archive,row) {
   if(!archive?.totalTrips)return;
-  const imported=row?.data?.lineImports?.[shift.id];
-  if(!imported||imported.volume!==Number(archive.totalVolume)||typeof imported.materialId!=='string'||!imported.materialId)throw fail('material-not-confirmed',409);
+  const imports=row?.data?.lineImports;
+  const own=imports&&typeof imports==='object'&&!Array.isArray(imports)
+    ?Object.entries(imports).filter(([key])=>key===shift.id||key.startsWith(shift.id+':')):[];
+  const total=own.reduce((sum,[,value])=>sum+Number(value?.volume),0);
+  if(!own.length||own.some(([,value])=>typeof value?.materialId!=='string'||!value.materialId)||total!==Number(archive.totalVolume))throw fail('material-not-confirmed',409);
 }

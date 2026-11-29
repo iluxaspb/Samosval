@@ -173,5 +173,5 @@ test('в листках Д русская и красная, латинской 
 });
 
 test('клиент не отправляет серверу неизвестный тип операции', () => {
-  assert.match(sessionClientSrc, /\['arrive','load','ttn','reset','no-return'\]/);
+  assert.match(sessionClientSrc, /\['arrive','load','ttn','reset','no-return','direction'\]/);
 });

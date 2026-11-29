@@ -199,7 +199,7 @@
 
   // Archive uses only its own logs/TTN. Directory labels are copied synchronously
   // on date-open; no later GAI toggle, zoom or PNG reads a live directory/status.
-  function captureArchive(record) {
+  function captureArchive(record, materialName) {
     const logs = (record.logs || []).map(log => ({...log, author:resolveUserDisplayName(log.createdByEmail,log.createdBy)}));
     const activeIds = [...(record.activeLineIds || [])], ttn = {...(record.ttnStatus || {})};
     const trucks = new Map();
@@ -213,15 +213,71 @@
       trucks.set(id, savedName ? {id,brand:plate?plate[1]:savedName,number:plate?plate[2]:'',isGAI:!!ref.isGAI}
         : truck ? {...truck} : {id,brand:'Машина',number:'',isGAI:!!ref?.isGAI});
     });
-    const snapshot = {id:record.id,objectName:record.objectName||'—',date:record.date||'',logs,activeIds,ttn,trucks,
+    const snapshot = {id:record.id,objectId:record.objectId||'',objectName:record.objectName||'—',date:record.date||'',logs,activeIds,ttn,trucks,
       // Provenance закрытой смены (кто открыл, тип смены, кто восстановил) —
       // отдельная секция модалки, и замороженный просмотр обязан её сохранить:
       // без этого плашка архивной смены не получала данных вовсе.
       provenance:record.provenance||null};
-    return Object.freeze({id:snapshot.id,objectName:snapshot.objectName,date:snapshot.date,provenance:snapshot.provenance,
-      regular:renderArchiveSheet(snapshot,false),gai:renderArchiveSheet(snapshot,true)});
+    return Object.freeze({id:snapshot.id,objectId:snapshot.objectId,objectName:snapshot.objectName,date:snapshot.date,provenance:snapshot.provenance,
+      materialName:materialName||'',
+      regular:renderArchiveSheet(snapshot,false,materialName),gai:renderArchiveSheet(snapshot,true,materialName)});
   }
-  function renderArchiveSheet(snapshot, gai) {
+  // Название материала по умолчанию («По умолчанию (Пушкин АБЗ-1)») берётся из
+  // настроек объекта в Табеле — в самом архиве оно не хранится. Читается один
+  // раз после открытия записи; лист перерисовывается, только если он ещё открыт.
+  function loadArchiveMaterialName(record) {
+    if (!record || !record.objectId || typeof window.directionMaterialLabelFor !== 'function') return;
+    const objectId = record.objectId, archiveId = record.id;
+    Promise.resolve(window.directionMaterialLabelFor(objectId)).then(name => {
+      if (!name || !archiveSnapshot || archiveSnapshot.id !== archiveId || archiveSnapshot.materialName === name) return;
+      archiveSnapshot = captureArchive(record, name);
+      if (host.classList.contains('open')) renderFrozenArchive();
+    }).catch(() => {});
+  }
+  // Архив печатается тем же листом, что и сводка смены: общий buildReportHTML
+  // (isClosed: true, снимки имён машин и отметок ТТН) плюс direction-ui —
+  // направления, материалы и строки уехавших машин. Отдельной вёрстки у архива
+  // больше нет, поэтому он не может разойтись с листом, который видели при
+  // закрытии смены.
+  function archiveStatuses(snapshot) {
+    const out = {};
+    Object.keys(snapshot.ttn || {}).forEach(id => {
+      const value = snapshot.ttn[id];
+      if (value === true) out[id] = {ttnStatus:true};
+      else if (value === 'pending') out[id] = {ttnStatus:'pending'};
+    });
+    return out;
+  }
+  function renderArchiveSheet(snapshot, gai, materialName) {
+    if (typeof buildReportHTML !== 'function') return legacyArchiveSheet(snapshot, gai);
+    const html = buildReportHTML({
+      objectName: snapshot.objectName,
+      date: snapshot.date,
+      logs: snapshot.logs,
+      activeLineIds: snapshot.activeIds,
+      type: gai ? 'gai' : 'regular',
+      isClosed: true,
+      reportTtnStatus: snapshot.ttn,
+      truckLookup: id => snapshot.trucks.get(id),
+      statusLookup: archiveStatuses(snapshot),
+      checkTTN: gai ? null : (id, logId, isLast) => isLast && snapshot.ttn[id] === true
+    });
+    const holder = document.createElement('div');
+    holder.innerHTML = '<div class="paper-report-container compact">' + html + '</div>';
+    const paper = holder.firstElementChild;
+    // Отметка замороженного архива: PNG-хук direction-ui не должен принимать
+    // этот листок за текущую смену и перерисовывать его живыми рейсами.
+    if (paper) paper.setAttribute('data-frozen-archive', '1');
+    // Лист ГАИ ведёт свой счётчик и не разбивается по направлениям — как и живой.
+    if (!gai && paper && typeof window.decoratePaper === 'function') {
+      // Пока название материала не прочитано из Табеля, не подставляем
+      // материал текущей смены: у архива свой объект.
+      try { window.decoratePaper(paper, snapshot.logs, snapshot.activeIds, id => snapshot.trucks.get(id), materialName === undefined ? '' : materialName); }
+      catch (error) { console.warn('[archive] directions', error); }
+    }
+    return holder.innerHTML;
+  }
+  function legacyArchiveSheet(snapshot, gai) {
     const logs=snapshot.logs.filter(log=>!!log.isGAI===gai);
     // A closed shift keeps Firestore's arbitrary log order. Rebuild the same
     // chronological trip columns as Summary, irrespective of storage order.
@@ -291,12 +347,13 @@
       if(!archiveSnapshot || archiveSnapshot.id!==id || !host.classList.contains('open')) {
         if(viewer?.kind==='archive')closeViewer();
         archiveSnapshot=captureArchive(record); viewingArchiveGAITable=false;
+        loadArchiveMaterialName(record);
       }
       viewingArchiveId=id; renderFrozenArchive(); host.classList.add('open');
     };
     window.renderArchiveModalContent=function(record) {
       if(!allowed('archive') || !record)return;
-      if(!archiveSnapshot || archiveSnapshot.id!==record.id)archiveSnapshot=captureArchive(record);
+      if(!archiveSnapshot || archiveSnapshot.id!==record.id){archiveSnapshot=captureArchive(record);loadArchiveMaterialName(record);}
       renderFrozenArchive();
     };
     window.toggleArchiveReportType=function() {

@@ -42,7 +42,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // that the journal and cards ship as a string).
   // 106 = 105 + the 1.10.0 root that proves payload revisions mirror into the
   // normalized status columns (migration 030).
-  assert.equal(discovery.roots.length, 106);
+  // 110 = 106 + the direction/material roots (rules, report version, archive
+  // and the live line-store check of the trip material).
+  assert.equal(discovery.roots.length, 110);
   assert.ok(discovery.roots.some(item => item.file === 'tests/line-status-mirror-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/snapshot-cache.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/snapshot-text.test.mjs'));

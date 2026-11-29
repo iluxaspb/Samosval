@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Подпись материала по умолчанию берётся из настроек смены Табеля.
+
+Проверяет настоящий путь: локальная база Табеля indexedDB → шапка листка.
+База создаётся только в профиле браузера теста, ничего не публикуется.
+"""
+import http.server
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Настройки смены в том виде, как их пишет Табель: material + direction.
+SEED = """() => new Promise((ok, no) => {
+  const open = indexedDB.open('samosval_tabel_v2_v1_test_scope', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('state');
+  open.onerror = () => no(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction('state', 'readwrite');
+    tx.objectStore('state').put({records: {
+      'o/config': {revision: 3, data: {
+        currentMaterial: 'Гранулят',
+        lineDestination: 'Пушкин',
+        destinations: ['Пушкин', 'Сетевая ул.']
+      }}
+    }, jobs: [], history: []}, 'main');
+    tx.oncomplete = () => { db.close(); ok(true); };
+    tx.onerror = () => no(tx.error);
+  };
+})"""
+
+SETUP = """(() => {
+  hasPermission=()=>true; hasTabAccess=()=>true;
+  document.body.setAttribute('data-perms-ready','1');
+  const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
+  state.shift={id:'s',objectId:'o',objectName:'Сетевая ул.',startDate:'29.11.2026'};
+  state.trucks=[{id:'t1',brand:'Мерседес',number:'к670хм199',defaultVol:12,isGAI:false}];
+  state.logs=[{id:'l1',truckId:'t1',truckName:'',volume:23,timeStr:'09:10',
+    timestamp:Date.now()-3600000,shiftId:'s',createdBy:'П',createdByEmail:'e',
+    destination:{mode:'default'}},
+    {id:'l2',truckId:'t1',truckName:'',volume:23,timeStr:'10:10',
+    timestamp:Date.now()-1800000,shiftId:'s',createdBy:'П',createdByEmail:'e',
+    destination:{mode:'local'}}];
+  state.truckStatus={t1:{onLine:true,shiftId:'s',arriveStatus:'08:10',
+    arriveTimestamp:Date.now()-7200000,cycleRevision:1,ttnRevision:0}};
+  document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
+  const tab=document.getElementById('tab-report');
+  if(tab){tab.classList.add('active');tab.style.display='block';
+    document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
+  renderReport();
+  return true;
+})()"""
+
+READ = """() => {
+  const root=document.getElementById('paperReportContainer');
+  const line=root.querySelector('.paper-direction-line');
+  return {
+    name: line ? (line.querySelector('.paper-dir-name')||{}).textContent : null,
+    volume: line ? (line.querySelector('.paper-dir-vol')||{}).textContent : null
+  };
+}"""
+
+
+def main():
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(ROOT), **kw)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    failures = []
+    try:
+        with sync_playwright() as play:
+            browser = play.chromium.launch(headless=True, chromium_sandbox=False)
+            try:
+                context = browser.new_context(viewport={"width": 393, "height": 852},
+                                              device_scale_factor=3, service_workers="block")
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(f"http://127.0.0.1:{server.server_port}/index-working-test.html",
+                          wait_until="domcontentloaded")
+                page.wait_for_timeout(2000)
+                page.evaluate(SEED)
+                # Перезагрузка: модуль читает снимок Табеля при первой отрисовке.
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_timeout(2000)
+                page.evaluate(SETUP)
+                page.wait_for_timeout(1500)
+                sheet = page.evaluate(READ)
+                if sheet["name"] != "По умолчанию (Гранулят Пушкин)":
+                    failures.append("подпись материала по умолчанию не из Табеля: " + repr(sheet["name"]))
+                # «Общий объём» считается только по материалу по умолчанию в
+                # верхней таблице: рейс «по месту» в итог не входит.
+                if sheet["volume"] != "23 м³":
+                    failures.append("объём материала по умолчанию: " + repr(sheet["volume"]))
+                # Базы-двойники с удвоенным префиксом появляться не должны:
+                # их создаёт открытие физического имени через патченный open.
+                dbs = page.evaluate("() => indexedDB.databases().then(l => l.map(x => x.name))")
+                doubles = [name for name in dbs if name.count("samosval_tabel_v2_v1_") > 1]
+                if doubles:
+                    failures.append("созданы базы-двойники: " + repr(doubles))
+                if errors:
+                    failures.append("pageerror: " + repr(errors[:3]))
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    for problem in failures:
+        print("ПРОВАЛ:", problem)
+    print("ИТОГ:", "OK" if not failures else f"{len(failures)} провалов")
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

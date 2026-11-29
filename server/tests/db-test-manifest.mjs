@@ -7,14 +7,15 @@ const unitFiles = [
   'presence-ui', 'seed-identity-unit', 'seed-objects-unit', 'service-rules',
   'snapshot-cache', 'snapshot-text', 'moscow-time',
   'session-client-background', 'session-client', 'service-gate', 'shift-archive',
-  'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
-  'truck-phone', 'updater', 'v2-archive-restore', 'v2-router'
+  'shift-archive-direction', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
+  'truck-phone', 'updater', 'v2-archive-restore', 'v2-router',
+  'line-rules-direction', 'report-destination'
 ];
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
   'backup-store', 'control-store', 'game-store', 'history-store',
-  'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store',
+  'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
   'refresh-source', 'replica-materialize-parallel-shifts', 'replica-materialize',
@@ -190,6 +191,10 @@ const consumersByFile = {
   "line-store": [
     "tests/line-store.test.mjs:db-env",
     "tests/line-store.test.mjs:pg"
+  ],
+  "line-store-direction": [
+    "tests/line-store-direction.test.mjs:db-env",
+    "tests/line-store-direction.test.mjs:pg"
   ],
   "line-transport": [],
   "migration-import": [],

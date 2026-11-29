@@ -148,6 +148,15 @@
       ]
     },
     {
+      "block": 100,
+      "kind": "script",
+      "name": "direction-ui",
+      "attributes": "",
+      "sources": [
+        "features/direction-ui.js"
+      ]
+    },
+    {
       "name": "admin-compact",
       "kind": "script",
       "attributes": "",

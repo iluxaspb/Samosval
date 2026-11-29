@@ -3,9 +3,11 @@ import {recordLineHistory} from './history-store.mjs';
 import { applyLineOperation, validateLineOperation } from './line-rules.mjs';
 
 const WORKSPACE_ID = process.env.WORKSPACE_ID || 'main_workspace';
-const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'line_timer_reset', 'no-return': 'action_no_return' };
+// Право направления и материала — то же, что у правки рейса (edit_logs): это
+// правка плана линии, а не действие самосвала в ходке.
+const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'line_timer_reset', 'no-return': 'action_no_return', direction: 'edit_logs' };
 const REPLAY_FIELDS = ['id','type','truckId','shiftId','createdAt','expectedRevision','expectedTtnRevision',
-  'arrivalTimestamp','lastLoadTimestamp','wantArrived','collect','cycleMinutes','logId'];
+  'arrivalTimestamp','lastLoadTimestamp','wantArrived','collect','cycleMinutes','logId','direction','scope','material'];
 const forbidden = () => Object.assign(new Error('Forbidden'), {status:403,code:'forbidden'});
 const invalid = (code, status=400) => Object.assign(new Error(code), {status,code});
 
@@ -59,6 +61,11 @@ export async function submitLineOperation(pool, uid, input) {
       'SELECT cycle_minutes FROM workspaces WHERE id=$1',
       [WORKSPACE_ID])).rows[0];
     const before = statusRow?.payload || {};
+    // Ретро-направление («на сегодня») переписывает уже записанные рейсы этой
+    // смены, поэтому они читаются под уже взятым локом строки статуса.
+    const trips = op.type==='direction' ? (await client.query(
+      'SELECT log_id,payload FROM line_logs WHERE workspace_id=$1 AND shift_id=$2 AND truck_id=$3 ORDER BY log_id',
+      [WORKSPACE_ID,op.shiftId,op.truckId])).rows.map(row=>({...row.payload,id:row.log_id,shiftId:op.shiftId,truckId:op.truckId})) : [];
     let result;
     if (restored) result = {outcome:'rejected',reason:'restored-shift-readonly',status:before};
     else if (!shift?.is_active || shift.payload?.closing) result = {outcome:'rejected',reason:'shift-changed',status:before};
@@ -68,7 +75,8 @@ export async function submitLineOperation(pool, uid, input) {
       op, before, truck:truckRow.payload,
       actor:{name:profile.display_name,email:profile.email,isAdmin:admin,canResetTimer:admin||permitted===true},
       cycleMinutes:workspace?.cycle_minutes||15,
-      now:Date.now()
+      now:Date.now(),
+      trips
     });
 
     if (result.outcome==='confirmed' && result.log) {
@@ -77,6 +85,15 @@ export async function submitLineOperation(pool, uid, input) {
          VALUES ($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING log_id`,
         [WORKSPACE_ID,result.log.id,op.shiftId,op.truckId,JSON.stringify(result.log)]);
       if (!inserted.rowCount) result = {outcome:'rejected',reason:'duplicate',status:before};
+    }
+    // Ретро-обновлённые рейсы пишутся в той же транзакции: направление дня и
+    // содержимое рейсов не могут разойтись.
+    if (result.outcome==='confirmed' && result.logs?.length) {
+      for (const trip of result.logs) {
+        await client.query(
+          'UPDATE line_logs SET payload=$5::jsonb WHERE workspace_id=$1 AND shift_id=$2 AND truck_id=$3 AND log_id=$4',
+          [WORKSPACE_ID,op.shiftId,op.truckId,trip.id,JSON.stringify(trip)]);
+      }
     }
     if (result.outcome==='confirmed') {
       await recordLineHistory(client,{workspaceId:WORKSPACE_ID,uid,op,before,result,profile,shift:shift.payload});
@@ -88,7 +105,8 @@ export async function submitLineOperation(pool, uid, input) {
          VALUES ($1,$2,$3,$4,$5)`,
         [WORKSPACE_ID,op.id,uid,op.type,'confirmed']);
     }
-    const saved = {outcome:result.outcome,reason:result.reason||null,status:result.status||null,log:result.log||null};
+    const saved = {outcome:result.outcome,reason:result.reason||null,status:result.status||null,log:result.log||null,
+      ...(result.logs?{logs:result.logs,eventTime:result.eventTime}:{})};
     await client.query(
       'UPDATE line_operation_receipts SET result=$3::jsonb WHERE workspace_id=$1 AND operation_id=$2',
       [WORKSPACE_ID,op.id,JSON.stringify(saved)]);
