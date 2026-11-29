@@ -36,6 +36,8 @@ DEFAULT_BUILD = ROOT / "working-test" / "build" / json.loads(
 # Начальное состояние смены: две машины, три рейса, у двух рейсов направление.
 FIX = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true;
+  document.body.setAttribute('data-perms-ready','1');
+  const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
   state.shift={id:'s',objectId:'o',objectName:'Объект Пушкин',startDate:'29.11.2026'};
   state.trucks=[
     {id:'t1',brand:'КАМАЗ',number:'А001АА77',defaultVol:12,isGAI:false},
@@ -53,7 +55,9 @@ FIX = """(() => {
   };
   document.querySelectorAll('.container').forEach(x=>x.style.display='block');
   document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
-  const tab=document.getElementById('tab-report'); if(tab) tab.classList.add('active');
+  const tab=document.getElementById('tab-report');
+  if(tab){tab.classList.add('active');tab.style.display='block';
+    document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
   try { renderReport(); } catch (e) { /* дефектный модуль может упасть уже здесь */ }
   return true;
 })()"""
@@ -89,8 +93,12 @@ SHEET = """() => {
     volumeText: (document.getElementById('paperTotalVolume')||{}).textContent||null,
     countNodes: root.querySelectorAll('.paper-trip-count').length,
     dirBlocks: root.querySelectorAll('.paper-direction-totals').length,
-    dirLines: dir?[...dir.children].map(x=>x.textContent.trim()):[],
-    groups: root.querySelectorAll('.paper-direction-group').length,
+    dirLines: dir?[...dir.children].map(x=>[
+      (x.querySelector('.paper-dir-name')||{}).textContent||'',
+      (x.querySelector('.paper-dir-vol')||{}).textContent||''
+    ]):[],
+    groups: root.querySelectorAll('tr.paper-dir-row').length,
+    dividers: root.querySelectorAll('tr.paper-dir-divider').length,
     rows: root.querySelectorAll('.paper-table tbody tr').length
   };
 }"""
@@ -165,7 +173,7 @@ def main():
                 if len(first["dirLines"]) != 3:
                     failures.append("в шапке не три направления: " + repr(first["dirLines"]))
                 if first["groups"] != 2:
-                    failures.append("нижних групп не две: " + str(first["groups"]))
+                    failures.append("нижних строк не две: " + str(first["groups"]))
 
                 # 2. Вторая отрисовка — здесь прежняя версия падала в core.js.
                 draw_error = draw(page, "renderReport();")
@@ -204,8 +212,12 @@ def main():
                     failures.append("разбивка задублировалась после роста: блоков "
                                     + str(grown["dirBlocks"]) + ", счётчиков "
                                     + str(grown["countNodes"]))
-                if "По месту: 24 м³" not in grown["dirLines"]:
+                if ["По месту", "24 м³"] not in grown["dirLines"]:
                     failures.append("«по месту» не пересчитано: " + repr(grown["dirLines"]))
+                if grown["groups"] != 2 or grown["dividers"] != 1:
+                    failures.append("нижние строки не пересобраны: строк "
+                                    + str(grown["groups"]) + ", разделителей "
+                                    + str(grown["dividers"]))
 
                 # 4. Пустой листок: рейсов нет.
                 draw_error = draw(page, EMPTY)
@@ -220,7 +232,7 @@ def main():
                                     + str(empty["volumeNodes"]))
                 if empty["totalInfo"] != "Общий объём: 0 м³ · 0 рейсов":
                     failures.append("шапка пустого листка: " + str(empty["totalInfo"]))
-                if empty["dirBlocks"] != 0 or empty["groups"] != 0:
+                if empty["dirBlocks"] != 0 or empty["groups"] != 0 or empty["dividers"] != 0:
                     failures.append("на пустом листке осталась разбивка по направлениям")
 
                 # 5. Снова с рейсами: декорация обязана восстановиться.

@@ -4,6 +4,8 @@
 Проверяет то, что не видно юнит-тестам:
   * общая шапка листка показывает объём и число рейсов одной строкой,
     а разбивка по направлениям не повторяет счётчик;
+  * «уехавшие» рейсы переезжают в нижние строки таблицы: разделитель,
+    номер рейса в своей клетке, направление под госномером;
   * выгрузка PNG получает уже размеченный узел листка через реальный hook
     html2pdf.Worker.prototype.from (core.js не правится).
 """
@@ -17,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 FIX = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true;
+  document.body.setAttribute('data-perms-ready','1');
+  window.__directionMaterialName=()=>'Гранулят Пушкин';
   state.shift={id:'s',objectId:'o',objectName:'Объект Пушкин',startDate:'29.11.2026'};
   state.trucks=[
     {id:'t1',brand:'КАМАЗ',number:'А001АА77',defaultVol:12,isGAI:false},
@@ -33,7 +37,8 @@ FIX = """(() => {
   };
   document.querySelectorAll('.container').forEach(x=>x.style.display='block');
   document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
-  const tab=document.getElementById('tab-report'); if(tab) tab.classList.add('active');
+  const tab=document.getElementById('tab-report');
+  if(tab){tab.classList.add('active');tab.style.display='block';document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
   renderReport();
   return true;
 })()"""
@@ -44,9 +49,25 @@ SHEET = """() => {
   const dir=root.querySelector('.paper-direction-totals');
   return {
     totalInfo: info?info.textContent.trim():null,
-    dirLines: dir?[...dir.children].map(x=>x.textContent.trim()):[],
+    dirLines: dir?[...dir.children].map(x=>[
+      (x.querySelector('.paper-dir-name')||{}).textContent||'',
+      (x.querySelector('.paper-dir-vol')||{}).textContent||''
+    ]):[],
     countWordsInDir: dir?(dir.textContent.match(/рейс/g)||[]).length:0,
-    groups: root.querySelectorAll('.paper-direction-group').length
+    dividers: root.querySelectorAll('tr.paper-dir-divider').length,
+    sectionRows: root.querySelectorAll('tr.paper-dir-row').length,
+    sectionLabels: [...root.querySelectorAll('tr.paper-dir-row .paper-dir-label')].map(x=>x.textContent.trim()),
+    sectionTrips: [...root.querySelectorAll('tr.paper-dir-row .paper-trip-num')].map(x=>x.textContent.trim()),
+    // Цветовая маркировка: цвет названия в шапке и цвет плашки снизу — один и тот же.
+    headerColors: dir?[...dir.children].map(x=>({
+      name: (x.querySelector('.paper-dir-name')||{}).textContent||'',
+      color: getComputedStyle(x.querySelector('.paper-dir-name')).color
+    })):[],
+    sectionColors: [...root.querySelectorAll('tr.paper-dir-row')].map(tr=>({
+      name: (tr.querySelector('.paper-dir-label')||{}).textContent||'',
+      color: getComputedStyle(tr.querySelector('.paper-dir-label')).borderLeftColor
+    })),
+    matrixRows: root.querySelectorAll('tbody tr:not(.paper-dir-divider):not(.paper-dir-row)').length
   };
 }"""
 
@@ -59,7 +80,8 @@ PROBE = """() => {
     const node=src&&src.querySelector?src:null;
     window.__from.push({
       hasDir:!!(node&&node.querySelector('.paper-direction-totals')),
-      hasGroups:!!(node&&node.querySelector('.paper-direction-groups')),
+      hasSection:!!(node&&node.querySelector('tr.paper-dir-row')),
+      hasDivider:!!(node&&node.querySelector('tr.paper-dir-divider')),
       total:node?((node.querySelector('.paper-total-info')||{}).textContent||null):null
     });
     return result;
@@ -117,8 +139,29 @@ def main():
                     failures.append("счётчик рейсов дублируется в разбивке")
                 if len(sheet["dirLines"]) != 3:
                     failures.append("в шапке не три направления: " + repr(sheet["dirLines"]))
-                if sheet["groups"] != 2:
-                    failures.append("нижних групп не две: " + str(sheet["groups"]))
+                if sheet["dirLines"][0] != ["Гранулят Пушкин", "12 м³"]:
+                    failures.append("строка «как все» в шапке: " + repr(sheet["dirLines"][:1]))
+                if sheet["dividers"] != 1:
+                    failures.append("разделителей нижней части не один: " + str(sheet["dividers"]))
+                if sheet["sectionRows"] != 2:
+                    failures.append("нижних строк не две: " + str(sheet["sectionRows"]))
+                if sheet["sectionLabels"] != ["По месту", "Новгородский пр."]:
+                    failures.append("направления нижних строк: " + repr(sheet["sectionLabels"]))
+                if sheet["sectionTrips"] != ["2", "1"]:
+                    failures.append("номера рейсов нижних строк: " + repr(sheet["sectionTrips"]))
+                header_colors = {item["name"]: item["color"] for item in sheet["headerColors"]}
+                for item in sheet["sectionColors"]:
+                    if header_colors.get(item["name"]) != item["color"]:
+                        failures.append("цвет направления в шапке и внизу разный: "
+                                        + item["name"] + " " + repr(header_colors.get(item["name"]))
+                                        + " / " + repr(item["color"]))
+                if len({item["color"] for item in sheet["sectionColors"]}) != 2:
+                    failures.append("направления покрашены не разными цветами: "
+                                    + repr(sheet["sectionColors"]))
+                # t1 имеет рейс «как все» — остаётся сверху; t2 уехал целиком и
+                # из верхней таблицы уходит.
+                if sheet["matrixRows"] != 1:
+                    failures.append("в верхней таблице осталось не одна строка: " + str(sheet["matrixRows"]))
 
                 page.evaluate(PROBE)
                 page.evaluate("() => exportCurrentReportPNG('regular')")
@@ -132,8 +175,10 @@ def main():
                     node = png["from"][0]
                     if not node["hasDir"]:
                         failures.append("в PNG нет разбивки по направлениям")
-                    if not node["hasGroups"]:
-                        failures.append("в PNG нет нижних групп")
+                    if not node["hasSection"]:
+                        failures.append("в PNG нет нижних строк направлений")
+                    if not node["hasDivider"]:
+                        failures.append("в PNG нет разделителя нижней части")
                     if node["total"] != "Общий объём: 32 м³ · 3 рейса":
                         failures.append("шапка PNG: " + str(node["total"]))
                 if errors:
