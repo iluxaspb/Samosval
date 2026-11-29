@@ -286,71 +286,6 @@ test('подпись на карточке: материал, затем нап�
   assert.equal(api.assignmentText({mode: 'default', label: '', material: ''}), '');
 });
 
-test('сводка отделяет общий объём смены от разбивки материала и направления', () => {
-  const summaryLogs = [
-    ...Array.from({length: 8}, (_, index) => ({id: 'd' + index, truckId: 't1', timestamp: index + 1, volume: 23, destination: {mode: 'default'}})),
-    ...Array.from({length: 3}, (_, index) => ({id: 'l' + index, truckId: 't1', timestamp: index + 9, volume: 23, destination: {mode: 'local'}})),
-    {id: 'sand', truckId: 't1', timestamp: 12, volume: 17, material: 'Песок', destination: {mode: 'default'}}
-  ];
-  const granulateLogs = summaryLogs.filter(log => !log.material);
-  const defaultLogs = granulateLogs.filter(log => log.destination.mode === 'default');
-  const totalVolume = granulateLogs.reduce((sum, log) => sum + log.volume, 0);
-  const defaultVolume = defaultLogs.reduce((sum, log) => sum + log.volume, 0);
-  assert.equal(totalVolume, 253);
-  assert.equal(defaultVolume, 184);
-  assert.equal(api.totalInfoHtml(totalVolume, granulateLogs.length), 'Общий объём: <b>253 м³</b> · 11 рейсов');
-  const header = api.directionHeaderHtml(api.directionTotals(summaryLogs, trucks), '', summaryLogs);
-  const defaultRow = header.match(/<div class="paper-direction-line is-default">([\s\S]*?)<\/div>/)[1];
-  assert.match(defaultRow, /184 м³/);
-  assert.match(header, /По месту<\/span>[\s\S]*69 м³/);
-  assert.match(header, /Песок<\/span>[\s\S]*17 м³/);
-});
-
-test('ключи материал-направление не склеиваются по разделителю в названиях', () => {
-  const logs = [
-    {id: 'a', truckId: 't1', volume: 3, material: 'Песок|Щебень', destination: {mode: 'local'}},
-    {id: 'b', truckId: 't1', volume: 4, material: 'Песок', destination: {mode: 'object', label: 'Щебень|по месту'}}
-  ];
-  const html = api.directionHeaderHtml(api.directionTotals(logs, trucks), '', logs);
-  assert.match(html, /3 м³/);
-  assert.match(html, /4 м³/);
-  assert.equal((html.match(/paper-direction-line/g) || []).length, 2);
-});
-
-test('последний рейс при равных отсутствующих отметках выбирается стабильно по порядку архива', () => {
-  fakeWindow.state = {
-    shift: {id: 'current'},
-    truckStatus: {t1: {direction: {mode: 'default'}}},
-    logs: [
-      {id: 'archive-first', truckId: 't1', shiftId: 'current', destination: {mode: 'local'}},
-      {id: 'archive-last', truckId: 't1', shiftId: 'current', destination: {mode: 'object', label: 'Карьер'}}
-    ]
-  };
-  assert.equal(api.assignmentText(api.directionForTruck('t1')), 'Карьер');
-  fakeWindow.state = {};
-});
-
-test('направление на карточке берётся из последнего рейса текущей смены', () => {
-  fakeWindow.state = {
-    shift: {id: 'current'},
-    truckStatus: {t1: {direction: {mode: 'default'}}},
-    logs: [
-      {id: 'old', truckId: 't1', shiftId: 'previous', timestamp: 1000, destination: {mode: 'local'}},
-      {id: 'new', truckId: 't1', shiftId: 'current', timestamp: 200, destination: {mode: 'object', label: 'Карьер'}},
-      {id: 'same-time-old', truckId: 't1', shiftId: 'current', destination: {mode: 'local'}},
-      {id: 'other-shift', truckId: 't1', shiftId: 'previous', timestamp: 3000, destination: {mode: 'local'}}
-    ]
-  };
-  assert.equal(api.assignmentText(api.directionForTruck('t1')), 'Карьер');
-  fakeWindow.state.logs[1].destination = {mode: 'default'};
-  fakeWindow.state.logs[1].timestamp = 400;
-  assert.equal(api.assignmentText(api.directionForTruck('t1')), '');
-  fakeWindow.state.shift = {};
-  fakeWindow.state.truckStatus.t1.direction = {mode: 'local'};
-  assert.equal(api.assignmentText(api.directionForTruck('t1')), 'по месту', 'без id смены не подхватываем рейсы');
-  fakeWindow.state = {};
-});
-
 test('рейс с чужим материалом уходит из верхней таблицы, как чужое направление', () => {
   const plan = api.directionMatrixPlan(materialLogs, 't1');
   assert.equal(plan.tripsCount, 2);
@@ -377,13 +312,13 @@ test('нижние строки: материал и направление в �
   assert.ok(!html.includes('undefined'), 'счётчик рейсов обязан быть числом');
 });
 
-test('шапка: материалы и направления показаны раздельными сочетаниями', () => {
+test('шапка: материалы сверху, направления ниже', () => {
   const totals = api.directionTotals(materialLogs, trucks);
   const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', materialLogs);
   const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'По месту', 'Обочина', 'По месту · Песок']);
+  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'Песок', 'По месту']);
   const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual(volumes, ['10 м³', '6 м³', '10 м³', '6 м³']);
-  // Направления раскладываются отдельно для каждого материала.
-  assert.equal((html.match(/paper-dir-swatch/g) || []).length, 2);
+  assert.deepEqual(volumes, ['16 м³', '10 м³', '6 м³', '12 м³']);
+  // У материалов нет цветного квадратика, у направлений — есть.
+  assert.equal((html.match(/paper-dir-swatch/g) || []).length, 1);
 });

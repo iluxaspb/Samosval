@@ -60,46 +60,6 @@ export function directionGroups(logs,{objectLabel='',defaultLabel=''}={}) {
 export function directionImportKey(shiftId,group) {
   return group?.mode==='default' ? shiftId : shiftId+':'+group.key;
 }
-export function materialDirectionGroups(logs,{shiftMaterial='',fallbackMaterial='',objectLabel='',defaultLabel=''}={}) {
-  const groups=new Map();
-  for(const log of logs || []) {
-    if(!log || log.isGAI) continue;
-    const material=String(log.material || shiftMaterial || fallbackMaterial || '').trim();
-    if(!material) continue;
-    const key=directionKey(log),compound=JSON.stringify([material,key]);
-    if(!groups.has(compound)) {
-      const group=directionGroups([log],{objectLabel,defaultLabel})[0];
-      groups.set(compound,{...group,material,volume:0,trips:[]});
-    }
-    const group=groups.get(compound),volume=Number(log.volume ?? 0);
-    if(!Number.isFinite(volume) || volume<0) throw Error('Некорректный объём рейса в архиве смены');
-    group.volume=Math.round((group.volume+volume)*1000)/1000;
-    group.trips.push(log);
-  }
-  return [...groups.values()];
-}
-export function materialImportKey(shiftId,material,direction) {
-  return shiftId+':material:'+encodeURIComponent(String(material).trim())+':'+direction;
-}
-export function resolveMaterialImports(shiftId,groups,lineImports={}) {
-  const defaultGroup=groups.find(group=>group.mode==='default');
-  const defaultMaterial=defaultGroup?.material;
-  const entries=groups.map(group=>({group,key:defaultGroup && group.material===defaultMaterial
-    ? directionImportKey(shiftId,group):materialImportKey(shiftId,group.material,group.key)}));
-  const legacyGroup=defaultGroup;
-  const legacyVolume=lineImports[shiftId]?.volume;
-  const aggregateLegacy=legacyVolume!==undefined && groups.length>1 && legacyVolume===groups.reduce((sum,group)=>sum+group.volume,0);
-  const legacyEntry=!aggregateLegacy && legacyGroup && legacyVolume===legacyGroup.volume
-    ? entries.find(item=>item.group===legacyGroup):null;
-  if(legacyVolume!==undefined && !aggregateLegacy && !legacyEntry) throw Error('Перенесённый объём отличается от архива');
-  const alreadyImported=aggregateLegacy ? [] : entries.filter(item=>item!==legacyEntry && lineImports[item.key]);
-  for(const item of alreadyImported) {
-    const old=lineImports[item.key];
-    if(old.volume!==item.group.volume) throw Error('Перенесённый объём отличается от архива');
-  }
-  if(legacyEntry) alreadyImported.push(legacyEntry);
-  return {alreadyImported,pending:aggregateLegacy ? entries : entries.filter(item=>!alreadyImported.includes(item))};
-}
 export function applyVolume(day,source,material,volume) {
   volume=D.numeric(volume);
   if(volume==null || volume<0) throw Error('Некорректный объём материала');
@@ -167,12 +127,17 @@ export async function transferClosedLine(host,shift,archive) {
     let material=String(c.currentMaterial || '').trim();
     let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
     const groupsFor=label=>Array.isArray(archive.logs) && archive.logs.length
-      ? materialDirectionGroups(archive.logs,{shiftMaterial:material,fallbackMaterial:material || 'Материал с Линии',objectLabel:object.name,defaultLabel:label})
-      : [{key:'default',mode:'default',label:label || String(object.name || '').trim(),material,volume:D.numeric(archive.totalVolume) ?? 0,trips:[]}];
+      ? directionGroups(archive.logs,{objectLabel:object.name,defaultLabel:label})
+      : [{key:'default',mode:'default',label:label || String(object.name || '').trim(),volume:D.numeric(archive.totalVolume) ?? 0,trips:[]}];
     const expected=groupsFor(direction),sum=expected.reduce((n,g)=>n+g.volume,0);
     if(Math.abs(sum-Number(archive.totalVolume || 0))>0.0005) throw Error('Направления рейсов не сходятся с объёмом архива');
-    const previous=day.lineImports || {},resolved=resolveMaterialImports(shift.id,expected,previous);
-    if(!resolved.pending.length) {
+    const imports=expected.map(group=>({group,key:directionImportKey(shift.id,group)}));
+    const previous=day.lineImports || {},done=imports.filter(x=>previous[x.key]);
+    if(done.length) {
+      const matches=done.length===imports.length && imports.every(x=>previous[x.key].volume===x.group.volume);
+      // Archives imported by the previous version hold one shift.id entry with the whole volume.
+      const legacy=imports.length>1 && done.length===1 && previous[shift.id]?.volume===Number(archive.totalVolume);
+      if(!matches && !legacy) throw Error('Перенесённый объём отличается от архива');
       await confirm();
       return;
     }
@@ -181,8 +146,7 @@ export async function transferClosedLine(host,shift,archive) {
     c.currentMaterial=material;c.lineDestination=direction;
     c.materials ||= [];
     const destinations=[...(c.destinations || [])];
-    const pending=resolveMaterialImports(shift.id,groupsFor(direction),day.lineImports || {}).pending;
-    const plan=pending.map(({group,key})=>({group,key,material:materialRecord(c,group.material,group.label)}));
+    const plan=groupsFor(direction).map(group=>({group,key:directionImportKey(shift.id,group),material:materialRecord(c,material,group.label)}));
     for(const item of plan) {
       if(!c.materials.some(m=>m.id===item.material.id)) c.materials.push(item.material);
       const label=String(item.material.direction || item.group.label || '').trim();
