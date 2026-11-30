@@ -274,8 +274,8 @@ test('разделы без смены зависят от роли, Линия 
   admin.lobby.setShifts([]);
   const adminSections = byClass(admin.lobby.render(), 'lobby-section-btn').map(node => node.dataset.section);
   assert.ok(adminSections.includes('admin'));
-  assert.ok(adminSections.includes('timesheet'));
-  assert.ok(adminSections.includes('archive'));
+  assert.ok(adminSections.includes('timesheet_history'));
+  assert.ok(adminSections.includes('directories'));
 });
 
 // ---------- подтверждение смены смены ----------

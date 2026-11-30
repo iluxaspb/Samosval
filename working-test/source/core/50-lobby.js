@@ -53,6 +53,19 @@
   };
   const OFFLINE_NOTE = 'Нет связи: заявка уйдёт, когда связь появится.';
   const NO_SHIFT_NOTE = 'Линия и рейсы откроются после входа в смену.';
+  // Разделы приветственного экрана (design «Этап 3»). Идентификаторы те же,
+  // что у сервера (миграция 037), поэтому ответ GET /api/v2/lobby/sections
+  // сопоставляется с подписями напрямую. «Чат» и «Кто онлайн» живут не в
+  // списке разделов, а в блоке «Действия» и в шапке — их видимость тоже
+  // приходит с сервера.
+  const SECTION_CATALOG = Object.freeze([
+    Object.freeze({ id: 'games', label: 'Игры', icon: '🎮' }),
+    Object.freeze({ id: 'timesheet_history', label: 'Табель прошлых смен', icon: '▦' }),
+    Object.freeze({ id: 'directories', label: 'Справочники', icon: '🗄' }),
+    Object.freeze({ id: 'history', label: 'История', icon: '🕘' }),
+    Object.freeze({ id: 'settings', label: 'Настройки', icon: '⚙️' }),
+    Object.freeze({ id: 'admin', label: 'Админка', icon: '👑' })
+  ]);
   const UNKNOWN_OBJECT = 'Объект не указан';
   const UNKNOWN_DATE = 'Дата не указана';
   const UNKNOWN_TYPE = 'Тип смены не указан';
@@ -260,6 +273,10 @@
     // если право появится и его не будет — плитки не будет.
     const canChat = typeof config.canChat === 'function' ? config.canChat : function () { return true; };
     const returnMount = config.returnMount || null;
+    // Сообщаем наружу, открыт ли приветственный экран: по этому признаку
+    // нижнее меню гасит «Линию» и рейсы, пока смена не выбрана.
+    const visibilityListener = typeof config.onVisibility === 'function'
+      ? config.onVisibility : null;
     const activeShiftIdOf = typeof config.activeShiftId === 'function'
       ? config.activeShiftId : function () { return state.activeShiftId; };
 
@@ -267,6 +284,10 @@
       shifts: [],
       myRequests: [],
       incoming: [],
+      // Действующий набор разделов роли с сервера (этап 3). null — сервер ещё
+      // не ответил или недоступен: тогда работает резервный список по правам.
+      sections: null,
+      sectionsRevision: null,
       activeShiftId: null,
       offline: false,
       loading: false,
@@ -278,6 +299,24 @@
       popup: null
     };
     let sequence = 0;
+
+    // Лобби сообщает о себе приложению: колбэком (если задан) и событием —
+    // событие нужно, когда экран создан не навигацией (проверки, встраивание),
+    // чтобы нижнее меню всё равно погасило «Линию» без смены.
+    function notifyVisibility(visible) {
+      const flag = visible === true;
+      if (visibilityListener) {
+        try { visibilityListener(flag); } catch (_) { /* меню обновится само */ }
+      }
+      if (root && typeof root.dispatchEvent === 'function'
+        && typeof root.CustomEvent === 'function') {
+        try {
+          root.dispatchEvent(new root.CustomEvent('samosval-lobby-visibility', {
+            detail: { visible: flag }
+          }));
+        } catch (_) { /* событие не критично */ }
+      }
+    }
 
     function currentUser() {
       const value = typeof config.currentUser === 'function' ? config.currentUser() : config.currentUser;
@@ -388,9 +427,12 @@
       if (pending > 0 && canSeeIncoming()) {
         list.push({ id: 'requests', label: 'Заявки', icon: '📨', count: pending });
       }
-      list.push({ id: 'online', label: 'Кто онлайн', icon: '🟢' });
-      // Чат ещё в разработке: плитка-обещание, нажимать нечего.
-      if (canChat() !== false) {
+      if (onlineAllowed()) {
+        list.push({ id: 'online', label: 'Кто онлайн', icon: '🟢' });
+      }
+      // Чат ещё в разработке: плитка-обещание, нажимать нечего. Видимость
+      // приходит с сервера вместе с остальными разделами (этап 3).
+      if (chatAllowed()) {
         list.push({ id: 'chat', label: 'Чат', icon: '💬', note: SOON_LABEL, disabled: true });
       }
       return list;
@@ -419,16 +461,54 @@
       return false;
     }
 
-    function sectionsForRole() {
+    // Сервер не ответил — резервный список повторяет поведение 1.11.0/1.12.0:
+    // разделы по правам роли. Это именно резерв, а не второй источник правды:
+    // как только приходит GET /api/v2/lobby/sections, рисуется его набор.
+    function fallbackSections() {
       const me = currentUser();
       const list = [];
       if (config.gamesEnabled !== false) list.push({ id: 'games', label: 'Игры', icon: '🎮' });
-      if (hasTab('timesheet')) list.push({ id: 'timesheet', label: 'Табель прошлых смен', icon: '▦' });
-      if (hasTab('archive')) list.push({ id: 'archive', label: 'Справочники', icon: '🗄' });
+      if (hasTab('timesheet')) list.push({ id: 'timesheet_history', label: 'Табель прошлых смен', icon: '▦' });
+      if (hasTab('archive')) list.push({ id: 'directories', label: 'Справочники', icon: '🗄' });
       if (hasTab('report')) list.push({ id: 'history', label: 'История', icon: '🕘' });
       list.push({ id: 'settings', label: 'Настройки', icon: '⚙️' });
       if (me.role === 'admin') list.push({ id: 'admin', label: 'Админка', icon: '👑' });
       return list;
+    }
+
+    // Набор с сервера: порядок и подписи — из каталога, состав — из ответа.
+    // Лишние идентификаторы (новая версия сервера) просто не рисуются, пока
+    // клиент их не знает.
+    function serverSections() {
+      if (!Array.isArray(state.sections)) return null;
+      const list = [];
+      SECTION_CATALOG.forEach(item => {
+        if (state.sections.indexOf(item.id) >= 0) {
+          list.push({ id: item.id, label: item.label, icon: item.icon });
+        }
+      });
+      return list;
+    }
+
+    function sectionsForRole() {
+      const fromServer = serverSections();
+      return fromServer || fallbackSections();
+    }
+
+    // null — сервер набор ещё не присылал: работаем по прежним правилам.
+    function sectionAllowed(id) {
+      if (!Array.isArray(state.sections)) return null;
+      return state.sections.indexOf(id) >= 0;
+    }
+
+    function onlineAllowed() {
+      const fromServer = sectionAllowed('online');
+      return fromServer === null ? true : fromServer;
+    }
+
+    function chatAllowed() {
+      const fromServer = sectionAllowed('chat');
+      return fromServer === null ? canChat() !== false : fromServer;
     }
 
     // ---------- рисование ----------
@@ -556,11 +636,14 @@
       }
       // «Кто онлайн» стоит рядом со «Сменить смену»: экран открывается поверх
       // текущего, поэтому человек не теряет ни смену, ни рабочий экран.
-      const online = el('button', 'lobby-btn lobby-btn-ghost lobby-header-online', 'Кто онлайн');
-      online.type = 'button';
-      online.dataset.action = 'online';
-      online.addEventListener('click', function () { return openOnline(); });
-      headerMount.appendChild(online);
+      // Видимость кнопки — из набора разделов сервера (этап 3).
+      if (onlineAllowed()) {
+        const online = el('button', 'lobby-btn lobby-btn-ghost lobby-header-online', 'Кто онлайн');
+        online.type = 'button';
+        online.dataset.action = 'online';
+        online.addEventListener('click', function () { return openOnline(); });
+        headerMount.appendChild(online);
+      }
       headerMount.hidden = false;
       renderReturnButton();
       return headerMount;
@@ -977,7 +1060,35 @@
       renderHeader();
     }
 
-    async function refresh() {
+    // Действующий набор разделов роли (этап 3). Ошибка или старый сервер — не
+    // повод ломать экран: остаётся резервный список по правам (state.sections
+    // = null). Поэтому здесь нет ни всплывающих ошибок, ни пустого экрана.
+    async function refreshSections() {
+      if (!transport || typeof transport.readLobbySections !== 'function') {
+        state.sections = null;
+        return { ok: false, code: 'transport-unavailable' };
+      }
+      let result;
+      try {
+        result = await transport.readLobbySections();
+      } catch (_) {
+        state.sections = null;
+        if (state.visible) render();
+        return { ok: false, code: 'sections-failed' };
+      }
+      if (!result || result.ok !== true || !Array.isArray(result.sections)) {
+        state.sections = null;
+        state.sectionsRevision = null;
+        if (state.visible) render();
+        return result || { ok: false };
+      }
+      state.sections = result.sections.slice();
+      state.sectionsRevision = Number.isSafeInteger(result.revision) ? result.revision : null;
+      if (state.visible) render();
+      return result;
+    }
+
+    async function refreshShifts() {
       if (!transport || typeof transport.listShifts !== 'function') {
         return { ok: false, code: 'transport-unavailable' };
       }
@@ -1011,6 +1122,18 @@
       return result;
     }
 
+    // Смены и разделы грузятся параллельно, но наружу refresh() отдаёт
+    // результат только после обоих ответов: тест и вызов «обнови экран»
+    // видят уже цельный экран.
+    async function refresh() {
+      const sectionsTask = refreshSections();
+      try {
+        return await refreshShifts();
+      } finally {
+        await sectionsTask;
+      }
+    }
+
     // ---------- видимость и жизнь ----------
 
     function show() {
@@ -1018,6 +1141,7 @@
       state.browsing = false;
       if (mount) mount.hidden = false;
       renderReturnButton();
+      notifyVisibility(true);
     }
 
     // Скрыть по делу: вход в смену, переход в раздел. Отдельно от «ещё не
@@ -1026,6 +1150,7 @@
       state.visible = false;
       if (mount) mount.hidden = true;
       renderReturnButton();
+      notifyVisibility(false);
     }
 
     // Совместимость: прежнее имя скрытия экрана.
@@ -1144,12 +1269,19 @@
     let started = false;
     function onReturnClick() {
       // «← Лобби» возвращает ровно туда, откуда ушли: в приветственный экран.
+      // Приложение само гасит полноэкранные разделы (табель) через onReturn.
+      if (typeof config.onReturn === 'function') {
+        try { config.onReturn(); } catch (_) { /* экран закроется сам */ }
+      }
       show();
       render();
     }
     function start() {
       if (started) return api;
       started = true;
+      // Экран публикует себя приложению: навигация спрашивает действующий
+      // лобби, даже если создала его не она (проверки, встраивание).
+      if (root && typeof root === 'object') root.__wtLobby = api;
       if (typeof root.addEventListener === 'function') {
         root.addEventListener('samosval-working-test-shifts', onShiftsEvent);
         root.addEventListener('online', onOnline);
@@ -1167,6 +1299,7 @@
     function destroy() {
       if (!started) return;
       started = false;
+      if (root && root.__wtLobby === api) { try { delete root.__wtLobby; } catch (_) { root.__wtLobby = null; } }
       if (typeof root.removeEventListener === 'function') {
         root.removeEventListener('samosval-working-test-shifts', onShiftsEvent);
         root.removeEventListener('online', onOnline);
@@ -1185,6 +1318,7 @@
       render: render,
       renderHeader: renderHeader,
       refresh: refresh,
+      refreshSections: refreshSections,
       setShifts: setShifts,
       setMyRequests: setMyRequests,
       setIncoming: setIncoming,
@@ -1197,6 +1331,17 @@
       // Пока лобби открыто или активной смены нет, Линия и рейсы недоступны:
       // человек ещё не выбрал смену. Решение принимает экран, навигация
       // только спрашивает. Остальные вкладки работают всегда.
+      // Настройка главная: раздел, включённый администратором, открывается
+      // даже без права в матрице прав (кроме админки). Навигация спрашивает
+      // это у экрана, чтобы плитка вела в настоящий раздел, а не в «Нет
+      // доступа».
+      allowsTab: function (name) {
+        const map = { archive: 'directories', report: 'history', admin: 'admin' };
+        const section = map[name];
+        if (!section || section === 'admin') return false;
+        const list = Array.isArray(state.sections) ? state.sections : null;
+        return !!list && list.indexOf(section) >= 0;
+      },
       blocksTab: function (name) {
         if (name !== 'line') return false;
         if (state.visible === true) return true;
@@ -1222,7 +1367,8 @@
           activeShiftId: activeShiftIdOf(),
           offline: !onlineNow(),
           visible: state.visible,
-          browsing: state.browsing
+          browsing: state.browsing,
+          sections: Array.isArray(state.sections) ? state.sections.slice() : null
         };
       }
     };

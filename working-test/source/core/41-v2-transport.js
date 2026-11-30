@@ -314,6 +314,112 @@
       return { ok: true, retried: !!response.retried };
     }
 
+    // Разделы приветственного экрана (design «Этап 3»). Сервер отдаёт уже
+    // действующий набор роли: настройка в админке может только сужать права,
+    // поэтому клиент ничего не добавляет от себя. Принимаем и список, и карту
+    // «раздел → видно»: контракт сервера ещё закрепляется, а лобби не должно
+    // падать из-за формы ответа.
+    function lobbySectionIds(input) {
+      const out = [];
+      if (Array.isArray(input)) {
+        for (const value of input) {
+          if (isNonEmptyString(value) && out.indexOf(value) < 0) out.push(value);
+        }
+        return out;
+      }
+      if (isRecord(input)) {
+        for (const key of Object.keys(input)) {
+          if (input[key] === true && out.indexOf(key) < 0) out.push(key);
+        }
+        return out;
+      }
+      return null;
+    }
+
+    function lobbyMatrix(input) {
+      if (!isRecord(input)) return null;
+      const out = {};
+      for (const role of Object.keys(input)) {
+        const row = input[role];
+        if (!isRecord(row)) return null;
+        const cells = {};
+        for (const section of Object.keys(row)) {
+          if (typeof row[section] !== 'boolean') return null;
+          cells[section] = row[section];
+        }
+        out[role] = cells;
+      }
+      return Object.keys(out).length ? out : null;
+    }
+
+    async function readLobbySections() {
+      const response = await call('/api/v2/lobby/sections', { method: 'GET' });
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections' }, { retried: !!response.retried });
+      }
+      if (data.format !== undefined && data.format !== 'samosval-lobby-sections') {
+        return failure('invalid-api-response', { reason: 'lobby-sections-format' }, { retried: !!response.retried });
+      }
+      const raw = data.sections !== undefined ? data.sections : data.allowed;
+      const sections = lobbySectionIds(raw);
+      if (!sections) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-list' }, { retried: !!response.retried });
+      }
+      return {
+        ok: true,
+        sections,
+        revision: isRevision(data.revision) ? data.revision : null,
+        role: isNonEmptyString(data.role) ? data.role : '',
+        retried: !!response.retried
+      };
+    }
+
+    async function readLobbySectionsAdmin() {
+      const response = await call('/api/v2/lobby/sections/admin', { method: 'GET' });
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-admin' }, { retried: !!response.retried });
+      }
+      if (data.format !== undefined && data.format !== 'samosval-lobby-sections') {
+        return failure('invalid-api-response', { reason: 'lobby-sections-format' }, { retried: !!response.retried });
+      }
+      const matrix = lobbyMatrix(data.sections !== undefined ? data.sections : data.matrix);
+      if (!matrix) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-matrix' }, { retried: !!response.retried });
+      }
+      if (!isRevision(data.revision)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-revision' }, { retried: !!response.retried });
+      }
+      return { ok: true, matrix, revision: data.revision, retried: !!response.retried };
+    }
+
+    // Сохранение матрицы. Ревизия обязательна: без неё сервер не может
+    // заметить, что настройки уже изменил другой администратор. Тело повторяет
+    // форму GET /admin (`sections` — карта роль → раздел → видно).
+    async function saveLobbySections(input) {
+      const settings = input || {};
+      const matrix = lobbyMatrix(settings.matrix);
+      if (!matrix) return failure('invalid-argument', { field: 'matrix' });
+      if (!isRevision(settings.revision)) return failure('invalid-argument', { field: 'revision' });
+      const response = await call('/api/v2/lobby/sections/admin', {
+        method: 'POST',
+        body: { revision: settings.revision, sections: matrix }
+      });
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-save' }, { retried: !!response.retried });
+      }
+      return {
+        ok: true,
+        revision: isRevision(data.revision) ? data.revision : settings.revision + 1,
+        retried: !!response.retried
+      };
+    }
+
     async function readShiftSnapshot(input) {
       const settings = input || {};
       const shiftId = settings.shiftId;
@@ -848,6 +954,9 @@
       readJoinRequests,
       readPresenceOverview,
       presenceHeartbeat,
+      readLobbySections,
+      readLobbySectionsAdmin,
+      saveLobbySections,
       readShiftSnapshot,
       createShift,
       changeShiftObject,

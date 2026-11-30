@@ -437,6 +437,8 @@
     if (tab === 'plugins') renderPluginsList();
     if (tab === 'console') renderConsole();
     if (tab === 'appsettings') renderAppSettingsIfActive();
+    // Матрица разделов приветственного экрана (52-lobby-settings.js).
+    if (tab === 'lobby' && typeof window.renderLobbySectionsAdmin === 'function') window.renderLobbySectionsAdmin();
   }
 
   // Регистрация обработчика откладывается до конца загрузки документа:

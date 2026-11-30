@@ -7,6 +7,119 @@
   let lobby = null;
   let onlineScreen = null;
   let presenceBeacon = null;
+  // Экран админки «Приветственный экран» (52-lobby-settings.js). Создаётся
+  // при первом открытии вкладки и живёт до смены пользователя.
+  let lobbySettingsScreen = null;
+  let lobbySettingsTransport = null;
+  // Цепочки плиток лобби (53-lobby-routes.js).
+  let lobbyRoutes = null;
+
+  // Цепочки плиток лобби (53-lobby-routes.js, решение 01.12.2026):
+  // каждая плитка ведёт прямо в свой экран, а возврат — в лобби, а не на
+  // «Линию». Рабочие экраны открывает только вход в смену.
+  // Маршруты не зависят от v2-моста: плитка должна работать и до его поднятия.
+  function ensureLobbyRoutes() {
+    if (typeof WorkingTestLobbyRoutes !== 'undefined' && !lobbyRoutes) {
+      lobbyRoutes = WorkingTestLobbyRoutes.createLobbyRoutes({
+        handlers: {
+          games: function () {
+            const entry = document.getElementById('arcade-entry');
+            if (!entry) return false;
+            entry.click();
+            return true;
+          },
+          timesheet_history: function () {
+            // Лобби уступает экран только живому табелю: если табель не
+            // открылся, человек остаётся на приветственном экране.
+            void openTabelV2(false).then(function (opened) {
+              if (opened === true && lobby) { try { lobby.browseAway(); } catch (_) { /* уже скрыто */ } }
+            }).catch(function () { /* табель не открылся — остаёмся в лобби */ });
+            return true;
+          },
+          directories: function () { switchTab('archive', null); return true; },
+          history: function () {
+            const version = document.querySelector('#mainHeader .version-text');
+            if (!version) return false;
+            version.click();
+            return true;
+          },
+          settings: function () {
+            if (typeof openSettingsModal !== 'function') return false;
+            openSettingsModal();
+            return true;
+          },
+          admin: function () { switchTab('admin', null); return true; },
+          online: function () {
+            if (!onlineScreen) return false;
+            onlineScreen.open();
+            return true;
+          },
+          start: function () {
+            if (typeof openStartShiftModal !== 'function') return false;
+            openStartShiftModal();
+            return true;
+          },
+          manage: function () {
+            if (typeof window.openShiftManagement !== 'function') return false;
+            window.openShiftManagement();
+            return true;
+          },
+          requests: function () {
+            if (!lobby) return false;
+            lobby.show();
+            lobby.render();
+            const block = document.querySelector('#lobbyScreen .lobby-incoming');
+            if (block && typeof block.scrollIntoView === 'function') {
+              try { block.scrollIntoView({ block: 'start' }); } catch (_) { /* прокрутка не критична */ }
+            }
+            return true;
+          }
+        },
+        notify: function (message, isError) {
+          if (isError) { if (typeof showError === 'function') showError(message); }
+          else if (typeof showToastEl === 'function') showToastEl(message, false);
+        }
+      });
+    }
+    return lobbyRoutes;
+  }
+
+  // Действующий приветственный экран: свой или опубликованный модулем лобби.
+  function currentLobby() {
+    if (lobby) return lobby;
+    return (typeof window !== 'undefined' && window.__wtLobby) || null;
+  }
+
+  function openLobbyRoute(id) {
+    const routes = ensureLobbyRoutes();
+    if (!routes) return { ok: false, id: id, code: 'unavailable' };
+    return routes.open(id);
+  }
+
+  // «← Лобби» — одна кнопка на всё приложение (она вне шапки, поэтому видна и
+  // в сжатой админке, и поверх табеля). Возврат обязан погасить полноэкранный
+  // табель: он рисуется выше лобби и иначе остался бы поверх.
+  function onLobbyReturn() {
+    try { if (globalThis.__tabelV2Instance) globalThis.__tabelV2Instance.hide(); } catch (_) { /* уже скрыт */ }
+    document.querySelectorAll('.nav-btn').forEach(e => e.classList.remove('active'));
+  }
+  // Нижнее меню в лобби: «Линия» неактивна, пока смена не выбрана. Нажатие
+  // показывает «Сначала войдите в смену» и не уводит с приветственного экрана.
+  // Событие приходит от самого лобби (50-lobby.js), поэтому правило работает
+  // и для экрана, созданного не здесь.
+  window.addEventListener('samosval-lobby-visibility', function (event) {
+    const detail = event && event.detail;
+    updateLobbyNav(!!(detail && detail.visible === true));
+  });
+  function updateLobbyNav(visible) {
+    const line = document.getElementById('nav-line');
+    if (!line) return;
+    // Тот же запрет нужен и внешним экранам (проверки, плагины): открытый
+    // лобби закрывает «Линию» в нижнем меню.
+    line.classList.toggle('is-lobby-locked', visible === true);
+    if (visible === true) line.setAttribute('aria-disabled', 'true');
+    else line.removeAttribute('aria-disabled');
+  }
   function shiftRights() {
     return {
       start_shift: typeof hasPermission === 'function' && hasPermission('start_shift'),
@@ -109,6 +222,7 @@
       if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
       if (presenceBeacon) { try { presenceBeacon.stop(); } catch (_) { /* уже остановлен */ } presenceBeacon = null; }
       if (onlineScreen) { try { onlineScreen.destroy(); } catch (_) { /* уже снят */ } onlineScreen = null; }
+      if (lobbySettingsScreen) { try { lobbySettingsScreen.destroy(); } catch (_) { /* уже снят */ } lobbySettingsScreen = null; }
       const lobbyMount = document.getElementById('lobbyScreen');
       if (lobbyMount) { lobbyMount.textContent = ''; lobbyMount.hidden = true; }
       const onlineMount = document.getElementById('onlineSheet');
@@ -132,6 +246,7 @@
       if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
       if (presenceBeacon) { try { presenceBeacon.stop(); } catch (_) { /* уже остановлен */ } presenceBeacon = null; }
       if (onlineScreen) { try { onlineScreen.destroy(); } catch (_) { /* уже снят */ } onlineScreen = null; }
+      if (lobbySettingsScreen) { try { lobbySettingsScreen.destroy(); } catch (_) { /* уже снят */ } lobbySettingsScreen = null; }
       shiftUiBridge = bridge;
     }
     if (!shiftSelector) {
@@ -228,6 +343,7 @@
           mount: document.getElementById('lobbyScreen'),
           headerMount: document.getElementById('shiftHeaderLobby'),
           returnMount: document.getElementById('lobbyReturnBtn'),
+          onReturn: onLobbyReturn,
           transport: bridge.transport,
           journal: journal,
           currentUser: lobbyUser,
@@ -235,16 +351,9 @@
           hasPermission: function (action) {
             return typeof hasPermission === 'function' && hasPermission(action) === true;
           },
-          onStartShift: function () {
-            return typeof openStartShiftModal === 'function' ? openStartShiftModal() : null;
-          },
-          onManageShifts: function () {
-            return typeof window.openShiftManagement === 'function' ? window.openShiftManagement() : null;
-          },
-          onRequests: function () {
-            // Список заявок уже внутри лобби: кнопка только возвращает к нему.
-            try { lobby.show(); } catch (_) { /* лобби уже открыто */ }
-          },
+          onStartShift: function () { return openLobbyRoute('start'); },
+          onManageShifts: function () { return openLobbyRoute('manage'); },
+          onRequests: function () { return openLobbyRoute('requests'); },
           // Чат ещё не сделан: пока права на чат в матрице нет, плитка-обещание
           // видна всем активным. Как только право появится — его отсутствие
           // скроет плитку (решение владельца 01.12.2026).
@@ -275,6 +384,8 @@
           describeError: function (result) { return shiftManagement ? shiftManagement.describe(result) : ''; },
           online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; },
           hasTab: function (tab) { return typeof hasTabAccess === 'function' ? hasTabAccess(tab) : false; },
+          // Меню гасит «Линию», пока лобби открыт и смены нет.
+          onVisibility: function (visible) { updateLobbyNav(visible); },
           gamesEnabled: true,
           // Заявки читаются только по сменам, которыми человек управляет;
           // права на кнопки повторяют серверные правила (наблюдатель — админ).
@@ -310,31 +421,15 @@
             try { lobby.dismiss(); } catch (_) { /* уже скрыт */ }
             try { renderAll(); } catch (_) { /* экран обновится тиком */ }
           },
+          // Плитка ведёт прямо в свой экран (53-lobby-routes.js). Разделы-
+          // вкладки сами уводят с лобби, окна открываются поверх него: закрыл
+          // окно — снова видишь лобби, а не пустую «Линию».
           onSection: function (id) {
-            try {
-              lobby.browseAway();
-              if (id === 'games') {
-                const entry = document.getElementById('arcade-entry');
-                if (entry) entry.click();
-                return;
-              }
-              if (id === 'timesheet') { openTabelV2(false); return; }
-              if (id === 'history') {
-                const version = document.querySelector('#mainHeader .version-text');
-                if (version) version.click();
-                return;
-              }
-              if (id === 'settings') { openSettingsModal(); return; }
-              switchTab(id, null);
-            } catch (error) {
-              if (typeof showError === 'function') showError(error.message);
-            }
+            return openLobbyRoute(id);
           },
           // «Кто онлайн» из лобби и из шапки смены открывает один и тот же
           // лист поверх экрана (51-online.js).
-          onOnline: function () {
-            if (onlineScreen) { try { onlineScreen.open(); } catch (_) { /* лист не открылся */ } }
-          }
+          onOnline: function () { return openLobbyRoute('online'); }
         });
         lobby.start();
         lobby.refresh();
@@ -400,6 +495,65 @@
     // Снимок выбранной смены читается сразу, а не через интервал опроса:
     // иначе после переключения экран ждал бы следующего тика.
     try { ui.bridge.handle?.wake?.(); } catch (_) { /* тик не критичен для выбора */ }
+    return true;
+  };
+  // Админский экран «Приветственный экран» (этап 3): матрица разделов по
+  // ролям. Чтение и сохранение — через транспорт v2. Пока мост не поднят,
+  // экран честно показывает значения по умолчанию и не даёт сохранить.
+  window.renderLobbySectionsAdmin = function () {
+    const mount = document.getElementById('lobbySettingsRoot');
+    if (!mount) return null;
+    if (typeof WorkingTestLobbySettings === 'undefined') {
+      mount.textContent = 'Настройка недоступна в этой версии приложения.';
+      return null;
+    }
+    const bridge = shiftBridge();
+    const transport = bridge && bridge.transport ? bridge.transport : null;
+    if (lobbySettingsScreen && lobbySettingsTransport !== transport) {
+      try { lobbySettingsScreen.destroy(); } catch (_) { /* уже снят */ }
+      lobbySettingsScreen = null;
+    }
+    if (!lobbySettingsScreen) {
+      lobbySettingsTransport = transport;
+      lobbySettingsScreen = WorkingTestLobbySettings.createLobbySettings({
+        doc: document,
+        mount: mount,
+        transport: transport,
+        confirm: function (title, message, opts) {
+          return typeof window.showConfirmModal === 'function'
+            ? window.showConfirmModal(title, message, opts)
+            : Promise.resolve(false);
+        },
+        notify: function (message, isError) {
+          if (isError) { if (typeof showError === 'function') showError(message); }
+          else if (typeof showToastEl === 'function') showToastEl(message, false);
+        },
+        onChange: function () {
+          // Настройка меняет то, что видит роль до входа в смену: обновляем
+          // лобби сразу, не дожидаясь следующего опроса списка смен.
+          try { if (lobby) void lobby.refreshSections(); } catch (_) { /* обновится тиком */ }
+        }
+      });
+    }
+    void lobbySettingsScreen.load();
+    return lobbySettingsScreen;
+  };
+  // Кнопка «← Лобби» поверх табеля (см. shell.html): табель занимает весь
+  // экран, поэтому возврат из «Табеля прошлых смен» идёт своей кнопкой и
+  // всегда ведёт в лобби, а не на «Линию».
+  // Плитка лобби может открыть свой раздел и из плагина/теста: маршруты —
+  // единственный вход в экраны приветственного экрана (53-lobby-routes.js).
+  window.openLobbySection = function (id) { return openLobbyRoute(id); };
+  // Возврат на приветственный экран по кнопке «← Лобби». Вызывается прямо из
+  // разметки (shell.html), поэтому не зависит от того, успел ли модуль лобби
+  // повесить свой обработчик: сначала гасим полноэкранные разделы, затем
+  // показываем лобби.
+  window.returnToLobby = function () {
+    onLobbyReturn();
+    const screen = currentLobby();
+    if (screen) {
+      try { screen.show(); screen.render(); } catch (_) { /* экран обновится тиком */ }
+    }
     return true;
   };
   // Лист управления сменой: только реальные операции v2. Пока мост выключен,
@@ -819,11 +973,18 @@
     // Лобби — базовый экран: без входа в смену Линия и рейсы не открываются,
     // иначе человек проваливался бы в пустой экран «Смена не начата».
     // Понятное сообщение показываем только на нажатие, не на служебный вызов.
-    if (lobby && typeof lobby.blocksTab === 'function' && lobby.blocksTab(name)) {
+    const screen = currentLobby();
+    if (screen && typeof screen.blocksTab === 'function' && screen.blocksTab(name)) {
       if (btn) showError('Сначала войдите в смену');
       return;
     }
-    if (!name.startsWith('plugin-') && name !== 'admin' && !hasTabAccess(name)) { showError('Нет доступа'); return; }
+    // Раздел, включённый в настройке приветственного экрана, открывается и
+    // без права в матрице прав (решение 01.12.2026). Админка — исключение:
+    // её проверка стоит выше и настройкой не обходится.
+    const allowedByLobby = !!(screen && typeof screen.allowsTab === 'function'
+      && screen.allowsTab(name));
+    if (!name.startsWith('plugin-') && name !== 'admin' && !hasTabAccess(name)
+      && !allowedByLobby) { showError('Нет доступа'); return; }
     // === SECURITY: до загрузки прав разрешена только вкладка line ===
     if (!permissionsLoaded && name !== 'line' && name !== 'admin') {
       showError('Подождите, идёт загрузка прав...'); return;
@@ -839,7 +1000,7 @@
     if (name === 'report') showGAITable = false;
     // Раздел открылся — лобби уступает экран. Вернуться можно кнопкой
     // «← Лобби» в шапке (она видна, когда смены нет).
-    if (lobby) { try { lobby.browseAway(); } catch (_) { /* лобби уже скрыто */ } }
+    if (screen) { try { screen.browseAway(); } catch (_) { /* лобби уже скрыто */ } }
     if (pluginTabs[name]) pluginTabs[name].render(pluginTabs[name].container); else renderAll();
   }
 
@@ -877,7 +1038,9 @@
     if (overlay) overlay.remove();
   }
   async function openTabelV2(settingsOnly, requestFirst = false) {
-    if (tabelV2Opening) return;
+    // Возвращает true, если табель действительно открылся: по этому признаку
+    // кнопка «← Лобби» показывается только поверх живого табеля.
+    if (tabelV2Opening) return false;
     tabelV2Opening = true;
     showTabelOpeningIndicator();
     try {
@@ -893,7 +1056,7 @@
       }
       if (isNasRuntime() && !(state.objects && state.objects.length)) {
         showError('Справочник объектов ещё не загружен. Проверьте связь с сервером Ubuntu и откройте табель снова.');
-        return;
+        return false;
       }
       const module = await import(new URL('./working-test/tabel-v2/entry.mjs', document.baseURI).href);
       await module.open(tabelV2Host(), settingsOnly, {requestFirst});
@@ -904,7 +1067,8 @@
       // Табель подсвечивается в нижней панели, остальные вкладки гаснут.
       document.querySelectorAll('.nav-btn').forEach(e=>e.classList.remove('active'));
       const nb = document.getElementById('nav-tabel-v2'); if (nb) nb.classList.add('active');
-    } catch (error) { showError(error.message || 'Табель не открылся'); } finally { hideTabelOpeningIndicator(); tabelV2Opening = false; }
+      return true;
+    } catch (error) { showError(error.message || 'Табель не открылся'); return false; } finally { hideTabelOpeningIndicator(); tabelV2Opening = false; }
   }
 
   // Фоновая предзагрузка модулей табеля: после старта приложения, в свободное

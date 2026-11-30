@@ -91,9 +91,6 @@
       <!-- Индикатор смены и «Сменить смену» на приветственном экране
            (50-lobby.js). Пока смена не выбрана, блок пуст. -->
       <div id="shiftHeaderLobby" class="lobby-header-lobby" hidden></div>
-      <!-- «← Лобби»: возврат на приветственный экран из раздела, когда
-           активной смены нет (50-lobby.js управляет видимостью). -->
-      <button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden>← Лобби</button>
       <div class="stats-bar-compact">
         <div class="stat-item">На линии: <b id="activeLineCount">0 маш.</b></div>
         <div class="stat-item">Рейсов: <b id="totalTrips">0</b></div>
@@ -106,6 +103,12 @@
 
 <!-- Приветственный экран «Лобби»: открытые смены и заявки на вход. -->
 <div id="lobbyScreen" class="lobby-screen" hidden></div>
+
+<!-- «← Лобби»: возврат на приветственный экран из любого раздела, когда
+     активной смены нет (50-lobby.js управляет видимостью). Кнопка живёт вне
+     шапки: в админке шапка сжата, а табель занимает весь экран. -->
+<button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden
+        onclick="returnToLobby()">← Лобби</button>
 
 <!-- Экран «Кто сейчас онлайн» (51-online.js): лист поверх текущего экрана. -->
 <div id="onlineSheet" class="online-sheet-mount" hidden></div>
@@ -257,6 +260,7 @@
       <button class="admin-tab-btn active" onclick="switchAdminTab('requests', this)">Заявки</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('users', this)">Юзеры</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('permissions', this)">Права</button>
+      <button class="admin-tab-btn" onclick="switchAdminTab('lobby', this)">🏠 Лобби</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('plugins', this)">🧩 Расширения</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('console', this)">🖥 Консоль</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('appsettings', this)">⚙️ Настройки</button>
@@ -280,6 +284,13 @@
       <div class="form-group"><select id="permRoleSelect" class="form-control" onchange="renderPermissionsMatrix()"><option value="foreman">🔧 Прораб</option><option value="senior_foreman">👑 Старший прораб</option><option value="master">🛠 Мастер</option><option value="lopater">🪏 Лопатер</option><option value="viewer">👁 Наблюдатель</option></select></div>
       <div id="permissionsMatrixContainer" class="permissions-matrix"></div>
       <button class="btn btn-quick btn-save-permissions" onclick="savePermissions()">💾 Сохранить</button>
+    </div>
+
+    <!-- Приветственный экран: какие разделы роль видит до входа в смену.
+         Матрица и сохранение — 52-lobby-settings.js, экран открывается
+         функцией renderLobbySectionsAdmin() из 19-navigation.js. -->
+    <div id="admin-sub-lobby" class="admin-section">
+      <div id="lobbySettingsRoot"></div>
     </div>
 
     <div id="admin-sub-plugins" class="admin-section">

@@ -468,6 +468,29 @@
     .admin-section { display: none; }
     .admin-section.active { display: block; animation: tabFadeSlide 0.3s; }
 
+    /* Приветственный экран: матрица «раздел × роль» (52-lobby-settings.js).
+       Таблица прокручивается только внутри своего блока, страница по ширине
+       не разъезжается. Клетка не ниже 44 точек, только переменные темы. */
+    .lobby-settings { display: flex; flex-direction: column; gap: 8px; }
+    .lobby-settings-note { margin: 0; font-size: 12px; line-height: 1.35; color: var(--muted); }
+    .lobby-settings-locked { font-size: 11px; }
+    .lobby-settings-error { margin: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--danger); color: var(--danger); background: var(--bg); font-size: 12px; font-weight: 700; }
+    .lobby-settings-loading { margin: 0; font-size: 12px; color: var(--muted); }
+    .lobby-settings-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+    .lobby-matrix { border-collapse: collapse; width: 100%; table-layout: fixed; }
+    .lobby-matrix th, .lobby-matrix td { padding: 4px 1px; text-align: center; }
+    .lobby-matrix thead th { font-size: 10px; line-height: 1.15; color: var(--muted); font-weight: 700; padding: 8px 1px; }
+    .lobby-matrix-role { width: 44px; writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; vertical-align: bottom; letter-spacing: 0.2px; }
+    .lobby-matrix-corner { text-align: left !important; padding-left: 6px !important; font-size: 11px; }
+    .lobby-matrix-section { width: 82px; text-align: left !important; padding-left: 6px !important; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--card); z-index: 1; }
+    .lobby-perm { width: 44px; height: 44px; min-width: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); font-size: 16px; font-weight: 800; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-touch-callout: none; }
+    .lobby-perm.is-on { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .lobby-perm.is-locked { opacity: 0.45; cursor: not-allowed; }
+    .lobby-perm:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .lobby-settings-status { margin: 0; min-height: 18px; font-size: 12px; color: var(--muted); }
+    .lobby-settings-save { width: 100%; min-height: 46px; background: var(--primary); color: #fff; font-size: 14px; }
+    .lobby-settings-save:disabled { background: var(--muted); opacity: 0.7; }
+
     .user-row { background: var(--bg); padding: 12px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--border); }
     .user-row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;}
     .user-email { font-size: 13px; font-weight: 700; word-break: break-all; }

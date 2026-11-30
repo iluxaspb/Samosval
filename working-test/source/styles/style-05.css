@@ -244,11 +244,18 @@ a[role="button"], summary, .tab-btn, .admin-tab-btn,
 
 /* «← Лобби» в шапке: возврат из раздела, когда активной смены нет. */
 .lobby-return-btn {
-  min-height: 44px; padding: 8px 12px; margin-top: 4px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--bg); color: var(--text);
-  font-size: 12px; font-weight: 800; cursor: pointer;
+  position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 8px;
+  z-index: 10060; min-height: 44px; padding: 8px 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text);
+  font-size: 13px; font-weight: 800; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
 }
 .lobby-return-btn:active { transform: scale(0.98); }
+/* Нижнее меню в лобби: «Линия» ждёт входа в смену. Нажатие объясняет
+   причину и не уводит с приветственного экрана. */
+.nav-btn.is-lobby-locked { color: var(--muted); opacity: 0.55; }
+.nav-btn.is-lobby-locked:active { transform: none; }
 .lobby-header-lobby { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lobby-header-indicator { font-size: 12px; font-weight: 700; color: var(--text); min-width: 0; }
 .lobby-header-change { min-height: 44px; padding: 6px 12px; font-size: 12px; }
