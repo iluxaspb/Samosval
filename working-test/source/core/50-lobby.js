@@ -656,6 +656,21 @@
       if (!returnMount) return null;
       const visible = state.visible !== true && !isNonEmptyString(activeShiftIdOf());
       returnMount.hidden = !visible;
+      // Табель — отдельный полноэкранный слой и закрыл бы шапку с кнопкой.
+      // Пока кнопка нужна, сообщаем приложению высоту шапки: табель начнётся
+      // под ней (style-05.css, body.lobby-back-open). Без кнопки класс снят и
+      // табель снова занимает весь экран.
+      if (doc.body && doc.body.classList) {
+        doc.body.classList.toggle('lobby-back-open', visible);
+        if (visible) {
+          const header = doc.getElementById('mainHeader');
+          const height = header && typeof header.offsetHeight === 'number'
+            ? header.offsetHeight : 0;
+          if (height > 0 && doc.documentElement && doc.documentElement.style) {
+            doc.documentElement.style.setProperty('--lobby-back-top', height + 'px');
+          }
+        }
+      }
       return returnMount;
     }
 

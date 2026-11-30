@@ -242,16 +242,27 @@ a[role="button"], summary, .tab-btn, .admin-tab-btn,
 }
 .lobby-denied-text { font-size: 15px; font-weight: 800; color: var(--danger); line-height: 1.35; }
 
-/* «← Лобби» в шапке: возврат из раздела, когда активной смены нет. */
+/* «← Лобби» в шапке: возврат из раздела, когда активной смены нет.
+   Кнопка в потоке шапки под верхней строкой — не перекрывает sync-dot,
+   «Настройки», «!» и подпись пользователя. */
 .lobby-return-btn {
-  position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: 8px;
-  z-index: 10060; min-height: 44px; padding: 8px 12px; border-radius: 12px;
-  border: 1px solid var(--border); background: var(--card); color: var(--text);
-  font-size: 13px; font-weight: 800; cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; min-width: 44px; padding: 6px 12px; margin: 2px 0 4px;
+  border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text);
+  font-size: 13px; font-weight: 800; cursor: pointer; line-height: 1;
   -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
 }
+.lobby-return-btn[hidden] { display: none; }
 .lobby-return-btn:active { transform: scale(0.98); }
+
+/* Табель рисуется отдельным полноэкранным слоем (z-index 10050) и закрывал бы
+   шапку вместе с «← Лобби». Пока кнопка возврата нужна, табель начинается под
+   шапкой: высота шапки приходит из 50-lobby.js переменной --lobby-back-top. */
+body.lobby-back-open .tn-app {
+  top: var(--lobby-back-top, 0px) !important;
+  height: calc(100dvh - 56px - var(--lobby-back-top, 0px)) !important;
+}
 /* Нижнее меню в лобби: «Линия» ждёт входа в смену. Нажатие объясняет
    причину и не уводит с приветственного экрана. */
 .nav-btn.is-lobby-locked { color: var(--muted); opacity: 0.55; }

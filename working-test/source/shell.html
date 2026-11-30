@@ -78,6 +78,12 @@
       </div>
       <button class="gear-btn" onclick="openSettingsModal()" title="Настройки">⚙️</button>
     </div>
+    <!-- «← Лобби»: возврат на приветственный экран из раздела, когда активной
+         смены нет (50-lobby.js управляет видимостью). Кнопка стоит в потоке
+         шапки под верхней строкой: так она не перекрывает ни одну кнопку
+         шапки и остаётся на месте в сжатой админке. -->
+    <button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden
+            onclick="returnToLobby()">← Лобби</button>
 
     <div id="headerExtraContent">
       <div class="header-main-row header-main-row-top">
@@ -103,12 +109,6 @@
 
 <!-- Приветственный экран «Лобби»: открытые смены и заявки на вход. -->
 <div id="lobbyScreen" class="lobby-screen" hidden></div>
-
-<!-- «← Лобби»: возврат на приветственный экран из любого раздела, когда
-     активной смены нет (50-lobby.js управляет видимостью). Кнопка живёт вне
-     шапки: в админке шапка сжата, а табель занимает весь экран. -->
-<button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden
-        onclick="returnToLobby()">← Лобби</button>
 
 <!-- Экран «Кто сейчас онлайн» (51-online.js): лист поверх текущего экрана. -->
 <div id="onlineSheet" class="online-sheet-mount" hidden></div>
