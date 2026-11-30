@@ -29,7 +29,7 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
   const req = fakeRequest({ method, headers });
   const res = fakeResponse();
   const sent = [];
-  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], presenceHeartbeat: [], presenceOverview: [] };
+  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], presenceHeartbeat: [], presenceOverview: [], lobbySections: [], lobbySectionsAdmin: [], lobbySectionsSave: [] };
   const defaultActor = { uid: 'uid_reader', displayName: 'Reader', role: 'foreman', status: 'active' };
   const options = {
     pool: { connect() { throw new Error('the router must not open a connection itself'); } },
@@ -107,6 +107,24 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
         calls.presenceOverview.push({ actor, query });
         return { format: 'samosval-presence-overview', version: 1, readAt: 1000, shifts: [], outside: [] };
       },
+      readLobbySections: async (pool, actor, query) => {
+        calls.lobbySections.push({ actor, query });
+        return { format: 'samosval-lobby-sections', version: 1, sections: ['games'], revision: 1 };
+      },
+      readLobbySectionsAdmin: async (pool, actor, query) => {
+        calls.lobbySectionsAdmin.push({ actor, query });
+        return {
+          format: 'samosval-lobby-sections-admin', version: 1,
+          roles: { admin: { games: true } }, sections: ['games'], revision: 1,
+        };
+      },
+      saveLobbySections: async (pool, actor, command) => {
+        calls.lobbySectionsSave.push({ actor, command });
+        return {
+          format: 'samosval-lobby-sections-admin', version: 1,
+          revision: command.revision + 1, changed: command.changes,
+        };
+      },
       ...services,
     },
   };
@@ -149,6 +167,10 @@ test('matchV2Route recognises the read and command routes per method', () => {
   // «Кто сейчас онлайн»: отметка — обычный POST, чтение — GET.
   assert.deepEqual(matchV2Route('/api/v2/presence/heartbeat', 'POST'), { kind: 'presence-heartbeat' });
   assert.deepEqual(matchV2Route('/api/v2/presence/overview', 'GET'), { kind: 'presence-overview' });
+  // Настройка приветственного экрана: обычное чтение и админские чтение/запись.
+  assert.deepEqual(matchV2Route('/api/v2/lobby/sections', 'GET'), { kind: 'lobby-sections' });
+  assert.deepEqual(matchV2Route('/api/v2/lobby/sections/admin', 'GET'), { kind: 'lobby-sections-admin-read' });
+  assert.deepEqual(matchV2Route('/api/v2/lobby/sections/admin', 'POST'), { kind: 'lobby-sections-admin-write' });
   // A known path with a wrong method is not a route (the handler answers 405).
   for (const [path, method] of [
     ['/api/v2/shifts', 'PUT'], ['/api/v2/shifts', 'PATCH'], ['/api/v2/shifts', 'DELETE'],
@@ -178,6 +200,10 @@ test('matchV2Route recognises the read and command routes per method', () => {
     ['/api/v2/presence/heartbeat', 'PUT'],
     ['/api/v2/presence/overview', 'POST'],
     ['/api/v2/presence/overview', 'DELETE'],
+    ['/api/v2/lobby/sections', 'POST'],
+    ['/api/v2/lobby/sections', 'PUT'],
+    ['/api/v2/lobby/sections/admin', 'PUT'],
+    ['/api/v2/lobby/sections/admin', 'DELETE'],
   ]) {
     assert.equal(matchV2Route(path, method), null, `${method} ${path}`);
   }
@@ -193,6 +219,8 @@ test('matchV2Route recognises the read and command routes per method', () => {
     '/api/v2/shifts/a/close/material/', '/api/v2/shifts/a/close/material/x',
     '/api/v2/presence', '/api/v2/presence/', '/api/v2/presence/heartbeat/',
     '/api/v2/presence/heartbeat/x', '/api/v2/presence/overview/x',
+    '/api/v2/lobby', '/api/v2/lobby/', '/api/v2/lobby/sections/', '/api/v2/lobby/sections/x',
+    '/api/v2/lobby/sections/admin/', '/api/v2/lobby/sections/admin/x',
   ]) {
     assert.equal(matchV2Route(path), null, path);
   }
@@ -236,6 +264,8 @@ test('a known v2 path with a wrong method answers 405', async () => {
     ['GET', '/api/v2/presence/heartbeat'],
     ['PATCH', '/api/v2/presence/heartbeat'],
     ['POST', '/api/v2/presence/overview'],
+    ['POST', '/api/v2/lobby/sections'],
+    ['PUT', '/api/v2/lobby/sections/admin'],
   ]) {
     const { sent, calls, options } = harness({ method, path });
     assert.equal(await handleV2Request(options), true);
@@ -317,6 +347,55 @@ test('presence routes: heartbeat is a plain POST, overview a GET, both require t
     await handleV2Request(anonymous.options);
     assert.equal(anonymous.res.status, 401, `${method} ${path}`);
     assert.equal(anonymous.calls.presenceHeartbeat.length + anonymous.calls.presenceOverview.length, 0);
+  }
+});
+
+test('lobby sections routes: user read, admin read and admin write, all behind the session', async () => {
+  const read = harness({ path: '/api/v2/lobby/sections' });
+  await handleV2Request(read.options);
+  assert.equal(read.res.status, 200);
+  assert.deepEqual(read.res.body, { format: 'samosval-lobby-sections', version: 1, sections: ['games'], revision: 1 });
+  assert.deepEqual(read.calls.lobbySections[0].query, { workspaceId: WORKSPACE });
+  assert.equal(read.calls.lobbySections[0].actor.uid, 'uid_reader');
+
+  const admin = harness({ path: '/api/v2/lobby/sections/admin' });
+  await handleV2Request(admin.options);
+  assert.equal(admin.res.status, 200);
+  assert.deepEqual(admin.calls.lobbySectionsAdmin[0].query, { workspaceId: WORKSPACE });
+
+  // Сохранение принимает `{revision, changes}` без operationId: это настройка,
+  // а не команда данных, поэтому конверта квитанции здесь нет.
+  const save = harness({
+    method: 'POST',
+    path: '/api/v2/lobby/sections/admin',
+    body: { revision: 1, changes: [{ role: 'master', section: 'games', allowed: false }] },
+  });
+  await handleV2Request(save.options);
+  assert.equal(save.res.status, 200);
+  assert.deepEqual(save.res.body, {
+    format: 'samosval-lobby-sections-admin', version: 1, revision: 2,
+    changed: [{ role: 'master', section: 'games', allowed: false }],
+  });
+  assert.deepEqual(save.calls.lobbySectionsSave[0].command, {
+    revision: 1,
+    changes: [{ role: 'master', section: 'games', allowed: false }],
+    workspaceId: WORKSPACE,
+  });
+
+  // Без входа — 401 до любого чтения и записи.
+  for (const [method, path] of [
+    ['GET', '/api/v2/lobby/sections'],
+    ['GET', '/api/v2/lobby/sections/admin'],
+    ['POST', '/api/v2/lobby/sections/admin'],
+  ]) {
+    const anonymous = harness({ method, path, authenticate: async () => null, body: {} });
+    await handleV2Request(anonymous.options);
+    assert.equal(anonymous.res.status, 401, `${method} ${path}`);
+    assert.equal(
+      anonymous.calls.lobbySections.length + anonymous.calls.lobbySectionsAdmin.length
+        + anonymous.calls.lobbySectionsSave.length,
+      0,
+    );
   }
 });
 

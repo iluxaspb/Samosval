@@ -21,6 +21,11 @@ import {
 } from './shift-join-v2.mjs';
 import { openRestoredArchive, submitArchiveOperationV2 } from './archive-restored-v2.mjs';
 import { heartbeat, readPresenceOverview } from './presence-v2.mjs';
+import {
+  readLobbySections,
+  readLobbySectionsAdmin,
+  saveLobbySections,
+} from './lobby-sections-v2.mjs';
 
 // `/api/v2` router (design §5, §14, plan Tasks 18–19).
 //
@@ -59,6 +64,10 @@ const ARCHIVE_OPERATIONS_ROUTE = /^\/api\/v2\/archives\/([^/]+)\/operations$/;
 // Отметка — не команда данных: у неё нет operationId, тела и квитанции.
 const PRESENCE_HEARTBEAT_ROUTE = '/api/v2/presence/heartbeat';
 const PRESENCE_OVERVIEW_ROUTE = '/api/v2/presence/overview';
+// Настройка приветственного экрана по ролям (этап 3, 30.11.2026). Админский
+// путь проверяется первым: он длиннее и не должен попасть в обычное чтение.
+const LOBBY_SECTIONS_ADMIN_ROUTE = '/api/v2/lobby/sections/admin';
+const LOBBY_SECTIONS_ROUTE = '/api/v2/lobby/sections';
 
 // Only the plain token form is an id; `%61`/`a%20b` are not silently normalised
 // into another shift or user.
@@ -77,6 +86,8 @@ function resolveV2Path(pathname) {
   if (pathname === '/api/v2/shifts') return { kind: 'shifts' };
   if (pathname === PRESENCE_HEARTBEAT_ROUTE) return { kind: 'presence-heartbeat' };
   if (pathname === PRESENCE_OVERVIEW_ROUTE) return { kind: 'presence-overview' };
+  if (pathname === LOBBY_SECTIONS_ADMIN_ROUTE) return { kind: 'lobby-sections-admin' };
+  if (pathname === LOBBY_SECTIONS_ROUTE) return { kind: 'lobby-sections' };
   const restored = ARCHIVE_RESTORED_ROUTE.exec(pathname);
   if (restored) {
     const archiveId = decodeToken(restored[1]);
@@ -180,6 +191,12 @@ export function matchV2Route(pathname, method = 'GET') {
       return method === 'POST' ? { kind: 'presence-heartbeat' } : null;
     case 'presence-overview':
       return method === 'GET' ? { kind: 'presence-overview' } : null;
+    case 'lobby-sections':
+      return method === 'GET' ? { kind: 'lobby-sections' } : null;
+    case 'lobby-sections-admin':
+      if (method === 'GET') return { kind: 'lobby-sections-admin-read' };
+      if (method === 'POST') return { kind: 'lobby-sections-admin-write' };
+      return null;
     case 'snapshot':
       return method === 'GET' ? path : null;
     case 'object':
@@ -337,6 +354,9 @@ export async function handleV2Request(options) {
   const archiveOperationCommand = services.submitArchiveOperationV2 ?? submitArchiveOperationV2;
   const presenceHeartbeatCommand = services.heartbeat ?? heartbeat;
   const presenceOverviewCommand = services.readPresenceOverview ?? readPresenceOverview;
+  const lobbySectionsCommand = services.readLobbySections ?? readLobbySections;
+  const lobbySectionsAdminCommand = services.readLobbySectionsAdmin ?? readLobbySectionsAdmin;
+  const saveLobbySectionsCommand = services.saveLobbySections ?? saveLobbySections;
   const workspaceId = input.workspaceId ?? process.env.WORKSPACE_ID ?? 'main_workspace';
 
   try {
@@ -364,6 +384,23 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'presence-overview') {
       send(res, 200, await presenceOverviewCommand(pool, actor, { workspaceId }));
+      return true;
+    }
+    if (route.kind === 'lobby-sections') {
+      // Действующий набор человека: права роли И настройка, ничего больше.
+      send(res, 200, await lobbySectionsCommand(pool, actor, { workspaceId }));
+      return true;
+    }
+    if (route.kind === 'lobby-sections-admin-read') {
+      // Матрица для админки — только администратор (403 проверяет домен).
+      send(res, 200, await lobbySectionsAdminCommand(pool, actor, { workspaceId }));
+      return true;
+    }
+    if (route.kind === 'lobby-sections-admin-write') {
+      // Тело — `{revision, changes}` без operationId: это настройка, а не
+      // команда данных. Проверку полей делает домен, 400 остаётся 400.
+      const body = await readCommandBody(input, req);
+      send(res, 200, await saveLobbySectionsCommand(pool, actor, { ...body, workspaceId }));
       return true;
     }
     if (route.kind === 'join-request-list') {

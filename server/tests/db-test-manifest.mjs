@@ -2,6 +2,7 @@ const unitFiles = [
   'auth-local', 'change-feed', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
+  'lobby-sections-rules',
   'maintenance-parallel-shifts',
   'migration-import', 'migration-snapshot', 'nas-runtime', 'opencode-smoke',
   'presence-rules', 'presence-ui', 'seed-identity-unit', 'seed-objects-unit', 'service-rules',
@@ -28,6 +29,7 @@ const dbFiles = [
   'v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-derived-effects-db',
   'v2-line-operations-db', 'v2-shift-close-db', 'v2-query-isolation-db',
   'v2-parallel-acceptance-db', 'v2-archive-restore-db', 'v2-presence-db',
+  'v2-lobby-sections-db',
   'line-status-mirror-db'
 ];
 
@@ -255,6 +257,7 @@ const consumersByFile = {
   ],
   "presence-rules": [],
   "presence-ui": [],
+  "lobby-sections-rules": [],
   "refresh-source": [
     "tests/refresh-source.test.mjs:db-env",
     "tests/refresh-source.test.mjs:pg"
@@ -322,6 +325,14 @@ const consumersByFile = {
     "tests/helpers/isolated-db.mjs:pg",
     "tests/v2-presence-db.test.mjs:db-env",
     "tests/v2-presence-db.test.mjs:pg"
+  ],
+  "v2-lobby-sections-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg",
+    "tests/v2-lobby-sections-db.test.mjs:db-env",
+    "tests/v2-lobby-sections-db.test.mjs:pg"
   ],
   "restored-context-store": [
     "scripts/apply-migrations.mjs:pg",
@@ -632,6 +643,9 @@ const bootstrapEnvByFile = {
   // 036 создаёт `user_presence`; DDL выполняется привилегированным bootstrap-
   // соединением, как в выпуске, а проверки идут от имени приложения.
   'v2-presence-db': ['bootstrap-url'],
+  // 037 создаёт `lobby_sections` и `lobby_sections_state`; DDL идёт
+  // привилегированным bootstrap-соединением, чтение и запись — как app.
+  'v2-lobby-sections-db': ['bootstrap-url'],
   // 030 проверяется на клоне S24: тест сам ставит 025, создаёт расхождение
   // «колонка против payload» и только потом 030. DDL (и CREATE TABLE IF NOT
   // EXISTS schema_migrations) недоступен роли samosval_test_app, поэтому
@@ -677,8 +691,8 @@ const dbEntries = dbFiles.map(name => ({
   // applies 025/026/027 itself (docs/opyt-oshibok.md, lesson 19).
   // `v2-shift-close-db` also starts from S25 and applies 026–029 itself: the
   // close gate needs the 028 detached table and its own 029 marker/token schema.
-  baseline: ['v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'v2-presence-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
-migrationsThrough: name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : name === 'v2-shift-members-db' ? 32 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : null,
+  baseline: ['v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'v2-presence-db', 'v2-lobby-sections-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
+migrationsThrough: name === 'v2-lobby-sections-db' ? 37 : name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : name === 'v2-shift-members-db' ? 32 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : null,
   customSchema: [],
   importTables: importTablesByFile[name] ?? [],
   fixtures: fixturesByFile[name] ?? [],
