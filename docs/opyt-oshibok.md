@@ -1171,3 +1171,15 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Что делать:** пара ищется по нормализованному ключу `materialPairKey(name, direction)` в `working-test/tabel-v2/table-domain.mjs` (trim, схлопывание пробелов, нижний регистр, ё→е); в ячейку и в новую строку пишется написание, уже принятое в справочнике объекта. Материал берётся только из `window.directionMaterialNameFor` (имя без направления; старый `directionMaterialLabelFor` — запасной и только без пробела), направление по умолчанию — из `window.directionDefaultNameFor` (иначе `shift.objectName`). Обе функции — в `direction-ui.js` (`materialNameFromConfig`/`directionNameFromConfig` через `readTabelConfig`). Тесты — `tests/tabel-v2/line-sync.test.mjs` (4 новых: регистр/пробелы/ё, серия синков без дублей, новая пара с принятым написанием). Перенесено из рабочей 1.7.36.
 
 **Как проверять:** `node --test tests/tabel-v2/*.test.mjs tests/direction/*.test.mjs` (216 pass), `tests/tabel-v2/line-materials-browser.py` — «ИТОГ: OK».
+
+## 90. 30.11.2026 (тестовая 1.10.18): две смены на одну дату задваивали объём Табеля
+
+**Симптом:** по объекту за одну дату закрыли две смены Линии (повтор того же архива «Сетевая ул.» 29.11: 207 м³ «Пушкин АБЗ-1» + 69 м³ «по месту»). Вторая смена не заменяла день, а прибавляла объём: 414/138 вместо 207/69. Сервер закрытие не отклонял.
+
+**Причина:** `transferClosedLine` писал объёмы поверх любых `lineImports` другой смены, а `hasLiveLineImport` считал чужие ячейки `origin:'line'` «своим потерянным маркером». `requireMaterialImport` проверял только импорты самой смены и не видел, что суммарно за дату перенесено больше реальной работы.
+
+**Что делать:** `working-test/tabel-v2/material-transfer.mjs` — `foreignLineImports(day,shiftId)`, внутренняя `manualCell(cell,lineVolume)`, `releaseForeignImports(day,shiftId)`: перед применением объёма снимаем вклад чужих смен (ручные ячейки не трогаем, возвращаем `manual`), `hasLiveLineImport` при чужих импортах сразу `false`. `transferClosedLine` возвращает `{replaced,manual}`. `server/src/shift-archive.mjs` — `manualVolume(values)` и проверка: суммарный импорт дня ≤ `archive.totalVolume + ручные позиции + 0.0005`, иначе `material-over-import` 409. Перенесено из рабочей 1.7.35.
+
+**Ловушка:** в тестовой линии `transferClosedLine` проще рабочей (один материал на всю смену, есть `shiftHasProvenKind`/`restoredShift`) — переносить только защиту, не весь файл. Тест `tests/tabel-v2/material-transfer.test.mjs` раньше импортировал устаревшую копию `test-app/tabel-v2` и ждал вывода типа смены из `startedAt`; импорт переведён на `working-test/tabel-v2`, проверка типа — по доказанному `workShift`. `line-close.test.mjs` ждал `result===undefined`, теперь `{replaced:0,manual:[]}`.
+
+**Как проверять:** `node --test tests/tabel-v2/*.test.mjs tests/direction/*.test.mjs` (221 pass), `node --test --test-concurrency=1 server/tests/shift-archive*.test.mjs` (10 pass), браузерные `line-materials-browser.py`, `material-browser.py`, `archive-sheet-browser.py` — «ИТОГ: OK».

@@ -145,9 +145,21 @@ test('без живого синка закрытие по-прежнему пе
   const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{}};
   const {host,records,commits}=table(day);
   const result=await transferClosedLine(host,SHIFT,ARCHIVE);
-  assert.equal(result,undefined);
+  assert.deepEqual(result,{replaced:0,manual:[]});
   const saved=records.get('site/day:2026-10-27:day').data;
   assert.equal(saved.values.m1.quantity,60);
   assert.deepEqual(saved.lineImports['line-1'],{materialId:'m1',volume:60});
   assert.ok(commits.includes('site/day:2026-10-27:day'));
+});
+test('вторая смена на ту же дату заменяет день, а не складывает объёмы',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{}};
+  const {host,records}=table(day);
+  const first=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(first,{replaced:0,manual:[]});
+  const second=await transferClosedLine(host,{...SHIFT,id:'line-2'},ARCHIVE);
+  assert.equal(second.replaced,1);
+  assert.deepEqual(second.manual,[]);
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'день равен работе одной смены');
+  assert.deepEqual(Object.keys(saved.lineImports),['line-2'],'ключи остались только у второй смены');
 });
