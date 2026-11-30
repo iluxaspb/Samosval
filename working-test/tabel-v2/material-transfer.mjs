@@ -50,6 +50,19 @@ async function askMaterial(name,direction,period) {
     el.addEventListener('close',()=>{if(!saved)reject(Error('Перенос материала отменён. Закрытие смены можно повторить.'));},{once:true});
   });
 }
+// Живой синк Линии уже записал объёмы в смену Табеля. Список ручных позиций
+// нужен для предупреждения при закрытии: их цифры с линией не сверяются.
+export function manualLineMaterials(config,day) {
+  return Object.entries(day?.values || {})
+    .filter(([,v])=>v?.manual===true)
+    .map(([id,v])=>config?.materials?.find(m=>m.id===id)?.name || v?.materialName || id);
+}
+// Смена уже получает материалы с Линии: маркер живого переноса или (если маркер
+// потерялся) ячейки с origin:'line'. Повторный перенос задвоил бы объём.
+export function hasLiveLineImport(day,shiftId) {
+  if(day?.lineImports?.[shiftId]?.mode==='live') return true;
+  return !day?.lineImports?.[shiftId] && Object.values(day?.values || {}).some(v=>v?.origin==='line');
+}
 // Called after durable Line archive creation and before deleting the source trips.
 // The source shift ID is the import key, so retrying a partial close never doubles volume.
 export async function transferClosedLine(host,shift,archive) {
@@ -84,7 +97,10 @@ export async function transferClosedLine(host,shift,archive) {
     await store.prepareSync();
     const configKey=object.id+'/config',base=store.get(configKey),c=base.data || D.config(normalizedObject(object));
     const dayKey=object.id+'/'+D.dayKey(period.date,period.shift);
-    const existing=store.get(dayKey).data?.lineImports?.[shift.id];
+    const stored=store.get(dayKey).data;
+    const existing=stored?.lineImports?.[shift.id];
+    if(existing?.mode==='live') return {skipped:'live',manual:manualLineMaterials(c,stored)};
+    if(hasLiveLineImport(stored,shift.id)) return {skipped:'live'};
     if(existing) {
       if(existing.volume!==Number(archive.totalVolume)) throw Error('Перенесённый объём отличается от архива');
       await confirm();
