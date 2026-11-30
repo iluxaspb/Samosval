@@ -1,5 +1,5 @@
 import { v2Error } from './v2-errors.mjs';
-import { ROLES, TABS, roleView } from './identity-rules.mjs';
+import { ROLES } from './identity-rules.mjs';
 import {
   LOBBY_SECTIONS,
   LOBBY_SECTIONS_ADMIN_FORMAT,
@@ -11,7 +11,8 @@ import {
 } from './lobby-sections-rules.mjs';
 
 // Настройка «что видно в приветственном экране какой роли» — серверная часть
-// этапа 3 (design 2026-12-01, решение владельца 30.11.2026).
+// этапа 3 (design 2026-12-01, решение владельца 30.11.2026, поправка
+// владельца 01.12.2026).
 //
 // Три маршрута, все требуют обычного входа (роутер уже проверил сессию и
 // активный профиль через `loadActor`):
@@ -20,10 +21,10 @@ import {
 //   GET  /api/v2/lobby/sections/admin  — матрица роль × раздел (администратор);
 //   POST /api/v2/lobby/sections/admin  — сохранение матрицы (администратор).
 //
-// Действующий набор всегда считается как «права роли И настройка»: включённая
-// клетка без права раздела ничего не даёт (правило «настройка только сужает»).
-// Поэтому чтение для человека соединяет `role_permissions` и `lobby_sections`,
-// а не отдаёт матрицу как есть.
+// Действующий набор всегда равен настройке роли (поправка владельца
+// 01.12.2026): матрица прав его не расширяет и не сужает, единственное
+// исключение — админка, которая остаётся только у роли `admin`. Поэтому чтение
+// для человека берёт `lobby_sections` и ничего больше.
 //
 // Сохранение — одна транзакция: блокировка строки ревизии, проверка ожидаемой
 // ревизии (иначе 409), запись клеток, повышение ревизии и строка аудита в
@@ -64,17 +65,6 @@ async function hasLobbyTables(client) {
   return row?.present === true;
 }
 
-// Действующие вкладки роли: та же логика, что у сессии (`roleView`), поэтому
-// прораб получает табель правилом роли, а администратор — весь список.
-async function readRoleTabs(client, role) {
-  if (role === 'admin') return [...TABS];
-  const rows = (await client.query(
-    'SELECT action, allowed FROM role_permissions WHERE role=$1',
-    [role],
-  )).rows;
-  return roleView(role, rows).tabs;
-}
-
 async function readRevision(client, workspaceId) {
   const row = (await client.query(
     'SELECT revision FROM lobby_sections_state WHERE workspace_id=$1',
@@ -104,12 +94,11 @@ export async function readLobbySections(pool, actor, options = {}) {
   const workspaceId = requireWorkspace(options.workspaceId);
   const client = await pool.connect();
   try {
-    const tabs = await readRoleTabs(client, who.role);
     if (!(await hasLobbyTables(client))) {
       return {
         format: LOBBY_SECTIONS_FORMAT,
         version: 1,
-        sections: effectiveLobbySections({ role: who.role, tabs }),
+        sections: effectiveLobbySections({ role: who.role }),
         revision: 0,
       };
     }
@@ -120,7 +109,7 @@ export async function readLobbySections(pool, actor, options = {}) {
     return {
       format: LOBBY_SECTIONS_FORMAT,
       version: 1,
-      sections: effectiveLobbySections({ role: who.role, tabs, settings: roleSettings(who.role, rows) }),
+      sections: effectiveLobbySections({ role: who.role, settings: roleSettings(who.role, rows) }),
       revision: await readRevision(client, workspaceId),
     };
   } finally {

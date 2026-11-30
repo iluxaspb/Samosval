@@ -1,20 +1,27 @@
 // Правила настройки приветственного экрана по ролям (этап 3, решение
-// владельца 30.11.2026).
+// владельца 30.11.2026, поправка владельца 01.12.2026).
 //
 // Здесь только чистые функции: ни базы, ни побочных эффектов. Их вызывают
 // серверные чтения и запись матрицы (`lobby-sections-v2.mjs`), а тесты без базы
 // проверяют именно этот файл.
 //
-// Главное правило — настройка может только СУЖАТЬ права. Действующий набор
-// человека = права его роли (`role_permissions`, вкладки) И разрешение раздела.
-// Включение клетки в админке не выдаёт право: если вкладки нет, раздел не
-// появится. Поэтому `effectiveLobbySections` всегда сверяет настройку с правами,
-// а не берёт её одну.
+// Главное правило (поправка владельца 01.12.2026) — настройка ГЛАВНАЯ.
+// Действующий набор человека — это ровно разрешённые ему разделы из матрицы:
+// включено — раздел виден, даже если в матрице прав такой вкладки нет;
+// выключено — не виден, даже если право есть. Единственное исключение:
+// раздел `admin` доступен только роли `admin` — настройкой выдать админку
+// никому нельзя.
 //
-// Значения по умолчанию повторяют поведение версии 1.12.0, кроме правила
-// владельца: наблюдателю (viewer) игры, чат и админка запрещены. Чат в 1.12.0
-// показывался плиткой-обещанием «скоро»; здесь он закрыт настройкой, пока чата
-// нет в коде.
+// Раздела `line` в списке нет: Линия и рейсы открываются только входом в смену,
+// отдельной плиткой в приветственном экране они не показываются.
+//
+// Значения по умолчанию повторяют поведение версии 1.12.0: игры — всем ролям
+// (включая наблюдателя, поправка 01.12.2026), «настройки» и «кто онлайн» —
+// всем, чат — никому (чат ещё в разработке), админка — только администратору.
+// Табель прошлых смен, справочники и история по умолчанию повторяют вкладки
+// роли: в миграции 037 они считаются по `role_permissions` (плюс правило
+// `roleView` для табеля прораба), а здесь записан снимок чистого 1.12.0, когда
+// вкладки ещё не настроены.
 
 import { v2Error } from './v2-errors.mjs';
 
@@ -27,58 +34,41 @@ export const LOBBY_SECTIONS = Object.freeze([
   'admin',
   'online',
   'chat',
-  'line',
 ]);
 
 export const LOBBY_SECTIONS_FORMAT = 'samosval-lobby-sections';
 export const LOBBY_SECTIONS_ADMIN_FORMAT = 'samosval-lobby-sections-admin';
 
-// Раздел -> вкладка прав, которая его открывает. `null` — отдельного права нет:
-// раздел либо служебный (настройки, «кто онлайн»), либо управляется только
-// настройкой (игры, чат). Админка проверяется по роли, а не по вкладке.
-export const LOBBY_SECTION_TABS = Object.freeze({
-  games: null,
-  timesheet_history: 'timesheet',
-  directories: 'archive',
-  history: 'report',
-  settings: null,
-  admin: null,
-  online: null,
-  chat: null,
-  line: 'line',
-});
-
-// Матрица по умолчанию: роль -> раздел -> разрешено.
-//   admin          — всё, включая админку; чат и линия без смены закрыты;
-//   senior_foreman — как админ, но без админки;
-//   foreman        — как старший прораб (вкладки табеля ему дают права);
-//   master/lopater — вкладок табеля, справочников и истории нет;
-//   viewer         — правило владельца: игры, чат, админка закрыты; остальное
-//                    как у активного пользователя без прав.
+// Матрица по умолчанию: роль -> раздел -> разрешено. Это снимок поведения
+// 1.12.0 на чистой установке, где вкладки роли ещё не настроены: у прораба
+// табель доступен правилом `roleView`, остальные вкладки — только у админа.
+// Боевые значения при выпуске считает миграция 037 по `role_permissions`.
 export const LOBBY_SECTION_DEFAULTS = Object.freeze({
   admin: Object.freeze({
     games: true, timesheet_history: true, directories: true, history: true,
-    settings: true, admin: true, online: true, chat: false, line: false,
+    settings: true, admin: true, online: true, chat: false,
   }),
   senior_foreman: Object.freeze({
-    games: true, timesheet_history: true, directories: true, history: true,
-    settings: true, admin: false, online: true, chat: false, line: false,
+    games: true, timesheet_history: true, directories: false, history: false,
+    settings: true, admin: false, online: true, chat: false,
   }),
   foreman: Object.freeze({
-    games: true, timesheet_history: true, directories: true, history: true,
-    settings: true, admin: false, online: true, chat: false, line: false,
+    games: true, timesheet_history: true, directories: false, history: false,
+    settings: true, admin: false, online: true, chat: false,
   }),
   master: Object.freeze({
     games: true, timesheet_history: false, directories: false, history: false,
-    settings: true, admin: false, online: true, chat: false, line: false,
+    settings: true, admin: false, online: true, chat: false,
   }),
   lopater: Object.freeze({
     games: true, timesheet_history: false, directories: false, history: false,
-    settings: true, admin: false, online: true, chat: false, line: false,
+    settings: true, admin: false, online: true, chat: false,
   }),
   viewer: Object.freeze({
-    games: false, timesheet_history: false, directories: false, history: false,
-    settings: true, admin: false, online: true, chat: false, line: false,
+    // Поправка владельца 01.12.2026: игры наблюдателю разрешены. Его результаты
+    // и кошелёк при этом остаются скрытыми от других (`game-visibility.mjs`).
+    games: true, timesheet_history: false, directories: false, history: false,
+    settings: true, admin: false, online: true, chat: false,
   }),
 });
 
@@ -90,26 +80,20 @@ export function lobbySectionDefaults(role) {
   return Object.fromEntries(LOBBY_SECTIONS.map(section => [section, row[section] === true]));
 }
 
-// Открывает ли право роли этот раздел. `tabs` — действующие вкладки роли
-// (`roleView(...).tabs`): у администратора это весь список, у прораба табель
-// добавляется правилом роли, а не записью в `role_permissions`.
-export function lobbySectionPermission(role, section, tabs = []) {
-  if (role === 'admin') return true;
-  // Правило владельца жёстче настройки: наблюдателю игры и чат не попадают
-  // никогда, даже если клетку включили в админке.
-  if (role === 'viewer' && (section === 'games' || section === 'chat')) return false;
-  if (section === 'admin') return false;
-  const tab = LOBBY_SECTION_TABS[section];
-  if (tab === null) return true;
-  return Array.isArray(tabs) && tabs.includes(tab);
+// Виден ли раздел человеку при такой настройке. Настройка главная: матрица
+// прав здесь не участвует. Единственное исключение — админка: её нельзя выдать
+// настройкой никому, кроме роли `admin`.
+export function lobbySectionVisible(role, section, settings) {
+  if (!LOBBY_SECTIONS.includes(section)) return false;
+  if (!settings || settings[section] !== true) return false;
+  if (section === 'admin') return role === 'admin';
+  return true;
 }
 
-// Действующий набор разделов: права роли И настройка. Включённая клетка без
-// права ничего не даёт — расширить права настройкой нельзя.
-export function effectiveLobbySections({ role, tabs = [], settings } = {}) {
+// Действующий набор разделов — ровно разрешённые настройкой (см. выше).
+export function effectiveLobbySections({ role, settings } = {}) {
   const matrix = settings ?? lobbySectionDefaults(role) ?? {};
-  return LOBBY_SECTIONS.filter(section =>
-    matrix[section] === true && lobbySectionPermission(role, section, tabs));
+  return LOBBY_SECTIONS.filter(section => lobbySectionVisible(role, section, matrix));
 }
 
 // Полная матрица роль × раздел: значения по умолчанию, поверх — строки из базы.
@@ -129,8 +113,8 @@ export function buildLobbyMatrix(rows = []) {
 }
 
 // Изменения из тела POST: массив `{role, section, allowed}`. Любая неизвестная
-// роль, раздел или не булево значение — понятная ошибка 400, а не тихо
-// проигнорированная строка.
+// роль, раздел (в том числе убранная `line`) или не булево значение — понятная
+// ошибка 400, а не тихо проигнорированная строка.
 export function normalizeLobbyChanges(changes) {
   if (!Array.isArray(changes) || changes.length === 0) {
     throw invalid('changes');

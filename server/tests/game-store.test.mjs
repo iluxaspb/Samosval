@@ -38,6 +38,20 @@ test('PostgreSQL game wallet: server policy, replay, concurrency, grants, purcha
       await assert.rejects(play({...action,day:'2000-01-01'}),{status:409});
       assert.equal((await play(action,viewer)).result.delta,1);
     });
+    await t.test('viewer plays and earns coins, but their records stay hidden from others',async()=>{
+      // Поправка владельца 01.12.2026: наблюдатель играет и получает монеты как
+      // все, но его результаты и кошелёк другим людям не видны.
+      const own=await readGames(pool,viewer,ws);
+      const ownRounds=own.records.filter(r=>r.eventType==='game_arcade'&&r.userUid===viewer);
+      assert.ok(ownRounds.length>=1,'наблюдатель видит свои раунды');
+      assert.equal(own.players[viewer]?.marioCoins,1,'монеты наблюдателя начислены');
+      const other=await readGames(pool,user,ws);
+      assert.equal(other.records.some(r=>r.userUid===viewer),false,'записи наблюдателя скрыты от других');
+      assert.equal(Object.hasOwn(other.players,viewer),false,'кошелёк наблюдателя скрыт от других');
+      const adminView=await readGames(pool,admin,ws);
+      assert.equal(adminView.records.some(r=>r.userUid===viewer),true,'администратор видит всё');
+      assert.equal(Object.hasOwn(adminView.players,viewer),true);
+    });
     await t.test('slot receipt preserves server outcome while successive rounds retain a nonnegative bank',async()=>{
       const a=await play({kind:'slot',roll:0},admin,'spin'),b=await play({kind:'slot',roll:0},admin,'spin');assert.deepEqual(a.result,b.result);assert.equal(b.replayed,true);
       // Железное правило (решение владельца от 23.11.2026): администратору
