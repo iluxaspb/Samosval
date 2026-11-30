@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.12.0'
+REQUIRED_VERSION = '1.13.0'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -202,6 +202,11 @@ ALLOWED_NEW_FILES = {
     'working-test/source/core/51-online.test.mjs',
     'working-test/source/core/50-lobby-first-screen.test.mjs',
     'working-test/source/core/modal-style.test.mjs',
+    # 1.13.0: настройка лобби «раздел × роль», свои цепочки плиток, «← Лобби».
+    'working-test/source/core/52-lobby-settings.js',
+    'working-test/source/core/52-lobby-settings.test.mjs',
+    'working-test/source/core/53-lobby-routes.js',
+    'working-test/source/core/53-lobby-routes.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
