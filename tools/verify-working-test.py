@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.18'
+REQUIRED_VERSION = '1.10.19'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -151,6 +151,8 @@ ALLOWED_NEW_FILES = {
     'server/src/auxiliary-store.mjs',
     'server/tests/line-rules.test.mjs',
     'docs/opyt-oshibok.md',
+    # 1.10.19: перенос материала с Линии по направлениям рейсов (тест домена).
+    'tests/tabel-v2/direction-materials.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
