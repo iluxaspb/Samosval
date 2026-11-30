@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setLineValue } from '../../working-test/tabel-v2/table-domain.mjs';
+import { setLineValue, materialPairKey } from '../../working-test/tabel-v2/table-domain.mjs';
 
 // Живая запись материалов Линии в смену Табеля (plan Task 3).
 // Проверяется только чистая функция setLineValue, без store.
@@ -99,4 +99,79 @@ test('материал ищется по паре name+direction', () => {
   assert.equal(d.values[local.id].quantity, 10);
   assert.equal(d.values[quarry.id].quantity, 20);
   assert.deepEqual(d.materialIds, [local.id, quarry.id]);
+});
+
+// Владелец: «по месту» для гранулята создавало новую графу с тем же
+// материалом. Пара ищется по нормализованному ключу: регистр, лишние пробелы
+// и ё/е не должны плодить строки в справочнике объекта.
+test('находит существующий материал «Гранулят/по месту» и пишет в него', () => {
+  const c = config(), d = day();
+  const existing = {
+    id: 'granulate-local',
+    name: 'Гранулят',
+    unit: 'м³',
+    direction: 'по месту',
+    section: 'granulate',
+  };
+  c.materials.push(existing);
+  assert.equal(setLineValue(c, d, 'Гранулят', 'По месту', 15, 'shift-1'), 'written');
+  assert.equal(c.materials.length, 1);
+  assert.equal(c.materials[0].id, 'granulate-local');
+  // Написание в справочнике не переписывается.
+  assert.equal(c.materials[0].name, 'Гранулят');
+  assert.equal(c.materials[0].direction, 'по месту');
+  assert.equal(d.values['granulate-local'].quantity, 15);
+});
+
+test('нормализация пары: пробелы, регистр и ё вместо е находят тот же материал', () => {
+  const c = config(), d = day();
+  c.materials.push({
+    id: 'shcheben-id',
+    name: 'Щёбень',
+    unit: 'м³',
+    direction: 'по месту',
+    section: 'granulate',
+  });
+  assert.equal(
+    setLineValue(c, d, '  щебень  ', 'ПО   МЕСТУ', 5, 'shift-1'),
+    'written',
+  );
+  assert.equal(c.materials.length, 1);
+  assert.equal(c.materials[0].name, 'Щёбень');
+  assert.equal(d.values['shcheben-id'].quantity, 5);
+  assert.equal(materialPairKey('Щёбень', 'по месту'), materialPairKey('щебень', ' ПО МЕСТУ '));
+});
+
+test('реально новая пара по-прежнему создаёт строку с принятым написанием направления', () => {
+  const c = config(), d = day();
+  c.materials.push({
+    id: 'granulate-local',
+    name: 'Гранулят',
+    unit: 'м³',
+    direction: 'по месту',
+    section: 'granulate',
+  });
+  assert.equal(setLineValue(c, d, 'Песок', 'По месту', 7, 'shift-1'), 'written');
+  assert.equal(c.materials.length, 2);
+  const sand = c.materials.find((m) => m.name === 'Песок');
+  // Направление берём в написании, которое уже принято в этом объекте.
+  assert.equal(sand.direction, 'по месту');
+  assert.equal(d.values[sand.id].quantity, 7);
+});
+
+test('серия синков с разным написанием пары не плодит материалы', () => {
+  const c = config(), d = day();
+  const variants = [
+    ['Гранулят', 'по месту'],
+    ['Гранулят', 'По месту'],
+    ['гранулят', 'ПО МЕСТУ'],
+    ['  Гранулят  ', ' по  месту '],
+    ['Гранулят', 'по месту'],
+  ];
+  for (const [name, dir] of variants)
+    assert.equal(setLineValue(c, d, name, dir, 15, 'shift-1'), 'written');
+  assert.equal(c.materials.length, 1);
+  assert.equal(d.materialIds.length, 1);
+  const keys = new Set(c.materials.map((m) => materialPairKey(m.name, m.direction)));
+  assert.equal(keys.size, c.materials.length);
 });

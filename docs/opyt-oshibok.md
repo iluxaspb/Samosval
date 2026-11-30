@@ -1161,3 +1161,13 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Правило (решение):** `decoratePaper` считает объём и число рейсов по всем `standardLogs` (без ГАИ, все материалы и направления); `directionHeaderHtml` строит материалы по `materialTotals(defaultDirectionLogs(logs))`. Тогда строки шапки складываются в «Общий объём», лист ГАИ не меняется, `directionSectionRows` не трогается. Те же числа уже считает ядро (`09-reports.js` `pV`, `08-png-export.js` `totalVol`, `paper-viewer.js`) — отдельного расчёта в `core/*.js` нет, править только `direction-ui.js`.
 
 **Как проверять:** `tests/direction/direction-ui.test.mjs` и `report-header.test.mjs` (276 м³ · 12 рейсов, 207 + 69), браузерные `direction-browser.py`, `material-browser.py`, `material-label-browser.py`, `archive-sheet-browser.py`, `sheet-scenario-browser.py`, `report-redraw-browser.py` — все «ИТОГ: OK» на собранной странице `index-working-test.html`. Живой сценарий 29.11: «Общий объём: 276 м³ · 12 рейсов», «По умолчанию 207 м³», «По месту 69 м³».
+
+## 89. 30.11.2026 (тестовая 1.10.17): синк Линии плодил в Табеле дубли «материал + направление»
+
+**Симптом:** после синка с Линии в справочнике объекта рядом с «Гранулят / Пушкин АБЗ-1» появлялись лишние строки: «Гранулят Пушкин АБЗ-1» (склеенное имя), «Гранулят / По месту» (другой регистр) и «Гранулят / Сетевая ул.» (направление = имя объекта). Одна пара материал+направление жила в нескольких графах.
+
+**Причина:** три независимые. 1) `runLineMaterialsSync` брал материал из `window.directionMaterialLabelFor` — склеенный ярлык «материал + направление». 2) «по месту» передавалось с заглавной «П», а поиск строки был точным сравнением строк. 3) Направление по умолчанию передавалось именем объекта, а в Табеле строка называется по `lineDestination`.
+
+**Что делать:** пара ищется по нормализованному ключу `materialPairKey(name, direction)` в `working-test/tabel-v2/table-domain.mjs` (trim, схлопывание пробелов, нижний регистр, ё→е); в ячейку и в новую строку пишется написание, уже принятое в справочнике объекта. Материал берётся только из `window.directionMaterialNameFor` (имя без направления; старый `directionMaterialLabelFor` — запасной и только без пробела), направление по умолчанию — из `window.directionDefaultNameFor` (иначе `shift.objectName`). Обе функции — в `direction-ui.js` (`materialNameFromConfig`/`directionNameFromConfig` через `readTabelConfig`). Тесты — `tests/tabel-v2/line-sync.test.mjs` (4 новых: регистр/пробелы/ё, серия синков без дублей, новая пара с принятым написанием). Перенесено из рабочей 1.7.36.
+
+**Как проверять:** `node --test tests/tabel-v2/*.test.mjs tests/direction/*.test.mjs` (216 pass), `tests/tabel-v2/line-materials-browser.py` — «ИТОГ: OK».

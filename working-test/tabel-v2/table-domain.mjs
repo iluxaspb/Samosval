@@ -404,8 +404,22 @@ export function setValue(row, d, raw) {
   }
   e[row.field] = n;
 }
+// Ключ пары «материал + направление» для поиска строки в справочнике объекта:
+// trim, схлопывание пробелов, нижний регистр и ё→е. Без него «Гранулят/по месту»
+// и «Гранулят/По месту» считались разными строками и плодили дубли в Табеле.
+export function materialPairKey(name, direction) {
+  const norm = (value) =>
+    String(value == null ? "" : value)
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .replace(/\s+/g, " ")
+      .trim();
+  return norm(name) + "\u0000" + norm(direction);
+}
 // Живая запись материала с Линии (plan Task 3): материал ищется по паре
 // «название + направление», итог перезаписывается целиком (без прибавления).
+// Пара ищется по нормализованному ключу: написание в справочнике (регистр,
+// пробелы) не переписываем, а пишем в уже существующую строку.
 // Ручную ячейку не трогаем: manual:true или число без origin:'line'.
 // quantity === null — пара исчезла: ячейка обнуляется, материал убирается из
 // состава смены, но остаётся в справочнике объекта. Мутирует d, как setValue.
@@ -413,9 +427,10 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
   if (!Array.isArray(c.materials)) c.materials = [];
   if (!d.values) d.values = {};
   const name = String(material == null ? "" : material),
-    dir = String(direction == null ? "" : direction);
+    dir = String(direction == null ? "" : direction),
+    pairKey = materialPairKey(name, dir);
   let m = c.materials.find(
-    (x) => String(x.name) === name && String(x.direction || "") === dir,
+    (x) => materialPairKey(x.name, x.direction || "") === pairKey,
   );
   if (quantity === null) {
     if (!m) return "removed";
@@ -425,7 +440,23 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
     return "removed";
   }
   if (!m) {
-    m = { id: uid(), name, unit: "м³", direction: dir, section: "granulate" };
+    // Направление новой строки пишем так, как уже принято в этом объекте:
+    // если строка с тем же нормализованным направлением есть, берём её
+    // написание («по месту»), иначе — как передали.
+    const known = dir
+      ? c.materials.find(
+          (x) =>
+            materialPairKey("", x.direction || "") ===
+            materialPairKey("", dir),
+        )
+      : null;
+    m = {
+      id: uid(),
+      name,
+      unit: "м³",
+      direction: known ? String(known.direction || "") : dir,
+      section: "granulate",
+    };
     c.materials.push(m);
   }
   const cell = d.values[m.id];
@@ -436,7 +467,7 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
     if (cell.origin !== "line") {
       d.values[m.id] = {
         ...cell,
-        direction: dir,
+        direction: String(m.direction || dir),
         origin: "line",
         sourceId,
         manual: true,
@@ -448,7 +479,14 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
     }
     return "manual";
   }
-  d.values[m.id] = { quantity, direction: dir, origin: "line", sourceId };
+  // Направление в ячейке пишем в написании строки справочника: регистр и
+  // пробелы у пары не должны расходиться между ячейкой и материалом.
+  d.values[m.id] = {
+    quantity,
+    direction: String(m.direction || dir),
+    origin: "line",
+    sourceId,
+  };
   // Строка материала должна быть в составе смены, даже если материал уже был
   // в справочнике объекта (например, из прошлой смены).
   if (!Array.isArray(d.materialIds)) d.materialIds = [];

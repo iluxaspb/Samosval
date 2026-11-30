@@ -1073,6 +1073,15 @@
     return [material, direction].filter(Boolean).join(' ');
   }
 
+  // Только имя материала из настроек смены Табеля, без направления: пара
+  // «материал + направление» в Табеле хранится двумя полями, и склеенный ярлык
+  // в качестве имени материала создавал дубли строк (например «Гранулят
+  // Пушкин АБЗ-1» рядом с «Гранулят»).
+  function materialNameFromConfig(config) {
+    if (!config || typeof config !== 'object') return '';
+    return String(config.currentMaterial == null ? '' : config.currentMaterial).trim();
+  }
+
   // Снимок Табеля лежит в локальной базе indexedDB. Приложение (storage.js)
   // добавляет к именам баз префикс канала, поэтому работаем с фактическими
   // именами из indexedDB.databases(): открывать их «как есть» нельзя — патч
@@ -1174,6 +1183,33 @@
     if (!objectId) return Promise.resolve('');
     if (typeof indexedDB === 'undefined') return Promise.resolve('');
     return readTabelConfig(objectId).then(materialLabelFromConfig).catch(function () { return ''; });
+  }
+
+  // Направление по умолчанию из настроек смены Табеля («Пушкин АБЗ-1»).
+  // Синк с Линии обязан писать рейсы основного направления в ту же строку
+  // Табеля, что и листок; имя объекта сюда не подходит — оно создало бы
+  // новую строку «Гранулят / <объект>».
+  function directionNameFromConfig(config) {
+    if (!config || typeof config !== 'object') return '';
+    var direction = String(config.lineDestination == null ? '' : config.lineDestination).trim();
+    if (!direction && Array.isArray(config.destinations) && config.destinations.length === 1) {
+      direction = String(config.destinations[0] == null ? '' : config.destinations[0]).trim();
+    }
+    return direction;
+  }
+
+  function directionNameFor(objectId) {
+    if (!objectId) return Promise.resolve('');
+    if (typeof indexedDB === 'undefined') return Promise.resolve('');
+    return readTabelConfig(objectId).then(directionNameFromConfig).catch(function () { return ''; });
+  }
+
+  // То же для одного имени материала: используется синком с Линии, чтобы
+  // материал не получал в названии направление.
+  function materialNameFor(objectId) {
+    if (!objectId) return Promise.resolve('');
+    if (typeof indexedDB === 'undefined') return Promise.resolve('');
+    return readTabelConfig(objectId).then(materialNameFromConfig).catch(function () { return ''; });
   }
 
   // Дорисовывает шапку с разбивкой, очищает клетки уехавших рейсов и
@@ -1638,6 +1674,10 @@
     materialLabel: materialLabel,
     materialLabelFor: materialLabelFor,
     materialLabelFromConfig: materialLabelFromConfig,
+    materialNameFor: materialNameFor,
+    materialNameFromConfig: materialNameFromConfig,
+    directionNameFor: directionNameFor,
+    directionNameFromConfig: directionNameFromConfig,
     directionMatrixPlan: directionMatrixPlan,
     matrixCellSlots: matrixCellSlots,
     reportTruckOrder: reportTruckOrder,
@@ -1655,6 +1695,8 @@
 
   if (win) Object.assign(win, api);
   if (win) win.directionMaterialLabelFor = materialLabelFor;
+  if (win) win.directionMaterialNameFor = materialNameFor;
+  if (win) win.directionDefaultNameFor = directionNameFor;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
   try {
