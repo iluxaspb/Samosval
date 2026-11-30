@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.20'
+REQUIRED_VERSION = '1.10.21'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -136,6 +136,9 @@ ALLOWED_NEW_FILES = {
     # Серверная часть обмена: свой журнал изменений и поток событий вместо
     # опроса всего состояния каждые 4–5 секунд.
     'server/sql/033_change_feed.sql',
+    # 1.10.21: сброс таймера ходки — право мастеру, прорабу и старшему прорабу.
+    'server/sql/034_line_timer_reset_foreman_master.sql',
+    'server/tests/senior-foreman.test.mjs',
     'server/src/change-feed.mjs',
     'server/tests/change-feed.test.mjs',
     'server/tests/change-feed-db.test.mjs',
@@ -163,6 +166,9 @@ ALLOWED_NEW_FILES = {
     # сторож тишины, объединение пачки и откат по флагу (без браузера).
     'tests/changefeed',
     'tests/changefeed/change-stream.test.mjs',
+    # 1.10.21: предупреждение о смене материала/направления при охвате
+    # «Все за сегодня» — список уже сделанных рейсов и подтверждение.
+    'tests/direction/material-change-warning.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

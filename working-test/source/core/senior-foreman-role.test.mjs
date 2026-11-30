@@ -1,7 +1,9 @@
 // Регрессионный тест роли senior_foreman («Старший прораб», значок 👑).
-// Роль наследует все права/настройки foreman и дополнительно получает
-// line_timer_reset. Существующие пользователи не перекрашиваются: роль
-// добавляется в справочник и селекты, назначается только администратором.
+// Роль наследует все права/настройки foreman. С 1.10.21 право сброса таймера
+// ходки line_timer_reset по решению владельца есть у foreman, master и
+// senior_foreman, поэтому наборы прав этих ролей совпадают.
+// Существующие пользователи не перекрашиваются: роль назначается только
+// администратором.
 // Запуск: node --test working-test/source/core/senior-foreman-role.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,18 +22,19 @@ test('справочник ROLES: роль senior_foreman «Старший пр�
   assert.match(config, /senior_foreman:\s*\{\s*label:\s*'Старший прораб',\s*icon:\s*'👑'/, 'роль в ROLES с подписью и значком');
 });
 
-test('дефолтные права senior_foreman = права foreman + line_timer_reset', () => {
+test('дефолтные права senior_foreman = права foreman (включая line_timer_reset)', () => {
   const defaults = config.slice(config.indexOf('DEFAULT_PERMISSIONS'), config.indexOf('// Если приложение открыто'));
   const senior = defaults.match(/senior_foreman:\s*\{[\s\S]*?\}\s*,\n/)[0];
   const foreman = defaults.match(/(?<![a-z_])foreman:\s*\{[\s\S]*?\}\s*,\n/)[0];
   assert.match(senior, /line_timer_reset/, 'старшему прорабу доступен сброс таймера ходки');
-  assert.doesNotMatch(foreman, /line_timer_reset/, 'обычному прорабу сброс не положен');
+  // Решение владельца 30.11.2026: прораб тоже может сбрасывать таймер ходки.
+  assert.match(foreman, /line_timer_reset/, 'прорабу доступен сброс таймера ходки');
   const seniorTabs = senior.match(/tabs:\s*\[([^\]]*)\]/)[1];
   const foremanTabs = foreman.match(/tabs:\s*\[([^\]]*)\]/)[1];
   assert.equal(seniorTabs, foremanTabs, 'набор вкладок совпадает с прорабом');
-  const seniorActions = senior.match(/actions:\s*\[([^\]]*)\]/)[1].split(',').map(s=>s.trim().replace(/'/g,'')).filter(a=>a!=='line_timer_reset');
+  const seniorActions = senior.match(/actions:\s*\[([^\]]*)\]/)[1].split(',').map(s=>s.trim().replace(/'/g,''));
   const foremanActions = foreman.match(/actions:\s*\[([^\]]*)\]/)[1].split(',').map(s=>s.trim().replace(/'/g,''));
-  assert.deepEqual(seniorActions, foremanActions, 'остальные права наследуются от foreman без изменений');
+  assert.deepEqual(seniorActions, foremanActions, 'набор прав совпадает с foreman');
 });
 
 test('матрица прав и назначение роли: роль доступна администратору', () => {

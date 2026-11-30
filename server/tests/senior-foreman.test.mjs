@@ -7,7 +7,8 @@ import { submitLineOperation } from '../src/line-store.mjs';
 
 // Миграция 020: роль senior_foreman получает копию фактических прав foreman
 // (включая исторические строки allowed=false) плюс line_timer_reset.
-// Пользователи foreman не перекрашиваются; foreman сброс не получает.
+// Пользователи foreman не перекрашиваются. С 1.10.21 (миграция 034, решение
+// владельца 30.11.2026) сброс таймера ходки есть и у foreman, и у master.
 test('senior_foreman copies foreman permissions plus line_timer_reset', {skip:!process.env.TEST_DATABASE_URL}, async()=>{
   const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:1});
   const id=randomUUID().replaceAll('-','');
@@ -21,11 +22,15 @@ test('senior_foreman copies foreman permissions plus line_timer_reset', {skip:!p
     await pool.query(readFileSync(new URL('../sql/020_senior_foreman.sql',import.meta.url),'utf8'));
     // Идемпотентность: повторная миграция ничего не меняет.
     await pool.query(readFileSync(new URL('../sql/020_senior_foreman.sql',import.meta.url),'utf8'));
+    // 034 включает сброс таймера ходки прорабу и мастеру.
+    await pool.query(readFileSync(new URL('../sql/034_line_timer_reset_foreman_master.sql',import.meta.url),'utf8'));
     const senior=(await pool.query("SELECT action,allowed FROM role_permissions WHERE role='senior_foreman' ORDER BY action")).rows;
     const expected=[...before.filter(r=>r.action!=='line_timer_reset').map(r=>({action:r.action,allowed:r.allowed})),{action:'line_timer_reset',allowed:true}].sort((a,b)=>a.action<b.action?-1:1);
     assert.deepEqual(senior,expected);
     const foremanReset=(await pool.query("SELECT allowed FROM role_permissions WHERE role='foreman' AND action='line_timer_reset'")).rows[0];
-    assert.equal(foremanReset?.allowed,false);
+    assert.equal(foremanReset?.allowed,true);
+    const masterReset=(await pool.query("SELECT allowed FROM role_permissions WHERE role='master' AND action='line_timer_reset'")).rows[0];
+    assert.equal(masterReset?.allowed,true);
     const version=(await pool.query("SELECT revision FROM role_permission_versions WHERE role='senior_foreman'")).rows[0];
     assert.ok(Number(version?.revision)>=1);
 

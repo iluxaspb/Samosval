@@ -307,7 +307,7 @@
     // попытка остаётся read-only с причиной и ничего не пишет на устройство.
     if(offlineIsOnlineOnlyCommand(type)){showError(offlineReasonLabel('online-only-command'));return false;}
     if(!currentUid||!intent||!intent.status||!state.shift||state.shift.id!==intent.shiftId)return false;
-    if(type==='reset'&&!canAdmin()){showError('Только для администратора');return false;}
+    if(type==='reset'&&!(typeof hasPermission==='function'&&hasPermission('line_timer_reset'))){showError('Нет права сбрасывать таймер ходки');return false;}
     const before=intent.status,now=Date.now(),gap=Math.max(MIN_CYCLE_MINUTES,settings.cycleMinutes||MIN_CYCLE_MINUTES)*60000;
     if(type==='no-return'&&before.noReturn===true){showToastEl('Вернуть машину — кнопкой «Приехал»',false);return false;}
     if(type==='load'&&!before.arriveStatus){showError('Сначала отметьте прибытие');return false;}
@@ -476,7 +476,7 @@
             const truck=findTruck(op.truckId);if(!truck)throw {code:'truck-missing',message:'Самосвал не найден'};
             const revision=Number(before.cycleRevision||0),gap=Math.max(MIN_CYCLE_MINUTES,sharedCycle,op.cycleMinutes||MIN_CYCLE_MINUTES)*60000;
             if(op.type==='reset'){
-              if(!canAdmin())throw {code:'permission-denied',message:'Сброс доступен администратору'};
+              if(!(typeof hasPermission==='function'&&hasPermission('line_timer_reset')))throw {code:'permission-denied',message:'Нет права сбрасывать таймер ходки'};
               if(before.lastResetOperationId===op.id)return {outcome:'confirmed',status:before};
               if(revision!==op.expectedRevision||Number(before.lastLoadTimestamp||0)!==Number(op.lastLoadTimestamp||0))return {outcome:'rejected',reason:'arrival-changed',status:before};
               const update={lastLoadTimestamp:null,lastLoadBy:null,arriveStatus:null,arriveTimestamp:null,arriveBy:null,loadedAfterArrive:false,cycleRevision:revision+1,lastResetOperationId:op.id};

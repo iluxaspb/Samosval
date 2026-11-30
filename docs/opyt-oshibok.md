@@ -1236,3 +1236,13 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 - Замер через Playwright: события запросов прокачиваются только вызовами Playwright. Цикл ожидания на `time.sleep` не видит ни одного запроса — ждать надо `page.wait_for_timeout(50)`.
 
 **Как проверять:** `node --test tests/changefeed/change-stream.test.mjs` (11 pass: разбор SSE, `since`, рост паузы, сторож 45 с, `stop()/start()`, `resync`, объединение 10 событий в одно, флаг `off`), `node --test working-test/source/core/*.test.mjs` (534 pass), `node --test tests/tabel-v2/*.test.mjs` (189 pass), `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` — «ИТОГ: УСПЕШНО».
+
+## 94. 30.11.2026 (тестовая 1.10.21): сброс таймера ходки — право, а не роль; предупреждение при смене материала
+
+**Что сделано:** право `line_timer_reset` включено мастеру, прорабу и старшему прорабу (миграция 034), подпись в матрице прав объясняет действие; все проверки `canAdmin()` в `reset-hold.js` и `16-offline-replay.js` заменены на `hasPermission('line_timer_reset')` с проверкой `typeof`. При смене материала/направления с охватом «Все за сегодня» окно «Куда идёт материал» показывает список уже сделанных рейсов и спрашивает подтверждение (`materialChangeWarning` в `direction-ui.js`, тест `tests/direction/material-change-warning.test.mjs`).
+
+**Ловушка — номер миграции:** задание называло файл `032_line_timer_reset_foreman_master.sql`, но `032` уже занят миграцией «мастер как участник смены», а `033` — журналом изменений. Новая миграция создана как `034_...`; при добавлении файла в `sql/` обязательно обновить счётчик в `server/tests/migration-registry.test.mjs` (32 файла минус 018 = 31) и список `ALLOWED_NEW_FILES` в `tools/verify-working-test.py`.
+
+**Ловушка — старый тест против нового решения:** `senior-foreman-role.test.mjs` и DB-тест `server/tests/senior-foreman.test.mjs` утверждали, что у `foreman` права сброса нет. После решения 30.11.2026 оба теста обновлены: право есть у foreman, master и senior_foreman; DB-тест применяет 034 и проверяет строки обеих ролей.
+
+**Как проверять:** `node --test tests/direction/*.test.mjs` (44 pass), `node --test tests/tabel-v2/*.test.mjs` (137 pass на Node 22), `node --test working-test/source/core/*.test.mjs` (534 pass), `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` — «ИТОГ: УСПЕШНО». Локальный Node 18 даёт ложные падения tabel-v2 и зависание набора core — прогонять только Node 22 (здесь — контейнер `node:22-slim`).

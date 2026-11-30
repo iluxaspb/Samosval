@@ -156,6 +156,97 @@
     }).slice().sort(tripCompare);
   }
 
+  function clockTime(timestamp) {
+    var ts = Number(timestamp) || 0;
+    if (!ts) return '';
+    try {
+      return new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  // Предупреждение перед сменой материала или направления с охватом
+  // «Все за сегодня»: сохранение переписывает уже сделанные рейсы, поэтому
+  // показываем их список и обе строки изменения (материал и направление),
+  // даже если меняется только одно. Пустой список — предупреждение не нужно.
+  function materialChangeWarning(input) {
+    var data = input || {};
+    var trips = Array.isArray(data.trips) ? data.trips.slice() : [];
+    if (!trips.length) return null;
+    var defaultMaterial = String(data.materialDefault == null ? '' : data.materialDefault).trim() || 'По умолчанию';
+    function materialOf(value) {
+      var text = String(value == null ? '' : value).trim();
+      return text || defaultMaterial;
+    }
+    function directionOf(value) {
+      var text = String(value == null ? '' : value).trim();
+      return text || 'По умолчанию';
+    }
+    trips.sort(function (a, b) {
+      var ta = Number(a && a.timestamp) || 0, tb = Number(b && b.timestamp) || 0;
+      if (ta !== tb) return ta - tb;
+      return String((a && a.time) || '').localeCompare(String((b && b.time) || ''));
+    });
+    var rows = trips.map(function (trip, index) {
+      var item = trip || {};
+      return '<li>' + esc((index + 1) + '-й рейс · ' + String(item.time || '')
+        + ' · ' + materialOf(item.material)
+        + ' · ' + directionOf(item.directionLabel)) + '</li>';
+    });
+    var html = '<div class="dir-change-warning">'
+      + '<ul class="dir-change-trips">' + rows.join('') + '</ul>'
+      + '<p class="dir-change-line">Материал: <b>' + esc(materialOf(data.fromMaterial)) + '</b> → <b>'
+      + esc(materialOf(data.toMaterial)) + '</b></p>'
+      + '<p class="dir-change-line">Направление: <b>' + esc(directionOf(data.fromDirectionLabel)) + '</b> → <b>'
+      + esc(directionOf(data.toDirectionLabel)) + '</b></p>'
+      + '</div>';
+    return { title: 'Изменить уже сделанные рейсы?', html: html };
+  }
+
+  // Рейсы самосвала текущей смены для предупреждения: номер по времени,
+  // время ЧЧ:ММ, материал и подпись направления.
+  function tripsForTruck(truckId) {
+    var fallback = materialLabel();
+    return sortedTruckLogs(logsRef(), truckId).map(function (log, index) {
+      return {
+        tripNo: index + 1,
+        timestamp: Number(log.timestamp) || 0,
+        time: String(log.timeStr || clockTime(log.timestamp)),
+        material: normalizeMaterialName(log.material) || fallback,
+        directionLabel: capitalize(directionLabel(log.destination))
+      };
+    });
+  }
+
+  function confirmMaterialChange(warning) {
+    var modal = G('showConfirmModal');
+    if (modal) {
+      try {
+        return Promise.resolve(modal(warning.title, warning.html, {
+          confirmLabel: 'Да, изменить все',
+          cancelLabel: 'Отмена',
+          danger: true,
+          icon: '⚠️'
+        })).then(function (ok) { return !!ok; });
+      } catch (_) {}
+    }
+    var confirm = G('appConfirm');
+    if (confirm) {
+      var text = warning.title + '\n\n' + String(warning.html || '')
+        .replace(/<\/(li|p)>/g, '\n')
+        .replace(/<[^>]*>/g, '')
+        .replace(/\n{2,}/g, '\n')
+        .trim();
+      try {
+        return Promise.resolve(confirm(text)).then(function (ok) { return !!ok; });
+      } catch (_) {}
+    }
+    // Окон подтверждения нет (например, урезанное окружение) — не блокируем
+    // сохранение, как было до предупреждения.
+    return Promise.resolve(true);
+  }
+
   function truckDisplayName(truckId, log, trucks, lookup) {
     var truck = null;
     if (typeof lookup === 'function') { try { truck = lookup(truckId); } catch (_) {} }
@@ -912,7 +1003,7 @@
         });
       });
       var save = card.querySelector('[data-dir="save"]');
-      if (save) save.addEventListener('click', function () {
+      if (save) save.addEventListener('click', async function () {
         keepTyped();
         var errorNode = card.querySelector('[data-dir="error"]');
         if (view.mode === 'object' && !String(view.label || '').trim()) {
@@ -922,6 +1013,27 @@
         if (view.addingMaterial && !normalizeMaterialName(view.material)) {
           if (errorNode) errorNode.textContent = 'Введите название материала или выберите «По умолчанию»';
           return;
+        }
+        // «Все за сегодня» переписывает уже сделанные рейсы: показываем их
+        // список и спрашиваем подтверждение. Отказ — ничего не меняем и
+        // окно настройки оставляем открытым.
+        if (view.scope === 'today') {
+          var trips = tripsForTruck(view.truckId);
+          if (trips.length) {
+            var current = directionForTruck(view.truckId);
+            var fallback = materialLabel();
+            var warning = materialChangeWarning({
+              trips: trips,
+              fromMaterial: normalizeMaterialName(current.material) || fallback,
+              toMaterial: normalizeMaterialName(view.material) || fallback,
+              fromDirectionLabel: current.mode === 'default' ? 'По умолчанию'
+                : capitalize(directionLabel({ mode: current.mode, label: current.label })),
+              toDirectionLabel: view.mode === 'default' ? 'По умолчанию'
+                : capitalize(directionLabel({ mode: view.mode, label: view.label })),
+              materialDefault: fallback
+            });
+            if (warning && !(await confirmMaterialChange(warning))) return;
+          }
         }
         if (saveDirection(view.truckId, { mode: view.mode, label: view.label }, view.scope, view.material)) closeDirectionModal();
       });
@@ -1684,6 +1796,8 @@
     hasDirectionBreakdown: hasDirectionBreakdown,
     directionForTruck: directionForTruck,
     directionScopeForTruck: directionScopeForTruck,
+    materialChangeWarning: materialChangeWarning,
+    tripsForTruck: tripsForTruck,
     decoratePaper: decoratePaper,
     openDirectionModal: openDirectionModal,
     closeDirectionModal: closeDirectionModal,

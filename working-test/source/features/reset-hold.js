@@ -57,7 +57,7 @@
 
   // ===== Функция сброса =====
   window.resetCycleViaCooldown = async function(truckId) {
-    if (!hasPermission('line_timer_reset')) { showError('Нет права сбрасывать таймер ходки'); return; }
+    if (!(typeof hasPermission === 'function' && hasPermission('line_timer_reset'))) { showError('Нет права сбрасывать таймер ходки'); return; }
     const st = state.truckStatus[truckId];
     if (!st) return;
     const t = findTruck(truckId);
@@ -190,9 +190,9 @@
   setTimeout(markCooldownButtons, 500);
   setTimeout(markCooldownButtons, 1500);
 
-  // ===== Настройка в шестерёнке (только админ) =====
+  // ===== Настройка в шестерёнке (у кого есть право сброса) =====
   function addSettingToModal() {
-    if (!canAdmin()) return;
+    if (!(typeof hasPermission === 'function' && hasPermission('line_timer_reset'))) return;
     const modalBody = document.querySelector('#settingsModal .modal-body');
     if (!modalBody) return;
     if (document.getElementById('setting-hold-reset-group')) return;
@@ -201,9 +201,9 @@
     group.className = 'form-group';
     group.id = 'setting-hold-reset-group';
     group.innerHTML = `
-      <label>🔄 Удержание «Сброс таймера» (сек)</label>
+      <label>🔄 Удержание «Сброс таймера ходки» (сек)</label>
       <input type="number" step="0.1" min="0.1" max="5" id="settingHoldResetCycle" class="form-control">
-      <div style="font-size:10px;color:var(--muted);margin-top:4px;">Только для админа. Кнопка «Ходка» при активном таймере.</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:4px;">Долгое удержание кнопки «Ходка» сбрасывает таймер ходки самосвала и сразу возвращает кнопку «Приехал». Право выдаётся в матрице прав, раздел «Работа самосвалов».</div>
     `;
 
     const cycleGroup = document.getElementById('settingCycleMinutes')?.closest('.form-group');
@@ -239,5 +239,5 @@
     setTimeout(addSettingToModal, 150);
   };
 
-  console.log('[reset-hold-v5] ✅ Активен. Настройка удержания (админ).');
+  console.log('[reset-hold-v5] ✅ Активен. Настройка удержания — по праву line_timer_reset.');
 })();

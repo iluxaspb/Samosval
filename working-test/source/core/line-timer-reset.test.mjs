@@ -1,8 +1,7 @@
 // Регрессионный тест права line_timer_reset (сброс таймера ходки).
-// Право добавлено в матрицу роли на сервере (default: только admin);
-// фронт отражает его в ALL_ACTIONS/ACTION_LABELS, в группе «Работа самосвалов»
-// матрицы прав и проверяет через hasPermission вместо жёсткого isAdmin.
-// Дефолт для не-admin ролей — право выключено (в DEFAULT_PERMISSIONS его нет).
+// Решение владельца 30.11.2026: право есть у мастера, прораба и старшего
+// прораба, подпись в матрице прав объясняет, за что отвечает настройка.
+// Фронт проверяет право через hasPermission вместо жёсткого isAdmin/canAdmin.
 // Запуск: node --test working-test/source/core/line-timer-reset.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,9 +17,9 @@ const lineUi = read('core/18-line-ui.js');
 const resetHold = read('features/reset-hold.js');
 const perms = read('core/02-permissions.js');
 
-test('право line_timer_reset есть в ALL_ACTIONS с подписью', () => {
+test('право line_timer_reset есть в ALL_ACTIONS с понятной подписью', () => {
   assert.match(config, /ALL_ACTIONS\s*=\s*\[[\s\S]*?'line_timer_reset'/, 'право в списке ALL_ACTIONS');
-  assert.match(config, /line_timer_reset:\s*'Сброс таймера ходки'/, 'подпись в ACTION_LABELS');
+  assert.match(config, /line_timer_reset:\s*'Сброс таймера ходки \(долгое удержание кнопки «Ходка»\)'/, 'подпись в ACTION_LABELS объясняет, за что отвечает настройка');
 });
 
 test('матрица прав: право в группе «Работа самосвалов»', () => {
@@ -33,21 +32,24 @@ test('матрица прав: право в группе «Работа сам�
 test('кнопка сброса проверяет право, а не жёсткий isAdmin/canAdmin', () => {
   assert.match(resetHold, /hasPermission\('line_timer_reset'\)/, 'проверка права line_timer_reset');
   // Ни в логике сброса, ни в отметке кнопок не осталось admin-only проверки.
-  assert.doesNotMatch(resetHold, /canAdmin\(\)\s*\{\s*showError\('Только для администратора/, 'нет жёсткой admin-only проверки сброса');
+  assert.doesNotMatch(resetHold, /canAdmin\(\)/, 'нет проверки роли администратора');
 });
 
 test('hasPermission даёт право админу автоматически и по матрице ролей остальным', () => {
   assert.match(perms, /currentUserRole === 'admin' return true|currentUserRole === 'admin'\s*\)\s*return true/, 'админ проходит все проверки прав');
 });
 
-test('дефолт для не-admin ролей: право выключено (кроме старшего прораба)', () => {
+test('DEFAULT_PERMISSIONS: право у мастера, прораба и старшего прораба', () => {
   const defaults = config.slice(config.indexOf('DEFAULT_PERMISSIONS'), config.indexOf('// Если приложение открыто'));
-  for (const role of ['foreman', 'master', 'lopater', 'viewer']) {
+  for (const role of ['senior_foreman', 'foreman', 'master']) {
+    const roleBlock = defaults.match(new RegExp('(?<![a-z_])' + role + ':\\s*\\{[\\s\\S]*?\\}'));
+    assert.ok(roleBlock, 'роль ' + role + ' найдена в DEFAULT_PERMISSIONS');
+    assert.match(roleBlock[0], /line_timer_reset/, 'роль ' + role + ' имеет право по умолчанию');
+  }
+  // Лопатёр и наблюдатель сброс таймера не получают.
+  for (const role of ['lopater', 'viewer']) {
     const roleBlock = defaults.match(new RegExp('(?<![a-z_])' + role + ':\\s*\\{[\\s\\S]*?\\}'));
     assert.ok(roleBlock, 'роль ' + role + ' найдена в DEFAULT_PERMISSIONS');
     assert.doesNotMatch(roleBlock[0], /line_timer_reset/, 'роль ' + role + ' не имеет права по умолчанию');
   }
-  // Старший прораб — единственная не-admin роль с правом по умолчанию.
-  const senior = defaults.match(/senior_foreman:\s*\{[\s\S]*?\}/)[0];
-  assert.match(senior, /line_timer_reset/, 'senior_foreman имеет право по умолчанию');
 });

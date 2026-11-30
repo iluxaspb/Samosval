@@ -111,10 +111,10 @@ const registry = pool => pool
 test('apply-migrations: применяет все файлы sql/ на пустой базе, пишет sha256 и повторяется как no-op', { skip: bootstrapUrl ? false : 'SAMOSVAL_TEST_BOOTSTRAP_URL (или TEST_DATABASE_URL) не задан' }, async () => {
   await withScratchDatabase(async ({ name, pool }) => {
     // 018 применим только в базе резерва samosval_working_test_reserve (guard имени БД).
-    // 31 файл в sql/ минус 018 = 30 применяемых миграций (последняя — 033).
+    // 32 файла в sql/ минус 018 = 31 применяемая миграция (последняя — 034).
     const options = optionsFor(name);
     const first = await applyMigrations(pool, options);
-    assert.equal(first.length, 30, `ожидали 30 миграций (31 файл минус 018), применено ${first.length}`);
+    assert.equal(first.length, 31, `ожидали 31 миграцию (32 файла минус 018), применено ${first.length}`);
     assert.ok(first.every(r => r.status === 'applied'));
 
     // Реестр заполнен целиком, чексуммы — sha256 реальных файлов.
@@ -129,6 +129,7 @@ test('apply-migrations: применяет все файлы sql/ на пуст�
     assert.ok(afterFirst.some(row => row.filename === '031_no_return_permission.sql'), 'реестр содержит 031_no_return_permission.sql');
     assert.ok(afterFirst.some(row => row.filename === '032_master_shift_member.sql'), 'реестр содержит 032_master_shift_member.sql');
     assert.ok(afterFirst.some(row => row.filename === '033_change_feed.sql'), 'реестр содержит 033_change_feed.sql');
+    assert.ok(afterFirst.some(row => row.filename === '034_line_timer_reset_foreman_master.sql'), 'реестр содержит 034_line_timer_reset_foreman_master.sql');
 
     // 025 действительно создал в public то, что индексирует 026: прежний
     // search_path-притворщик ломался именно здесь (42P01).
