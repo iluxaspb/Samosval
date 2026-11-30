@@ -1,0 +1,21 @@
+# Строки боевого кода, которые наложение разрешает заменить.
+#
+# Правило: патч не имеет права удалять ничего, кроме перечисленного здесь.
+# Каждая строка сверяется без ведущих пробелов. Всё остальное обязано быть
+# только добавлением — иначе сборка падает (tools/build-prod-api-image.py).
+#
+# Что и на что заменяется:
+#
+#   импорт игр и журнала           → импорт + loadGamesSnapshot/gamesText,
+#                                    loadAuxiliarySnapshot/auxiliaryText,
+#                                    readActor, dataVersion/sharedValue/sendVersioned
+#   GET /games: полная сборка      → условный ответ по версии данных (кэш снимка)
+#   GET /auxiliary: полная сборка  → условный ответ по версии данных (кэш снимка)
+#
+# Поведение заменённых веток проверяется отдельно: ответы кандидата и боевого
+# образа на одном клоне базы сверяются байт-в-байт (docs/opyt-oshibok.md, п. 46).
+
+import {readGames,submitGame} from './game-store.mjs';
+import {readAuxiliary,submitAuxiliary} from './auxiliary-store.mjs';
+if(req.method==='GET')return send(res,200,await readGames(pool,uid));
+if(req.method==='GET')return send(res,200,await readAuxiliary(pool,uid));

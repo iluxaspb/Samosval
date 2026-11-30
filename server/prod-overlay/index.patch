@@ -1,6 +1,17 @@
---- /tmp/opencode/prod-index-baseline.mjs	2026-11-30 17:16:51.377923238 +0300
-+++ /tmp/opencode/cf-cand/index.mjs	2026-11-30 17:19:13.119982474 +0300
-@@ -32,6 +32,7 @@
+--- index.mjs
++++ index.mjs
+@@ -25,13 +25,16 @@
+ import { readCatalog, submitControl } from './control-store.mjs';
+ import {readSettings,submitSettings} from './settings-store.mjs';
+ import {submitArchive} from './archive-store.mjs';
+-import {readGames,submitGame} from './game-store.mjs';
+-import {readAuxiliary,submitAuxiliary} from './auxiliary-store.mjs';
++import {readGames,submitGame,loadGamesSnapshot,gamesText} from './game-store.mjs';
++import {readAuxiliary,submitAuxiliary,loadAuxiliarySnapshot,auxiliaryText} from './auxiliary-store.mjs';
++import {readActor} from './service-command.mjs';
++import {dataVersion,sharedValue,sendVersioned} from './snapshot-cache.mjs';
+ import {handleHealthRequest} from './health.mjs';
+ import {handleV2Request} from './v2-router.mjs';
  import {readAuthorityState,switchAuthority,assertWriteAuthority,touchPresence} from './authority.mjs';
  import {appendReplicaBatch,readReplicaJournal} from './replica-store.mjs';
  import {applyServiceGate} from './service-gate.mjs';
@@ -8,7 +19,7 @@
  
  const required = ['POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'FIREBASE_PROJECT_ID'];
  for (const key of required) {
-@@ -53,6 +54,11 @@
+@@ -53,6 +56,11 @@
  // разрыв логируем и продолжаем — pg создаст новое соединение по запросу.
  pool.on('error',error=>console.error('[pg-pool] idle client error',error?.code||error?.name||'unknown'));
  installDatasetGuard(pool);
@@ -20,7 +31,7 @@
  const tabelPresence=createPresenceService({authorize:(uid,target)=>authorizeTabelPresence(pool,uid,target),workspaceId:process.env.WORKSPACE_ID||'main_workspace'});
  function readJson(req,limit=262144) {
    return new Promise((resolve,reject)=>{
-@@ -166,6 +172,61 @@
+@@ -166,6 +174,61 @@
        return send(res,200,await touchPresence(pool,uid,await readJson(req)));
      }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;return send(res,status,{error:status===500?'presence-unavailable':e.code||e.message});}
    }
@@ -82,7 +93,46 @@
    // Локальный вход: пароль и токены проверяются здесь, без Firebase и без
    // заголовков authority. Поэтому маршруты объявлены до single-writer gate:
    // иначе первый вход после переключения был бы заблокирован.
-@@ -499,6 +560,7 @@
+@@ -288,7 +351,17 @@
+   if(path==='/api/v1/auxiliary'&&['GET','POST'].includes(req.method)){
+     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+     try{
+-      if(req.method==='GET')return send(res,200,await readAuxiliary(pool,uid));
++      if(req.method==='GET'){
++        // Журнал (audit + уведомления) — мегабайты и одинаков для всех ролей:
++        // собирается один раз на версию данных, роль применяется при склейке.
++        const version=await dataVersion(pool);
++        if(version===null)return send(res,200,await readAuxiliary(pool,uid));
++        const actor=await readActor(pool,uid);
++        return sendVersioned(req,res,{scope:'auxiliary:'+uid,version,build:async()=>{
++          const snapshot=await sharedValue('auxiliary',version,()=>loadAuxiliarySnapshot(pool));
++          return auxiliaryText(snapshot,actor);
++        }});
++      }
+       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
+       return send(res,200,await submitAuxiliary(pool,uid,await readJson(req,8000000)));
+     }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[auxiliary-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+@@ -311,7 +384,18 @@
+   if(path==='/api/v1/games'&&['GET','POST'].includes(req.method)){
+     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+     try{
+-      if(req.method==='GET')return send(res,200,await readGames(pool,uid));
++      if(req.method==='GET'){
++        // Книга игр одинакова для всех, кроме своих поправок монет: тяжёлая
++        // часть сериализуется один раз на версию данных, а повторный запрос с
++        // тем же ETag получает 304 без сборки мегабайт JSON.
++        const version=await dataVersion(pool);
++        if(version===null)return send(res,200,await readGames(pool,uid));
++        const actor=await readActor(pool,uid);
++        return sendVersioned(req,res,{scope:'games:'+uid,version,build:async()=>{
++          const snapshot=await sharedValue('games',version,()=>loadGamesSnapshot(pool));
++          return gamesText(snapshot,actor,uid);
++        }});
++      }
+       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
+       return send(res,200,await submitGame(pool,uid,await readJson(req)));
+     }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[game-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+@@ -499,6 +583,7 @@
  async function shutdown(){
    if(stopping)return;
    stopping=true;clearInterval(notificationTimer);
