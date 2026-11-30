@@ -382,11 +382,10 @@
     var rows = [];
     // Без рейсов (старый вызов) материал берём из итогов направления: так шапка
     // не теряет строку «По умолчанию», даже если logs не передали.
-    // Материалы считаются по всем рейсам смены: сколько всего завезли
-    // гранулята (по умолчанию), песка, обочины — независимо от направления.
-    // Ниже отдельными строками идут направления; «Общий объём» в decoratePaper
-    // по-прежнему считается только по рейсам направления по умолчанию.
-    var materials = materialTotals(logs);
+    // Материалы считаются по рейсам верхней таблицы (направление по умолчанию),
+    // каждое направление ниже идёт своей строкой; «Общий объём» в decoratePaper —
+    // сумма всех рейсов смены, чтобы строки шапки складывались в него.
+    var materials = materialTotals(defaultDirectionLogs(logs));
     if (!Array.isArray(logs)) {
       var fallback = (totals || []).find(function (group) { return group.key === 'default'; });
       materials = [{ key: '', label: '', volume: fallback ? fallback.volume : 0, trips: [] }];
@@ -1193,11 +1192,10 @@
     var isGai = !!(objectName && /\(ГАИ\)/.test(objectName.textContent || ''));
     var totalInfo = header.querySelector('.paper-total-info');
     if (!isGai && totalInfo) {
-      // «Общий объём» — это материал по умолчанию, и только по рейсам верхней
-      // таблицы: чужие материалы и направления считаются отдельными строками
-      // ниже, чтобы итог не смешивал разные материалы и не задваивал объём.
-      var defaultLogs = defaultDirectionLogs(standardLogs).filter(function (log) { return !tripMaterial(log); });
-      var totalVolume = defaultLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
+      // «Общий объём» — сумма ВСЕХ рейсов смены: все материалы и все
+      // направления. Строки шапки (материал по умолчанию + направления)
+      // складываются ровно в него, а рейсы считаются те же, что в таблице.
+      var totalVolume = standardLogs.reduce(function (sum, log) { return sum + (Number(log.volume) || 0); }, 0);
       var doc = totalInfo.ownerDocument || (typeof document !== 'undefined' ? document : null);
       // Ядро держит живую ссылку #paperTotalVolume и пишет в неё на каждой
       // отрисовке сводки. Узел нельзя пересоздавать: сохраняем его, меняем
@@ -1228,8 +1226,8 @@
           totalInfo.appendChild(tripCountNode);
         }
         if (tripCountNode) {
-          tripCountNode.textContent = ' · ' + defaultLogs.length + ' '
-            + plural(defaultLogs.length, 'рейс', 'рейса', 'рейсов');
+          tripCountNode.textContent = ' · ' + standardLogs.length + ' '
+            + plural(standardLogs.length, 'рейс', 'рейса', 'рейсов');
         }
       }
     }

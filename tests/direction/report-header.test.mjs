@@ -169,13 +169,13 @@ test('decoratePaper сохраняет живой узел #paperTotalVolume и 
 
   assert.equal(sheet.container.querySelector('#paperTotalVolume'), sheet.volume,
     'узел объёма обязан остаться тем же объектом: в него пишет core.js');
-  // «Общий объём» — только рейсы верхней таблицы (направление по умолчанию):
-  // рейс «по месту» и рейс на объект считаются отдельными строками ниже.
-  assert.equal(sheet.volume.textContent, '12 м³');
+  // «Общий объём» — все рейсы смены, любые материалы и направления:
+  // 12 + 12 + 8 = 32 м³, 3 рейса. Строки шапки складываются в него.
+  assert.equal(sheet.volume.textContent, '32 м³');
   const countNode = sheet.info.querySelector('.paper-trip-count');
   assert.ok(countNode, 'число рейсов печатается отдельным узлом');
-  assert.equal(countNode.textContent, ' · 1 рейс');
-  assert.equal(sheet.info.textContent, 'Общий объём: 12 м³ · 1 рейс');
+  assert.equal(countNode.textContent, ' · 3 рейса');
+  assert.equal(sheet.info.textContent, 'Общий объём: 32 м³ · 3 рейса');
 });
 
 test('повторная декорация идемпотентна, а рост числа рейсов виден сразу', () => {
@@ -198,10 +198,10 @@ test('повторная декорация идемпотентна, а рос�
   api.decoratePaper(sheet.container, grown, ['t1'], lookup);
   assert.equal(sheet.container.querySelector('#paperTotalVolume'), sheet.volume,
     'узел объёма переживает повторные отрисовки');
-  assert.equal(sheet.volume.textContent, '24 м³');
+  assert.equal(sheet.volume.textContent, '36 м³');
   assert.equal(sheet.info.querySelector('.paper-trip-count'), countNode,
     'счётчик рейсов переиспользуется, а не пересоздаётся');
-  assert.equal(countNode.textContent, ' · 2 рейса');
+  assert.equal(countNode.textContent, ' · 3 рейса');
   assert.equal(sheet.container.querySelectorAll('.paper-direction-totals').length, 1);
 });
 
