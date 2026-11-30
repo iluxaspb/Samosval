@@ -101,3 +101,20 @@ body.shift-strip-open {
   .shift-strip { min-height: 50px; padding-inline: 7px; }
   .shift-tab { min-height: 36px; max-width: 82vw; }
 }
+
+/* Кнопки не выделяют текст при долгом удержании на телефоне: иначе
+   подтверждение сброса таймера и другие кнопки выделяются синим и
+   показывают меню копирования (решение владельца 30.11.2026). */
+button, .btn, [class*="btn"], [role="button"], [onclick],
+input[type="button"], input[type="submit"] {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+/* Текст окна подтверждения тоже не выделяется при долгом нажатии. */
+.pcm-overlay, .pcm-card {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
