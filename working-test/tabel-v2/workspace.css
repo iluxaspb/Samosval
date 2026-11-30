@@ -1149,6 +1149,15 @@ dialog.tn .tn-numberpad button {border-radius:10px;}
 .tn-grid-contractor {display:block;font-size:8px;font-weight:normal;line-height:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .tn-contractor {font-size:11px!important;white-space:normal!important;}
 
+/* Ручной ввод материала, пришедшего с Линии (plan Task 5). Inline-фон ячейки
+   перекрывает класс, поэтому заливка идёт background-image поверх него, а
+   рамка — внутренней тенью. Выделение ячейки по-прежнему важнее (см. выше). */
+.tn .tn-grid.tn-linked td.tn-manual {
+  background-image: linear-gradient(rgba(245,158,11,.12), rgba(245,158,11,.12));
+  box-shadow: inset 0 0 0 2px rgba(245,158,11,.35);
+}
+.tn-manual-mark {margin-left:3px;color:#b45309;font-size:11px;line-height:1;font-weight:700;}
+
 .tn-grid td:has(.tn-grid-contractor) {line-height:1;}
 
 .tn-simple-table .tn-cell-tools {display:none!important;}

@@ -1287,13 +1287,18 @@
     // Восстановленная архивная смена уже переносила материал при исходном
     // закрытии: повторного переноса в табель не делаем, только архивация.
     const restoredShift=(state.restoredShifts||[]).some(r=>r.shift.id===shiftId);
-    let skippedUnresolvedType=false;
+    let skippedUnresolvedType=false,manualLineMaterials=[];
     if(prepared.archive&&!restoredShift){
       const module=await loadNasMaterialTransfer();guard();
       // Legacy-смена, открытая до обязательного выбора типа: день/ночь не
       // доказан, класть объём некуда. Закрываем штатно, материал не переносим
       // и предупреждаем (решение владельца 26.11.2026).
-      if(module.shiftHasProvenKind(prepared.shift))await module.transferClosedLine(nasTabelHost(),prepared.shift,prepared.archive);
+      if(module.shiftHasProvenKind(prepared.shift)){
+        const transferred=await module.transferClosedLine(nasTabelHost(),prepared.shift,prepared.archive);
+        // Материалы уже пришли в табель живым синком: перенос пропущен, а
+        // позиции, которые прораб ведёт вручную, показываем списком.
+        if(transferred&&transferred.skipped==='live'&&Array.isArray(transferred.manual))manualLineMaterials=transferred.manual;
+      }
       else skippedUnresolvedType=true;
       guard();
     }
@@ -1301,4 +1306,5 @@
     localStorage.removeItem(key);
     await nasRefreshLine().catch(error=>reportSyncError('nas',error));guard();
     if(skippedUnresolvedType)appNotice(unresolvedShiftTypeNotice);
+    if(manualLineMaterials.length)appNotice('Эти позиции ведутся вручную и не сверяются с линией: '+manualLineMaterials.join(', '));
   }

@@ -368,6 +368,15 @@ export function value(row, d) {
   if (row.field === "pumpHours" && !e?.pump) return null;
   return e?.[row.field] ?? null;
 }
+// Ручная ячейка материала (plan Task 5): manual:true или число без
+// origin:'line'. Один аргумент — ячейка смены values[id]. Чистая функция:
+// используется и синком с Линии, и отрисовкой подсветки.
+export function resolveManualValue(cell) {
+  if (!cell) return "line";
+  if (cell.manual === true) return "manual";
+  if (cell.quantity != null && cell.origin !== "line") return "manual";
+  return "line";
+}
 export function setValue(row, d, raw) {
   if (d.date > today())
     throw Error(
@@ -420,12 +429,7 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
     c.materials.push(m);
   }
   const cell = d.values[m.id];
-  if (
-    cell &&
-    (cell.manual === true ||
-      (cell.quantity != null && cell.origin !== "line"))
-  )
-    return "manual";
+  if (cell && resolveManualValue(cell) === "manual") return "manual";
   d.values[m.id] = { quantity, direction: dir, origin: "line", sourceId };
   // Строка материала должна быть в составе смены, даже если материал уже был
   // в справочнике объекта (например, из прошлой смены).
