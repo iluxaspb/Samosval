@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.11.0'
+REQUIRED_VERSION = '1.12.0'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -192,6 +192,11 @@ ALLOWED_NEW_FILES = {
     'server/tests/presence-rules.test.mjs',
     'server/tests/game-visibility.test.mjs',
     'server/tests/v2-presence-db.test.mjs',
+    # 1.12.0: лобби — первый экран, экран «Кто сейчас онлайн», единый вид окон.
+    'working-test/source/core/51-online.js',
+    'working-test/source/core/51-online.test.mjs',
+    'working-test/source/core/50-lobby-first-screen.test.mjs',
+    'working-test/source/core/modal-style.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
