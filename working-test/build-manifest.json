@@ -1,151 +1,151 @@
 {
-  "version": "7f50a6d6b760eace",
-  "channel": "production-1.7.39",
+  "version": "7abef1b377973e95",
+  "channel": "production-1.7.40",
   "baseline_commit": "ff4e9a8c97526e557e6bb38607e606e88b4df2ee",
   "assets": [
     {
-      "url": "./working-test/build/7f50a6d6b760eace/admin-compact.js",
+      "url": "./working-test/build/7abef1b377973e95/admin-compact.js",
       "sha256": "b1e486079ebefc26e2a7da884368700d97212369dc3b6f35e56503970dca2ba3"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/analytics-v2.js",
+      "url": "./working-test/build/7abef1b377973e95/analytics-v2.js",
       "sha256": "5c718285580754f538ed43f0e5b9776842f8f4ff3f6350646346667696f1a6c8"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/anim-speeds.js",
+      "url": "./working-test/build/7abef1b377973e95/anim-speeds.js",
       "sha256": "15b83bc22c1d09463ffc2663fcb8960d43672ecae95b6972b346d5c7ee3b75a0"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/auto-backup.js",
+      "url": "./working-test/build/7abef1b377973e95/auto-backup.js",
       "sha256": "c04e222b588b5a67cc9cc95436637288a4afd5b8d6971997d71ddae159f9a317"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/closed-shift-duplicates.js",
+      "url": "./working-test/build/7abef1b377973e95/closed-shift-duplicates.js",
       "sha256": "8f49eecc63385ed402d789c811458e8a15dc400208c68d99b81f15e350b07155"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/confirm-bridge.js",
+      "url": "./working-test/build/7abef1b377973e95/confirm-bridge.js",
       "sha256": "c8649b01fe4060878492f0723080f0f41f88a0adce8a08b3c32bcbf2a99f588e"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/core.js",
+      "url": "./working-test/build/7abef1b377973e95/core.js",
       "sha256": "dbcae84d009f1ce49c0577b7b68b3b2b0c176240db4af67bf709b1f6d01cd6e5"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/direction-ui.js",
+      "url": "./working-test/build/7abef1b377973e95/direction-ui.js",
       "sha256": "1730d73bb907cdf5796adf5bdd1550682f005f3325dae09ed6c8224695cf03de"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/firebase-traffic-dashboard.js",
+      "url": "./working-test/build/7abef1b377973e95/firebase-traffic-dashboard.js",
       "sha256": "07713b52ee0f055ef2b645f38cb4d82f8c00c12be24298e349bcf31a8395c945"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/firebase-traffic-hook.js",
+      "url": "./working-test/build/7abef1b377973e95/firebase-traffic-hook.js",
       "sha256": "7e4c7cdb603fad5f12b29cfca7407067cf9814e9520dd15a604773a729c6bcd3"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/firebase-traffic-inference.js",
+      "url": "./working-test/build/7abef1b377973e95/firebase-traffic-inference.js",
       "sha256": "c2d63b6ef3512a31009621466011cf6ea72167fe62df4b49249bf40b78f59222"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/fix-log-delete.js",
+      "url": "./working-test/build/7abef1b377973e95/fix-log-delete.js",
       "sha256": "f1e5cd94d94a0187d96aa942e23aa22a79acd72d2491e3966022932d23003cd9"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/gai-report-toggle.js",
+      "url": "./working-test/build/7abef1b377973e95/gai-report-toggle.js",
       "sha256": "584a1b9bfb8c3edd8229fe73be5db55788dc251c182b545c27a4cac1b9c1455a"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/game-coins-v2.js",
+      "url": "./working-test/build/7abef1b377973e95/game-coins-v2.js",
       "sha256": "f4ea9e6e06a0c7dbadf29cd5dc4324271d571ad714376f884ab0989577881263"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/global-interface-haptics.js",
+      "url": "./working-test/build/7abef1b377973e95/global-interface-haptics.js",
       "sha256": "f1b8613f85be1745740cecd2c7f57287a8408644a1109360972897ef8401578b"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/history-recorder.js",
+      "url": "./working-test/build/7abef1b377973e95/history-recorder.js",
       "sha256": "a42f8a762c25ac0b208c74f60451161dcc301891a6a87a021cd947eb5124484d"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/line-card-layers.js",
+      "url": "./working-test/build/7abef1b377973e95/line-card-layers.js",
       "sha256": "b3049b4af37f4ec202fb4685b9008dd7fa290057df5c91717cdc4c60ad343ba0"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/nav-sort.js",
+      "url": "./working-test/build/7abef1b377973e95/nav-sort.js",
       "sha256": "f3dcd96edb1d4d7cdb73821b87f903ded07fcae820ad2c9616e3c8cbe533ddf3"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/offline-feedback.js",
+      "url": "./working-test/build/7abef1b377973e95/offline-feedback.js",
       "sha256": "94b6082bc2d2939da2214787ad258b870c426ef0475220b7dd364d3959498db7"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/paper-viewer.js",
+      "url": "./working-test/build/7abef1b377973e95/paper-viewer.js",
       "sha256": "358b6b438c901e14400f8900bda7c6ec55c64b7b02225e0a95bb5cf4995bf625"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/pretty-confirm.js",
+      "url": "./working-test/build/7abef1b377973e95/pretty-confirm.js",
       "sha256": "29830d390cf55a4ee026e620b34a06491a74da6795cfde39d51eae0cc039761f"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/release-history.js",
-      "sha256": "f353c8eba11c95f26af2a1f57d736a206f510d5c272df03b0c0422005ce4a50e"
+      "url": "./working-test/build/7abef1b377973e95/release-history.js",
+      "sha256": "0866fac4a316ed3dd3dd3641db359978bc53911a2688d03c32b71d5b7d9ce6a2"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/reset-hold.js",
+      "url": "./working-test/build/7abef1b377973e95/reset-hold.js",
       "sha256": "bbe64815f7be33a49767844b43cad0a9ee26dbeb6f1d68b869cbd6c9a6017391"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/reset-settings.js",
+      "url": "./working-test/build/7abef1b377973e95/reset-settings.js",
       "sha256": "45bd5eba801d2d67758dfac630657ce95666c83fd187d80b58349a450b507775"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-arcade-core.js",
+      "url": "./working-test/build/7abef1b377973e95/road-arcade-core.js",
       "sha256": "8c8f45e563b8c1aaf4ffa0537969cd374779f0aba6f9a4709badb34254621081"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-arcade-runtime.js",
+      "url": "./working-test/build/7abef1b377973e95/road-arcade-runtime.js",
       "sha256": "3b8302df31c9ec85474c594929a9f197c09a59c68523e4ab10c465d0034834c1"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-arcade-ui.js",
+      "url": "./working-test/build/7abef1b377973e95/road-arcade-ui.js",
       "sha256": "43a3c4ea463b3942defaf619d4bffcdaf2d84738ef95e771dcaa99c1c3a371b2"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-jokes-v1.js",
+      "url": "./working-test/build/7abef1b377973e95/road-jokes-v1.js",
       "sha256": "a25b2e30bfd8a2c8c3bf9665b3c8aa3ec2768df99085b0df90ed637c155d1bfa"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-season-effects-v1.js",
+      "url": "./working-test/build/7abef1b377973e95/road-season-effects-v1.js",
       "sha256": "1447fe55145ad75200008647e0071d8b65d8bf9c9eaa2eef10a6a5b86f7e1592"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/road-shop-v1.js",
+      "url": "./working-test/build/7abef1b377973e95/road-shop-v1.js",
       "sha256": "37279a9991c2dff3a4434eae11ebb8974dde0b91c59bd28e105383b86345c821"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/settings-hub.js",
+      "url": "./working-test/build/7abef1b377973e95/settings-hub.js",
       "sha256": "86478c35b6feccc0e80afc39e5a713323b3c8290fba86eba03b796d1a852337e"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/ticker-name.js",
+      "url": "./working-test/build/7abef1b377973e95/ticker-name.js",
       "sha256": "c3c5d0a42867f385683dee426df51a82a8ae98a107672889d705eb2a361dc16f"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/trip-analytics.js",
+      "url": "./working-test/build/7abef1b377973e95/trip-analytics.js",
       "sha256": "c8940046633e4541ccf906193ceb854bb781d8d760185ba7ce3eab3db41761a2"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/undo-redo.js",
+      "url": "./working-test/build/7abef1b377973e95/undo-redo.js",
       "sha256": "966f985ac7276adcd26f99b56054a417e7ec25ea663b32beafc49708b4c43ad1"
     },
     {
-      "url": "./working-test/build/7f50a6d6b760eace/working-test-release.js",
-      "sha256": "73771d09f6c7bc8bde95afdb6d9f197d99de7e2a5983d7dbfc40fc7f39ae8afb"
+      "url": "./working-test/build/7abef1b377973e95/working-test-release.js",
+      "sha256": "7dccb9e26cc90490f761a361250dd2520e1f2d180fbe59a8b08d651fd250fe76"
     },
     {
       "url": "./index.html",
-      "sha256": "181a939e90441ba8ef79fb3ef6ce86f5e20a0d01bad193bd47497eeff3f127aa"
+      "sha256": "088b6d15a9dbbc4059c41a6bce7c85fd016e88a7025560379c805b813837fe37"
     },
     {
       "url": "./working-test/icons/icon-production-blue-192.png",
@@ -441,7 +441,7 @@
     },
     {
       "url": "./working-test/tabel-v2/material-transfer.mjs",
-      "sha256": "58b36158ec93ed75d02db549240d7f3bb51fc4fed0579ce30481261a9701ed6d"
+      "sha256": "66c4ff49363272ab128402c62582f3827f0db83b941b1efe3392b84b790e7e1f"
     },
     {
       "url": "./working-test/tabel-v2/merge-record.mjs",
@@ -517,7 +517,7 @@
     },
     {
       "url": "./working-test/tabel-v2/table-domain.mjs",
-      "sha256": "1a74bdcbd7077d953bd109c7329085d19ca536a15a24bbf52a8b8ffcc01ad8fb"
+      "sha256": "48747be96fdbfd5a2659143e273ae593a453121dd9aa76773c7ccdc262d05747"
     },
     {
       "url": "./working-test/tabel-v2/ui.css",
@@ -537,7 +537,7 @@
     },
     {
       "url": "./working-test/tabel-v2/workspace.mjs",
-      "sha256": "7875a47ff7125e38bc54eb40082923a7e64e7e8c01117350301754470209cdb4"
+      "sha256": "cf7a614624b360c9e5a267b41c384eefdb5352759cbe1c6e289d3c05a96f6727"
     },
     {
       "url": "./working-test/vendor/Caveat-OFL.txt",

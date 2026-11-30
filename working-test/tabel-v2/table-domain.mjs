@@ -581,6 +581,24 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
   if (!d.materialIds.includes(m.id)) d.materialIds.push(m.id);
   return "written";
 }
+// Ячейки живой записи, которые пора снять: пара «материал + направление»
+// исчезла из рейсов. Сравнение — по нормализованному ключу пары, иначе регистр
+// направления («по месту» против «По месту») стирал только что записанную ячейку.
+export function staleLineCells(c, values, pairs, sourceId) {
+  const wanted = new Set(
+    (pairs || []).map((p) => materialPairKey(p.material, p.direction)),
+  );
+  const out = [];
+  for (const [id, cell] of Object.entries(values || {})) {
+    if (!cell || cell.origin !== "line" || cell.sourceId !== sourceId) continue;
+    const material = (c?.materials || []).find((x) => x.id === id);
+    if (!material) continue;
+    const direction = String(cell.direction ?? material.direction ?? "");
+    if (wanted.has(materialPairKey(String(material.name), direction))) continue;
+    out.push({ id, name: String(material.name), direction });
+  }
+  return out;
+}
 export function plate(s) {
   return String(s || "")
     .toUpperCase()

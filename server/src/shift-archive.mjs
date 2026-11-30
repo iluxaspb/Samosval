@@ -62,6 +62,21 @@ function manualVolume(values) {
 // Кроме того, импорт всей ДАТЫ (включая импорты других смен) не может превышать
 // работу этой смены плюс ручные позиции: иначе вторая смена на ту же дату молча
 // раздувает день (повтор архива даёт 414 м³ вместо 207).
+// Объём живой записи этой смены в ячейках Табеля: живой синк Линии пишет
+// материал в ячейки (origin:'line' + sourceId смены), а в lineImports оставляет
+// только маркер {mode:'live'} без объёма.
+function liveLineVolume(data,shiftId) {
+  const values=data?.values;
+  if(!values||typeof values!=='object')return null;
+  let found=false,sum=0;
+  for(const cell of Object.values(values)) {
+    if(!cell||typeof cell!=='object'||cell.origin!=='line'||cell.sourceId!==shiftId||cell.manual===true)continue;
+    const quantity=Number(cell.quantity);
+    if(!Number.isFinite(quantity))continue;
+    found=true;sum+=quantity;
+  }
+  return found?Math.round(sum*1000)/1000:null;
+}
 export function requireMaterialImport(shift,archive,row) {
   if(!archive?.totalTrips)return;
   const data=row?.data,imports=data?.lineImports;
@@ -69,7 +84,17 @@ export function requireMaterialImport(shift,archive,row) {
     ?Object.entries(imports):[];
   const own=entries.filter(([key])=>key===shift.id||key.startsWith(shift.id+':'));
   const total=own.reduce((sum,[,value])=>sum+Number(value?.volume),0);
-  if(!own.length||own.some(([,value])=>typeof value?.materialId!=='string'||!value.materialId)||total!==Number(archive.totalVolume))throw fail('material-not-confirmed',409);
-  const dayTotal=entries.reduce((sum,[,value])=>{const volume=Number(value?.volume);return Number.isFinite(volume)?sum+volume:sum;},0);
-  if(dayTotal>Number(archive.totalVolume)+manualVolume(data?.values)+0.0005)throw fail('material-over-import',409);
+  const confirmed=own.length>0
+    &&own.every(([,value])=>typeof value?.materialId==='string'&&value.materialId)
+    &&total===Number(archive.totalVolume);
+  // Живой синк: маркера live без объёма достаточно, если ячейки этой смены
+  // покрывают ровно объём архива (иначе материал в Табель не попал).
+  const liveVolume=liveLineVolume(data,shift.id);
+  const live=liveVolume!==null&&Math.abs(liveVolume-Number(archive.totalVolume))<=0.0005;
+  if(!confirmed&&!live)throw fail('material-not-confirmed',409);
+  const imported=entries.reduce((sum,[,value])=>{const volume=Number(value?.volume);return Number.isFinite(volume)?sum+volume:sum;},0);
+  // При подтверждённых импортах их объём уже учтён в imported: ячейки live
+  // повторно не прибавляем, иначе день выглядит задвоенным.
+  const extra=confirmed?0:live?liveVolume:0;
+  if(imported+extra>Number(archive.totalVolume)+manualVolume(data?.values)+0.0005)throw fail('material-over-import',409);
 }

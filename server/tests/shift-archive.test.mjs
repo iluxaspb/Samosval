@@ -33,3 +33,23 @@ test('empty shift needs no archive; absent or wrong material confirmation blocks
   for(const row of [null,{data:{lineImports:{shift:{volume:23,materialId:'m'}}}},{data:{lineImports:{other:{volume:24,materialId:'m'}}}}])assert.throws(()=>requireMaterialImport(shift,archive,row),{code:'material-not-confirmed'});
   requireMaterialImport(shift,archive,{data:{lineImports:{shift:{volume:24,materialId:'m'}}}});
 });
+// Живой синк Линии пишет материалы в ячейки Табеля, а в lineImports оставляет
+// только маркер {mode:'live'}. Такой день считается подтверждённым ровно
+// тогда, когда ячейки этой смены покрывают объём архива: иначе закрытие
+// смены «Сетевая ул.» 30.11.2026 навсегда упиралось в material-not-confirmed.
+test('a live marker is confirmed by this shift cells, and only by the full archive volume',()=>{
+  const archive={totalTrips:3,totalVolume:45};
+  const cells={a:{quantity:15,origin:'line',sourceId:'shift'},b:{quantity:30,origin:'line',sourceId:'shift'}};
+  requireMaterialImport(shift,archive,{data:{values:cells,lineImports:{shift:{mode:'live'}}}});
+  assert.throws(()=>requireMaterialImport(shift,archive,{data:{values:{},lineImports:{shift:{mode:'live'}}}}),{code:'material-not-confirmed'});
+  assert.throws(()=>requireMaterialImport(shift,archive,{data:{values:{a:cells.a},lineImports:{shift:{mode:'live'}}}}),{code:'material-not-confirmed'});
+  // Чужие ячейки (другая смена) не подтверждают этот объём.
+  assert.throws(()=>requireMaterialImport(shift,archive,{data:{values:{a:{...cells.a,sourceId:'other'},b:cells.b},lineImports:{shift:{mode:'live'}}}}),{code:'material-not-confirmed'});
+  // Ручная цифра прораба не выдаёт себя за объём Линии.
+  assert.throws(()=>requireMaterialImport(shift,archive,{data:{values:{a:{...cells.a,manual:true},b:cells.b},lineImports:{shift:{mode:'live'}}}}),{code:'material-not-confirmed'});
+});
+test('a live marker still cannot over-import the whole day',()=>{
+  const archive={totalTrips:3,totalVolume:45};
+  const values={a:{quantity:45,origin:'line',sourceId:'shift'}};
+  assert.throws(()=>requireMaterialImport(shift,archive,{data:{values,lineImports:{shift:{mode:'live'},other:{volume:30,materialId:'m'}}}}),{code:'material-over-import'});
+});

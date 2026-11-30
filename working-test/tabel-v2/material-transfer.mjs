@@ -1,4 +1,5 @@
 import * as D from './table-domain.mjs';
+import {aggregateLineMaterials} from './line-materials.mjs';
 import {lineCalendarDate} from './domain.mjs';
 import {Store,firestoreRemote} from './store.mjs';
 import {storageScope,tableRemote,sameTableSession,isNasProvider} from './backend.mjs';
@@ -16,7 +17,10 @@ export function sourcePeriod(shift) {
   return {date,shift:kind};
 }
 export function materialRecord(c,name,direction) {
-  const found=c.materials.find(m=>m.name===name && m.direction===direction);
+  // Пара ищется по нормализованному ключу (регистр, ё/е, пробелы): иначе
+  // «Гранулят/По месту» и «Гранулят/по месту» плодили две строки справочника.
+  const key=D.materialPairKey(name,direction);
+  const found=c.materials.find(m=>D.materialPairKey(m.name,m.direction||'')===key);
   return found || {id:D.uid(),name,direction,unit:'м³',section:'granulate'};
 }
 export const LOCAL_DIRECTION_LABEL='по месту';
@@ -105,13 +109,29 @@ export function applyVolume(day,source,material,volume) {
   const next=D.copy(day);
   next.lineImports ||= {};
   const previous=next.lineImports[source];
-  if(previous) {
+  // Живой маркер {mode:'live'} — не перенос: он лишь говорит, что смена уже
+  // пишет материалы в Табель. Такую запись заменяем настоящим импортом.
+  if(previous && previous.mode!=='live') {
     if(previous.materialId!==material.id || previous.volume!==volume) throw Error('Эта смена уже перенесена с другими значениями. Проверьте историю табеля.');
     return next;
   }
   const old=next.values[material.id] || {};
   next.values[material.id]={...old,quantity:Math.round(((old.quantity || 0)+volume)*1000)/1000,direction:material.direction};
   next.lineImports[source]={materialId:material.id,volume};
+  return next;
+}
+export function applyLinePairs(day,c,pairs,sourceId) {
+  const next=D.copy(day);
+  next.lineImports ||= {};
+  if(!Array.isArray(c.materials)) c.materials=[];
+  for(const pair of pairs || []) {
+    const material=materialRecord(c,pair.material,pair.direction);
+    if(!c.materials.some(m=>m.id===material.id)) c.materials.push(material);
+    // Ячейку ставим ровно на объём Линии (не прибавляем): повтор закрытия
+    // не задвоит объём. Ручную цифру прораба setLineValue не перезаписывает.
+    D.setLineValue(c,next,pair.material,pair.direction,pair.volume,sourceId);
+    next.lineImports[sourceId+':'+material.id]={materialId:material.id,volume:pair.volume};
+  }
   return next;
 }
 async function askMaterial(name,direction,period) {
@@ -143,6 +163,17 @@ export function hasLiveLineImport(day,shiftId) {
   // не наши, поэтому эвристика «маркер потерялся» по чужим данным не работает.
   if(foreignLineImports(day,shiftId).length) return false;
   return !day?.lineImports?.[shiftId] && Object.values(day?.values || {}).some(v=>v?.origin==='line');
+}
+// Ячейки Табеля, которые записал живой синк этой смены: материал — id ячейки,
+// объём — количество. Ручную цифру прораба (manual:true) не считаем: это его
+// правка, а не объём с Линии.
+export function liveLineCells(day,shiftId) {
+  return Object.entries(day?.values || {})
+    .filter(([,v])=>v?.origin==='line'&&v?.sourceId===shiftId&&v?.manual!==true&&Number.isFinite(Number(v.quantity)))
+    .map(([materialId,v])=>({materialId,volume:Number(v.quantity)}));
+}
+export function liveLineVolume(day,shiftId) {
+  return liveLineCells(day,shiftId).reduce((sum,cell)=>sum+cell.volume,0);
 }
 // Called after durable Line archive creation and before deleting the source trips.
 // The source shift ID is the import key, so retrying a partial close never doubles volume.
@@ -178,13 +209,68 @@ export async function transferClosedLine(host,shift,archive) {
     await store.prepareSync();
     const configKey=object.id+'/config',base=store.get(configKey),c=base.data || D.config(normalizedObject(object));
     const dayKey=object.id+'/'+D.dayKey(period.date,period.shift);
-    const before=store.get(dayKey),day=before.data || D.createDay(c,period.date,period.shift);
+    const before=store.get(dayKey);
+    let day=before.data || D.createDay(c,period.date,period.shift);
     // Живой синк уже перенёс материалы в эту смену — повторный перенос задвоил бы объём.
-    const stored=day;
-    if(stored?.lineImports?.[shift.id]?.mode==='live') return {skipped:'live',manual:manualLineMaterials(c,stored)};
-    if(hasLiveLineImport(stored,shift.id)) return {skipped:'live'};
+    const stored=day,total=Number(archive.totalVolume||0);
+    // Живой синк уже пишет материалы в Табель. Перенос считаем состоявшимся,
+    // только если ячеек этой смены хватает на весь объём архива. Маркер live
+    // без ячеек (пустой список рейсов, конфликт ревизий) — не перенос: тогда
+    // восстанавливаем перенос из рейсов архива, иначе закрытие смены навсегда
+    // упирается в «материал не подтверждён».
     let material=String(c.currentMaterial || '').trim();
     let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
+    if(hasLiveLineImport(stored,shift.id)) {
+      const cells=liveLineCells(stored,shift.id);
+      if(Math.abs(liveLineVolume(stored,shift.id)-total)<=0.0005) {
+        // Ячейки уже содержат весь объём: пишем подтверждение переноса
+        // (materialId + volume) и снимаем маркер live — этого достаточно серверу.
+        const next=D.copy(stored);next.lineImports ||= {};
+        for(const [key,value] of Object.entries(next.lineImports))
+          if((key===shift.id||key.startsWith(shift.id+':'))&&value?.mode==='live') delete next.lineImports[key];
+        for(const cell of cells) next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
+        guard();
+        if(!await store.save(dayKey,next,before,'Материал с Линии: подтверждение живого переноса')) throw Error('Конфликт подтверждения материала; обе версии сохранены');
+        await confirm();
+        return {confirmed:'live',manual:manualLineMaterials(c,next)};
+      }
+      // Маркер без полного объёма: снимаем его и недописанные ячейки этой смены,
+      // затем переносим рейсы архива по парам «материал + направление», как живой
+      // синк. Одна строка на всю смену записала бы чужой материал: в смене были
+      // «Обочина» и материал по умолчанию.
+      day=D.copy(stored);day.lineImports ||= {};
+      for(const [key,value] of Object.entries(day.lineImports))
+        if((key===shift.id||key.startsWith(shift.id+':'))&&value?.mode==='live') delete day.lineImports[key];
+      for(const [id,cell] of Object.entries(day.values || {}))
+        if(cell?.origin==='line'&&cell?.sourceId===shift.id&&cell?.manual!==true) {
+          delete day.values[id];
+          if(Array.isArray(day.materialIds)) day.materialIds=day.materialIds.filter(x=>x!==id);
+        }
+      const labels={material:material||object.name,direction:direction||object.name,local:LOCAL_DIRECTION_LABEL};
+      const pairs=aggregateLineMaterials(archive.logs||[],labels);
+      const sum=pairs.reduce((n,p)=>n+p.volume,0);
+      if(Math.abs(sum-total)>0.0005) throw Error('Материалы рейсов не сходятся с объёмом архива');
+      if(!material || !direction) ({material,direction}=await askMaterial(material,direction,period));
+      guard();
+      c.currentMaterial=material;c.lineDestination=direction;
+      const released=releaseForeignImports(day,shift.id);
+      let next=released.replaced?released.day:day;
+      next=applyLinePairs(next,c,pairs,shift.id);
+      const destinations=[...(c.destinations || [])];
+      for(const pair of pairs) {
+        const label=String(materialRecord(c,pair.material,pair.direction).direction || pair.direction || '').trim();
+        if(label && !destinations.includes(label)) destinations.push(label);
+      }
+      c.destinations=destinations;
+      if(c.start>period.date)c.start=period.date;
+      if(c.end && c.end<period.date)c.end=period.date;
+      if(!await store.save(configKey,c,base,'Материал и направление с Линии')) throw Error('Конфликт настроек объекта; повторите закрытие');
+      const manual=[...new Set([...released.manual.map(id=>c.materials?.find(m=>m.id===id)?.name || id),...manualLineMaterials(c,next)])];
+      guard();
+      if(!await store.save(dayKey,next,before,'Материал с Линии: восстановление живого переноса')) throw Error('Конфликт переноса материала; обе версии сохранены');
+      await confirm();
+      return {restored:'live',manual};
+    }
     const groupsFor=label=>Array.isArray(archive.logs) && archive.logs.length
       ? directionGroups(archive.logs,{objectLabel:object.name,defaultLabel:label})
       : [{key:'default',mode:'default',label:label || String(object.name || '').trim(),volume:D.numeric(archive.totalVolume) ?? 0,trips:[]}];
