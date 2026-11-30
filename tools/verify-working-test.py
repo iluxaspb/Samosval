@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.22'
+REQUIRED_VERSION = '1.11.0'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -173,6 +173,16 @@ ALLOWED_NEW_FILES = {
     # 1.10.22: закрытие смены — материалы с Линии не теряются (маркер live без
     # ячеек не блокирует закрытие; перенос восстанавливается из архива).
     'tests/tabel-v2/line-close.test.mjs',
+    # 1.11.0: приветственный экран «Лобби» и заявки на вход в смену,
+    # передача хозяина смены, серверные модули и миграция 035.
+    'working-test/source/core/50-lobby.js',
+    'working-test/source/core/50-lobby.test.mjs',
+    'server/sql/035_shift_join_requests.sql',
+    'server/src/shift-join-v2.mjs',
+    'server/src/shift-lobby-rules.mjs',
+    'server/src/shift-owner-columns.mjs',
+    'server/tests/shift-lobby-rules.test.mjs',
+    'server/tests/v2-shift-join-db.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
