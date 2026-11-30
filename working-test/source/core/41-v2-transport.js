@@ -390,6 +390,21 @@
       });
     }
 
+    // Передача хозяина смены (design §«Права», команда POST /owner).
+    // Тело — `uid` участника; окончательное право проверяет сервер.
+    function transferOwner(input) {
+      const settings = input || {};
+      const missing = requireFields(settings, ['operationId', 'shiftId', 'uid']);
+      if (missing) return Promise.resolve(failure('invalid-argument', { field: missing }));
+      return command({
+        method: 'POST',
+        path: '/api/v2/shifts/' + segment(settings.shiftId) + '/owner',
+        operationId: settings.operationId,
+        shiftId: settings.shiftId,
+        body: { uid: settings.uid }
+      });
+    }
+
     function removeMember(input) {
       const settings = input || {};
       const missing = requireFields(settings, ['operationId', 'shiftId', 'uid']);
@@ -807,6 +822,7 @@
       changeShiftObject,
       addMember,
       removeMember,
+      transferOwner,
       addTruck,
       removeTruck,
       forceTransferTruck,

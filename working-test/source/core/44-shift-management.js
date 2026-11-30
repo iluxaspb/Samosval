@@ -40,6 +40,9 @@
     'online-required': 'Для этой команды нужна сеть: перевод самосвала и завершение переведённого рейса офлайн не выполняются.',
     'protocol-upgrade-required': 'Сервер требует новую версию приложения. Обновите страницу и повторите действие.',
     'forbidden': 'Вам недоступно управление участниками смены: добавляет участника прораб или старший прораб.',
+    'not-shift-owner': 'Передать смену может только её хозяин. Если хозяин другой — попросите его передать смену вам.',
+    'owner-not-member': 'Передать смену можно только её участнику. Сначала добавьте человека в смену.',
+    'invalid-owner-target': 'Выберите участника, кому передать смену.',
     'member-not-eligible': 'Эту учётную запись нельзя добавить участником смены: участник — старший прораб, прораб или мастер.',
     'invalid-command': 'Команда заполнена некорректно и не отправлена. Проверьте значения полей.',
     'invalid-shift-type': 'Тип смены должен быть «День» или «Ночь».',
@@ -198,6 +201,89 @@
     function canManageMembers() { return hasRight(RIGHTS.members); }
     function canClose() { return hasRight(RIGHTS.close); }
     function canForceTransfer() { return hasRight(RIGHTS.forceTransfer); }
+
+    // ---------- передача смены ----------
+
+    // Хозяин смены — переданный ownerUid, а до первой передачи — автор
+    // (startedByUid). Сервер считает так же (shift-join-v2.mjs), поэтому
+    // клиент не выдумывает своё понятие хозяина.
+    function ownerUidOf(row) {
+      if (!isRecord(row)) return '';
+      if (isNonEmptyString(row.ownerUid)) return row.ownerUid;
+      return isNonEmptyString(row.startedByUid) ? row.startedByUid : '';
+    }
+
+    function rowOfShift(input) {
+      const shiftId = typeof input === 'string'
+        ? input
+        : (isRecord(input) ? text(input.shiftId) : '');
+      if (!shiftId) return null;
+      const row = visibleRows().find(item => text(item.shiftId) === shiftId);
+      if (row) return row;
+      const context = readContext(shiftId);
+      const snapshotShift = context && context.snapshot && context.snapshot.shift;
+      return isRecord(snapshotShift) ? snapshotShift : null;
+    }
+
+    function currentActor() {
+      if (typeof config.currentUser === 'function') {
+        const value = config.currentUser();
+        return isRecord(value) ? value : {};
+      }
+      return isRecord(config.currentUser) ? config.currentUser : {};
+    }
+
+    // Передавать смену может только её текущий хозяин и администратор.
+    // Это UI-гейт: сервер проверяет то же правило сам.
+    function canTransferOwner(input) {
+      const row = isRecord(input) ? input : rowOfShift(input);
+      if (!isRecord(row)) return false;
+      const actor = currentActor();
+      if (actor.role === 'admin') return true;
+      if (!isNonEmptyString(actor.uid)) return false;
+      const owner = ownerUidOf(row);
+      return isNonEmptyString(owner) && owner === actor.uid;
+    }
+
+    async function transferOwner(input) {
+      const settings = input || {};
+      const shiftId = text(settings.shiftId);
+      if (!shiftId) return fail('invalid-shift-id', { field: 'shiftId' });
+      const row = rowOfShift(shiftId);
+      if (!canTransferOwner(row || shiftId)) return fail('not-shift-owner', { shiftId });
+      const uid = text(settings.uid);
+      if (!uid) return fail('invalid-owner-target', { field: 'uid' });
+      if (uid === ownerUidOf(row)) return fail('invalid-owner-target', { field: 'uid' });
+      // Участник обязателен: передать смену человеку вне смены нельзя.
+      const context = readContext(shiftId);
+      const members = membersOf(context);
+      if (members.length && !memberOf(context, uid)) return fail('owner-not-member', { shiftId, uid });
+      if (!transport || typeof transport.transferOwner !== 'function') return fail('transport-unavailable');
+      const operationId = operationFor(settings.operationId);
+      if (!operationId) return fail('invalid-operation-id', { field: 'operationId' });
+      const response = await transport.transferOwner({ operationId, shiftId, uid });
+      const settled = settle(response, { operationId, shiftId });
+      if (settled.ok) {
+        // Хозяин меняется сразу в видимом списке, не дожидаясь следующего
+        // опроса сервера: шапка и карточка смены должны показать нового
+        // хозяина тем же действием.
+        const updated = isRecord(response && response.result) && isRecord(response.result.shift)
+          ? response.result.shift : null;
+        if (updated && typeof store.replaceVisibleShifts === 'function') {
+          const rows = visibleRows().map(item => text(item.shiftId) === shiftId
+            ? Object.assign({}, item, {
+              ownerUid: updated.ownerUid,
+              ownerName: updated.ownerName,
+              shiftRevision: updated.shiftRevision
+            })
+            : item);
+          try { store.replaceVisibleShifts(rows); } catch (_) { /* обновится опросом */ }
+        }
+        settled.ownerUid = updated ? updated.ownerUid : uid;
+        settled.ownerName = updated ? updated.ownerName : null;
+      }
+      return settled;
+    }
 
     async function createShift(input) {
       const settings = input || {};
@@ -393,9 +479,11 @@
       canManageMembers,
       canClose,
       canForceTransfer,
+      canTransferOwner,
       createShift,
       addMember,
       removeMember,
+      transferOwner,
       closeShift,
       describe
     };

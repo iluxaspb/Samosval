@@ -137,7 +137,16 @@
         offline: function () { return typeof navigator !== 'undefined' && navigator.onLine === false; }
       });
       shiftManagement = WorkingTestShiftManagement.createShiftManagement({
-        transport: bridge.transport, store: bridge.store, rights: shiftRights()
+        transport: bridge.transport, store: bridge.store, rights: shiftRights(),
+        // Хозяин смены на клиенте определяется по uid: без него передача
+        // смены была бы доступна только администратору.
+        currentUser: function () {
+          return {
+            uid: typeof currentUid === 'string' ? currentUid : '',
+            role: typeof currentUserRole === 'string' ? currentUserRole : '',
+            displayName: typeof getUserName === 'function' ? getUserName() : ''
+          };
+        }
       });
       // Крупное подтверждение перевода и блок оставшихся рейсов — только на
       // живом v2-мосте (design §10.2).
@@ -345,7 +354,14 @@
     }
     // Права могли измениться после загрузки UI: пересчитываем их на каждый вход.
     shiftManagement = WorkingTestShiftManagement.createShiftManagement({
-      transport: ui.bridge.transport, store: ui.bridge.store, rights: shiftRights()
+      transport: ui.bridge.transport, store: ui.bridge.store, rights: shiftRights(),
+      currentUser: function () {
+        return {
+          uid: typeof currentUid === 'string' ? currentUid : '',
+          role: typeof currentUserRole === 'string' ? currentUserRole : '',
+          displayName: typeof getUserName === 'function' ? getUserName() : ''
+        };
+      }
     });
     const management = shiftManagement;
     const store = ui.bridge.store;
@@ -484,10 +500,11 @@
     // Критические действия листа подтверждаются крупным окном с точным
     // текстом из дизайна (правила интерфейса 30.11.2026). Без окна действие
     // не выполняется: молча ничего не убираем и не закрываем.
-    const confirmAction = (title, message, confirmLabel, cancelLabel) => {
+    const confirmAction = (title, message, confirmLabel, cancelLabel, variant) => {
       if (typeof window.showConfirmModal !== 'function') return Promise.resolve(false);
+      const danger = variant !== 'primary';
       return window.showConfirmModal(title, message, {
-        confirmLabel, cancelLabel, variant: 'danger', icon: '⚠️',
+        confirmLabel, cancelLabel, variant: danger ? 'danger' : 'primary', icon: danger ? '⚠️' : '❓',
         focus: 'cancel', enterConfirms: false
       });
     };
@@ -557,6 +574,84 @@
       });
       membersBox.appendChild(addSelect);
       membersBox.appendChild(addButton);
+    }
+
+    // Передача смены: видна только текущему хозяину и администратору.
+    // Сначала выбор участника (кроме хозяина), затем крупное подтверждение с
+    // точным текстом дизайна. Без подтверждения команда не уходит.
+    const ownerOfRow = (row, context) => {
+      if (row && typeof row.ownerUid === 'string' && row.ownerUid) return row.ownerUid;
+      if (row && typeof row.startedByUid === 'string' && row.startedByUid) return row.startedByUid;
+      const snapshotShift = context && context.snapshot && context.snapshot.shift;
+      if (snapshotShift && typeof snapshotShift.ownerUid === 'string' && snapshotShift.ownerUid) return snapshotShift.ownerUid;
+      if (snapshotShift && typeof snapshotShift.startedByUid === 'string' && snapshotShift.startedByUid) return snapshotShift.startedByUid;
+      return '';
+    };
+    const currentOwnerUid = ownerOfRow(activeRow, context);
+    // Строка смены может прийти из списка или из снимка контекста: для текста
+    // окна нужны объект и тип, поэтому берём любую доступную.
+    const snapshotShift = context && context.snapshot && context.snapshot.shift;
+    const transferRow = activeRow || snapshotShift
+      ? Object.assign({}, snapshotShift || {}, activeRow || {})
+      : null;
+    const transferShift = activeShiftId && transferRow && management.canTransferOwner(transferRow) ? transferRow : null;
+    if (transferShift) {
+      const transferBox = section('Передать смену');
+      const transferNote = document.createElement('p');
+      transferNote.className = 'shift-management-note';
+      transferNote.textContent = 'Вы останетесь участником, новый хозяин будет одобрять заявки.';
+      transferBox.appendChild(transferNote);
+      const candidates = members.filter(member => member && member.uid && !member.removedAt && member.uid !== currentOwnerUid);
+      if (!candidates.length) {
+        const empty = document.createElement('p');
+        empty.className = 'shift-management-note';
+        empty.textContent = 'В смене нет других участников, передавать некому.';
+        transferBox.appendChild(empty);
+      } else {
+        const targetSelect = document.createElement('select');
+        targetSelect.className = 'form-control';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Кому передать смену…';
+        targetSelect.appendChild(placeholder);
+        for (const member of candidates) {
+          const option = document.createElement('option');
+          option.value = member.uid;
+          option.textContent = userName(member.uid);
+          targetSelect.appendChild(option);
+        }
+        const transferButton = document.createElement('button');
+        transferButton.className = 'btn btn-quick';
+        transferButton.textContent = 'Передать смену';
+        transferButton.disabled = false;
+        transferButton.addEventListener('click', async () => {
+          const uid = targetSelect.value;
+          if (!uid) { report({ code: 'invalid-owner-target' }, ''); return; }
+          const name = userName(uid);
+          const message = typeof WorkingTestLobby !== 'undefined'
+            && typeof WorkingTestLobby.transferQuestion === 'function'
+            ? WorkingTestLobby.transferQuestion(transferShift, name)
+            : 'Передать смену «' + activeShiftName + '» ' + name + '? Он станет хозяином и будет одобрять заявки. Вы останетесь участником.';
+          const ok = await confirmAction('Передать смену', message, 'Передать', 'Отмена', 'primary');
+          if (!ok) return;
+          transferButton.disabled = true;
+          try {
+            const result = await management.transferOwner({ shiftId: activeShiftId, uid: uid });
+            report(result, 'Смена передана');
+            if (result.ok) {
+              // Новый хозяин сразу виден в шапке и карточке: стор обновлён
+              // самой командой, осталось перерисовать полосу и лобби.
+              try { window.__wtRenderShiftStrip?.(); } catch (_) { /* обновится тиком */ }
+              try { if (lobby) lobby.refresh(); } catch (_) { /* обновится тиком */ }
+              openShiftManagement();
+            }
+          } finally {
+            transferButton.disabled = false;
+          }
+        });
+        transferBox.appendChild(targetSelect);
+        transferBox.appendChild(transferButton);
+      }
     }
 
     // Закрыть смену: материал и объём заполняются, только если в смене есть рейсы.

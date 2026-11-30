@@ -471,7 +471,77 @@ test('обычному участнику чужое всплывающее ок
   assert.equal(h.popupMount.children.length, 0);
 });
 
-// ---------- обновление списка ----------
+// ---------- передача смены ----------
+
+test('текст окна передачи смены — точный, из дизайна', () => {
+  assert.equal(
+    lobbyApi.transferQuestion(DAY, 'Иван'),
+    'Передать смену «Сетевая ул., День» Ивану? Он станет хозяином и будет одобрять заявки. Вы останетесь участником.'
+  );
+  assert.equal(lobbyApi.dative('Иван'), 'Ивану');
+  assert.equal(lobbyApi.dative('Анна'), 'Анне');
+  assert.equal(lobbyApi.dative('Андрей'), 'Андрею');
+  assert.equal(lobbyApi.dative('Мария'), 'Марии');
+  assert.equal(lobbyApi.dative(''), 'Без имени');
+});
+
+function transferHarness({ canOffer = true, confirmResult = true, ok = true } = {}) {
+  const calls = { confirm: [], transfer: [], notify: [] };
+  const management = {
+    canTransferOwner: () => canOffer,
+    transferOwner: input => { calls.transfer.push(input); return Promise.resolve(ok ? { ok: true } : { ok: false, code: 'forbidden' }); },
+    describe: () => 'Передать смену может только её хозяин.'
+  };
+  const helper = lobbyApi.createOwnerTransfer({
+    management,
+    confirm: (title, message, options) => { calls.confirm.push({ title, message, options }); return Promise.resolve(confirmResult); },
+    notify: (message, isError) => calls.notify.push({ message, isError })
+  });
+  return { helper, calls };
+}
+
+test('передача смены: действие только для хозяина и администратора', async () => {
+  const allowed = transferHarness({ canOffer: true });
+  assert.equal(allowed.helper.canOffer(DAY), true);
+  const denied = transferHarness({ canOffer: false });
+  assert.equal(denied.helper.canOffer(DAY), false);
+  const result = await denied.helper.confirmAndTransfer(DAY, { uid: 'u2', displayName: 'Иван' });
+  assert.equal(result.ok, false, 'не хозяин — команда не уходит');
+  assert.equal(denied.calls.transfer.length, 0);
+  assert.equal(denied.calls.confirm.length, 0, 'и окно не показывается');
+});
+
+test('передача смены: без подтверждения команда не уходит', async () => {
+  const cancelled = transferHarness({ confirmResult: false });
+  const result = await cancelled.helper.confirmAndTransfer(DAY, { uid: 'u2', displayName: 'Иван' });
+  assert.equal(result.cancelled, true);
+  assert.equal(cancelled.calls.confirm.length, 1);
+  assert.equal(cancelled.calls.confirm[0].title, 'Передать смену');
+  assert.equal(
+    cancelled.calls.confirm[0].message,
+    'Передать смену «Сетевая ул., День» Ивану? Он станет хозяином и будет одобрять заявки. Вы останетесь участником.'
+  );
+  assert.equal(cancelled.calls.confirm[0].options.confirmLabel, 'Передать');
+  assert.equal(cancelled.calls.confirm[0].options.cancelLabel, 'Отмена');
+  assert.equal(cancelled.calls.transfer.length, 0, 'отмена — команды нет');
+});
+
+test('передача смены: успех отправляет uid и сообщает «Смена передана»', async () => {
+  const h = transferHarness({ confirmResult: true, ok: true });
+  const result = await h.helper.confirmAndTransfer(DAY, { uid: 'u2', displayName: 'Иван' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.transfer)), [{ shiftId: 'shift_a', uid: 'u2' }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls.notify)), [{ message: 'Смена передана', isError: false }]);
+});
+
+test('передача смены: ошибка объясняется по-русски', async () => {
+  const h = transferHarness({ confirmResult: true, ok: false });
+  const result = await h.helper.confirmAndTransfer(DAY, { uid: 'u2', displayName: 'Иван' });
+  assert.equal(result.ok, false);
+  assert.equal(h.calls.notify[0].isError, true);
+  assert.equal(h.calls.notify[0].message, 'Передать смену может только её хозяин.');
+});
+
 
 test('refresh загружает смены и подтягивает заявки только тем, кому положено', async () => {
   const incoming = [{ uid: 'u2', displayName: 'Иван', targetRole: 'foreman', shiftId: 'shift_a', shift: DAY, canDecide: true }];

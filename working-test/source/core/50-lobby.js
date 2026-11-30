@@ -130,6 +130,27 @@
     return value + 'а';
   }
 
+  // Дательный падеж для «Передать смену … Ивану». Те же простые правила,
+  // что и у винительного: Иван → Ивану, Анна → Анне, Андрей → Андрею,
+  // Мария → Марии. Незнакомое окончание не склоняем.
+  function dative(name) {
+    const value = String(name || '').trim();
+    if (!value) return UNKNOWN_PERSON;
+    if (value.length > 2 && value.slice(-2) === 'ия') return value.slice(0, -1) + 'и';
+    const last = value.slice(-1);
+    if (last === 'а') return value.slice(0, -1) + 'е';
+    if (last === 'я') return value.slice(0, -1) + 'е';
+    if (last === 'й') return value.slice(0, -1) + 'ю';
+    if (last === 'ь') return value.slice(0, -1) + 'ю';
+    if ('оеуыиэю'.includes(last)) return value;
+    return value + 'у';
+  }
+
+  function transferQuestion(shiftRow, displayName) {
+    return 'Передать смену «' + shiftName(shiftRow) + '» ' + dative(displayName)
+      + '? Он станет хозяином и будет одобрять заявки. Вы останетесь участником.';
+  }
+
   function personName(request) {
     const name = request && (request.displayName || request.name || request.userName);
     return isNonEmptyString(name) ? name : UNKNOWN_PERSON;
@@ -191,6 +212,20 @@
 
   function withdrawQuestion(row) {
     return 'Отозвать заявку в смену «' + shiftName(row) + '»? Хозяин смены больше не увидит её.';
+  }
+
+  // Единое окно подтверждения для всех критических действий лобби и листа
+  // смены: без confirm-функции действие не выполняется вовсе.
+  function askConfirm(confirmFn, title, message, confirmLabel, cancelLabel, danger) {
+    if (typeof confirmFn !== 'function') return Promise.resolve(false);
+    return Promise.resolve(confirmFn(title, message, {
+      confirmLabel: confirmLabel,
+      cancelLabel: cancelLabel,
+      variant: danger ? 'danger' : 'primary',
+      icon: danger ? '⚠️' : '❓',
+      focus: 'cancel',
+      enterConfirms: false
+    }));
   }
 
   function createLobby(options) {
@@ -259,15 +294,7 @@
     }
 
     function ask(title, message, confirmLabel, cancelLabel, danger) {
-      if (!confirm) return Promise.resolve(false);
-      return Promise.resolve(confirm(title, message, {
-        confirmLabel: confirmLabel,
-        cancelLabel: cancelLabel,
-        variant: danger ? 'danger' : 'primary',
-        icon: danger ? '⚠️' : '❓',
-        focus: 'cancel',
-        enterConfirms: false
-      }));
+      return askConfirm(confirm, title, message, confirmLabel, cancelLabel, danger);
     }
 
     function findShift(shiftId) {
@@ -976,14 +1003,60 @@
     return api;
   }
 
+  // Передача смены другому участнику: выбор участника делает экран, здесь —
+  // крупное окно с точным текстом дизайна и сама команда. Без подтверждения
+  // команда не уходит; об успехе сообщаем простым «Смена передана».
+  function createOwnerTransfer(options) {
+    const config = options || {};
+    const management = config.management;
+    const confirm = typeof config.confirm === 'function' ? config.confirm : null;
+    const notify = typeof config.notify === 'function' ? config.notify : function () {};
+
+    function canOffer(row) {
+      if (!management || typeof management.canTransferOwner !== 'function') return false;
+      try { return management.canTransferOwner(row) === true; } catch (_) { return false; }
+    }
+
+    async function confirmAndTransfer(shiftRow, member) {
+      if (!canOffer(shiftRow)) return { ok: false, code: 'not-shift-owner' };
+      const shiftId = shiftIdOf(shiftRow);
+      if (!shiftId) return { ok: false, code: 'invalid-shift-id' };
+      const uid = member && isNonEmptyString(member.uid) ? member.uid : '';
+      if (!uid) return { ok: false, code: 'invalid-owner-target' };
+      const ok = await askConfirm(
+        confirm,
+        'Передать смену',
+        transferQuestion(shiftRow, member.displayName || member.name || ''),
+        'Передать',
+        'Отмена',
+        false
+      );
+      if (!ok) return { ok: false, cancelled: true };
+      if (typeof management.transferOwner !== 'function') return { ok: false, code: 'transport-unavailable' };
+      const result = await management.transferOwner({ shiftId: shiftId, uid: uid });
+      if (result && result.ok === true) {
+        notify('Смена передана', false);
+      } else {
+        const message = typeof management.describe === 'function' ? management.describe(result) : '';
+        notify(message || 'Не удалось передать смену. Попробуйте ещё раз.', true);
+      }
+      return result || { ok: false };
+    }
+
+    return { canOffer, confirmAndTransfer };
+  }
+
   root.WorkingTestLobby = Object.freeze({
     createLobby: createLobby,
+    createOwnerTransfer: createOwnerTransfer,
     buttonFor: buttonFor,
     joinStateOf: joinStateOf,
     canDecideRequest: canDecideRequest,
     shiftName: shiftName,
     roleLabel: roleLabel,
     accusative: accusative,
+    dative: dative,
+    transferQuestion: transferQuestion,
     switchQuestion: switchQuestion,
     approveQuestion: approveQuestion,
     rejectQuestion: rejectQuestion,

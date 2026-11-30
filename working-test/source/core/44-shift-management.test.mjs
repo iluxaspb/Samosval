@@ -60,13 +60,14 @@ function makeStore({ rows = [shiftA, shiftB], contexts = {} } = {}) {
   };
 }
 
-function setup({ rights = ALL_RIGHTS, rows, contexts, handlers, newOperationId } = {}) {
+function setup({ rights = ALL_RIGHTS, rows, contexts, handlers, newOperationId, currentUser } = {}) {
   const spy = spyTransport(handlers);
   let counter = 0;
   const management = managementApi.createShiftManagement({
     transport: spy.transport,
     store: makeStore({ rows, contexts }),
     rights,
+    currentUser: currentUser || { uid: 'u_owner', role: 'foreman', displayName: 'Пётр' },
     now: () => 1764000000000,
     newOperationId: newOperationId || (() => 'op_generated_' + (++counter))
   });
@@ -382,4 +383,61 @@ test('участники: отказ по роли и отказ без прав
   assert.ok(!forbidden.includes('Обратитесь к администратору'),
     'отказ без права не должен отправлять к администратору: ' + forbidden);
   assert.match(forbidden, /участник|добавить/i, 'текст про управление участниками: ' + forbidden);
+});
+
+// ---------- передача хозяина смены ----------
+
+test('передать смену может только текущий хозяин и администратор', () => {
+  const owned = { ...shiftA, ownerUid: 'u_owner' };
+  const owner = setup({ rows: [owned], currentUser: { uid: 'u_owner', role: 'foreman' } });
+  assert.equal(owner.management.canTransferOwner(owned), true, 'хозяин видит действие');
+  const admin = setup({ rows: [owned], currentUser: { uid: 'u_admin', role: 'admin' } });
+  assert.equal(admin.management.canTransferOwner(owned), true, 'администратор видит действие');
+  const other = setup({ rows: [owned], currentUser: { uid: 'u_other', role: 'foreman' } });
+  assert.equal(other.management.canTransferOwner(owned), false, 'чужой прораб не видит действие');
+  const senior = setup({ rows: [owned], currentUser: { uid: 'u_sr', role: 'senior_foreman' } });
+  assert.equal(senior.management.canTransferOwner(owned), false, 'старший прораб не хозяин — нельзя');
+  const anon = setup({ rows: [owned], currentUser: {} });
+  assert.equal(anon.management.canTransferOwner(owned), false, 'без uid действия нет');
+});
+
+test('передача смены уходит командой POST /owner с uid участника', async () => {
+  const owned = { ...shiftA, ownerUid: 'u_owner' };
+  const { management, calls } = setup({
+    rows: [owned],
+    contexts: contextWith('shift_a', { members: [{ uid: 'u_owner' }, { uid: 'u_2' }] }),
+    currentUser: { uid: 'u_owner', role: 'foreman' },
+    handlers: {
+      transferOwner: () => ({ ok: true, replayed: false, result: { shift: { shiftId: 'shift_a', ownerUid: 'u_2', ownerName: 'Иван', shiftRevision: 8 } } })
+    }
+  });
+  const result = await management.transferOwner({ shiftId: 'shift_a', uid: 'u_2' });
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'transferOwner');
+  assert.equal(calls[0].input.shiftId, 'shift_a');
+  assert.equal(calls[0].input.uid, 'u_2');
+  assert.equal(result.ownerUid, 'u_2');
+});
+
+test('передача смены: чужому, самому себе и человеку вне смены команда не уходит', async () => {
+  const owned = { ...shiftA, ownerUid: 'u_owner' };
+  const stranger = setup({ rows: [owned], currentUser: { uid: 'u_other', role: 'foreman' } });
+  const denied = await stranger.management.transferOwner({ shiftId: 'shift_a', uid: 'u_2' });
+  assert.equal(denied.code, 'not-shift-owner');
+  assert.equal(stranger.calls.length, 0);
+
+  const owner = setup({ rows: [owned], currentUser: { uid: 'u_owner', role: 'foreman' } });
+  const self = await owner.management.transferOwner({ shiftId: 'shift_a', uid: 'u_owner' });
+  assert.equal(self.code, 'invalid-owner-target');
+  assert.equal(owner.calls.length, 0);
+
+  const outsider = setup({
+    rows: [owned],
+    contexts: contextWith('shift_a', { members: [{ uid: 'u_owner' }] }),
+    currentUser: { uid: 'u_owner', role: 'foreman' }
+  });
+  const outside = await outsider.management.transferOwner({ shiftId: 'shift_a', uid: 'u_9' });
+  assert.equal(outside.code, 'owner-not-member');
+  assert.equal(outsider.calls.length, 0);
 });

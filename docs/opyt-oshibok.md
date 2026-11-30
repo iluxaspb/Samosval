@@ -1272,3 +1272,13 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка — тест закрытия держался на старом праве:** `v2-shift-close-db` готовил смену от лица простого прораба; по новому решению это запрещено (`not-shift-manager`). Смены создаёт старший прораб, он же теперь и готовит — тест обновлён, поведение сервера не ослаблено.
 
 **Как проверять (изолированная БД, по одному файлу):** `node --test --test-concurrency=1 tests/v2-shift-join-db.test.mjs` (13 pass), плюс `v2-shift-access`, `v2-shift-members-db`, `v2-shift-read-db`, `v2-shift-close-db`, `v2-parallel-acceptance-db`, `v2-query-isolation-db`, `v2-line-operations-db`, `v2-truck-transfer-db`, `v2-detached-completion-db`, `v2-derived-effects-db`, `migration-registry`, `db-test-discovery`, `db-test-manifest`, `shift-lobby-rules` и `v2-router` — все зелёные. Новый DB-корень зарегистрирован в `db-test-manifest.mjs` (`migrationsThrough: 35`), счётчик корней — 114.
+
+## 97. 30.11.2026: передача хозяина смены в клиенте
+
+**Что сделано:** в лист управления сменой добавлен блок «Передать смену»: виден только текущему хозяину (`ownerUid` из списка/снимка, до первой передачи — `startedByUid`) и администратору. Сначала выбор участника (без хозяина, без удалённых), затем крупное окно с точным текстом дизайна, кнопки «Передать» / «Отмена». Логика в `createShiftManagement` (`canTransferOwner`, `transferOwner`), окно и текст — в `50-lobby.js` (`createOwnerTransfer`, `transferQuestion`), команда транспорта — `transport.transferOwner` (`POST /api/v2/shifts/{shiftId}/owner`).
+
+**Ловушка — имя поля тела:** сервер ждёт `uid`, а не `memberUid`; тело команды — `{ uid }` и `operationId`/`protocolVersion` добавляет общий `command()`.
+
+**Ловушка — право хозяина на клиенте:** `canTransferOwner` берёт актора из `config.currentUser`. Оба места создания `createShiftManagement` в `19-navigation.js` передают `currentUser` (`uid`, `role`, `displayName`), иначе действие видел бы только администратор.
+
+**Как проверять:** `node --test working-test/source/core/50-lobby.test.mjs` (29 pass), `node --test working-test/source/core/*.test.mjs` (566 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), сборка, прогон в Chromium 393×852 (блок и окно не разъезжаются, контраст ≥5:1 на светлой и тёмной теме).
