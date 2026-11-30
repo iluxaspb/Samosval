@@ -19,3 +19,7 @@ import {readGames,submitGame} from './game-store.mjs';
 import {readAuxiliary,submitAuxiliary} from './auxiliary-store.mjs';
 if(req.method==='GET')return send(res,200,await readGames(pool,uid));
 if(req.method==='GET')return send(res,200,await readAuxiliary(pool,uid));
+
+# Сброс таймера ходки: право line_timer_reset вместо роли администратора
+# (решение владельца 30.11.2026; миграция server/sql/033_line_timer_reset.sql).
+const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'admin_only', 'no-return': 'action_no_return', direction: 'edit_logs' };

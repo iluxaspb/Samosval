@@ -32,6 +32,9 @@
 - `auxiliary-store.patch` — `loadAuxiliarySnapshot` (общий журнал) и
   `auxiliaryText` (роль применяется при склейке).
 - `service-command.patch` — `readActor` без транзакции для условного ответа.
+- `line-store.patch` — `ACTIONS.reset` проверяется правом `line_timer_reset`
+  вместо `admin_only` (сброс таймера ходки мастеру и прорабу, 1.7.38;
+  миграция `server/sql/033_line_timer_reset.sql`).
 
 ## Сборка образа
 

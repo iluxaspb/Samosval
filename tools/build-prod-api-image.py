@@ -23,7 +23,7 @@ DEFAULT_BASE = 'samosval-working-test:prod-1.7.30-material'
 # Новые файлы, которых в боевом образе нет вовсе.
 NEW_FILES = ['change-feed.mjs', 'snapshot-cache.mjs']
 # Патчи существующих файлов: имя патча = имя файла в /app/src.
-PATCHES = ['index.mjs', 'game-store.mjs', 'service-command.mjs', 'auxiliary-store.mjs']
+PATCHES = ['index.mjs', 'game-store.mjs', 'service-command.mjs', 'auxiliary-store.mjs', 'line-store.mjs']
 
 
 def run(cmd, **kwargs):
