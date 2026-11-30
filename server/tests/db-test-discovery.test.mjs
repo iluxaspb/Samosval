@@ -46,7 +46,12 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // and the live line-store check of the trip material).
   // 112 = 110 + the change-feed unit root and its db root (migration 033).
   // 114 = 112 + the lobby unit root and the join-request db root (migration 035).
-  assert.equal(discovery.roots.length, 114);
+  // 117 = 114 + the presence rules and game-visibility unit roots and the
+  // presence db root (migration 036, «кто сейчас онлайн», этап 2).
+  assert.equal(discovery.roots.length, 117);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/presence-rules.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/game-visibility.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/v2-presence-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/change-feed.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/shift-lobby-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/v2-shift-join-db.test.mjs'));

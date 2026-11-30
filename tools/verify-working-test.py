@@ -183,6 +183,15 @@ ALLOWED_NEW_FILES = {
     'server/src/shift-owner-columns.mjs',
     'server/tests/shift-lobby-rules.test.mjs',
     'server/tests/v2-shift-join-db.test.mjs',
+    # Этап 2 «Кто сейчас онлайн»: миграция 036, правила присутствия и серверный
+    # фильтр наблюдателя в играх (решение владельца 30.11.2026).
+    'server/sql/036_user_presence.sql',
+    'server/src/presence-rules.mjs',
+    'server/src/presence-v2.mjs',
+    'server/src/game-visibility.mjs',
+    'server/tests/presence-rules.test.mjs',
+    'server/tests/game-visibility.test.mjs',
+    'server/tests/v2-presence-db.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

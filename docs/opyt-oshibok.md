@@ -1314,3 +1314,19 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка тестов — `deepEqual` между vm-контекстами:** массивы, собранные внутри vm-контекста модуля, не равны массивам теста по ссылке («same structure but not reference-equal»). Сравнивать через `.join('|')` или поля, как и в `50-lobby.test.mjs`.
 
 **Как проверять:** `node --test working-test/source/core/51-online.test.mjs` (18 pass), `node --test working-test/source/core/*.test.mjs` (584 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), затем сборка во временном каталоге и прогон в Chromium 393×852 на тёмной и светлой теме: лист 393 px без горизонтальной прокрутки, контраст подписей ≥16:1, ошибок страницы нет.
+
+## 100. 01.12.2026: сервер «Кто сейчас онлайн» (этап 2) — миграция 036, отметка и видимость
+
+**Что сделано:** миграция `server/sql/036_user_presence.sql` (`user_presence(workspace_id, uid) → last_seen_at, last_shift_id` + индекс по `last_seen_at`, только `IF NOT EXISTS`), чистые правила `server/src/presence-rules.mjs` (окно онлайн 2 мин, интервал записи 30 с, матрица видимости, сборка и сортировка ответа), чтение и запись `server/src/presence-v2.mjs` (`heartbeat`, `readPresenceOverview`), маршруты `POST /api/v2/presence/heartbeat` (без тела и без operationId) и `GET /api/v2/presence/overview` в `v2-router.mjs`, серверный фильтр наблюдателя в играх `server/src/game-visibility.mjs` + `game-store.mjs`.
+
+**Неочевидно — троттлинг должен быть в SQL, а не в JS:** два открытых окна шлют heartbeat одновременно, `SELECT` + `UPDATE` даёт две записи и гонку. Условие `ON CONFLICT ... DO UPDATE ... WHERE user_presence.last_seen_at <= EXCLUDED.last_seen_at - interval '30 seconds' RETURNING last_seen_at` атомарно: пустой `RETURNING` — это `saved:false` и прежнее время из второго `SELECT`.
+
+**Неочевидно — состав смены берётся из `shift_members`, а не из `last_shift_id`:** `last_shift_id` — только подсказка для чтения (и требование контракта heartbeat). После передачи смены или её закрытия человек не должен остаться в чужой группе, поэтому экран всегда соединяет `shift_members` + `shifts` и требует `status='active'`.
+
+**Ловушка — вставка смены на S25+ (для DB-тестов):** INSERT принимает только ровно 14 ключей опубликованного v2-документа и **обязательно** `is_active=true` явно (колонка по умолчанию `false`, триггер 025 считает это расхождением и падает `23514 shift canonical payload mismatch`). Маркеры `closing`/`closedAt` в INSERT запрещены («start payload is not the exact published v2 document»): закрывающуюся смену в тесте делают вставкой активной и затем `UPDATE payload` с `closing:true, closingStartedAt, closingByUid` — как `shift-close.mjs`.
+
+**Неочевидно — `reserve_outbox_cursor` в тестовых базах нет:** `dataVersion()` возвращает `null`, кэш снапшота по версии не включается, и игры идут путём `readGames` → `presentGames`. Поэтому фильтр наблюдателя сделан в обоих путях (`presentGames` и `gamesText`), иначе на тестовой линии утечка осталась бы, а на рабочей — нет.
+
+**Неочевидно — свою строку наблюдатель должен видеть:** клиент считает кошелёк и рейтинг сам из серверных `records`/`players`; если скрыть от наблюдателя его же записи, у него обнулятся монеты. Поэтому фильтр скрывает чужие строки наблюдателей, а свою строку отдаёт владельцу (и всё — администратору).
+
+**Как проверять:** `node --test tests/presence-rules.test.mjs tests/game-visibility.test.mjs tests/v2-router.test.mjs tests/db-test-manifest.test.mjs tests/db-test-discovery.test.mjs` (61 pass), DB-корень `tests/v2-presence-db.test.mjs` на клоне S25 + миграции до 036 (8 pass), `tests/migration-registry.test.mjs` (33 миграции на пустой базе, повтор — no-op), `tests/game-store.test.mjs` на S24 (8 pass). Счётчик корней в `db-test-discovery.test.mjs` — 117, в `migration-registry.test.mjs` — 33 файла минус 018.

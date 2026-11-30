@@ -20,6 +20,7 @@ import {
   withdrawShiftJoinRequest,
 } from './shift-join-v2.mjs';
 import { openRestoredArchive, submitArchiveOperationV2 } from './archive-restored-v2.mjs';
+import { heartbeat, readPresenceOverview } from './presence-v2.mjs';
 
 // `/api/v2` router (design §5, §14, plan Tasks 18–19).
 //
@@ -54,6 +55,10 @@ const OWNER_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/owner$/;
 // Restored archive (design §5.6): opening a context and correcting its trips/TTN.
 const ARCHIVE_RESTORED_ROUTE = /^\/api\/v2\/archives\/([^/]+)\/restored$/;
 const ARCHIVE_OPERATIONS_ROUTE = /^\/api\/v2\/archives\/([^/]+)\/operations$/;
+// «Кто сейчас онлайн» (этап 2, 30.11.2026): отметка времени и чтение списка.
+// Отметка — не команда данных: у неё нет operationId, тела и квитанции.
+const PRESENCE_HEARTBEAT_ROUTE = '/api/v2/presence/heartbeat';
+const PRESENCE_OVERVIEW_ROUTE = '/api/v2/presence/overview';
 
 // Only the plain token form is an id; `%61`/`a%20b` are not silently normalised
 // into another shift or user.
@@ -70,6 +75,8 @@ function decodeToken(raw) {
 
 function resolveV2Path(pathname) {
   if (pathname === '/api/v2/shifts') return { kind: 'shifts' };
+  if (pathname === PRESENCE_HEARTBEAT_ROUTE) return { kind: 'presence-heartbeat' };
+  if (pathname === PRESENCE_OVERVIEW_ROUTE) return { kind: 'presence-overview' };
   const restored = ARCHIVE_RESTORED_ROUTE.exec(pathname);
   if (restored) {
     const archiveId = decodeToken(restored[1]);
@@ -169,6 +176,10 @@ export function matchV2Route(pathname, method = 'GET') {
       if (method === 'GET') return { kind: 'list' };
       if (method === 'POST') return { kind: 'create' };
       return null;
+    case 'presence-heartbeat':
+      return method === 'POST' ? { kind: 'presence-heartbeat' } : null;
+    case 'presence-overview':
+      return method === 'GET' ? { kind: 'presence-overview' } : null;
     case 'snapshot':
       return method === 'GET' ? path : null;
     case 'object':
@@ -324,6 +335,8 @@ export async function handleV2Request(options) {
   const transferOwnerCommand = services.transferShiftOwner ?? transferShiftOwner;
   const openArchiveCommand = services.openRestoredArchive ?? openRestoredArchive;
   const archiveOperationCommand = services.submitArchiveOperationV2 ?? submitArchiveOperationV2;
+  const presenceHeartbeatCommand = services.heartbeat ?? heartbeat;
+  const presenceOverviewCommand = services.readPresenceOverview ?? readPresenceOverview;
   const workspaceId = input.workspaceId ?? process.env.WORKSPACE_ID ?? 'main_workspace';
 
   try {
@@ -342,6 +355,15 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'snapshot') {
       send(res, 200, await readSnapshot(pool, actor, { workspaceId, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'presence-heartbeat') {
+      // Тело не читается: отметка не команда данных, лишний JSON ей не нужен.
+      send(res, 200, await presenceHeartbeatCommand(pool, actor, { workspaceId }));
+      return true;
+    }
+    if (route.kind === 'presence-overview') {
+      send(res, 200, await presenceOverviewCommand(pool, actor, { workspaceId }));
       return true;
     }
     if (route.kind === 'join-request-list') {

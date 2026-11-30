@@ -29,7 +29,7 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
   const req = fakeRequest({ method, headers });
   const res = fakeResponse();
   const sent = [];
-  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [] };
+  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], presenceHeartbeat: [], presenceOverview: [] };
   const defaultActor = { uid: 'uid_reader', displayName: 'Reader', role: 'foreman', status: 'active' };
   const options = {
     pool: { connect() { throw new Error('the router must not open a connection itself'); } },
@@ -99,6 +99,14 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
         calls.closeFinish.push({ actor, command });
         return commandEnvelope(command.operationId, { phase: 'closed' });
       },
+      heartbeat: async (pool, actor, query) => {
+        calls.presenceHeartbeat.push({ actor, query });
+        return { format: 'samosval-presence-heartbeat', version: 1, saved: true, lastSeenAt: 1000 };
+      },
+      readPresenceOverview: async (pool, actor, query) => {
+        calls.presenceOverview.push({ actor, query });
+        return { format: 'samosval-presence-overview', version: 1, readAt: 1000, shifts: [], outside: [] };
+      },
       ...services,
     },
   };
@@ -138,6 +146,9 @@ test('matchV2Route recognises the read and command routes per method', () => {
   assert.deepEqual(matchV2Route('/api/v2/shifts/shift_a1/close/finish', 'POST'), {
     kind: 'close-finish', shiftId: 'shift_a1',
   });
+  // «Кто сейчас онлайн»: отметка — обычный POST, чтение — GET.
+  assert.deepEqual(matchV2Route('/api/v2/presence/heartbeat', 'POST'), { kind: 'presence-heartbeat' });
+  assert.deepEqual(matchV2Route('/api/v2/presence/overview', 'GET'), { kind: 'presence-overview' });
   // A known path with a wrong method is not a route (the handler answers 405).
   for (const [path, method] of [
     ['/api/v2/shifts', 'PUT'], ['/api/v2/shifts', 'PATCH'], ['/api/v2/shifts', 'DELETE'],
@@ -163,6 +174,10 @@ test('matchV2Route recognises the read and command routes per method', () => {
     ['/api/v2/shifts/a/close/material', 'DELETE'],
     ['/api/v2/shifts/a/close/finish', 'GET'],
     ['/api/v2/shifts/a/close/finish', 'PATCH'],
+    ['/api/v2/presence/heartbeat', 'GET'],
+    ['/api/v2/presence/heartbeat', 'PUT'],
+    ['/api/v2/presence/overview', 'POST'],
+    ['/api/v2/presence/overview', 'DELETE'],
   ]) {
     assert.equal(matchV2Route(path, method), null, `${method} ${path}`);
   }
@@ -176,6 +191,8 @@ test('matchV2Route recognises the read and command routes per method', () => {
     '/api/v2/shifts/a/close', '/api/v2/shifts/a/close/prepare/',
     '/api/v2/shifts/a/close/prepare/x', '/api/v2/shifts/a/close/finish/x',
     '/api/v2/shifts/a/close/material/', '/api/v2/shifts/a/close/material/x',
+    '/api/v2/presence', '/api/v2/presence/', '/api/v2/presence/heartbeat/',
+    '/api/v2/presence/heartbeat/x', '/api/v2/presence/overview/x',
   ]) {
     assert.equal(matchV2Route(path), null, path);
   }
@@ -216,6 +233,9 @@ test('a known v2 path with a wrong method answers 405', async () => {
     ['DELETE', '/api/v2/shifts/shift_a1/close/material'],
     ['GET', '/api/v2/shifts/shift_a1/close/finish'],
     ['DELETE', '/api/v2/shifts/shift_a1/close/finish'],
+    ['GET', '/api/v2/presence/heartbeat'],
+    ['PATCH', '/api/v2/presence/heartbeat'],
+    ['POST', '/api/v2/presence/overview'],
   ]) {
     const { sent, calls, options } = harness({ method, path });
     assert.equal(await handleV2Request(options), true);
@@ -267,6 +287,37 @@ test('GET /api/v2/shifts/{id}/snapshot passes the scoped ids to the reader', asy
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { protocolVersion: 2, workspaceId: WORKSPACE, shiftId: 'shift_a1' });
   assert.deepEqual(calls.snapshot[0].query, { workspaceId: WORKSPACE, shiftId: 'shift_a1' });
+});
+
+test('presence routes: heartbeat is a plain POST, overview a GET, both require the session', async () => {
+  // Отметка не читает тело и не требует operationId: это не команда данных.
+  const beat = harness({ method: 'POST', path: '/api/v2/presence/heartbeat' });
+  await handleV2Request(beat.options);
+  assert.equal(beat.res.status, 200);
+  assert.deepEqual(beat.res.body, { format: 'samosval-presence-heartbeat', version: 1, saved: true, lastSeenAt: 1000 });
+  assert.equal(beat.calls.presenceHeartbeat.length, 1);
+  assert.deepEqual(beat.calls.presenceHeartbeat[0].query, { workspaceId: WORKSPACE });
+  assert.equal(beat.calls.presenceHeartbeat[0].actor.uid, 'uid_reader');
+  // Даже «мусорное» тело не мешает отметке: оно не читается.
+  const withBody = harness({ method: 'POST', path: '/api/v2/presence/heartbeat', body: 'not-an-object' });
+  await handleV2Request(withBody.options);
+  assert.equal(withBody.res.status, 200);
+
+  const overview = harness({ path: '/api/v2/presence/overview' });
+  await handleV2Request(overview.options);
+  assert.equal(overview.res.status, 200);
+  assert.deepEqual(overview.res.body, {
+    format: 'samosval-presence-overview', version: 1, readAt: 1000, shifts: [], outside: [],
+  });
+  assert.deepEqual(overview.calls.presenceOverview[0].query, { workspaceId: WORKSPACE });
+
+  // Без входа — 401 до любого чтения и записи.
+  for (const [method, path] of [['POST', '/api/v2/presence/heartbeat'], ['GET', '/api/v2/presence/overview']]) {
+    const anonymous = harness({ method, path, authenticate: async () => null });
+    await handleV2Request(anonymous.options);
+    assert.equal(anonymous.res.status, 401, `${method} ${path}`);
+    assert.equal(anonymous.calls.presenceHeartbeat.length + anonymous.calls.presenceOverview.length, 0);
+  }
 });
 
 test('a V2Error from a reader becomes its stable status and body', async () => {

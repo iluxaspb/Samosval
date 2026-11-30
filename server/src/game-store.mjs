@@ -5,6 +5,12 @@ import {calculate} from './game-economy.mjs';
 import {settle,initialHead,initialPlayer,roundId,dayKey} from './arcade-rules.mjs';
 import {themePrices} from './theme-prices.mjs';
 import {gameTransferRecord} from './game-transfer.mjs';
+import {
+  hiddenViewerIdentities,
+  hasHiddenViewers,
+  visibleGamePlayers,
+  visibleGameRecords,
+} from './game-visibility.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 const allowedTypes=new Set(['history','game_penalty','game_purchase','game_arcade']);
 const purchaseId=(uid,itemId)=>'game_purchase_'+encodeURIComponent(uid)+'_'+itemId;
@@ -54,14 +60,20 @@ async function gameData(client,ws){
   const history=(await client.query('SELECT h.*,u.email,u.display_name,s.payload AS shift FROM line_history h JOIN shifts s ON s.workspace_id=h.workspace_id AND s.shift_id=h.shift_id LEFT JOIN app_users u ON u.uid=h.uid WHERE h.workspace_id=$1 ORDER BY h.created_at,h.action_id',[ws])).rows;
   for(const h of history){const actor=h.game_actor||{email:h.email,name:h.display_name},operations=[{collection:'truckStatus',id:h.truck_id,before:h.before_status,after:h.after_status}];
     if(h.log_data)operations.push({collection:'logs',id:h.log_data.id,before:null,after:h.log_data});
-    records.push({id:'nas_history_'+h.action_id,eventType:'history',timestamp:new Date(h.created_at).getTime(),shiftId:h.shift_id,objectId:actor.objectId||h.shift.objectId||'',objectName:actor.objectName||h.shift.objectName||'',userEmail:actor.email||'',userName:actor.name||'',history:{operations,undone:h.undone,...(h.game_rewards?{gameRewards:h.game_rewards}:{})}});
+    // `userUid` нужен фильтру наблюдателя: по одной почте старую запись не
+    // отличить от однофамильца, а uid — это тот же человек, что в app_users.
+    records.push({id:'nas_history_'+h.action_id,eventType:'history',timestamp:new Date(h.created_at).getTime(),shiftId:h.shift_id,objectId:actor.objectId||h.shift.objectId||'',objectName:actor.objectName||h.shift.objectName||'',userUid:h.uid||undefined,userEmail:actor.email||'',userName:actor.name||'',history:{operations,undone:h.undone,...(h.game_rewards?{gameRewards:h.game_rewards}:{})}});
   }
   let head=initialHead();const players={};
   for(const row of records.filter(r=>r.eventType==='game_arcade').sort((a,b)=>a.gameRound-b.gameRound)){
     if(!Number.isSafeInteger(row.gameRound)||row.gameRound<1||row.id!==roundId(row.gameRound)||!Number.isSafeInteger(row.bank)||row.bank<0||!map(row.actors)||!map(row.player)||typeof row.userUid!=='string'||!Number.isSafeInteger(row.player.net))throw fail('invalid-game-ledger',409);
     if(row.gameRound<=head.gameRound)throw fail('duplicate-game-round',409);head=row;players[row.userUid]={...row.player,_round:row.gameRound};
   }
-  return {records,adjustments,head,players};
+  // Наблюдатель инкогнито: его строки не отдаются никому, кроме администратора
+  // (и его самого — иначе собственный кошелёк обнулится). Список наблюдателей
+  // маленький и меняется вместе с версией данных, поэтому читается вместе с книгой.
+  const viewers=(await client.query("SELECT uid,lower(email) AS email FROM app_users WHERE role='viewer'")).rows;
+  return {records,adjustments,head,players,hidden:hiddenViewerIdentities(viewers)};
 }
 // Снимок книги без привязки к пользователю: его можно собрать один раз на
 // версию данных и отдать всем (фильтр поправок применяется в presentGames).
@@ -71,30 +83,66 @@ export async function loadGames(pool,ws=WS){
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const data=await gameData(client,ws);
     await client.query('COMMIT');
-    return {records:data.records.map(gameTransferRecord),adjustments:data.adjustments,head:data.head,players:data.players};
+    return {records:data.records.map(gameTransferRecord),adjustments:data.adjustments,head:data.head,players:data.players,hidden:data.hidden};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 // Тяжёлая часть книги (записи раундов и история) сериализуется один раз на
 // версию данных и переиспользуется всеми пользователями.
+//
+// Наблюдатель инкогнито: общий текст — это ответ администратора (он видит всё).
+// Для остальных заранее готовится текст без строк наблюдателя, чтобы обычный
+// опрос не сериализовал мегабайты заново (урок «сервер отдавал мегабайты на
+// каждый опрос»). Свой ответ наблюдателя собирается один раз на uid и
+// кэшируется в снимке: наблюдателей единицы, а его строки нужны ему самому.
 export async function loadGamesSnapshot(pool,ws=WS){
   const data=await loadGames(pool,ws);
-  return {recordsText:JSON.stringify(data.records),adjustments:data.adjustments,head:data.head,players:data.players};
+  const hidden=data.hidden;
+  const filtered=hasHiddenViewers(hidden);
+  return {
+    recordsText:JSON.stringify(data.records),
+    publicRecordsText:filtered?JSON.stringify(visibleGameRecords(data.records,{hidden})):null,
+    adjustments:data.adjustments,
+    head:data.head,
+    players:data.players,
+    publicPlayers:filtered?visibleGamePlayers(data.players,{hidden}):null,
+    hidden,
+    viewerTexts:new Map()
+  };
 }
 // Текст ответа в том же порядке полей, что и раньше: поправки монет каждый
-// видит только свои, остальное одинаково.
+// видит только свои, остальное одинаково — кроме строк наблюдателя.
 export function gamesText(snapshot,actor,uid,ws=WS){
   const adjustments=actor.role==='admin'?snapshot.adjustments:snapshot.adjustments.filter(r=>r.targetUid===uid);
+  const hidden=snapshot.hidden;
+  let recordsText=snapshot.recordsText,players=snapshot.players;
+  if(actor.role!=='admin'&&hasHiddenViewers(hidden)){
+    if(hidden.uids.has(uid)){
+      // Свой ответ наблюдателя: его строки видны только ему, чужие — нет.
+      const key=String(uid);
+      recordsText=snapshot.viewerTexts?.get(key);
+      if(recordsText===undefined){
+        const self={uid,email:actor.email};
+        recordsText=JSON.stringify(visibleGameRecords(JSON.parse(snapshot.recordsText),{hidden,self}));
+        snapshot.viewerTexts?.set(key,recordsText);
+      }
+      players=visibleGamePlayers(snapshot.players,{hidden,self:{uid,email:actor.email}});
+    }else{
+      recordsText=snapshot.publicRecordsText??snapshot.recordsText;
+      players=snapshot.publicPlayers??snapshot.players;
+    }
+  }
   return '{"format":"samosval-games","version":1,"source":"ubuntu","workspaceId":'+JSON.stringify(ws)
-    +',"records":'+snapshot.recordsText
+    +',"records":'+recordsText
     +',"adjustments":'+JSON.stringify(adjustments)
     +',"head":'+JSON.stringify(snapshot.head)
-    +',"players":'+JSON.stringify(snapshot.players)+'}';
+    +',"players":'+JSON.stringify(players)+'}';
 }
 export function presentGames(data,actor,uid,ws=WS){
+  const admin=actor.role==='admin',hidden=data.hidden,self={uid,email:actor.email};
   return {format:'samosval-games',version:1,source:'ubuntu',workspaceId:ws,
-    records:data.records,
-    adjustments:actor.role==='admin'?data.adjustments:data.adjustments.filter(r=>r.targetUid===uid),
-    head:data.head,players:data.players};
+    records:visibleGameRecords(data.records,{hidden,self,admin}),
+    adjustments:admin?data.adjustments:data.adjustments.filter(r=>r.targetUid===uid),
+    head:data.head,players:visibleGamePlayers(data.players,{hidden,self,admin})};
 }
 export async function readGames(pool,uid,ws=WS,load=loadGames){
   const client=await pool.connect();
