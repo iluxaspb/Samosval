@@ -135,11 +135,24 @@ test('маркер потерялся, но ячейки с origin line уже �
     values:{m1:{quantity:23,direction:'По месту',origin:'line',sourceId:'line-1'}}};
   const {host,records,commits}=table(day);
   const result=await transferClosedLine(host,SHIFT,ARCHIVE);
-  assert.deepEqual(result,{skipped:'live'});
+  assert.deepEqual(result,{skipped:'live',manual:[]});
   const saved=records.get('site/day:2026-10-27:day').data;
   assert.equal(saved.values.m1.quantity,23);
   assert.equal(saved.lineImports,undefined);
   assert.deepEqual(commits,[]);
+});
+// Реальный случай «Сетевая ул.»: живой синк оставил только маркер {mode:'live'},
+// а ячейки потом стёрлись. Раньше закрытие упиралось в material-not-confirmed.
+// Теперь метку без ячеек снимаем и переносим архив заново — смена закроется.
+test('маркер без ячеек: перенос восстанавливается из архива, смена закрывается',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{'line-1':{mode:'live'}}};
+  const {host,records,commits}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{replaced:0,manual:[]});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'объём восстановлен из архива');
+  assert.deepEqual(saved.lineImports['line-1'],{materialId:'m1',volume:60});
+  assert.ok(commits.includes('site/day:2026-10-27:day'));
 });
 test('без живого синка закрытие по-прежнему переносит объём один раз',async()=>{
   const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{}};

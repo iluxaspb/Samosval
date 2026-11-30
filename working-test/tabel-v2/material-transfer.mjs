@@ -18,7 +18,10 @@ export function sourcePeriod(shift) {
   return {date,shift:kind};
 }
 export function materialRecord(c,name,direction) {
-  const found=c.materials.find(m=>m.name===name && m.direction===direction);
+  // Пара ищется по нормализованному ключу (регистр, ё/е, пробелы): иначе
+  // «Гранулят/По месту» и «Гранулят/по месту» плодили две строки справочника.
+  const key=D.materialPairKey(name,direction);
+  const found=c.materials.find(m=>D.materialPairKey(m.name,m.direction||'')===key);
   return found || {id:D.uid(),name,direction,unit:'м³',section:'granulate'};
 }
 export const LOCAL_DIRECTION_LABEL='по месту';
@@ -107,7 +110,8 @@ export function applyVolume(day,source,material,volume) {
   const next=D.copy(day);
   next.lineImports ||= {};
   const previous=next.lineImports[source];
-  if(previous) {
+  // Живой маркер {mode:'live'} без объёма — не перенос: его заменяем настоящим.
+  if(previous && previous.mode!=='live') {
     if(previous.materialId!==material.id || previous.volume!==volume) throw Error('Эта смена уже перенесена с другими значениями. Проверьте историю табеля.');
     return next;
   }
@@ -146,6 +150,16 @@ export function hasLiveLineImport(day,shiftId) {
   if(foreignLineImports(day,shiftId).length) return false;
   return !day?.lineImports?.[shiftId] && Object.values(day?.values || {}).some(v=>v?.origin==='line');
 }
+// Ячейки живой записи этой смены и их суммарный объём (ручную цифру прораба
+// manual:true не считаем — это его правка, а не объём с Линии).
+export function liveLineCells(day,shiftId) {
+  return Object.entries(day?.values || {})
+    .filter(([,v])=>v?.origin==='line'&&v?.sourceId===shiftId&&v?.manual!==true&&Number.isFinite(Number(v.quantity)))
+    .map(([materialId,v])=>({materialId,volume:Number(v.quantity)}));
+}
+export function liveLineVolume(day,shiftId) {
+  return liveLineCells(day,shiftId).reduce((sum,cell)=>sum+cell.volume,0);
+}
 // Called after durable Line archive creation and before deleting the source trips.
 // The source shift ID is the import key, so retrying a partial close never doubles volume.
 export async function transferClosedLine(host,shift,archive) {
@@ -180,10 +194,42 @@ export async function transferClosedLine(host,shift,archive) {
     await store.prepareSync();
     const configKey=object.id+'/config',base=store.get(configKey),c=base.data || D.config(normalizedObject(object));
     const dayKey=object.id+'/'+D.dayKey(period.date,period.shift);
-    const stored=store.get(dayKey).data;
-    const existing=stored?.lineImports?.[shift.id];
-    if(existing?.mode==='live') return {skipped:'live',manual:manualLineMaterials(c,stored)};
-    if(hasLiveLineImport(stored,shift.id)) return {skipped:'live'};
+    const storedRaw=store.get(dayKey).data;
+    const total=Number(archive.totalVolume||0);
+    let stored=storedRaw;
+    const liveNow=storedRaw && (storedRaw.lineImports?.[shift.id]?.mode==='live' || hasLiveLineImport(storedRaw,shift.id));
+    if(liveNow) {
+      const vol=liveLineVolume(storedRaw,shift.id);
+      if(vol>0) {
+        // Живой синк уже записал объёмы — не задваиваем. Если ячейки покрывают
+        // весь объём, пишем подтверждение переноса и снимаем live-метку, чтобы
+        // сервер принял закрытие. Иначе оставляем как есть (прораб вёл вручную).
+        if(Math.abs(vol-total)<=0.0005) {
+          const next=D.copy(storedRaw);next.lineImports ||= {};
+          for(const [k,v] of Object.entries(next.lineImports))
+            if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete next.lineImports[k];
+          for(const cell of liveLineCells(storedRaw,shift.id)) next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
+          const beforeNow=store.get(dayKey);
+          if(!await store.save(dayKey,next,beforeNow,'Материал с Линии: подтверждение живого переноса')) throw Error('Конфликт подтверждения материала; обе версии сохранены');
+          await confirm();
+          return {confirmed:'live',manual:manualLineMaterials(c,next)};
+        }
+        return {skipped:'live',manual:manualLineMaterials(c,storedRaw)};
+      }
+      // Метка без ячеек: живой перенос на деле не состоялся (рейсы не пришли,
+      // конфликт ревизий стёр ячейки). Снимаем метку и недописанные ячейки и
+      // переносим архив заново — иначе смена навсегда упирается в «материал не
+      // подтверждён» и не закрывается.
+      const cleaned=D.copy(storedRaw);cleaned.lineImports ||= {};
+      for(const [k,v] of Object.entries(cleaned.lineImports))
+        if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete cleaned.lineImports[k];
+      for(const [id,cell] of Object.entries(cleaned.values||{}))
+        if(cell?.origin==='line'&&cell?.sourceId===shift.id&&cell?.manual!==true) {
+          delete cleaned.values[id];
+          if(Array.isArray(cleaned.materialIds)) cleaned.materialIds=cleaned.materialIds.filter(x=>x!==id);
+        }
+      stored=cleaned;
+    }
     let material=String(c.currentMaterial || '').trim();
     let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
     const groupsFor=label=>Array.isArray(archive.logs) && archive.logs.length
@@ -216,7 +262,7 @@ export async function transferClosedLine(host,shift,archive) {
     if(c.start>period.date)c.start=period.date;
     if(c.end && c.end<period.date)c.end=period.date;
     if(!await store.save(configKey,c,base,'Материал и направление с Линии')) throw Error('Конфликт настроек объекта; повторите закрытие');
-    const before=store.get(dayKey),day=before.data || D.createDay(c,period.date,period.shift);
+    const before=store.get(dayKey),day=stored || before.data || D.createDay(c,period.date,period.shift);
     let next=day,replaced=0,replacedManual=[];
     // Вторая смена на ту же дату: снимаем вклад прежней, чтобы день показывал
     // работу одной смены, а не сумму дублей.

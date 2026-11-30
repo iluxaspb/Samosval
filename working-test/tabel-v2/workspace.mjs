@@ -582,9 +582,12 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
         const c = s.config();
         const materialsBefore = c.materials.length;
         const pairs = aggregateLineMaterials(trips, labels);
-        const wanted = new Set(
-          pairs.map((p) => p.material + "\u0000" + p.direction),
-        );
+        // Ключ пары — нормализованный (регистр, ё/е, пробелы): направление в
+        // справочнике объекта может быть записано иначе («по месту» / «По месту»),
+        // и сырое сравнение стирало только что записанную ячейку. Пустой список
+        // рейсов не стирает материал — он чаще значит «данные ещё не загрузились».
+        const stale = (values) =>
+          pairs.length ? D.staleLineCells(c, values, pairs, sourceId) : [];
         const conflicts = () =>
           new Set(
             s.store.state.jobs
@@ -606,16 +609,10 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
           }
           // Пара исчезла (рейс удалили или переадресовали): обнуляем ячейки,
           // которые писал этот же источник, и убираем материал из состава смены.
-          for (const [id, cell] of Object.entries(next.values || {})) {
-            if (!cell || cell.origin !== "line" || cell.sourceId !== sourceId)
-              continue;
-            const material = c.materials.find((x) => x.id === id);
-            if (!material) continue;
-            const direction = String(cell.direction ?? material.direction ?? "");
-            if (wanted.has(String(material.name) + "\u0000" + direction)) continue;
+          for (const cell of stale(next.values)) {
             if (
               D.setLineValue(
-                c, next, String(material.name), direction, null, sourceId,
+                c, next, cell.name, cell.direction, null, sourceId,
               ) === "removed"
             )
               removed++;

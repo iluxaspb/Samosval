@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.10.21'
+REQUIRED_VERSION = '1.10.22'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -170,6 +170,9 @@ ALLOWED_NEW_FILES = {
     # «Все за сегодня» — список уже сделанных рейсов и подтверждение.
     'tests/direction/material-change-warning.test.mjs',
     'tests/global/button-no-select-browser.py',
+    # 1.10.22: закрытие смены — материалы с Линии не теряются (маркер live без
+    # ячеек не блокирует закрытие; перенос восстанавливается из архива).
+    'tests/tabel-v2/line-close.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
