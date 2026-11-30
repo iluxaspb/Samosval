@@ -90,6 +90,7 @@
 shift_join_requests(
   workspace_id, shift_id, uid,
   status text not null check (status in ('pending','approved','rejected','withdrawn')),
+  reject_scope text check (reject_scope in ('now','shift')),
   requested_at timestamptz not null default now(),
   decided_at timestamptz, decided_by_uid text,
   revision integer not null default 1,
@@ -114,11 +115,23 @@ shift_join_requests(
 Команды (в стиле существующих v2-команд, `operationId` + ревизии):
 
 - `POST /api/v2/shifts/{shiftId}/join-requests` — попроситься. Автор — сам человек. Запрещено:
-  смена закрыта/закрывается, человек уже участник, человек неактивен.
+  смена закрыта/закрывается, человек уже участник, человек неактивен, по нему стоит отказ
+  «на эту смену».
 - `POST /api/v2/shifts/{shiftId}/join-requests/{uid}/approve` — одобрить. Кто может: хозяин
-  смены (`payload.startedByUid`), администратор, старший прораб. Одобрение в одной транзакции
-  пишет строку `shift_members` и переводит заявку в `approved`.
+  смены (`payload.startedByUid`), администратор, старший прораб. Наблюдателя — только
+  администратор. Одобрение в одной транзакции пишет строку `shift_members` и переводит заявку
+  в `approved`.
 - `POST /api/v2/shifts/{shiftId}/join-requests/{uid}/reject` — отклонить, те же права.
+  Тело содержит `scope`: `now` (можно попроситься снова) или `shift` (до конца смены заявки
+  не принимаются).
+- `DELETE /api/v2/shifts/{shiftId}/join-requests` — человек отзывает свою заявку.
+- `POST /api/v2/shifts/{shiftId}/owner` — хозяин передаёт смену другому участнику.
+
+**Снятие участника:** существующая команда `removeShiftMember`; права — хозяин смены,
+старший прораб, администратор.
+
+**Закрытие смены:** хозяин смены, старший прораб, администратор (прочие участники закрыть
+не могут, даже с правом `close_shift`, если они не входят в этот список).
 
 Старший прораб входит в любую смену без заявки: для него «Войти» = команда участия, которая
 сразу пишет `shift_members`. Администратор работает во всех сменах без записи в участники —
@@ -129,7 +142,25 @@ shift_join_requests(
 
 Список смен (`GET /api/v2/shifts`) дополняется полем состояния для текущего человека:
 `member` (уже участник), `pending` (заявка ждёт), `can-request` (можно попроситься),
-`bypass` (входит без заявки). Остальные поля списка не меняются.
+`bypass` (входит без заявки), `blocked` (отказ «на эту смену»). Остальные поля списка
+не меняются.
+
+### Контракт для клиента и сервера (согласовать до реализации)
+
+Формат ответов — как у существующих v2-команд: `{protocolVersion:2, result:{...}, ...}`,
+ошибки через `v2-errors.mjs`. Точные имена полей исполнитель приводит к текущему стилю,
+но смысл фиксирован:
+
+- `request` → `{request:{uid, displayName, status, requestedAt, revision}}`
+- `approve` → `{membership:{uid, assignedAt, revision}, request:{...status:'approved'}}`
+- `reject` → `{request:{...status:'rejected', rejectScope:'now'|'shift'}}`
+- `owner` → `{shift:{...startedByUid:новый, shiftRevision+1}}`
+- `GET /api/v2/shifts/{id}/join-requests` → `{items:[{uid, displayName, role, status,
+  requestedAt, decidedAt, rejectScope}], nextCursor|null}`. Наблюдатель в этом списке
+  виден только администратору.
+
+Клиент не выдумывает права: кнопки «Одобрить/Отклонить» он показывает по ответу сервера
+(`canDecide` в каждой заявке) и по своей роли, но окончательное решение — за сервером.
 
 ### Клиент
 
