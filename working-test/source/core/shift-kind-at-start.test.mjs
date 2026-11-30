@@ -104,7 +104,7 @@ test('shiftHasProvenKind: доказанный тип → true, отсутств
 
 test('21-nas-runtime.js: legacy-смена без типа закрывается с предупреждением и без переноса в табель', () => {
   const runtimeSource = readFileSync(join(here, '21-nas-runtime.js'), 'utf8');
-  assert.match(runtimeSource, /if\(module\.shiftHasProvenKind\(prepared\.shift\)\)await module\.transferClosedLine\(nasTabelHost\(\),prepared\.shift,prepared\.archive\)/, 'перенос вызывается только при доказанном типе смены');
+  assert.match(runtimeSource, /if\(module\.shiftHasProvenKind\(prepared\.shift\)\)\{?\s*const transferred=await module\.transferClosedLine\(nasTabelHost\(\),prepared\.shift,prepared\.archive\)/, 'перенос вызывается только при доказанном типе смены');
   assert.match(runtimeSource, /'Смена открыта без выбранного типа \(дневная\/ночная\)\. Закрыто без переноса в табель — объёмы остались в архиве\.'/, 'понятный текст предупреждения по-русски');
   assert.match(runtimeSource, /if\(skippedUnresolvedType\)appNotice\(/, 'предупреждение показывается через appNotice, а не как ошибка');
 });
