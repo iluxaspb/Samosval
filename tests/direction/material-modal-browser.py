@@ -124,6 +124,32 @@ def main():
                 if filled["cardHeight"] > filled["viewportHeight"] - 16:
                     failures.append("заполненное окно выше экрана: " + repr(filled["cardHeight"]))
                 page.locator('.dir-overlay [data-dir="save"]').click()
+                page.wait_for_timeout(500)
+                # Охват «Все за сегодня» и уже сделанный рейс → предупреждение.
+                warn = page.evaluate("""() => {
+                  const card=document.querySelector('.pcm-overlay .pcm-card');
+                  if(!card) return {missing:true};
+                  return {
+                    title:(card.querySelector('.pcm-title')||{}).textContent||'',
+                    text:(card.querySelector('.pcm-message')||{}).textContent||'',
+                    trips:[...card.querySelectorAll('.dir-change-trips li')].map(x=>x.textContent.trim()),
+                    confirm:(card.querySelector('.pcm-btn-confirm')||{}).textContent||''
+                  };
+                }""")
+                if warn.get("missing"):
+                    failures.append("нет предупреждения о смене у уже сделанных рейсов")
+                else:
+                    if warn["title"] != "Изменить уже сделанные рейсы?":
+                        failures.append("заголовок предупреждения: " + repr(warn["title"]))
+                    if len(warn["trips"]) != 1:
+                        failures.append("в предупреждении не один рейс: " + repr(warn["trips"]))
+                    if "Материал:" not in warn["text"] or "Направление:" not in warn["text"]:
+                        failures.append("в предупреждении нет материала и направления")
+                    if warn["confirm"] != "Да, изменить все":
+                        failures.append("подпись подтверждения: " + repr(warn["confirm"]))
+                if not page.evaluate("() => !!document.querySelector('.dir-overlay')"):
+                    failures.append("окно настройки закрылось до подтверждения")
+                page.locator('.pcm-overlay .pcm-btn-confirm').click()
                 page.wait_for_timeout(700)
                 journal = page.evaluate("() => offlineJournalRead()")
                 ops = [op for op in journal if op.get("type") == "direction"]

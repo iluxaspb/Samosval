@@ -195,11 +195,12 @@
         + ' · ' + directionOf(item.directionLabel)) + '</li>';
     });
     var html = '<div class="dir-change-warning">'
-      + '<ul class="dir-change-trips">' + rows.join('') + '</ul>'
+      + '<ul class="dir-change-trips" style="max-height:180px;overflow-y:auto;margin:6px 0 8px;padding-left:18px;">' + rows.join('') + '</ul>'
       + '<p class="dir-change-line">Материал: <b>' + esc(materialOf(data.fromMaterial)) + '</b> → <b>'
       + esc(materialOf(data.toMaterial)) + '</b></p>'
       + '<p class="dir-change-line">Направление: <b>' + esc(directionOf(data.fromDirectionLabel)) + '</b> → <b>'
       + esc(directionOf(data.toDirectionLabel)) + '</b></p>'
+      + '<p class="dir-change-question" style="font-weight:700;color:#fca5a5;margin:8px 0 0;">Вы точно уверены, что хотите изменить уже сделанные рейсы?</p>'
       + '</div>';
     return { title: 'Изменить уже сделанные рейсы?', html: html };
   }
