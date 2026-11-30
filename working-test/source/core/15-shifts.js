@@ -36,6 +36,9 @@
       const module=await import(new URL('./working-test/tabel-v2/entry.mjs',document.baseURI).href);
       const result=await module.ensureDay(tabelV2Host(),{objectId:objId,date:lineDateIso(state.shift?.startDate||nowDateStr()),kind:state.shift?.workShift||'day'});
       if(result?.created)showToastEl('Смена открыта и в табеле · ' + objName,false);
+      // Смена открыта — сразу сверяем материалы линии с Табелем. Ошибка
+      // Табеля не отменяет открытие смены на линии: только в консоль.
+      try{queueLineMaterialsSync();}catch(error){console.warn('[line-materials]',error);}
     }catch(error){console.warn('[tabel] Автооткрытие смены:',error.message);}
   }
   // Линия хранит дату как ДД.ММ.ГГГГ, табель — как ГГГГ-ММ-ДД.

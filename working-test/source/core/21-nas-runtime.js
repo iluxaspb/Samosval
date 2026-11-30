@@ -917,7 +917,7 @@
     // без них правка/удаление рейса с направлением отклонялись бы 409 report-changed.
     const expected={volume:log.volume,timestamp:log.timestamp,timeStr:log.timeStr,comment:log.comment||'',truckId:log.truckId,shiftId:log.shiftId,destination:log.destination||{mode:'default'},material:String(log.material||'').trim()};
     const result=await nasBusinessCommand('report',log.id,{type,logId:log.id,expected,...(data?{data}:{})});
-    await nasRefreshLine();await Promise.allSettled([refreshNasGames(),refreshNasAuxiliary()]);return result;
+    await nasRefreshLine();queueLineMaterialsSync();await Promise.allSettled([refreshNasGames(),refreshNasAuxiliary()]);return result;
   }
   async function nasHistoryAction(action,direction){
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;if(!client)throw Error('Сеанс Ubuntu не загружен');
@@ -1135,6 +1135,9 @@
           if(!saved)continue;
           Object.assign(saved,{status:result.outcome,result:result.reason||result.outcome,resolvedAt:Date.now(),effectsDelivered:true,savedResult:{status:result.status||null,log:result.log||null}});
           offlineJournalWrite(all);offlineAdoptResult(op,result);offlineTransportRecovered();
+          // Подтверждённая операция линии (прибытие, погрузка, ТТН,
+          // направление) — пересчитываем материалы в Табеле текущей смены.
+          queueLineMaterialsSync();
           if(result.outcome==='rejected')showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(result.reason)));
         }catch(error){
           if(!live())return;
@@ -1221,6 +1224,39 @@
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch,generation=++nasReadGeneration;if(!client)return;
     const snapshot=await client.readLine();if(client===nasRuntimeClient&&epoch===nasRuntimeEpoch&&generation===nasReadGeneration)acceptNasLineSnapshot(snapshot);
   }
+  // Живой перенос материалов Линии в смену Табеля (план Task 4): после каждой
+  // успешной операции пересчитываем полный итог по парам «материал +
+  // направление» и перезаписываем ячейки. Повторные вызовы в течение 800 мс
+  // схлопываются в один; ошибки Табеля только в консоль — Линию не ломаем.
+  let lineMaterialsSyncPending=false,lineMaterialsSyncTimer=null;
+  function queueLineMaterialsSync(){
+    try{
+      if(!state.shift)return;
+      if(lineMaterialsSyncTimer)clearTimeout(lineMaterialsSyncTimer);
+      lineMaterialsSyncTimer=setTimeout(()=>{lineMaterialsSyncTimer=null;void runLineMaterialsSync();},800);
+    }catch(error){console.warn('[line-materials]',error);}
+  }
+  async function runLineMaterialsSync(){
+    // Пока идёт запись, новый вызов не теряется: после неё повторим один раз.
+    if(lineMaterialsSyncPending){queueLineMaterialsSync();return;}
+    lineMaterialsSyncPending=true;
+    try{
+      const shift=state.shift;
+      if(!shift||!shift.objectId)return;
+      // Нет доступа к Табелю — синк молча пропускается (новых прав не вводим).
+      if(typeof hasTabAccess==='function'&&!hasTabAccess('timesheet'))return;
+      const module=await import(new URL('./working-test/tabel-v2/entry.mjs',document.baseURI).href);
+      // Материал по умолчанию — из того же источника, что шапка листка
+      // (direction-ui.js); пусто — имя объекта, чтобы пара была стабильной.
+      let material='';
+      try{if(typeof window.directionMaterialLabelFor==='function')material=await window.directionMaterialLabelFor(shift.objectId)||'';}catch(_){}
+      const labels={material:String(material||shift.objectName||''),direction:String(shift.objectName||''),local:'По месту'};
+      // Рейсы именно текущей смены: state.logs хранит ещё и рейсы
+      // восстановленных архивных смен, их нельзя приплюсовывать к живой смене.
+      await module.syncLineMaterials(tabelV2Host(),{objectId:shift.objectId,date:lineDateIso(shift.startDate||nowDateStr()),kind:shift.workShift||'day',trips:getLogs(),labels,sourceId:shift.id});
+    }catch(error){console.warn('[line-materials]',error);}
+    finally{lineMaterialsSyncPending=false;}
+  }
   async function nasSaveRecord(kind,id,data,revision){
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
     const result=await nasBusinessCommand('control',kind+':'+(id||'new'),{type:kind+(id?'.update':'.create'),...(id?{recordId:id}:{}),expectedRevision:id?revision:0,data});
@@ -1235,7 +1271,7 @@
     const status=state.truckStatus[id],shiftId=state.shift?.id;if(!shiftId)throw Error('Смена не открыта');
     const result=await nasBusinessCommand('control','membership:'+id,{type:adding?'line.add':'line.remove',truckId:id,shiftId,expectedRevision:Number(status?.cycleRevision||0),expectedTtnRevision:Number(status?.ttnRevision||0)});
     const row=result.result;nasReceiptFloors.set(id,{truckId:id,shiftId,cycle:Number(row.cycleRevision||0),ttn:Number(row.ttnRevision||0)});
-    offlineRemoteStatuses[id]=row;offlineProjectState();saveCache();renderAll();await nasRefreshLine();
+    offlineRemoteStatuses[id]=row;offlineProjectState();saveCache();renderAll();await nasRefreshLine();queueLineMaterialsSync();
   }
 
   function loadNasMaterialTransfer(){return import(new URL('./working-test/tabel-v2/material-transfer.mjs',document.baseURI).href);}
