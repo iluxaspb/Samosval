@@ -654,6 +654,15 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
       s.incoming = true;
       return refreshIncoming();
     },
+    // Событие сервера «записи этого объекта изменились»: будим живой
+    // watch-цикл, он перечитывает записи и обновляет экран прежним путём.
+    refreshRemote() {
+      const handle = s.unwatch;
+      if (handle && typeof handle.wake === "function") { handle.wake(); return true; }
+      return false;
+    },
+    // Страховочный опрос табеля: реже при живом потоке, прежний при откате.
+    setPollMs(ms) { return s.remote?.setPollMs?.(ms) ?? false; },
     notice(text) {
       s.store.error = text;
       s.status();
