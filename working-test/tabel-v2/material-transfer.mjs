@@ -89,6 +89,19 @@ async function askMaterial(name,direction,period) {
     el.addEventListener('close',()=>{if(!saved)reject(Error('Перенос материала отменён. Закрытие смены можно повторить.'));},{once:true});
   });
 }
+// Живой синк Линии уже записал объёмы в смену Табеля. Список ручных позиций
+// нужен для предупреждения при закрытии: их цифры с линией не сверяются.
+export function manualLineMaterials(config,day) {
+  return Object.entries(day?.values || {})
+    .filter(([,v])=>v?.manual===true)
+    .map(([id,v])=>config?.materials?.find(m=>m.id===id)?.name || v?.materialName || id);
+}
+// Смена уже получает материалы с Линии: маркер живого переноса или (если маркер
+// потерялся) ячейки с origin:'line'. Повторный перенос задвоил бы объём.
+export function hasLiveLineImport(day,shiftId) {
+  if(day?.lineImports?.[shiftId]?.mode==='live') return true;
+  return !day?.lineImports?.[shiftId] && Object.values(day?.values || {}).some(v=>v?.origin==='line');
+}
 // Called after durable Line archive creation and before deleting the source trips.
 // The source shift ID is the import key, so retrying a partial close never doubles volume.
 export async function transferClosedLine(host,shift,archive) {
@@ -124,6 +137,10 @@ export async function transferClosedLine(host,shift,archive) {
     const configKey=object.id+'/config',base=store.get(configKey),c=base.data || D.config(normalizedObject(object));
     const dayKey=object.id+'/'+D.dayKey(period.date,period.shift);
     const before=store.get(dayKey),day=before.data || D.createDay(c,period.date,period.shift);
+    // Живой синк уже перенёс материалы в эту смену — повторный перенос задвоил бы объём.
+    const stored=day;
+    if(stored?.lineImports?.[shift.id]?.mode==='live') return {skipped:'live',manual:manualLineMaterials(c,stored)};
+    if(hasLiveLineImport(stored,shift.id)) return {skipped:'live'};
     let material=String(c.currentMaterial || '').trim();
     let direction=String(c.lineDestination || (c.destinations?.length===1 ? c.destinations[0] : '')).trim();
     const groupsFor=label=>Array.isArray(archive.logs) && archive.logs.length

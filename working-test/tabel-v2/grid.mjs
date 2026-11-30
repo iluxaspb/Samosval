@@ -619,8 +619,31 @@ export async function mount(s, host) {
               ? "tn-weekend" + (dateColumn.dayOff === true ? " tn-explicit-day-off" : "") +
                 (r === 1 ? " tn-weekend-date" : "")
               : "";
+            // Ручной ввод материала, пришедшего с Линии (plan Task 5): янтарная
+            // подсветка ячейки и значок ✎ в подписи строки.
+            const linkedRow = sheetId === "linked" && r > 1 ? linkedRows[r - 2] : null;
+            const manualCell =
+              linkedRow?.kind === "value" && dateColumn
+                ? dateColumn.values?.[linkedRow.entity]
+                : null;
+            const manual = manualCell?.manual === true;
+            const rowManual =
+              sheetId === "linked" &&
+              col === 0 &&
+              linkedRow?.kind === "value" &&
+              visibleDays.some(
+                (d) => d.values?.[linkedRow.entity]?.manual === true,
+              );
+            const cellClass = [calendarHighlight, manual ? "tn-manual" : ""]
+              .filter(Boolean)
+              .join(" ");
+            const cellTitle = manual
+              ? "Введено вручную · с Линии не обновляется"
+              : sheetId === "linked" && r === 1 && col > 0
+                ? D.display(visibleDays[col - 1].date)
+                : "";
             // Rest-day shading is visual only: no extra text in the date header.
-            return `<td ${merge?`rowspan="${merge.rows}" colspan="${merge.cols}"`:''} class="${calendarHighlight}" title="${sheetId === "linked" && r === 1 && col > 0 ? D.display(visibleDays[col - 1].date) : ""}" data-cell="${k}" tabindex="-1" style="${esc(css(cellStyle(k)))}">${esc(v)}${sheetId === "linked" && col === 0 && r > 1 && linkedRows[r - 2]?.contractor !== undefined && linkedRows[r - 2]?.contractor !== null ? `<small class="tn-grid-contractor">${esc(linkedRows[r - 2].contractorName)}</small>` : ""}</td>`;
+            return `<td ${merge?`rowspan="${merge.rows}" colspan="${merge.cols}"`:''} class="${cellClass}" title="${cellTitle}" data-cell="${k}" tabindex="-1" style="${esc(css(cellStyle(k)))}">${esc(v)}${rowManual ? '<small class="tn-manual-mark" title="Введено вручную · с Линии не обновляется">✎</small>' : ""}${sheetId === "linked" && col === 0 && r > 1 && linkedRows[r - 2]?.contractor !== undefined && linkedRows[r - 2]?.contractor !== null ? `<small class="tn-grid-contractor">${esc(linkedRows[r - 2].contractorName)}</small>` : ""}</td>`;
           }).join("") +
           "</tr>"
         );
@@ -848,7 +871,45 @@ export async function mount(s, host) {
           machine.pump = true;
         }
       }
+      // Материал, который ведёт Линия (plan Task 5): ручная правка сначала
+      // спрашивает, оставить ввод или вернуть цифру Линии. «Брать с Линии»
+      // для уже ручной ячейки снимает отметку и восстанавливает объём,
+      // который был до ручного ввода (lineQuantity).
+      let lineQuantity = null;
+      if (row.kind === "value") {
+        const cell = item.data.values?.[row.entity];
+        if (cell?.origin === "line") {
+          const choice = await askManualChoice(row.name);
+          if (choice === "line") {
+            if (cell.manual !== true)
+              throw Error("Оставлено значение с Линии");
+            const restored = { ...cell };
+            delete restored.manual;
+            delete restored.manualAt;
+            delete restored.manualBy;
+            restored.quantity =
+              restored.lineQuantity != null
+                ? restored.lineQuantity
+                : restored.quantity;
+            delete restored.lineQuantity;
+            item.data.values[row.entity] = restored;
+            continue;
+          }
+          lineQuantity =
+            cell.lineQuantity != null ? cell.lineQuantity : cell.quantity;
+        }
+      }
       D.setValue(row, item.data, rawValue);
+      if (row.kind === "value") {
+        const cell = item.data.values?.[row.entity];
+        if (cell?.origin === "line")
+          item.data.values[row.entity] = {
+            ...cell,
+            manual: true,
+            manualAt: Date.now(),
+            ...(lineQuantity != null ? { lineQuantity } : {}),
+          };
+      }
     }
     const applied = [];
     try {
@@ -1657,6 +1718,26 @@ export async function mount(s, host) {
         },
       );
     };
+  }
+  // Окно выбора для материала, который ведёт Линия (plan Task 5).
+  // Возвращает 'manual' (оставить ввод) или 'line' (брать с Линии).
+  function askManualChoice(materialName) {
+    return new Promise((resolve) => {
+      let choice = "line";
+      const el = dialog(
+        "Цифра приходит с Линии",
+        `<p>Материал «${esc(materialName)}» обновляется автоматически с Линии. Оставить ваш ввод — позиция перестанет обновляться с Линии. Или продолжать брать с Линии?</p>`,
+        async () => {
+          choice = "manual";
+        },
+      );
+      const footer = el.querySelector("footer");
+      footer.innerHTML =
+        '<button type="button" data-choice="line">Брать с Линии</button>' +
+        '<button type="submit">Оставить мой ввод</button>';
+      footer.querySelector("[data-choice=line]").onclick = () => el.close();
+      el.addEventListener("close", () => resolve(choice), { once: true });
+    });
   }
   function confirmEnable(name, date) {
     return new Promise((resolve) => {

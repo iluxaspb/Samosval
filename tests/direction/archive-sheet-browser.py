@@ -55,18 +55,18 @@ SETUP = """(() => {
   const tab=document.getElementById('tab-report');
   if(tab){tab.classList.add('active');tab.style.display='block';
     document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
-  window.__trip=(id,truckId,h,m,volume,destination,isGAI)=>{
+  window.__trip=(id,truckId,h,m,volume,destination,isGAI,material)=>{
     const ts=now-((12-h)*60+(60-m))*60000;
     state.logs.push({id,truckId,truckName:'',volume,
       timeStr:String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'),
       timestamp:ts,shiftId:'s',createdBy:'Погорелов Данила',createdByEmail:'e',destination,
-      isGAI:!!isGAI});
+      material:material||'',isGAI:!!isGAI});
   };
-  // Рейсы как в закрытой смене: t1 — три «по месту» и один обычный,
+  // Рейсы как в закрытой смене: t1 — три «по месту» с песком и один обычный,
   // t2 и t3 — обычные, ГАИ — свои.
-  __trip('l1','t1',9,52,23,{mode:'local'});
-  __trip('l2','t1',11,10,23,{mode:'local'});
-  __trip('l3','t1',14,36,23,{mode:'local'});
+  __trip('l1','t1',9,52,23,{mode:'local'},false,'Песок');
+  __trip('l2','t1',11,10,23,{mode:'local'},false,'Песок');
+  __trip('l3','t1',14,36,23,{mode:'local'},false,'Песок');
   __trip('l4','t1',17,7,23,{mode:'default'});
   __trip('l5','t2',10,5,23,{mode:'default'});
   __trip('l6','t2',12,20,23,{mode:'default'});
@@ -177,13 +177,17 @@ def main():
                 check(failures, "нижних строк", len(archive["bottomRows"]), len(live["bottomRows"]))
                 check(failures, "разделителей", archive["dividers"], live["dividers"])
                 check(failures, "архив помечен как замороженный (PNG не перерисует)", archive["frozen"], True)
-                # В шапке две строки: материал по умолчанию и уехавшее «По месту».
-                check(failures, "шапка: две строки", len(archive["header"]), 2)
+                # В шапке три строки: материалы по всем рейсам (гранулят 207,
+                # песок 69) и уехавшее «По месту».
+                check(failures, "шапка: три строки", len(archive["header"]), 3)
                 check(failures, "шапка: материал по умолчанию",
                       archive["header"][0] if archive["header"] else None,
                       ["По умолчанию (Гранулят Пушкин)", "207 м³"])
+                check(failures, "шапка: материал «Песок» по всем рейсам",
+                      archive["header"][1] if len(archive["header"]) > 1 else None,
+                      ["Песок", "69 м³"])
                 check(failures, "шапка: направление «По месту»",
-                      archive["header"][1] if len(archive["header"]) > 1 else None, ["По месту", "69 м³"])
+                      archive["header"][2] if len(archive["header"]) > 2 else None, ["По месту", "69 м³"])
                 # «Общий объём» — только рейсы верхней таблицы: 207 м³, 9 рейсов.
                 # Рейсы «по месту» (69 м³) в него не входят, иначе было бы 276.
                 check(failures, "архив: общий объём без «по месту»", archive["total"],

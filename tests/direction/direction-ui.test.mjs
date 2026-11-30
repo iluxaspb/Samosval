@@ -316,21 +316,21 @@ test('шапка: материалы сверху, направления ниж
   const totals = api.directionTotals(materialLogs, trucks);
   const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', materialLogs);
   const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
-  // Материалы считаются только по рейсам верхней таблицы (направление по
-  // умолчанию). Рейс «по месту» с материалом «Песок» печатается строкой
-  // направления и второй раз в материале не учитывается.
-  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'По месту']);
+  // Материалы считаются по всем рейсам смены: рейс «по месту» без своего
+  // материала идёт в материал по умолчанию, «Песок» — отдельной строкой.
+  // Направления ниже печатаются как раньше.
+  assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'Песок', 'По месту']);
   const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual(volumes, ['10 м³', '10 м³', '12 м³']);
-  // Сумма строк шапки равна объёму смены: ни один рейс не посчитан дважды.
-  assert.equal(volumes.reduce((sum, text) => sum + Number.parseFloat(text), 0), 32);
+  assert.deepEqual(volumes, ['16 м³', '10 м³', '6 м³', '12 м³']);
+  // Сумма строк материалов равна объёму смены: каждый рейс посчитан один раз.
+  assert.equal(volumes.slice(0, 3).reduce((sum, text) => sum + Number.parseFloat(text), 0), 32);
   // У материалов нет цветного квадратика, у направлений — есть.
   assert.equal((html.match(/paper-dir-swatch/g) || []).length, 1);
 });
 
-test('рейс «по месту» не попадает ни в материал, ни в общий объём', () => {
+test('рейс «по месту» не попадает в «Общий объём», но входит в материал по умолчанию', () => {
   // Смена 29.11 «Сетевая ул.»: 9 рейсов по умолчанию (207 м³) и 3 рейса
-  // «по месту» (69 м³). В шапке должно быть 207, а не 276.
+  // «по месту» (69 м³). «Общий объём» должен быть 207, а не 276.
   const trips = [];
   for (let i = 0; i < 9; i += 1) {
     trips.push({id: 'd' + i, truckId: 't1', timestamp: 1000 + i, volume: 23, destination: {mode: 'default'}});
@@ -342,10 +342,46 @@ test('рейс «по месту» не попадает ни в материа�
   const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', trips);
   const names = [...html.matchAll(/paper-dir-name"[^>]*>([^<]*)</g)].map(match => match[1]);
   const volumes = [...html.matchAll(/paper-dir-vol"[^>]*>([^<]*)</g)].map(match => match[1]);
+  // Рейсы «по месту» без своего материала — тот же гранулят по умолчанию,
+  // поэтому строка материала собирает всю смену (207 + 69).
   assert.deepEqual(names, ['По умолчанию (Пушкин АБЗ-1)', 'По месту']);
-  assert.deepEqual(volumes, ['207 м³', '69 м³']);
+  assert.deepEqual(volumes, ['276 м³', '69 м³']);
 
   const defaultLogs = api.defaultDirectionLogs(trips).filter(log => !api.tripMaterial(log));
   assert.equal(defaultLogs.length, 9);
   assert.equal(defaultLogs.reduce((sum, log) => sum + log.volume, 0), 207);
+  // «Общий объём» в decoratePaper остаётся только по направлению по умолчанию.
+  assert.equal(api.totalInfoHtml(207, 9).replace(/<\/?b>/g, ''), 'Общий объём: 207 м³ · 9 рейсов');
+});
+
+test('материалы считаются по всем рейсам, направления и общий объём не меняются', () => {
+  // Рейс по умолчанию (гранулят), рейс «по месту» с песком и рейс на объект
+  // с обочиной: в шапке каждый материал — отдельной строкой, независимо от
+  // направления. Строки направлений ниже и «Общий объём» остаются прежними.
+  const trips = [
+    {id: 'd1', truckId: 't1', timestamp: 1000, volume: 23, destination: {mode: 'default'}},
+    {id: 'l1', truckId: 't2', timestamp: 2000, volume: 23, destination: {mode: 'local'}, material: 'Песок'},
+    {id: 'o1', truckId: 't1', timestamp: 3000, volume: 30, destination: {mode: 'object', label: 'Карьер'}, material: 'Обочина'}
+  ];
+  const totals = api.directionTotals(trips, trucks);
+  const html = api.directionHeaderHtml(totals, 'Пушкин АБЗ-1', trips);
+  // Строка материала — без цветного квадратика; направление — со своим цветом.
+  const rows = html.split('<div class="paper-direction-line').slice(1).map(chunk => ({
+    name: (chunk.match(/paper-dir-name[^>]*>([^<]*)</) || [])[1],
+    volume: (chunk.match(/paper-dir-vol[^>]*>([^<]*)</) || [])[1],
+    direction: chunk.includes('paper-dir-swatch')
+  }));
+  const materials = rows.filter(row => !row.direction);
+  const directions = rows.filter(row => row.direction);
+  assert.deepEqual(materials.map(row => row.name), ['По умолчанию (Пушкин АБЗ-1)', 'Обочина', 'Песок']);
+  assert.deepEqual(materials.map(row => row.volume), ['23 м³', '30 м³', '23 м³']);
+  assert.deepEqual(directions.map(row => row.name), ['По месту', 'Карьер']);
+  assert.deepEqual(directions.map(row => row.volume), ['23 м³', '30 м³']);
+
+  // «Общий объём» в decoratePaper по-прежнему считается только по рейсам
+  // направления по умолчанию и без чужого материала.
+  const defaultLogs = api.defaultDirectionLogs(trips).filter(log => !api.tripMaterial(log));
+  const totalVolume = defaultLogs.reduce((sum, log) => sum + log.volume, 0);
+  assert.equal(api.totalInfoHtml(totalVolume, defaultLogs.length).replace(/<\/?b>/g, ''),
+    'Общий объём: 23 м³ · 1 рейс');
 });

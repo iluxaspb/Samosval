@@ -454,6 +454,15 @@ export function value(row, d) {
   if (row.field === "pumpHours" && !e?.pump) return null;
   return e?.[row.field] ?? null;
 }
+// Ручная ячейка материала (plan Task 5): manual:true или число без
+// origin:'line'. Один аргумент — ячейка смены values[id]. Чистая функция:
+// используется и синком с Линии, и отрисовкой подсветки.
+export function resolveManualValue(cell) {
+  if (!cell) return "line";
+  if (cell.manual === true) return "manual";
+  if (cell.quantity != null && cell.origin !== "line") return "manual";
+  return "line";
+}
 export function setValue(row, d, raw) {
   if (d.date > today())
     throw Error(
@@ -482,6 +491,57 @@ export function setValue(row, d, raw) {
       row.contractorName === "Без контрагента" ? "" : row.contractorName;
   }
   e[row.field] = n;
+}
+// Живая запись материала с Линии (plan Task 3): материал ищется по паре
+// «название + направление», итог перезаписывается целиком (без прибавления).
+// Ручную ячейку не трогаем: manual:true или число без origin:'line'.
+// quantity === null — пара исчезла: ячейка обнуляется, материал убирается из
+// состава смены, но остаётся в справочнике объекта. Мутирует d, как setValue.
+export function setLineValue(c, d, material, direction, quantity, sourceId) {
+  if (!Array.isArray(c.materials)) c.materials = [];
+  if (!d.values) d.values = {};
+  const name = String(material == null ? "" : material),
+    dir = String(direction == null ? "" : direction);
+  let m = c.materials.find(
+    (x) => String(x.name) === name && String(x.direction || "") === dir,
+  );
+  if (quantity === null) {
+    if (!m) return "removed";
+    delete d.values[m.id];
+    if (Array.isArray(d.materialIds))
+      d.materialIds = d.materialIds.filter((id) => id !== m.id);
+    return "removed";
+  }
+  if (!m) {
+    m = { id: uid(), name, unit: "м³", direction: dir, section: "granulate" };
+    c.materials.push(m);
+  }
+  const cell = d.values[m.id];
+  if (cell && resolveManualValue(cell) === "manual") {
+    // Цифру, введённую до первого синка, не перезаписываем, но забираем пару
+    // под наблюдение Линии: помечаем ячейку ручной (её видно по подсветке и
+    // значку ✎) и запоминаем объём Линии, чтобы «Брать с Линии» вернул его.
+    if (cell.origin !== "line") {
+      d.values[m.id] = {
+        ...cell,
+        direction: dir,
+        origin: "line",
+        sourceId,
+        manual: true,
+        manualAt: cell.manualAt || Date.now(),
+        lineQuantity: quantity,
+      };
+      if (!Array.isArray(d.materialIds)) d.materialIds = [];
+      if (!d.materialIds.includes(m.id)) d.materialIds.push(m.id);
+    }
+    return "manual";
+  }
+  d.values[m.id] = { quantity, direction: dir, origin: "line", sourceId };
+  // Строка материала должна быть в составе смены, даже если материал уже был
+  // в справочнике объекта (например, из прошлой смены).
+  if (!Array.isArray(d.materialIds)) d.materialIds = [];
+  if (!d.materialIds.includes(m.id)) d.materialIds.push(m.id);
+  return "written";
 }
 export function plate(s) {
   return String(s || "")

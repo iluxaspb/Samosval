@@ -383,3 +383,16 @@
 - Проверка live после публикации: `curl -o /dev/null -w "%{http_code}" https://iluxaspb.github.io/samosval-working-test/working-test/tabel-v2/line-materials.mjs` (или другого нового модуля) должен дать 200, плюс импорт модуля в Chromium.
 - Старый перенос при закрытии смены (`transferClosedLine`) и живой синк не должны считать объём дважды: маркер `lineImports[shiftId]={mode:'live'}` (или любая ячейка `origin:'line'`) выключает легаси-перенос; тест `tests/tabel-v2/line-close.test.mjs` это держит.
 - `tests/direction/report-edit-direction-browser.py` требует кандидатный API со серверным входом: контейнер из образа `samosval-working-test:wt-1.10.14-cand` на порту 18099 с базой `samosval_test_dirqa` (у `samosval-api-dirqa` на 18098 `/api/v1/auth/login` = 404, тест на нём не поднимется).
+
+## 39. 30.11.2026 (выпуск 1.7.34): в рабочей ветке нет исходников, а `build-production.py` не компилирует код
+
+**Симптом:** при переносе правки тестовой линии 1.10.15 в рабочую версию оказалось, что в ветке `root` нет каталога `working-test/source`: ядро живёт только собранным файлом `working-test/build/<hash>/core.js`, а модули `tabel-v2`, `tabel`, `synology`, `src`, `vendor`, `icons` лежат отдельно и подключаются напрямую.
+**Причина:** рабочая линия собирается не из исходников, а переносом готового комплекта; `tools/build-production.py` копирует текущий каталог сборки в новый `<old>-next`, правит `release-history.js`/`working-test-release.js` и пересчитывает build id, но **не компилирует** модули и не трогает `working-test/tabel-v2`.
+**Решение (выпуск 1.7.34):** правка внесена прямо в собранные файлы (`working-test/build/<hash>/core.js`, `direction-ui.js`) и в модули `working-test/tabel-v2/*`; новый модуль `line-materials.mjs` добавлен в `working-test/build-manifest.json` вручную (иначе `check-production-integrity.py` его не видит, а браузер получит 404).
+**Что делать в следующий раз:**
+- Перед выпуском рабочей линии уточнить, откуда берётся код: если в дереве нет `working-test/source`, правка идёт в `working-test/build/<hash>/*.js` и `working-test/tabel-v2/*`, а не в исходники.
+- После правки модулей сверить `working-test/build-manifest.json`: каждый новый файл из `working-test/{tabel-v2,tabel,synology,vendor,icons,src}` должен быть в `assets` с актуальным `sha256`; затем `python3 tools/check-production-integrity.py` (ИТОГ: OK).
+- Сборка выпуска: `python3 tools/build-production.py --version <X> --date <ДД.ММ.ГГГГ> --title "…" --item "…"`; он печатает `{"version","build","assets","replaced"}`. Старый каталог сборки в репозитории остаётся (история), новый добавляется.
+- Локально браузерные тесты проекта запускаются только с обходом песочницы Chromium (на сервере она не поднимается): обёртка `/tmp/opencode/chrome-nosandbox` с `--no-sandbox`, передаётся как `--chromium`. В GitHub Actions песочница работает, обёртка не нужна.
+- Новый браузерный тест `tests/tabel-v2/line-materials-browser.py` добавлен в job `full-browser-integration` (рядом с `material-roster-browser.py`), поэтому он обязан проходить и в CI.
+- Открытие собранной страницы проверять отдельно от тестов стенда: `index.html` с новым build id, импорт `./working-test/tabel-v2/line-materials.mjs` должен отдавать `aggregateLineMaterials/lineMaterialKey/normalizeMaterialName`, без `pageerror` и ответов ≥400.

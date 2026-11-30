@@ -129,6 +129,7 @@ async function openInner(
     prepareUpdate:()=>runtime.prepareUpdate(),
     async show(settings=false){container.hidden=false;await runtime.show();if(settings)await runtime.settings(host.session().objectId);},
     ensureDay: (request) => runtime.ensureDay(request),
+    syncLineMaterials: (request) => runtime.syncLineMaterials(request),
     hide(){container.hidden=true;},
     async dispose() {
       disposed=true;globalThis.removeEventListener("online",connect);
@@ -161,6 +162,17 @@ export async function ensureDay(host, request = {}) {
   if (!instance || instance.scope !== storageScope(initial) || instance.runtimeId !== initial.runtimeId)
     instance = await open(host, false, { backgroundMode: true });
   return instance.ensureDay(request);
+}
+
+// Материалы Линии → смена Табеля: та же тонкая обёртка, что ensureDay.
+// Ошибку возвращаем вызывающему: он пишет её только в консоль, чтобы Табель
+// ни при каких условиях не ломал Линию.
+export async function syncLineMaterials(host, request = {}) {
+  const initial = host.session();
+  let instance = opened;
+  if (!instance || instance.scope !== storageScope(initial) || instance.runtimeId !== initial.runtimeId)
+    instance = await open(host, false, { backgroundMode: true });
+  return instance.syncLineMaterials(request);
 }
 
 async function pickRequestObject(host) {

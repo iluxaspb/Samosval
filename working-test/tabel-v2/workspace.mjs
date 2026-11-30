@@ -3,6 +3,7 @@ import { colorField, bindColorFields } from "./color-palette.mjs";
 import * as R from "./request-domain.mjs";
 import { arrivals } from "./line.mjs";
 import * as D from "./table-domain.mjs";
+import { aggregateLineMaterials } from "./line-materials.mjs";
 import { Store } from "./store.mjs";
 import {storageScope,tableRemote,sameTableSession,isNasProvider,providerLabel} from "./backend.mjs";
 import { esc, btn, input, field, dialog, message, error } from "./messages.mjs";
@@ -534,7 +535,7 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
     root.hidden = !container.classList.contains("active");
   });
   observer.observe(container, { attributes: true, attributeFilter: ["class"] });
-  return {
+  const runtime = {
     async prepareUpdate() {
       await s.grid?.finish?.();await s.store.chain;
       return {pending:s.store.state.jobs.filter(j=>['queued','conflict'].includes(j.status)).length,uploading:!!s.store.uploading};
@@ -564,6 +565,90 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
       s.day = day;
       s.shift = kind;
       return { key, created: true };
+    },
+    // Живая запись материалов Линии в смену Табеля (plan Task 3): полный итог
+    // по парам «материал + направление», перезапись без прибавления. Ручные
+    // ячейки не трогаются, будущая смена пропускается, ошибки не пробрасываются,
+    // чтобы Табель не мог сломать Линию.
+    async syncLineMaterials({ objectId, date, kind = "day", trips, labels, sourceId } = {}) {
+      try {
+        if (!objectId || !date) return { ok: false, error: "Нужны объект и дата смены" };
+        const day = D.date(date);
+        await runtime.ensureDay({ objectId, date: day, kind });
+        if (day > D.today()) return { skipped: "future" };
+        const key = s.key(D.dayKey(day, kind));
+        const configKey = s.key("config");
+        const configBase = s.store.get(configKey);
+        const c = s.config();
+        const materialsBefore = c.materials.length;
+        const pairs = aggregateLineMaterials(trips, labels);
+        const wanted = new Set(
+          pairs.map((p) => p.material + "\u0000" + p.direction),
+        );
+        const conflicts = () =>
+          new Set(
+            s.store.state.jobs
+              .filter((j) => j.key === key && j.status === "conflict")
+              .map((j) => j.id),
+          );
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await s.store.pull(key);
+          const base = s.store.get(key);
+          if (!base.data || base.data.deleted) return { skipped: "no-day" };
+          const next = D.copy(base.data);
+          let written = 0, manual = 0, removed = 0;
+          for (const pair of pairs) {
+            const result = D.setLineValue(
+              c, next, pair.material, pair.direction, pair.volume, sourceId,
+            );
+            if (result === "written") written++;
+            else if (result === "manual") manual++;
+          }
+          // Пара исчезла (рейс удалили или переадресовали): обнуляем ячейки,
+          // которые писал этот же источник, и убираем материал из состава смены.
+          for (const [id, cell] of Object.entries(next.values || {})) {
+            if (!cell || cell.origin !== "line" || cell.sourceId !== sourceId)
+              continue;
+            const material = c.materials.find((x) => x.id === id);
+            if (!material) continue;
+            const direction = String(cell.direction ?? material.direction ?? "");
+            if (wanted.has(String(material.name) + "\u0000" + direction)) continue;
+            if (
+              D.setLineValue(
+                c, next, String(material.name), direction, null, sourceId,
+              ) === "removed"
+            )
+              removed++;
+          }
+          if (!next.lineImports) next.lineImports = {};
+          if (sourceId && !next.lineImports[sourceId])
+            next.lineImports[sourceId] = { mode: "live" };
+          // Новые материалы пары живут в настройках объекта: без этого строка
+          // не появится в сетке Табеля, хотя значение в смене уже записано.
+          if (attempt === 0 && c.materials.length !== materialsBefore) {
+            await s.saveConfig(c, configBase);
+            if (
+              s.store.state.jobs.some(
+                (j) => j.key === configKey && j.status === "conflict",
+              )
+            )
+              return { ok: false };
+          }
+          const before = conflicts();
+          await s.save(key, next, base, "Материалы с линии");
+          const conflict = s.store.state.jobs.find(
+            (j) => j.key === key && j.status === "conflict" && !before.has(j.id),
+          );
+          if (!conflict) return { ok: true, written, manual, removed };
+          if (attempt === 1) return { ok: false };
+          // Конфликт ревизий: тихо берём серверную версию и повторяем один раз,
+          // чтобы живой синк не показывал прорабу окно выбора.
+          await s.store.resolve(conflict.id, "theirs");
+        }
+        return { ok: false };
+      } catch (error) {
+        return { ok: false, error: String(error?.message || error) };
+      }
     },
     refresh() {
       s.incoming = true;
@@ -614,6 +699,7 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
       await s.store.close();
     },
   };
+  return runtime;
 }
 async function render(s) {
   // Rebuilding the shift DOM must not move the operator away from their card.
