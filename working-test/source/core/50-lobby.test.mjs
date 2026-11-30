@@ -311,21 +311,23 @@ test('«Остаться» отменяет переход: ни одной ко
   assert.equal(h.calls.command.length, 0);
 });
 
-test('участник открытой смены сразу работает в ней: лобби скрыто', () => {
+test('участник открытой смены при входе тоже видит лобби (дефект 1.11.0)', () => {
   const h = makeHarness({ user: { uid: 'u_me', displayName: 'Иван', role: 'foreman' } });
   h.lobby.start();
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
   h.lobby.setActiveShift('shift_a');
-  assert.equal(h.mount.hidden, true);
-
-  h.lobby.setActiveShift(null);
-  h.lobby.setShifts([NIGHT]);
+  // Решение владельца 01.12.2026: приветственный экран открывается всегда.
   assert.equal(h.mount.hidden, false);
+  // Вход в смену скрывает лобби, следующий опрос его не возвращает.
+  h.lobby.hide();
+  h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
+  assert.equal(h.mount.hidden, true);
 });
 
 test('«Сменить смену» не закрывается следующим опросом списка', () => {
   const h = makeHarness({ activeShiftId: 'shift_a' });
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
+  h.lobby.hide();
   assert.equal(h.mount.hidden, true);
   h.lobby.show();
   assert.equal(h.mount.hidden, false);

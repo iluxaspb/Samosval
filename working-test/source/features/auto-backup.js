@@ -590,17 +590,19 @@ try { (function(){
     const overlay = document.createElement('div');
     overlay.id = 'restoreBackupModal';
     overlay.className = 'modal open';
-    overlay.style.zIndex = '10020';
     overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
 
     const content = document.createElement('div');
     content.className = 'modal-content';
     content.style.maxWidth = '500px';
+    // Один вид окна для всего приложения: шапка, тело и кнопки — общие классы
+    // из styles/style-04.css (решение владельца 01.12.2026).
     content.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 style="font-size:16px;">♻️ Восстановление бэкапа</h3>
+      <div class="modal-head-row">
+        <h3>♻️ Восстановление бэкапа</h3>
         <button class="btn-del" onclick="document.getElementById('restoreBackupModal').remove()">✕</button>
       </div>
+      <div class="modal-body">
       <div style="font-size:12px; color:var(--muted); margin-bottom:12px; line-height:1.5;">
         📅 <b>${tsLabel(meta.createdAt)}</b><br>
         👤 ${escapeHtml(meta.createdBy || '—')} · ${sizeLabel(meta.sizeBytes)} · ${escapeHtml(meta.type || 'manual')}
@@ -633,9 +635,10 @@ try { (function(){
         <span>🚛 Текущая смена + рейсы + статусы</span>
       </label>
 
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn-secondary" onclick="document.getElementById('restoreBackupModal').remove()" style="flex:1;">Отмена</button>
-        <button class="btn btn-danger" id="rsConfirmBtn" style="flex:1;">♻️ Восстановить</button>
+      </div>
+      <div class="modal-footer-row">
+        <button class="btn btn-secondary" onclick="document.getElementById('restoreBackupModal').remove()">Отмена</button>
+        <button class="btn btn-danger" id="rsConfirmBtn">♻️ Восстановить</button>
       </div>
     `;
     overlay.appendChild(content);

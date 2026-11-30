@@ -243,30 +243,119 @@
     .form-control:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18); background: #0d1526; }
     select.form-control { cursor: pointer; }
     textarea.form-control { font-family: monospace; font-size: 13px; min-height: 200px; resize: vertical; line-height: 1.4; }
-
+    /* ===== Единое модальное окно приложения (решение владельца 01.12.2026) =====
+       Один вид для всех окон: формы (.modal-content), подтверждения и сообщения
+       (.pcm-card) и история версий (dialog.release-dialog). Разметку строят
+       разные модули, а внешний вид задан здесь один раз: прозрачная подложка
+       (страница не затемняется — решение 3.0, подтверждено 01.12.2026), одна
+       карточка, одна шапка, одни кнопки. */
     .modal {
       position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0, 0, 0, 0.75); display: flex; z-index: 100;
+      background: transparent; display: flex; z-index: 10080;
       align-items: center; justify-content: center; padding: 16px;
       opacity: 0; visibility: hidden; pointer-events: none;
-      -webkit-backdrop-filter: blur(0px); backdrop-filter: blur(0px);
-      transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.28s, -webkit-backdrop-filter 0.3s ease, backdrop-filter 0.3s ease;
+      -webkit-backdrop-filter: none; backdrop-filter: none;
+      transition: opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.22s;
     }
-    .modal.open {
+    /* Подтверждения и сообщения используют ту же подложку и карточку. */
+    .pcm-overlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: transparent; display: flex; z-index: 10080;
+      align-items: center; justify-content: center; padding: 16px;
+      opacity: 0; visibility: hidden; pointer-events: none;
+      -webkit-backdrop-filter: none; backdrop-filter: none;
+      transition: opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.22s;
+    }
+    .modal.open, .pcm-overlay.pcm-open {
       opacity: 1; visibility: visible; pointer-events: auto;
-      -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
-      transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s, -webkit-backdrop-filter 0.3s ease, backdrop-filter 0.3s ease;
+      transition: opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s;
     }
-    .modal-content {
-      background: var(--card); width: 100%; max-width: 600px; border-radius: 12px;
-      border: 1px solid var(--border); padding: 16px; max-height: 85vh;
-      display: flex; flex-direction: column;
-      transform: scale(0.9) translateY(24px); opacity: 0;
-      transition: transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
+    .modal-content, .pcm-card {
+      background: var(--card); color: var(--text); width: 100%; max-width: 420px;
+      border: 1px solid var(--border); border-radius: 18px;
+      padding: 20px 18px 16px; max-height: 86dvh;
+      display: flex; flex-direction: column; gap: 14px;
+      transform: scale(0.88) translateY(24px); opacity: 0;
+      transition: transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
     }
-    .modal.open .modal-content { transform: scale(1) translateY(0); opacity: 1; }
-    .modal-body { overflow-y: auto; max-height: 60vh; margin: 12px 0; }
+    .modal.open .modal-content, .pcm-overlay.pcm-open .pcm-card {
+      transform: scale(1) translateY(0); opacity: 1;
+    }
+    .modal-content-wide { max-width: 900px; }
+    .modal-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .modal-head-row h3 { font-size: 17px; font-weight: 800; line-height: 1.25; margin: 0; min-width: 0; }
+    /* Крестик закрытия — такая же круглая кнопка, как в остальных окнах. */
+    .modal-head-row .btn-del {
+      width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0;
+      border-radius: 12px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-size: 16px; font-weight: 800; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .modal-body { overflow-y: auto; max-height: 62dvh; margin: 0; padding-right: 2px; }
+    .modal-content > .btn, .modal-footer-row > .btn,
+    .modal-content > .flex-gap-10 > .btn, .modal-content > .flex-gap-8 > .btn {
+      flex: 1; min-height: 46px; border-radius: 12px; font-size: 14px; font-weight: 700;
+    }
+    .modal-footer-row, .modal-content > .flex-gap-10, .modal-content > .flex-gap-8 {
+      display: flex; gap: 8px; margin-top: 0;
+    }
+
+    /* Подтверждения и сообщения (pretty-confirm.js): иконка, заголовок,
+       текст и две кнопки внутри той же карточки. */
+    .pcm-icon-wrap {
+      display: flex; align-items: center; justify-content: center;
+      width: 56px; height: 56px; border-radius: 50%; margin: 0 auto 2px;
+      font-size: 28px; line-height: 1;
+      background: rgba(59, 130, 246, 0.15); border: 2px solid rgba(59, 130, 246, 0.35);
+      box-shadow: 0 0 20px rgba(59, 130, 246, 0.15);
+    }
+    .pcm-icon-wrap.pcm-danger { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.4); box-shadow: 0 0 20px rgba(239, 68, 68, 0.2); }
+    .pcm-icon-wrap.pcm-warning { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); box-shadow: 0 0 20px rgba(245, 158, 11, 0.2); }
+    .pcm-icon-wrap.pcm-success { background: rgba(34, 197, 94, 0.15); border-color: rgba(34, 197, 94, 0.4); box-shadow: 0 0 20px rgba(34, 197, 94, 0.2); }
+    .pcm-title { font-size: 18px; font-weight: 800; color: var(--text); text-align: center; line-height: 1.3; letter-spacing: -0.2px; }
+    .pcm-message { font-size: 13.5px; line-height: 1.5; color: var(--muted); text-align: center; word-wrap: break-word; }
+    .pcm-message b, .pcm-message strong { color: var(--text); font-weight: 700; }
+    .pcm-message code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-family: monospace; font-size: 12px; color: #93c5fd; }
+    .pcm-actions { display: flex; gap: 8px; margin-top: 2px; }
+    .pcm-btn {
+      flex: 1; min-height: 46px; padding: 10px 12px; border: none; border-radius: 12px;
+      font-size: 14px; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      transition: transform 0.12s ease, opacity 0.12s ease, box-shadow 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .pcm-btn:active { transform: scale(0.96); opacity: 0.9; }
+    .pcm-btn-cancel { background: var(--border); color: var(--text); }
+    .pcm-btn-confirm { background: var(--primary); color: #fff; box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35); }
+    .pcm-btn-confirm.pcm-danger { background: var(--danger); box-shadow: 0 4px 14px rgba(239, 68, 68, 0.4); }
+    .pcm-btn-confirm.pcm-success { background: var(--success); box-shadow: 0 4px 14px rgba(34, 197, 94, 0.4); }
+    .pcm-btn-confirm.pcm-warning { background: var(--warning); color: #000; box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4); }
+
+    /* История версий: то же окно, но открывается системным <dialog>. */
+    dialog.release-dialog {
+      color: var(--text); background: var(--card); border: 1px solid var(--border);
+      border-radius: 18px; width: min(560px, calc(100vw - 32px)); max-height: 86dvh;
+      padding: 0; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      /* Шапка и список — одна карточка: список прокручивается внутри, а не
+         вылезает за нижний край окна. */
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    dialog.release-dialog[open] { display: flex; }
+    dialog.release-dialog::backdrop { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .release-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 16px 10px; flex-shrink: 0; }
+    .release-heading h2 { font-size: 17px; font-weight: 800; margin: 0; }
+    .release-heading button {
+      width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0;
+      border-radius: 12px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer;
+    }
+    .release-body { padding: 0 16px 16px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+    .release-body section { padding: 14px 0; border-bottom: 1px solid var(--border); }
+    .release-body h3 { font-size: 15px; margin: 0 0 8px; }
+    .release-body ul { padding-left: 18px; margin: 0; font-size: 13px; line-height: 1.55; }
+    .release-note { font-size: 12px; color: var(--muted); margin-top: 14px; }
+
 
     .selector-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); gap: 8px; }
 
@@ -430,13 +519,15 @@
     .truck-phone-btn.tp-has-phone { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: var(--success); }
     .truck-phone-btn.tp-has-phone:active { background: rgba(34,197,94,0.3); }
     /* Окно выше карточек и нижней панели (nav = 10060), но ниже системных заглушек. */
-    .tp-overlay { position: fixed; inset: 0; z-index: 10070; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(2,6,23,0.66); }
-    .tp-card { position: relative; width: calc(100% - 32px); max-width: 360px; padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 48px rgba(0,0,0,0.45); }
-    .tp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-    .tp-title { font-size: 16px; font-weight: 800; }
+    /* Окна «Телефон водителя» и «Куда идёт материал» — тот же вид, что у
+       остальных окон приложения (решение владельца 01.12.2026). */
+    .tp-overlay { position: fixed; inset: 0; z-index: 10080; display: flex; align-items: center; justify-content: center; padding: 16px; background: transparent; }
+    .tp-card { position: relative; width: 100%; max-width: 420px; padding: 20px 18px 16px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 25px 60px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.04) inset; max-height: 86dvh; overflow-y: auto; }
+    .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .tp-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .tp-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
-    .tp-close { flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
-    .tp-close:active { background: rgba(148,163,184,0.16); }
+    .tp-close { flex: 0 0 auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    .tp-close:active { background: var(--card); }
     .tp-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
     .tp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 14px; }
     .tp-row-label { font-size: 12px; color: var(--muted); }
@@ -493,15 +584,12 @@
     .section-title-offset { margin-top:16px; }
     .btn-test-max { width:100%;margin-top:16px;margin-bottom:8px; }
     .btn-export-backup { width:100%;margin-bottom:10px; }
-    .modal-head-row { display:flex;justify-content:space-between;align-items:center; }
-    .modal-content-wide { max-width:900px; }
     .flex-2 { flex:2; }
     .flex-1 { flex:1; }
     .full-width { width:100%; }
     .section-title-small { margin-top:12px;font-size:14px; }
     .plugin-roles { display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px; }
     .plugin-code-actions { display:flex;gap:8px;margin-top:8px; }
-    .modal-footer-row { display:flex;gap:10px;margin-top:10px; }
     .objects-list { margin-bottom:14px;max-height:200px;overflow-y:auto; }
     .form-group-margin { margin-bottom:10px; }
     .shift-question { font-size:13px;margin-bottom:6px; }
@@ -512,7 +600,12 @@
     .selector-object { display:flex;gap:6px;align-items:baseline;margin-top:10px;font-size:13px;color:var(--muted); }
     .selector-object b { color:var(--text);font-size:14px;overflow-wrap:anywhere; }
     .selector-object[hidden] { display:none !important; }
-    .archive-actions { display:flex;gap:8px;margin-top:10px;flex-wrap:wrap; }
+    /* Кнопки окна отчёта: те же размеры, что у остальных окон. Три кнопки в
+       ряд на телефоне сжимались до двух строк — «Восстановить» стоит своей
+       строкой, ниже PNG и «Удалить» (решение владельца 01.12.2026). */
+    .archive-actions { display:flex;gap:8px;margin-top:0;flex-wrap:wrap; }
+    .archive-actions .btn { flex:1 1 calc(50% - 4px); min-height:46px; border-radius:12px; font-size:13px; font-weight:700; white-space:nowrap; }
+    .archive-actions .btn:first-child { flex:1 1 100%; }
     .flex-gap-10 { display:flex;gap:10px; }
 
     /* === Сброс таймера ходки (перенесено из features/reset-hold.js) === */
@@ -569,10 +662,11 @@
     #settingsModal .settings-tile-label {font-weight:750;font-size:14px;line-height:1.2}
     #settingsModal .settings-tile-note {font-size:11px;line-height:1.35;color:var(--muted)}
     #settingsCategoryModal .modal-content {max-width:540px;max-height:90dvh;border-radius:18px}
-    #settingsCategoryModal .settings-subhead {display:flex;align-items:center;gap:10px}
-    #settingsCategoryModal .settings-subhead h3 {flex:1;font-size:16px;line-height:1.25}
-    #settingsCategoryModal .settings-subhead button {min-width:40px;min-height:40px;border-radius:10px;
-    border:1px solid var(--border);color:var(--text);background:var(--bg);cursor:pointer;font-size:16px}
+    #settingsCategoryModal .settings-subhead {display:flex;align-items:center;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--border)}
+    #settingsCategoryModal .settings-subhead h3 {flex:1;font-size:17px;font-weight:800;line-height:1.25;margin:0;outline:none}
+    #settingsCategoryModal .settings-subhead button {min-width:40px;min-height:40px;border-radius:12px;
+    border:1px solid var(--border);color:var(--text);background:var(--bg);cursor:pointer;font-size:16px;
+    font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center}
     #settingsCategoryModal .settings-description {font-size:12px;color:var(--muted);margin:10px 0}
     #settingsCategoryModal .modal-body {overflow-y:auto;max-height:calc(90dvh - 180px)}
     #settingsCategoryModal .settings-pane[hidden] {display:none!important}
@@ -581,34 +675,29 @@
     #settingsCategoryModal .settings-pane>.form-group {margin:0 0 13px}
     #settingsCategoryModal .settings-back-bottom {width:100%;min-height:44px}
     #settingsModal.settings-hub .modal-content,#settingsCategoryModal .modal-content{
-     background:var(--card,#1e293b);border:1px solid rgba(148,163,184,.3);
-     border-radius:20px;box-shadow:0 22px 54px rgba(0,0,0,.48);width:min(540px,100%)}
+     background:var(--card);border:1px solid var(--border);
+     border-radius:18px;box-shadow:0 25px 60px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.04) inset;
+     width:min(540px,100%)}
     /* Главная шестерёнка: выраженная рамка и безопасные поля вокруг всех плашек и кнопки. */
     #settingsModal.settings-hub{padding:14px!important}
     #settingsModal.settings-hub .modal-content{
-     padding:0!important;max-height:90dvh;overflow:hidden;border-color:rgba(148,163,184,.55)!important}
-    #settingsModal.settings-hub .modal-content>div:first-child{
-     padding:18px 20px!important;border-bottom:1px solid var(--border,#334155);flex-shrink:0}
+     padding:20px 18px 16px!important;max-height:90dvh;overflow:hidden}
     #settingsModal.settings-hub .settings-hub-intro{
-     margin:16px 18px 0!important;padding:0!important}
+     margin:0!important;padding:0!important}
     #settingsModal.settings-hub .settings-tiles{
-     margin:12px 16px 14px!important;padding:2px;min-height:0;overflow-y:auto;overflow-x:hidden}
+     margin:0!important;padding:2px;min-height:0;overflow-y:auto;overflow-x:hidden}
     #settingsModal.settings-hub .modal-content>button{
-     width:calc(100% - 36px)!important;margin:0 18px 18px!important;min-height:44px;flex-shrink:0}
+     width:100%!important;margin:0!important;min-height:46px;flex-shrink:0}
     @media(max-width:380px){
      #settingsModal.settings-hub{padding:12px!important}
-     #settingsModal.settings-hub .modal-content>div:first-child{padding:16px!important}
-     #settingsModal.settings-hub .settings-hub-intro{margin:14px 14px 0!important}
-     #settingsModal.settings-hub .settings-tiles{margin:10px 12px 12px!important}
-     #settingsModal.settings-hub .modal-content>button{
-      width:calc(100% - 28px)!important;margin:0 14px 14px!important}
     }
-    #settingsModal .settings-tile{background:linear-gradient(145deg,var(--bg,#0f172a),rgba(51,65,85,.65));
-     border:1px solid rgba(148,163,184,.24);border-radius:15px;min-height:107px}
+    /* Плитки — только переменные темы: в светлой теме тёмный градиент выглядел
+       провалом, а не карточкой (решение владельца 01.12.2026). */
+    #settingsModal .settings-tile{background:var(--bg);
+     border:1px solid var(--border);border-radius:14px;min-height:107px}
     #settingsModal .settings-tile-icon{display:grid;place-items:center;width:34px;height:34px;
-     background:rgba(59,130,246,.15);border-radius:10px}
-    #settingsCategoryModal .settings-subhead{padding-bottom:12px;border-bottom:1px solid var(--border)}
-    #settingsCategoryModal .modal-content{padding:16px 18px}
+     background:var(--card);border:1px solid var(--border);border-radius:10px}
+    #settingsCategoryModal .modal-content{padding:20px 18px 16px}
     #settingsCategoryModal .settings-pane>.form-group,#settingsCategoryModal .settings-pane>.settings-row,
     #settingsCategoryModal .settings-pane>.soft-section{background:var(--bg,#0f172a);
      border:1px solid var(--border,#334155);border-radius:12px;padding:12px;margin:0 0 10px}
@@ -643,7 +732,7 @@
      border:1px solid var(--border);border-radius:10px;background:var(--bg)}
     #settingsCategoryModal #test-pwa-settings>p:last-child{border-top:1px solid var(--border);
      padding-top:12px;margin-top:14px;font-size:12px;line-height:1.6;color:var(--muted)}
-    #settingsCategoryModal .settings-back-bottom{margin-top:10px;border-radius:12px}
+    #settingsCategoryModal .settings-back-bottom{margin-top:0;border-radius:12px;min-height:46px;font-weight:700}
     @media(max-width:380px){#settingsCategoryModal .modal-content{padding:12px}
     #settingsModal .settings-tile{min-height:100px;padding:10px}}
     @media(max-width:360px){#settingsModal .settings-tile{padding:10px;min-height:110px}}

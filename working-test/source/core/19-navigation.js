@@ -213,7 +213,9 @@
           displayName: typeof getUserName === 'function'
             ? getUserName()
             : (typeof currentUserNickname === 'string' ? currentUserNickname : ''),
-          role: typeof currentUserRole === 'string' ? currentUserRole : ''
+          role: typeof currentUserRole === 'string' ? currentUserRole : '',
+          // Статус профиля: pending/disabled видят только запрет, а не лобби.
+          status: typeof currentUserStatus === 'string' ? currentUserStatus : ''
         });
         const lobbyOwns = (row) => {
           const user = lobbyUser();
@@ -225,9 +227,38 @@
           doc: document,
           mount: document.getElementById('lobbyScreen'),
           headerMount: document.getElementById('shiftHeaderLobby'),
+          returnMount: document.getElementById('lobbyReturnBtn'),
           transport: bridge.transport,
           journal: journal,
           currentUser: lobbyUser,
+          // Права блока «Действия» — из общей матрицы, новых настроек нет.
+          hasPermission: function (action) {
+            return typeof hasPermission === 'function' && hasPermission(action) === true;
+          },
+          onStartShift: function () {
+            return typeof openStartShiftModal === 'function' ? openStartShiftModal() : null;
+          },
+          onManageShifts: function () {
+            return typeof window.openShiftManagement === 'function' ? window.openShiftManagement() : null;
+          },
+          onRequests: function () {
+            // Список заявок уже внутри лобби: кнопка только возвращает к нему.
+            try { lobby.show(); } catch (_) { /* лобби уже открыто */ }
+          },
+          // Чат ещё не сделан: пока права на чат в матрице нет, плитка-обещание
+          // видна всем активным. Как только право появится — его отсутствие
+          // скроет плитку (решение владельца 01.12.2026).
+          canChat: function () {
+            const role = typeof currentUserRole === 'string' ? currentUserRole : '';
+            const cfg = (typeof permissionsConfig !== 'undefined' && permissionsConfig)
+              ? permissionsConfig[role] : null;
+            const actions = cfg && Array.isArray(cfg.actions) ? cfg.actions : [];
+            const knowsChat = actions.some(function (action) {
+              return String(action).indexOf('chat') === 0;
+            });
+            if (!knowsChat) return true;
+            return typeof hasPermission === 'function' && hasPermission('chat') === true;
+          },
           activeShiftId: function () {
             try { return bridge.store && typeof bridge.store.activeShiftId === 'function' ? bridge.store.activeShiftId() : null; }
             catch (_) { return null; }
@@ -276,12 +307,12 @@
             if (!shiftId) return;
             if (typeof window.shiftStripSelect === 'function') window.shiftStripSelect(shiftId);
             else { try { bridge.store.selectShift(shiftId); } catch (_) { /* выбор не критичен */ } }
-            try { lobby.hide(); } catch (_) { /* уже скрыт */ }
+            try { lobby.dismiss(); } catch (_) { /* уже скрыт */ }
             try { renderAll(); } catch (_) { /* экран обновится тиком */ }
           },
           onSection: function (id) {
             try {
-              lobby.hide();
+              lobby.browseAway();
               if (id === 'games') {
                 const entry = document.getElementById('arcade-entry');
                 if (entry) entry.click();
@@ -307,11 +338,6 @@
         });
         lobby.start();
         lobby.refresh();
-        // Нижнее меню поверх лобби уводит на выбранный раздел: прячем экран,
-        // иначе вкладка менялась бы «под» ним.
-        document.querySelectorAll('#bottomNav .nav-btn').forEach(function (button) {
-          button.addEventListener('click', function () { try { lobby.hide(); } catch (_) { /* скрыт */ } });
-        });
       }
       // Экран «Кто сейчас онлайн» и heartbeat: данные только с сервера,
       // никаких собственных правил видимости. Heartbeat работает, пока
@@ -790,6 +816,13 @@
 
   function switchTab(name, btn) {
     if (name === 'admin' && !canAdmin()) { showError('Только админ'); return; }
+    // Лобби — базовый экран: без входа в смену Линия и рейсы не открываются,
+    // иначе человек проваливался бы в пустой экран «Смена не начата».
+    // Понятное сообщение показываем только на нажатие, не на служебный вызов.
+    if (lobby && typeof lobby.blocksTab === 'function' && lobby.blocksTab(name)) {
+      if (btn) showError('Сначала войдите в смену');
+      return;
+    }
     if (!name.startsWith('plugin-') && name !== 'admin' && !hasTabAccess(name)) { showError('Нет доступа'); return; }
     // === SECURITY: до загрузки прав разрешена только вкладка line ===
     if (!permissionsLoaded && name !== 'line' && name !== 'admin') {
@@ -804,6 +837,9 @@
     window.scrollTo(0,0);
     // Always open Summary on the regular truck sheet; GAI is opt-in per visit.
     if (name === 'report') showGAITable = false;
+    // Раздел открылся — лобби уступает экран. Вернуться можно кнопкой
+    // «← Лобби» в шапке (она видна, когда смены нет).
+    if (lobby) { try { lobby.browseAway(); } catch (_) { /* лобби уже скрыто */ } }
     if (pluginTabs[name]) pluginTabs[name].render(pluginTabs[name].container); else renderAll();
   }
 

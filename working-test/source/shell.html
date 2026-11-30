@@ -91,6 +91,9 @@
       <!-- Индикатор смены и «Сменить смену» на приветственном экране
            (50-lobby.js). Пока смена не выбрана, блок пуст. -->
       <div id="shiftHeaderLobby" class="lobby-header-lobby" hidden></div>
+      <!-- «← Лобби»: возврат на приветственный экран из раздела, когда
+           активной смены нет (50-lobby.js управляет видимостью). -->
+      <button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden>← Лобби</button>
       <div class="stats-bar-compact">
         <div class="stat-item">На линии: <b id="activeLineCount">0 маш.</b></div>
         <div class="stat-item">Рейсов: <b id="totalTrips">0</b></div>

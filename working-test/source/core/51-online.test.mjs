@@ -433,10 +433,10 @@ function makeLobby() {
 
 test('кнопка «Кто онлайн» есть в лобби и в шапке смены и открывает экран', async () => {
   const h = makeLobby();
-  const inLobby = byAction(h.mount, 'online');
+  const inLobby = byAction(h.mount, 'lobby-online');
   const inHeader = byAction(h.headerMount, 'online');
   assert.equal(inLobby.length, 1);
-  assert.equal(inLobby[0].textContent, 'Кто онлайн');
+  assert.match(inLobby[0].textContent, /Кто онлайн/);
   assert.equal(inHeader.length, 1);
   assert.equal(inHeader[0].textContent, 'Кто онлайн');
   await inLobby[0].dispatch('click');

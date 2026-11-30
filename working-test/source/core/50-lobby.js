@@ -58,6 +58,10 @@
   const UNKNOWN_TYPE = 'Тип смены не указан';
   const UNKNOWN_PERSON = 'Без имени';
   const UNKNOWN_SHIFT = 'Смена не указана';
+  // Экран статуса аккаунта (решение владельца 01.12.2026): пока профиль ждёт
+  // подтверждения или отключён, лобби не показывает ни смен, ни разделов.
+  const ACCESS_DENIED_TEXT = 'Доступ запрещён. Обратитесь к администратору.';
+  const SOON_LABEL = 'скоро';
 
   function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -245,6 +249,17 @@
     const onSection = typeof config.onSection === 'function' ? config.onSection : function () {};
     const openOnline = typeof config.onOnline === 'function' ? config.onOnline : function () {};
     const onChanged = typeof config.onChanged === 'function' ? config.onChanged : function () {};
+    // Действия блока «Действия» повторяют существующие экраны приложения:
+    // права берём из общей матрицы, сами экраны не дублируем.
+    const hasPermission = typeof config.hasPermission === 'function'
+      ? config.hasPermission : function () { return false; };
+    const onStartShift = typeof config.onStartShift === 'function' ? config.onStartShift : function () {};
+    const onManageShifts = typeof config.onManageShifts === 'function' ? config.onManageShifts : function () {};
+    const onRequests = typeof config.onRequests === 'function' ? config.onRequests : function () {};
+    // Права на чат в матрице пока нет. Плитка-обещание видна активным, но
+    // если право появится и его не будет — плитки не будет.
+    const canChat = typeof config.canChat === 'function' ? config.canChat : function () { return true; };
+    const returnMount = config.returnMount || null;
     const activeShiftIdOf = typeof config.activeShiftId === 'function'
       ? config.activeShiftId : function () { return state.activeShiftId; };
 
@@ -258,7 +273,8 @@
       error: '',
       visible: false,
       ready: false,
-      manualOpen: false,
+      autoShown: false,
+      browsing: false,
       popup: null
     };
     let sequence = 0;
@@ -273,6 +289,19 @@
       if (typeof config.online === 'function') return config.online() !== false;
       if (typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false) return false;
       return true;
+    }
+
+    // Статус аккаунта приходит с сервера вместе с профилем. Пока он `pending`
+    // или `disabled`, лобби показывает только запрет: списки смен, игры и чат
+    // такому человеку не нужны и не должны утекать на экран.
+    function accountStatus() {
+      const me = currentUser();
+      return isNonEmptyString(me.status) ? me.status : 'active';
+    }
+
+    function accountBlocked() {
+      const status = accountStatus();
+      return status === 'pending' || status === 'disabled';
     }
 
     function operationId(kind) {
@@ -292,6 +321,20 @@
       if (!node) return;
       while (node.children && node.children.length) node.removeChild(node.children[0]);
       if (!node.children && 'textContent' in node) node.textContent = '';
+    }
+
+    // Поиск узла по классу внутри отрисованного экрана: нужен кнопке «Заявки»,
+    // чтобы прокрутить список к блоку заявок.
+    function findClass(node, name) {
+      if (!node) return null;
+      const className = String(node.className || '');
+      if (className.split(/\s+/).includes(name)) return node;
+      const children = node.children || [];
+      for (const child of children) {
+        const found = findClass(child, name);
+        if (found) return found;
+      }
+      return null;
     }
 
     function ask(title, message, confirmLabel, cancelLabel, danger) {
@@ -320,6 +363,51 @@
       if (me.role === 'admin' || me.role === 'senior_foreman') return true;
       if (!isNonEmptyString(me.uid)) return false;
       return state.shifts.some(row => ownerUidOf(row) === me.uid);
+    }
+
+    // «Мои смены» — существующее управление сменой. Доступно тому, кто может
+    // им пользоваться: хозяин открытой смены, старший прораб и администратор.
+    function canManageShifts() {
+      const me = currentUser();
+      if (me.role === 'admin' || me.role === 'senior_foreman') return true;
+      if (!isNonEmptyString(me.uid)) return false;
+      return state.shifts.some(row => ownerUidOf(row) === me.uid);
+    }
+
+    // Кнопки блока «Действия» — только по существующим правам. Ничего нового
+    // не настраиваем: право есть — плитка есть, права нет — плитки нет.
+    function actionsForRole() {
+      const list = [];
+      if (hasPermission('start_shift') === true) {
+        list.push({ id: 'start', label: 'Открыть смену', icon: '🚀' });
+      }
+      if (canManageShifts()) {
+        list.push({ id: 'manage', label: 'Мои смены', icon: '🗂' });
+      }
+      const pending = pendingIncoming().length;
+      if (pending > 0 && canSeeIncoming()) {
+        list.push({ id: 'requests', label: 'Заявки', icon: '📨', count: pending });
+      }
+      list.push({ id: 'online', label: 'Кто онлайн', icon: '🟢' });
+      // Чат ещё в разработке: плитка-обещание, нажимать нечего.
+      if (canChat() !== false) {
+        list.push({ id: 'chat', label: 'Чат', icon: '💬', note: SOON_LABEL, disabled: true });
+      }
+      return list;
+    }
+
+    function runAction(id) {
+      if (id === 'start') return onStartShift();
+      if (id === 'manage') return onManageShifts();
+      if (id === 'requests') {
+        const block = findClass(mount, 'lobby-incoming');
+        if (block && typeof block.scrollIntoView === 'function') {
+          try { block.scrollIntoView({ block: 'start' }); } catch (_) { /* прокрутка не критична */ }
+        }
+        return onRequests(pendingIncoming());
+      }
+      if (id === 'online') return openOnline();
+      return { ok: false, code: 'action-unavailable' };
     }
 
     function hasTab(tab) {
@@ -474,10 +562,72 @@
       online.addEventListener('click', function () { return openOnline(); });
       headerMount.appendChild(online);
       headerMount.hidden = false;
+      renderReturnButton();
       return headerMount;
     }
 
+    // «← Лобби» в шапке: видна, когда лобби скрыто и активной смены нет —
+    // то есть человек ушёл в раздел (игры, табель, настройки) без смены и
+    // хочет вернуться. В смену она не лезет: там вход — «Сменить смену».
+    function renderReturnButton() {
+      if (!returnMount) return null;
+      const visible = state.visible !== true && !isNonEmptyString(activeShiftIdOf());
+      returnMount.hidden = !visible;
+      return returnMount;
+    }
+
+    function showReturn() {
+      show();
+      render();
+      return api;
+    }
+
+    function renderDenied() {
+      const screen = el('div', 'lobby-screen-inner');
+      const denied = el('div', 'lobby-denied');
+      denied.setAttribute('role', 'alert');
+      denied.appendChild(el('div', 'lobby-denied-text', ACCESS_DENIED_TEXT));
+      screen.appendChild(denied);
+      if (mount) {
+        clear(mount);
+        mount.appendChild(screen);
+        mount.hidden = state.visible !== true;
+      }
+      renderHeader();
+      return screen;
+    }
+
+    function actionTile(spec) {
+      const tile = el('button', 'lobby-action' + (spec.disabled ? ' is-disabled' : ''));
+      tile.type = 'button';
+      tile.dataset.action = 'lobby-' + spec.id;
+      if (spec.disabled) {
+        tile.disabled = true;
+        tile.setAttribute('aria-disabled', 'true');
+      }
+      const label = el('span', 'lobby-action-label', spec.icon + ' ' + spec.label);
+      tile.appendChild(label);
+      if (spec.count) tile.appendChild(el('span', 'lobby-action-badge', String(spec.count)));
+      if (spec.note) tile.appendChild(el('span', 'lobby-action-note', spec.note));
+      if (!spec.disabled) tile.addEventListener('click', function () { return runAction(spec.id); });
+      return tile;
+    }
+
+    function actionsBlock() {
+      const list = actionsForRole();
+      if (!list.length) return null;
+      const block = el('div', 'lobby-block lobby-actions');
+      block.appendChild(sectionTitle('Действия'));
+      const grid = el('div', 'lobby-actions-grid');
+      list.forEach(spec => grid.appendChild(actionTile(spec)));
+      block.appendChild(grid);
+      return block;
+    }
+
     function render() {
+      // Ждёт подтверждения или отключён — вместо лобби только запрет.
+      if (accountBlocked()) return renderDenied();
+
       const screen = el('div', 'lobby-screen-inner');
       const me = currentUser();
 
@@ -487,13 +637,9 @@
       hello.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
       screen.appendChild(hello);
 
-      // Вход в экран «Кто сейчас онлайн»: он открывается поверх лобби и
-      // закрывается обратно в лобби (design §«Этап 2 → Экран»).
-      const onlineEntry = el('button', 'lobby-btn lobby-btn-ghost lobby-online-open', 'Кто онлайн');
-      onlineEntry.type = 'button';
-      onlineEntry.dataset.action = 'online';
-      onlineEntry.addEventListener('click', function () { return openOnline(); });
-      screen.appendChild(onlineEntry);
+      // 0. Действия по правам: те же экраны, что и раньше, но под рукой.
+      const actions = actionsBlock();
+      if (actions) screen.appendChild(actions);
 
       if (!onlineNow()) screen.appendChild(el('div', 'lobby-offline', OFFLINE_NOTE));
       if (state.error) screen.appendChild(el('div', 'lobby-error', state.error));
@@ -786,6 +932,9 @@
         .map(row => Object.assign({}, row, { status: 'pending' }));
       applyVisibility();
       renderHeader();
+      // Первый список открывает лобби — сразу рисуем его содержимое, иначе
+      // человек видел бы пустую панель до следующего события.
+      if (state.visible) render();
       return state.shifts;
     }
 
@@ -821,6 +970,9 @@
 
     function setActiveShift(shiftId) {
       state.activeShiftId = isNonEmptyString(shiftId) ? shiftId : null;
+      // Вошёл в смену — «ушёл в раздел» больше не действует: когда смена
+      // закроется, приветственный экран вернётся сам.
+      if (state.activeShiftId) state.browsing = false;
       applyVisibility();
       renderHeader();
     }
@@ -837,12 +989,18 @@
       } catch (error) {
         state.loading = false;
         state.error = 'Не удалось загрузить смены. Проверьте связь.';
+        // Список не пришёл — но приветственный экран всё равно нужен: иначе
+        // человек оставался бы на старом экране «Смена не начата».
+        state.ready = true;
+        applyVisibility();
         render();
         return { ok: false, code: 'list-failed' };
       }
       state.loading = false;
       if (!result || result.ok !== true) {
         state.error = onlineNow() ? 'Не удалось загрузить смены.' : OFFLINE_NOTE;
+        state.ready = true;
+        applyVisibility();
         render();
         return result || { ok: false };
       }
@@ -857,35 +1015,62 @@
 
     function show() {
       state.visible = true;
-      state.manualOpen = true;
+      state.browsing = false;
       if (mount) mount.hidden = false;
+      renderReturnButton();
     }
 
-    function hide() {
+    // Скрыть по делу: вход в смену, переход в раздел. Отдельно от «ещё не
+    // готово» — такой вызов не должен возвращать лобби на следующем опросе.
+    function dismiss() {
       state.visible = false;
-      state.manualOpen = false;
       if (mount) mount.hidden = true;
+      renderReturnButton();
     }
 
-    // Участник открытой смены сразу работает в ней: лобби остаётся только
-    // для случая «смены нет» или явного «Сменить смену».
+    // Совместимость: прежнее имя скрытия экрана.
+    function hide() {
+      dismiss();
+    }
+
+    // Переход в раздел: человек сам ушёл с приветственного экрана, поэтому
+    // фоновый опрос списка не должен возвращать лобби поверх раздела.
+    function browseAway() {
+      state.browsing = true;
+      dismiss();
+    }
+
+    // Лобби — первый экран после входа (дефект 1.11.0, решение 01.12.2026):
+    // показываем его всем ролям и при любом участии. Дальше видимость меняют
+    // только явные действия: вход в смену, «Сменить смену», переход в раздел
+    // и кнопка «← Лобби». Когда смена закрылась, приветственный экран
+    // возвращается сам — как и обещает окно закрытия смены.
     function applyVisibility() {
       if (config.autoShow === false) return;
-      // До первого ответа сервера и до входа в аккаунт лобби не показываем:
-      // иначе поверх ещё не загруженного приложения мелькал бы пустой экран.
-      if (!isNonEmptyString(currentUser().uid) || state.ready !== true) {
-        hide();
+      // До входа в аккаунт лобби не показываем: поверх ещё не загруженного
+      // приложения мелькал бы пустой экран.
+      if (!isNonEmptyString(currentUser().uid)) {
+        dismiss();
         return;
       }
-      // «Сменить смену» открывает лобби вручную: следующий опрос списка не
-      // должен закрывать его обратно, пока человек сам не выбрал смену.
-      if (state.manualOpen === true) {
-        show();
+      // Ожидающий подтверждения или отключённый видит только запрет: список
+      // смен для него может не прийти вовсе, поэтому готовности не ждём.
+      if (accountBlocked()) {
+        if (state.visible !== true) show();
+        else render();
         return;
       }
-      const hasActive = Boolean(activeShiftIdOf()) || Boolean(memberShift());
-      if (hasActive) hide();
-      else show();
+      if (state.ready !== true) {
+        dismiss();
+        return;
+      }
+      if (state.visible === true) return;
+      if (state.browsing === true) return;
+      // Человек уже вошёл в смену и работает: приветственный экран не лезет
+      // поверх рабочего. Но при первом входе лобби показываем всегда.
+      if (state.autoShown === true && isNonEmptyString(activeShiftIdOf())) return;
+      state.autoShown = true;
+      show();
     }
 
     function popupHost() {
@@ -957,6 +1142,11 @@
     }
 
     let started = false;
+    function onReturnClick() {
+      // «← Лобби» возвращает ровно туда, откуда ушли: в приветственный экран.
+      show();
+      render();
+    }
     function start() {
       if (started) return api;
       started = true;
@@ -964,6 +1154,9 @@
         root.addEventListener('samosval-working-test-shifts', onShiftsEvent);
         root.addEventListener('online', onOnline);
         root.addEventListener('offline', onOffline);
+      }
+      if (returnMount && typeof returnMount.addEventListener === 'function') {
+        returnMount.addEventListener('click', onReturnClick);
       }
       renderHeader();
       applyVisibility();
@@ -978,6 +1171,9 @@
         root.removeEventListener('samosval-working-test-shifts', onShiftsEvent);
         root.removeEventListener('online', onOnline);
         root.removeEventListener('offline', onOffline);
+      }
+      if (returnMount && typeof returnMount.removeEventListener === 'function') {
+        returnMount.removeEventListener('click', onReturnClick);
       }
       closePopup();
       hide();
@@ -996,6 +1192,19 @@
       setActiveShift: setActiveShift,
       show: show,
       hide: hide,
+      dismiss: dismiss,
+      browseAway: browseAway,
+      // Пока лобби открыто или активной смены нет, Линия и рейсы недоступны:
+      // человек ещё не выбрал смену. Решение принимает экран, навигация
+      // только спрашивает. Остальные вкладки работают всегда.
+      blocksTab: function (name) {
+        if (name !== 'line') return false;
+        if (state.visible === true) return true;
+        return !isNonEmptyString(activeShiftIdOf());
+      },
+      isBlocked: accountBlocked,
+      actions: actionsForRole,
+      returnButton: renderReturnButton,
       notifyRequest: notifyRequest,
       closePopup: closePopup,
       switchTo: switchTo,
@@ -1012,7 +1221,8 @@
           incoming: state.incoming.slice(),
           activeShiftId: activeShiftIdOf(),
           offline: !onlineNow(),
-          visible: state.visible
+          visible: state.visible,
+          browsing: state.browsing
         };
       }
     };

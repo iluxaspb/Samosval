@@ -12,6 +12,10 @@ window.WORKING_TEST_RELEASE={version:'1.11.0',label:'Рабочая тестов
     'Все критичные действия — войти в другую смену, одобрить или отклонить заявку, убрать участника, передать или закрыть смену — идут только через окно подтверждения с простым текстом: что подтверждаем и что произойдёт.',
     'Наблюдателя видит и одобряет только администратор: его заявка не приходит хозяину смены и старшему прорабу. Для остальных он нигде не показывается — ни в списках смен, ни в участниках, ни в играх.',
     'День и ночь на одном объекте работают одновременно и друг другу не мешают. Каждая новая смена собирает заявки заново — команда автоматически не переносится.',
+    'Исправлено: приветственный экран открывается сразу после входа у всех ролей, даже если человек уже в смене. Раньше после входа показывалась «Линия», а вернуться в лобби было нечем. Теперь в шапке есть кнопка «← Лобби».',
+    'В приветственном экране — блок «Действия» по правам роли: «Открыть смену», «Мои смены», «Заявки» с числом, «Кто онлайн» и «Чат · скоро». Линия и рейсы без смены не открываются: приложение просит сначала войти в смену.',
+    'Если аккаунт ждёт подтверждения или отключён, вместо смен и игр показывается красный экран «Доступ запрещён. Обратитесь к администратору.».',
+    'Все окна приложения — формы, подтверждения, сообщения, история версий, история действий и телефон водителя — одного вида: одна карточка, одна шапка, один крестик, кнопки не ниже 44 точек.'
   ]},
 {version:'1.10.22',date:'2026-11-30',title:'Закрытие смены: материалы с Линии не теряются',items:[
     'Если живой перенос с Линии записал в Табель только метку, а сами объёмы не попали (или стёрлись из-за разного написания направления), смена больше не зависает с ошибкой. При закрытии материалы восстанавливаются из рейсов по материалу и направлению, и смена закрывается.',
@@ -553,13 +557,6 @@ window.WORKING_TEST_RELEASE={version:'1.11.0',label:'Рабочая тестов
   const css=document.createElement('style');css.textContent=`
     .version-text{background:none;border:0;padding:1px 0;min-height:18px;display:inline-flex;align-items:center;font:inherit;font-size:11px;font-weight:800;white-space:nowrap;cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:3px}
     .version-text:disabled{opacity:1;cursor:default;text-decoration:none}.version-text:focus-visible{outline:2px solid #60a5fa;outline-offset:4px;border-radius:4px}
-    .pcm-overlay{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-    .release-dialog{color:var(--text,#eef2ff);background:var(--card,#1e293b);border:1px solid var(--border,#475569);border-radius:18px;width:min(560px,calc(100vw - 32px));max-height:85dvh;padding:0;box-shadow:0 12px 36px #0005}
-    .release-dialog::backdrop{background:transparent;backdrop-filter:none}
-    .release-heading{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--border,#475569)}
-    .release-heading h2{font-size:19px;margin:0}.release-heading button{color:inherit;background:transparent;border:0;font-size:26px;min-width:40px;min-height:40px;cursor:pointer}
-    .release-body{padding:0 20px 20px;overflow-y:auto;max-height:65dvh}.release-body section{padding:18px 0;border-bottom:1px solid var(--border,#475569)}
-    .release-body h3{font-size:16px;margin:0 0 10px}.release-body ul{padding-left:19px;margin:0;font-size:13px;line-height:1.6}.release-note{font-size:12px;color:var(--muted,#94a3b8);margin-top:16px}
   `;document.head.appendChild(css);
   // Номер версии есть в двух местах: на экране входа и в шапке приложения.
   // Раньше кнопкой становился только первый найденный элемент, поэтому после

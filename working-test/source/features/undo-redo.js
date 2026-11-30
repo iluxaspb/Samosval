@@ -339,22 +339,22 @@
     const overlay = document.createElement('div');
     overlay.id = 'urHistoryModal';
     overlay.className = 'modal open';
-    overlay.style.zIndex = '10020';overlay.style.background='transparent';overlay.style.backdropFilter='none';
     overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
 
+    // Один вид окна для всего приложения: шапка, тело и кнопки — общие классы
+    // из styles/style-04.css (решение владельца 01.12.2026).
     const content = document.createElement('div');
     content.className = 'modal-content';
     content.style.maxWidth = '620px';
-    content.style.maxHeight = '85vh';
 
     const header = document.createElement('div');
-    header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;';
-    header.innerHTML = `<h3 style="font-size:16px; font-weight:800;">📜 Отмена и восстановление</h3><button class="btn-del" onclick="document.getElementById('urHistoryModal').remove()">✕</button>`;
+    header.className = 'modal-head-row';
+    header.innerHTML = `<h3>📜 Отмена и восстановление</h3><button class="btn-del" onclick="document.getElementById('urHistoryModal').remove()">✕</button>`;
     content.appendChild(header);
 
     const body = document.createElement('div');
+    body.className = 'modal-body';
     const note=document.createElement('p');note.style.cssText='font-size:12px;color:var(--muted)';note.textContent='Последние записи. Отмена меняет только выбранную запись. Зависимые изменения нужно отменить раньше. Для выполнения также нужны права на соответствующие данные.';body.appendChild(note);
-    body.style.cssText = 'overflow-y:auto; max-height:60vh; padding-right:4px;';
 
     const renderSection = (title, items, kind) => {
       const sec = document.createElement('div');
@@ -426,18 +426,18 @@
     content.appendChild(body);
 
     const footer = document.createElement('div');
-    footer.style.cssText = 'display:flex; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border);';
+    footer.className = 'modal-footer-row';
 
     const clearBtn = document.createElement('button');
     clearBtn.className = 'btn btn-danger';
-    clearBtn.style.cssText = 'flex:1; font-size:13px;';
+    clearBtn.style.cssText = 'font-size:13px;';
     clearBtn.innerHTML = '🗑 Очистить стек';
     clearBtn.hidden=true;
     footer.appendChild(clearBtn);
 
     const closeBtn = document.createElement('button');
     closeBtn.className = 'btn btn-secondary';
-    closeBtn.style.cssText = 'flex:1; font-size:13px;';
+    closeBtn.style.cssText = 'font-size:13px;';
     closeBtn.textContent = 'Закрыть';
     closeBtn.onclick = () => overlay.remove();
     footer.appendChild(closeBtn);
