@@ -1246,3 +1246,13 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка — старый тест против нового решения:** `senior-foreman-role.test.mjs` и DB-тест `server/tests/senior-foreman.test.mjs` утверждали, что у `foreman` права сброса нет. После решения 30.11.2026 оба теста обновлены: право есть у foreman, master и senior_foreman; DB-тест применяет 034 и проверяет строки обеих ролей.
 
 **Как проверять:** `node --test tests/direction/*.test.mjs` (44 pass), `node --test tests/tabel-v2/*.test.mjs` (137 pass на Node 22), `node --test working-test/source/core/*.test.mjs` (534 pass), `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` — «ИТОГ: УСПЕШНО». Локальный Node 18 даёт ложные падения tabel-v2 и зависание набора core — прогонять только Node 22 (здесь — контейнер `node:22-slim`).
+
+## 95. 30.11.2026: клиент лобби (приветственный экран, заявки на смену)
+
+**Что сделано:** новый модуль `working-test/source/core/50-lobby.js` (номер `48` занят `48-archive-restored-v2.js`, `49` — `49-change-feed.js`, поэтому лобби получило `50`) и тест `50-lobby.test.mjs` (24 pass). Экран показывает открытые смены, «Мои заявки», «Заявки в мои смены» и разделы без смены; кнопка входа берётся из серверного поля `joinState` (`member` / `pending` / `can-request` / `bypass` / `blocked`), право решать заявку — из `canDecide` (наблюдателя решает только администратор). Стили — только переменные темы в `style-05.css`, тексты окон подтверждения — дословно из дизайна.
+
+**Ловушка — лобби не должно мигать и не должно закрываться само:** экран нельзя показывать до первого ответа списка смен (`state.ready`) и до появления uid, иначе поверх ещё не загруженного приложения мелькает пустой экран. Обратное: после «Сменить смену» каждый следующий опрос списка смен (раз в ~4 с) закрывал лобби обратно, потому что человек всё ещё участник смены. Лечится флагом `state.manualOpen`, который снимается только явным `hide()` (вход в смену, переход в раздел, нижнее меню).
+
+**Ловушка — фейковый DOM в тестах:** `deepEqual` на объекте тела команды падает как «same structure but not reference-equal», если объект создан в другом vm-контексте. Сравнивать поля (`body.scope`), а не объект целиком.
+
+**Как проверять:** `node --test working-test/source/core/50-lobby.test.mjs` (24 pass), `node --test working-test/source/core/*.test.mjs` (558 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), `python3 tools/build-working-test.py`, затем прогон собранной страницы в Chromium 393×852 (лобби не разъезжается, ошибок страницы нет).

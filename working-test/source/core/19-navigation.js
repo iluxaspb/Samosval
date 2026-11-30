@@ -4,6 +4,7 @@
   let shiftManagement = null;
   let shiftTransferUi = null;
   let shiftUiBridge = null;
+  let lobby = null;
   function shiftRights() {
     return {
       start_shift: typeof hasPermission === 'function' && hasPermission('start_shift'),
@@ -103,6 +104,11 @@
       shiftManagement = null;
       shiftTransferUi = null;
       shiftUiBridge = null;
+      if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
+      const lobbyMount = document.getElementById('lobbyScreen');
+      if (lobbyMount) { lobbyMount.textContent = ''; lobbyMount.hidden = true; }
+      const lobbyHeader = document.getElementById('shiftHeaderLobby');
+      if (lobbyHeader) { lobbyHeader.textContent = ''; lobbyHeader.hidden = true; }
       hideDetachedTrips();
       window.__wtRenderShiftStrip = function () { if (mount) mount.hidden = true; };
       window.__wtRenderDetachedTrips = hideDetachedTrips;
@@ -117,6 +123,7 @@
       shiftSelector = null;
       shiftManagement = null;
       shiftTransferUi = null;
+      if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
       shiftUiBridge = bridge;
     }
     if (!shiftSelector) {
@@ -169,6 +176,121 @@
           }
         })
         : null;
+      // Приветственный экран «Лобби» (50-lobby.js): открытые смены и заявки.
+      // Создаётся один раз на живой v2-мост; данные приходят из того же
+      // списка смен, что и полоса, поэтому второй источник правды не нужен.
+      if (typeof WorkingTestLobby !== 'undefined' && !lobby) {
+        let journal = null;
+        try {
+          if (typeof WorkingTestOfflineV2 !== 'undefined'
+            && typeof WorkingTestOfflineV2.createOfflineJournalV2 === 'function'
+            && typeof currentUid === 'string' && currentUid
+            && typeof WORKSPACE_ID === 'string') {
+            journal = WorkingTestOfflineV2.createOfflineJournalV2({
+              uid: currentUid, workspaceId: WORKSPACE_ID, storage: window.localStorage
+            });
+          }
+        } catch (_) { journal = null; }
+        const lobbyUser = () => ({
+          uid: typeof currentUid === 'string' ? currentUid : '',
+          displayName: typeof getUserName === 'function'
+            ? getUserName()
+            : (typeof currentUserNickname === 'string' ? currentUserNickname : ''),
+          role: typeof currentUserRole === 'string' ? currentUserRole : ''
+        });
+        const lobbyOwns = (row) => {
+          const user = lobbyUser();
+          if (user.role === 'admin' || user.role === 'senior_foreman') return true;
+          if (!user.uid) return false;
+          return row.ownerUid === user.uid || row.startedByUid === user.uid;
+        };
+        lobby = WorkingTestLobby.createLobby({
+          doc: document,
+          mount: document.getElementById('lobbyScreen'),
+          headerMount: document.getElementById('shiftHeaderLobby'),
+          transport: bridge.transport,
+          journal: journal,
+          currentUser: lobbyUser,
+          activeShiftId: function () {
+            try { return bridge.store && typeof bridge.store.activeShiftId === 'function' ? bridge.store.activeShiftId() : null; }
+            catch (_) { return null; }
+          },
+          confirm: function (title, message, opts) {
+            return typeof window.showConfirmModal === 'function'
+              ? window.showConfirmModal(title, message, opts)
+              : Promise.resolve(false);
+          },
+          notify: function (message, isError) {
+            if (isError) { if (typeof showError === 'function') showError(message); }
+            else if (typeof showToastEl === 'function') showToastEl(message, false);
+          },
+          describeError: function (result) { return shiftManagement ? shiftManagement.describe(result) : ''; },
+          online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; },
+          hasTab: function (tab) { return typeof hasTabAccess === 'function' ? hasTabAccess(tab) : false; },
+          gamesEnabled: true,
+          // Заявки читаются только по сменам, которыми человек управляет;
+          // права на кнопки повторяют серверные правила (наблюдатель — админ).
+          fetchIncoming: async function (rows) {
+            if (!bridge.transport || typeof bridge.transport.readJoinRequests !== 'function') return [];
+            const user = lobbyUser();
+            const out = [];
+            for (const row of Array.isArray(rows) ? rows : []) {
+              if (!lobbyOwns(row) || !row.shiftId) continue;
+              const list = await bridge.transport.readJoinRequests({ shiftId: row.shiftId });
+              if (!list || list.ok !== true) continue;
+              for (const item of list.items) {
+                const targetRole = item.targetRole || item.role;
+                const canDecide = user.role === 'admin'
+                  || (targetRole !== 'viewer' && (user.role === 'senior_foreman'
+                    || (user.uid && (row.ownerUid === user.uid || row.startedByUid === user.uid))));
+                out.push(Object.assign({}, item, {
+                  shiftId: row.shiftId,
+                  shift: row,
+                  shiftOwnerUid: row.ownerUid || row.startedByUid,
+                  canDecide: canDecide
+                }));
+              }
+            }
+            return out;
+          },
+          onIncoming: function (row) { try { lobby.notifyRequest(row); } catch (_) { /* окно не критично */ } },
+          onOpenShift: function (row) {
+            const shiftId = row && (row.shiftId || row.id);
+            if (!shiftId) return;
+            if (typeof window.shiftStripSelect === 'function') window.shiftStripSelect(shiftId);
+            else { try { bridge.store.selectShift(shiftId); } catch (_) { /* выбор не критичен */ } }
+            try { lobby.hide(); } catch (_) { /* уже скрыт */ }
+            try { renderAll(); } catch (_) { /* экран обновится тиком */ }
+          },
+          onSection: function (id) {
+            try {
+              lobby.hide();
+              if (id === 'games') {
+                const entry = document.getElementById('arcade-entry');
+                if (entry) entry.click();
+                return;
+              }
+              if (id === 'timesheet') { openTabelV2(false); return; }
+              if (id === 'history') {
+                const version = document.querySelector('#mainHeader .version-text');
+                if (version) version.click();
+                return;
+              }
+              if (id === 'settings') { openSettingsModal(); return; }
+              switchTab(id, null);
+            } catch (error) {
+              if (typeof showError === 'function') showError(error.message);
+            }
+          }
+        });
+        lobby.start();
+        lobby.refresh();
+        // Нижнее меню поверх лобби уводит на выбранный раздел: прячем экран,
+        // иначе вкладка менялась бы «под» ним.
+        document.querySelectorAll('#bottomNav .nav-btn').forEach(function (button) {
+          button.addEventListener('click', function () { try { lobby.hide(); } catch (_) { /* скрыт */ } });
+        });
+      }
       window.__wtRenderShiftStrip = function () { shiftSelector?.render(); };
       window.__wtRenderDetachedTrips = function () {
         if (shiftTransferUi) shiftTransferUi.render();
@@ -359,6 +481,19 @@
       const user = (state.users || []).find(item => item.id === uid);
       return user ? (user.nickname || sanitizeName(user.email) || uid) : uid;
     };
+    // Критические действия листа подтверждаются крупным окном с точным
+    // текстом из дизайна (правила интерфейса 30.11.2026). Без окна действие
+    // не выполняется: молча ничего не убираем и не закрываем.
+    const confirmAction = (title, message, confirmLabel, cancelLabel) => {
+      if (typeof window.showConfirmModal !== 'function') return Promise.resolve(false);
+      return window.showConfirmModal(title, message, {
+        confirmLabel, cancelLabel, variant: 'danger', icon: '⚠️',
+        focus: 'cancel', enterConfirms: false
+      });
+    };
+    const activeShiftName = activeRow && activeRow.objectName
+      ? activeRow.objectName + (activeRow.shiftType === 'night' ? ', Ночь' : activeRow.shiftType === 'day' ? ', День' : '')
+      : 'эта смена';
     for (const member of members) {
       const row = document.createElement('div');
       row.className = 'shift-management-member';
@@ -369,6 +504,13 @@
       remove.textContent = 'Убрать';
       remove.disabled = !management.canManageMembers();
       remove.addEventListener('click', async () => {
+        const ok = await confirmAction(
+          'Убрать участника',
+          'Убрать ' + userName(member.uid) + ' из смены «' + activeShiftName + '»? Он вернётся на приветственный экран.',
+          'Убрать',
+          'Отмена'
+        );
+        if (!ok) return;
         remove.disabled = true;
         try {
           const result = await management.removeMember({ shiftId: activeShiftId, uid: member.uid });
@@ -435,8 +577,13 @@
     closeButton.disabled = !activeShiftId || !management.canClose();
     closeButton.addEventListener('click', async () => {
       if (!activeShiftId) return;
-      const question = 'Закрыть смену' + (activeRow && activeRow.objectName ? ' «' + activeRow.objectName + '»' : '') + '?';
-      if (typeof appConfirm === 'function' && !(await appConfirm(question))) return;
+      const ok = await confirmAction(
+        'Закрыть смену',
+        'Закрыть смену «' + activeShiftName + '»? Данные уйдут в архив, участники вернутся на приветственный экран.',
+        'Закрыть',
+        'Отмена'
+      );
+      if (!ok) return;
       closeButton.disabled = true;
       try {
         const result = await management.closeShift({

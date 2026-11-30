@@ -258,6 +258,33 @@
       return { ok: true, items, nextCursor, listGeneration: generation, retried: !!response.retried };
     }
 
+    // Список заявок на вход в смену (design «Контракт для клиента и сервера»).
+    // Читается только для смен, которыми человек вправе управлять; решение о
+    // видимости наблюдателя принимает сервер, клиент ничего не досочиняет.
+    async function readJoinRequests(input) {
+      const settings = input || {};
+      if (!isNonEmptyString(settings.shiftId)) return failure('invalid-shift-id');
+      const params = new URLSearchParams();
+      params.set('limit', '50');
+      if (isNonEmptyString(settings.cursor)) params.set('cursor', settings.cursor);
+      const response = await call(
+        '/api/v2/shifts/' + segment(settings.shiftId) + '/join-requests?' + params.toString(),
+        { method: 'GET' }
+      );
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!data || !Array.isArray(data.items)) {
+        return failure('invalid-api-response', { reason: 'items' }, { retried: !!response.retried });
+      }
+      return {
+        ok: true,
+        shiftId: settings.shiftId,
+        items: data.items.slice(),
+        nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+        retried: !!response.retried
+      };
+    }
+
     async function readShiftSnapshot(input) {
       const settings = input || {};
       const shiftId = settings.shiftId;
@@ -774,6 +801,7 @@
 
     return Object.freeze({
       listShifts,
+      readJoinRequests,
       readShiftSnapshot,
       createShift,
       changeShiftObject,
