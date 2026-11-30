@@ -71,14 +71,21 @@ test('ячейка с manual:true не перезаписывается', () => 
   assert.equal(d.values[id].manual, true);
 });
 
-test('число без origin line считается ручным вводом', () => {
+test('число без origin line считается ручным вводом и забирается под наблюдение Линии', () => {
   const c = config(), d = day();
   setLineValue(c, d, 'Песок', 'По месту', 23, 'shift-1');
   const id = c.materials[0].id;
   d.values[id] = { quantity: 7, direction: 'По месту' };
   assert.equal(setLineValue(c, d, 'Песок', 'По месту', 23, 'shift-1'), 'manual');
+  // Цифра прораба не перезаписана, но ячейка теперь помечена ручной: её видно
+  // по подсветке, а «Брать с Линии» вернёт объём Линии (lineQuantity).
   assert.equal(d.values[id].quantity, 7);
-  assert.equal(d.values[id].origin, undefined);
+  assert.equal(d.values[id].manual, true);
+  assert.equal(d.values[id].origin, 'line');
+  assert.equal(d.values[id].lineQuantity, 23);
+  // Повторный синк ничего не меняет.
+  assert.equal(setLineValue(c, d, 'Песок', 'По месту', 30, 'shift-1'), 'manual');
+  assert.equal(d.values[id].quantity, 7);
 });
 
 test('материал ищется по паре name+direction', () => {

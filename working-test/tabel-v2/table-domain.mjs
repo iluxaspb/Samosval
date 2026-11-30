@@ -429,7 +429,25 @@ export function setLineValue(c, d, material, direction, quantity, sourceId) {
     c.materials.push(m);
   }
   const cell = d.values[m.id];
-  if (cell && resolveManualValue(cell) === "manual") return "manual";
+  if (cell && resolveManualValue(cell) === "manual") {
+    // Цифру, введённую до первого синка, не перезаписываем, но забираем пару
+    // под наблюдение Линии: помечаем ячейку ручной (её видно по подсветке и
+    // значку ✎) и запоминаем объём Линии, чтобы «Брать с Линии» вернул его.
+    if (cell.origin !== "line") {
+      d.values[m.id] = {
+        ...cell,
+        direction: dir,
+        origin: "line",
+        sourceId,
+        manual: true,
+        manualAt: cell.manualAt || Date.now(),
+        lineQuantity: quantity,
+      };
+      if (!Array.isArray(d.materialIds)) d.materialIds = [];
+      if (!d.materialIds.includes(m.id)) d.materialIds.push(m.id);
+    }
+    return "manual";
+  }
   d.values[m.id] = { quantity, direction: dir, origin: "line", sourceId };
   // Строка материала должна быть в составе смены, даже если материал уже был
   // в справочнике объекта (например, из прошлой смены).
