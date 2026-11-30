@@ -4,8 +4,10 @@ import { applyLineOperation, validateLineOperation } from './line-rules.mjs';
 
 const WORKSPACE_ID = process.env.WORKSPACE_ID || 'main_workspace';
 // Право направления и материала — то же, что у правки рейса (edit_logs): это
-// правка плана линии, а не действие самосвала в ходке.
-const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'admin_only', 'no-return': 'action_no_return', direction: 'edit_logs' };
+// правка плана линии, а не действие самосвала в ходке. Сброс таймера ходки —
+// отдельное право line_timer_reset (решение владельца 30.11.2026: мастер,
+// прораб и старший прораб; отзывается в матрице прав).
+const ACTIONS = { arrive: 'action_arrive', load: 'action_load', ttn: 'action_ttn', reset: 'line_timer_reset', 'no-return': 'action_no_return', direction: 'edit_logs' };
 const REPLAY_FIELDS = ['id','type','truckId','shiftId','createdAt','expectedRevision','expectedTtnRevision',
   'arrivalTimestamp','lastLoadTimestamp','wantArrived','collect','cycleMinutes','logId','direction','scope','material'];
 const forbidden = () => Object.assign(new Error('Forbidden'), {status:403,code:'forbidden'});
