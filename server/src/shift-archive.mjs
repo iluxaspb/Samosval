@@ -45,13 +45,31 @@ export function materialImportKey(shiftId,destination) {
   const key=destinationKey(destination);
   return key==='default'?shiftId:shiftId+':'+key;
 }
+// Ручные позиции дня: их цифра введена руками, а не перенесена с Линии.
+function manualVolume(values) {
+  if(!values||typeof values!=='object')return 0;
+  let sum=0;
+  for(const cell of Object.values(values)) {
+    if(!cell||typeof cell!=='object')continue;
+    const manual=cell.manual===true||(cell.quantity!=null&&cell.origin!=='line');
+    const quantity=Number(cell.quantity);
+    if(manual&&Number.isFinite(quantity)&&quantity>0)sum+=quantity;
+  }
+  return sum;
+}
 // Переносов у смены может быть несколько (по направлениям), но их сумма обязана
 // покрывать объём архива: недобор — незакрытый материал, а не мелкая опечатка.
+// Кроме того, импорт всей ДАТЫ (включая импорты других смен) не может превышать
+// работу этой смены плюс ручные позиции: иначе вторая смена на ту же дату молча
+// раздувает день (повтор архива даёт 414 м³ вместо 207).
 export function requireMaterialImport(shift,archive,row) {
   if(!archive?.totalTrips)return;
-  const imports=row?.data?.lineImports;
-  const own=imports&&typeof imports==='object'&&!Array.isArray(imports)
-    ?Object.entries(imports).filter(([key])=>key===shift.id||key.startsWith(shift.id+':')):[];
+  const data=row?.data,imports=data?.lineImports;
+  const entries=imports&&typeof imports==='object'&&!Array.isArray(imports)
+    ?Object.entries(imports):[];
+  const own=entries.filter(([key])=>key===shift.id||key.startsWith(shift.id+':'));
   const total=own.reduce((sum,[,value])=>sum+Number(value?.volume),0);
   if(!own.length||own.some(([,value])=>typeof value?.materialId!=='string'||!value.materialId)||total!==Number(archive.totalVolume))throw fail('material-not-confirmed',409);
+  const dayTotal=entries.reduce((sum,[,value])=>{const volume=Number(value?.volume);return Number.isFinite(volume)?sum+volume:sum;},0);
+  if(dayTotal>Number(archive.totalVolume)+manualVolume(data?.values)+0.0005)throw fail('material-over-import',409);
 }

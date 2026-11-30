@@ -133,15 +133,15 @@ def main():
                 page.wait_for_timeout(400)
 
                 sheet = page.evaluate(SHEET)
-                if sheet["totalInfo"] != "Общий объём: 12 м³ · 1 рейс":
+                if sheet["totalInfo"] != "Общий объём: 32 м³ · 3 рейса":
                     failures.append("шапка листка: " + str(sheet["totalInfo"]))
                 if sheet["countWordsInDir"] != 0:
                     failures.append("счётчик рейсов дублируется в разбивке")
                 if len(sheet["dirLines"]) != 3:
                     failures.append("в шапке не три направления: " + repr(sheet["dirLines"]))
-                # Материал по умолчанию — все рейсы смены без своего материала
-                # (12 + 12 + 8), поэтому его объём больше «Общего объёма».
-                if sheet["dirLines"][0] != ["По умолчанию (Гранулят Пушкин)", "32 м³"]:
+                # Строка материала по умолчанию — только рейсы верхней таблицы
+                # (12 м³). Рейсы «по месту» и на объект идут строками направлений.
+                if sheet["dirLines"][0] != ["По умолчанию (Гранулят Пушкин)", "12 м³"]:
                     failures.append("строка материала по умолчанию в шапке: " + repr(sheet["dirLines"][:1]))
                 if sheet["dividers"] != 1:
                     failures.append("разделителей нижней части не один: " + str(sheet["dividers"]))
@@ -181,7 +181,7 @@ def main():
                         failures.append("в PNG нет нижних строк направлений")
                     if not node["hasDivider"]:
                         failures.append("в PNG нет разделителя нижней части")
-                    if node["total"] != "Общий объём: 12 м³ · 1 рейс":
+                    if node["total"] != "Общий объём: 32 м³ · 3 рейса":
                         failures.append("шапка PNG: " + str(node["total"]))
                 if errors:
                     failures.append("pageerror: " + repr(errors[:3]))

@@ -60,6 +60,45 @@ export function directionGroups(logs,{objectLabel='',defaultLabel=''}={}) {
 export function directionImportKey(shiftId,group) {
   return group?.mode==='default' ? shiftId : shiftId+':'+group.key;
 }
+// Импорты ДРУГИХ смен за ту же дату: ключи lineImports, не принадлежащие shiftId.
+// На одну дату Табеля может закрыться не одна смена Линии (повторный архив).
+export function foreignLineImports(day,shiftId) {
+  return Object.entries(day?.lineImports || {})
+    .filter(([key])=>key!==shiftId && !key.startsWith(shiftId+':'));
+}
+// Ручная ячейка материала: её цифру не трогаем. Признак ручной — manual:true,
+// либо число без origin:'line', не совпадающее с суммой импортов дня по этому
+// материалу. Второе условие нужно для записей прежних версий: applyVolume писал
+// ячейку без origin, и без этой сверки весь импорт выглядел бы «ручным», а
+// снятие дубля не сработало бы.
+const manualCell=(cell,lineVolume)=>cell?.manual===true
+  || (cell?.quantity!=null && cell.origin!=='line' && Math.abs(Number(cell.quantity)-lineVolume)>0.0005);
+// Повторная смена на уже импортированную дату: сначала снимаем вклад чужих смен,
+// чтобы день снова равнялся работе одной смены, а не сумме дублей. Ручные ячейки
+// не трогаем — их цифра введена руками, и вычитать из неё нельзя.
+export function releaseForeignImports(day,shiftId) {
+  const foreign=foreignLineImports(day,shiftId);
+  if(!foreign.length) return {day,replaced:0,manual:[]};
+  const next=D.copy(day),manual=[],imported=new Map();
+  for(const [,imp] of Object.entries(next.lineImports)) {
+    const volume=Number(imp?.volume);
+    if(!imp?.materialId || !Number.isFinite(volume)) continue;
+    imported.set(imp.materialId,Math.round(((imported.get(imp.materialId) || 0)+volume)*1000)/1000);
+  }
+  for(const [key,imp] of foreign) {
+    delete next.lineImports[key];
+    const id=imp?.materialId;
+    if(!id) continue;
+    const cell=next.values?.[id];
+    if(!cell) continue;
+    if(manualCell(cell,imported.get(id) || 0)) {manual.push(id);continue;}
+    const volume=Number(imp.volume),delta=Number.isFinite(volume)?volume:0;
+    const rest=Math.round(((Number(cell.quantity) || 0)-delta)*1000)/1000;
+    if(rest>0) next.values[id]={...cell,quantity:rest};
+    else delete next.values[id];
+  }
+  return {day:next,replaced:foreign.length,manual};
+}
 export function applyVolume(day,source,material,volume) {
   volume=D.numeric(volume);
   if(volume==null || volume<0) throw Error('Некорректный объём материала');
@@ -100,6 +139,9 @@ export function manualLineMaterials(config,day) {
 // потерялся) ячейки с origin:'line'. Повторный перенос задвоил бы объём.
 export function hasLiveLineImport(day,shiftId) {
   if(day?.lineImports?.[shiftId]?.mode==='live') return true;
+  // Другая смена уже импортировала эту дату: её маркер и ячейки origin:'line' —
+  // не наши, поэтому эвристика «маркер потерялся» по чужим данным не работает.
+  if(foreignLineImports(day,shiftId).length) return false;
   return !day?.lineImports?.[shiftId] && Object.values(day?.values || {}).some(v=>v?.origin==='line');
 }
 // Called after durable Line archive creation and before deleting the source trips.
@@ -173,10 +215,16 @@ export async function transferClosedLine(host,shift,archive) {
     if(c.start>period.date)c.start=period.date;
     if(c.end && c.end<period.date)c.end=period.date;
     if(!await store.save(configKey,c,base,'Материал и направление с Линии')) throw Error('Конфликт настроек объекта; повторите закрытие');
-    let next=day;
+    let next=day,replaced=0,replacedManual=[];
+    const released=releaseForeignImports(day,shift.id);
+    if(released.replaced) {
+      next=released.day;replaced=released.replaced;replacedManual=released.manual;
+    }
     for(const item of plan) next=applyVolume(next,item.key,item.material,item.group.volume);
+    const manual=[...new Set([...replacedManual.map(id=>c.materials?.find(m=>m.id===id)?.name || id),...manualLineMaterials(c,next)])];
     guard();
     if(!await store.save(dayKey,next,before,'Материал с Линии: '+material+' → '+plan.map(x=>x.group.label).join(', '))) throw Error('Конфликт переноса материала; обе версии сохранены');
     await confirm();
+    return {replaced,manual};
   } finally {await store.close();}
 }

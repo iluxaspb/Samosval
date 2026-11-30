@@ -47,3 +47,30 @@ test('a shortfall, an excess, a foreign shift and a missing material are refused
   // Пустая смена закрывается без подтверждения материала.
   requireMaterialImport(shift, {totalTrips:0, totalVolume:0}, null);
 });
+
+test('a second shift on the same date cannot silently double the day import', () => {
+  const archive = {totalTrips:2, totalVolume:276};
+  // Своя смена перенесла 207 + 69, но в дне остались ещё 207 + 69 чужой смены.
+  assert.throws(() => requireMaterialImport(shift, archive, row({
+    shift:{volume:207, materialId:'m1'},
+    'shift:local':{volume:69, materialId:'m2'},
+    shift_old:{volume:207, materialId:'m1'},
+    'shift_old:local':{volume:69, materialId:'m2'},
+  })), {code:'material-over-import'});
+  // Ручные позиции дня разрешены сверх объёма смены.
+  requireMaterialImport(shift, archive, {
+    data:{lineImports:{shift:{volume:207, materialId:'m1'}, 'shift:local':{volume:69, materialId:'m2'}},
+      values:{m3:{quantity:30, manual:true}}},
+  });
+  // Чужой импорт ровно в пределах ручной позиции ещё допустим, сверх — нет.
+  requireMaterialImport(shift, archive, {
+    data:{lineImports:{shift:{volume:207, materialId:'m1'}, 'shift:local':{volume:69, materialId:'m2'},
+      shift_old:{volume:30, materialId:'m3'}},
+      values:{m3:{quantity:30, manual:true}}},
+  });
+  assert.throws(() => requireMaterialImport(shift, archive, {
+    data:{lineImports:{shift:{volume:207, materialId:'m1'}, 'shift:local':{volume:69, materialId:'m2'},
+      shift_old:{volume:31, materialId:'m3'}},
+      values:{m3:{quantity:30, manual:true}}},
+  }), {code:'material-over-import'});
+});
