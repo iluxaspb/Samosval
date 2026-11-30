@@ -1280,11 +1280,24 @@ const firebaseConfig = {
       // Нет доступа к Табелю — синк молча пропускается (новых прав не вводим).
       if(typeof hasTabAccess==='function'&&!hasTabAccess('timesheet'))return;
       const module=await import(new URL('./working-test/tabel-v2/entry.mjs',document.baseURI).href);
-      // Материал по умолчанию — из того же источника, что шапка листка
-      // (direction-ui.js); пусто — имя объекта, чтобы пара была стабильной.
+      // Материал по умолчанию — только ИМЯ материала из настроек смены Табеля
+      // (direction-ui.js): склеенный ярлык «материал + направление» в качестве
+      // имени плодил в справочнике дубли строк. Пусто — имя объекта, чтобы пара
+      // была стабильной.
       let material='';
-      try{if(typeof window.directionMaterialLabelFor==='function')material=await window.directionMaterialLabelFor(shift.objectId)||'';}catch(_){}
-      const labels={material:String(material||shift.objectName||''),direction:String(shift.objectName||''),local:'По месту'};
+      try{if(typeof window.directionMaterialNameFor==='function')material=await window.directionMaterialNameFor(shift.objectId)||'';}catch(_){}
+      // Запасной вариант — старый склеенный ярлык, но только если направления в
+      // нём нет: ярлык «материал + направление» всегда содержит пробел.
+      if(!material){
+        try{if(typeof window.directionMaterialLabelFor==='function')material=String(await window.directionMaterialLabelFor(shift.objectId)||'').trim();}catch(_){}
+        if(/\s/.test(material))material='';
+      }
+      // Направление по умолчанию — из настроек смены Табеля («Пушкин АБЗ-1»),
+      // а не имя объекта: иначе рейсы основного направления попадут в новую
+      // строку «материал / <объект>» вместо строки, которую видно на листке.
+      let direction='';
+      try{if(typeof window.directionDefaultNameFor==='function')direction=await window.directionDefaultNameFor(shift.objectId)||'';}catch(_){}
+      const labels={material:String(material||shift.objectName||''),direction:String(direction||shift.objectName||''),local:'По месту'};
       // Рейсы именно текущей смены: state.logs хранит ещё и рейсы
       // восстановленных архивных смен, их нельзя приплюсовывать к живой смене.
       await module.syncLineMaterials(tabelV2Host(),{objectId:shift.objectId,date:lineDateIso(shift.startDate||nowDateStr()),kind:shift.workShift||'day',trips:getLogs(),labels,sourceId:shift.id});
