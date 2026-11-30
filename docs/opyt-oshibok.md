@@ -507,3 +507,10 @@
 **Проверки:** `tests/direction/material-change-warning.test.mjs`, `tests/reset/line-timer-reset.test.mjs`, `server/tests/line-timer-reset-permission.test.mjs`, браузерные `tests/direction/material-change-warning-browser.py` и `tests/reset/line-timer-reset-browser.py` (393×852), плюс прежние `tests/direction/*browser*.py`.
 
 **Выпуск в рабочую (30.11.2026):** бэкап `samosval_working_test_reserve` (`samosval-db-backups/...-20261130.dump`, 36,6 МБ, sha256 зафиксирован) → миграция `033_line_timer_reset.sql` применена, строка в `schema_migrations` с sha256 → боевой образ пересобран наложением (`server/prod-overlay/line-store.patch`, тег `samosval-working-test:prod-1.7.38-line-timer-reset`) → контейнер `samosval-api-prod` заменён, прежний сохранён как `samosval-api-prod-before-1738-*` (откат одной командой) → `/health/ready` 200, `/api/v1/changes` 401, в контейнере `reset: 'line_timer_reset'`, в базе право включено мастеру, прорабу и старшему прорабу. После этого публикуется страница 1.7.38.
+
+## 48. 30.11.2026 (рабочая 1.7.39): долгое нажатие на кнопку выделяло текст и открывало меню копирования
+
+**Симптом (жалоба владельца):** при долгом удержании кнопки «Ходка» (сброс таймера) и в окне подтверждения текст выделялся синим, появлялось меню копирования — выглядело топорно.
+**Причина:** `user-select: none` стоял только у части кнопок (`.btn` в style-04, отдельные элементы). Обычные `button` без класса `.btn`, кнопки, собранные строкой (`[onclick]`), и текст модального окна `pretty-confirm` оставались выделяемыми.
+**Что делать:** глобальное правило в оболочке страницы (рабочая — inline-`<style>` в `index.html`, тестовая — `working-test/source/styles/style-05.css`): `user-select: none` для `button`, `.btn`, `[class*="btn"]`, `[role="button"]`, `[onclick]`, `input[type=button|submit]` и для `.pcm-overlay, .pcm-card`. Проверка — `tests/global/button-no-select-browser.py` (393×852, обычные кнопки и кнопки окна подтверждения).
+**Ловушка теста:** `showConfirmModal` возвращает Promise; если ждать его в `page.evaluate`, прогон висит до нажатия кнопки. Вызывать через `void window.showConfirmModal(...)`.
