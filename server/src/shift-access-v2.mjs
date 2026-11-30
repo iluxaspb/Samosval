@@ -120,11 +120,13 @@ async function loadMembership(client, workspaceId, shiftId, uid) {
 // Exported because a command that creates a shift has no shift row to authorize
 // yet (§6 create row: admin or прораб + `start_shift`) and must use this exact
 // matrix lookup instead of a second copy of it.
-export async function hasAnyRight(client, role, rights) {
+// `share:false` — для чтения внутри READ ONLY транзакции (список заявок): там
+// `FOR SHARE` запрещён PostgreSQL, а блокировка строки прав чтению не нужна.
+export async function hasAnyRight(client, role, rights, {share = true} = {}) {
   if (rights.length === 0) return true;
   const rows = (await client.query(
     `SELECT allowed FROM role_permissions
-      WHERE role=$1 AND action = ANY($2::text[]) FOR SHARE`,
+      WHERE role=$1 AND action = ANY($2::text[])${share ? ' FOR SHARE' : ''}`,
     [role, rights],
   )).rows;
   return rows.some(row => row.allowed === true);

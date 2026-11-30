@@ -40,6 +40,16 @@ const CODES = Object.freeze({
   'object-locked': 409,
   'membership-changed': 409,
   'last-shift-member': 409,
+  // Заявки на смену (этап 1 «лобби», 30.11.2026): человек просится в смену, где
+  // ещё не участник. Отказы стабильные: «уже участник», «заявка ждёт»,
+  // «заявка уже решена», «отказ на эту смену», «передача смены не участнику».
+  'join-already-member': 409,
+  'join-blocked': 403,
+  'join-request-not-allowed': 409,
+  'join-request-not-found': 404,
+  'join-request-not-pending': 409,
+  'join-request-changed': 409,
+  'owner-not-member': 409,
   'truck-assigned-to-other-shift': 409,
   'truck-not-on-shift': 409,
   'truck-cycle-incomplete': 409,
@@ -97,6 +107,8 @@ const DETAIL_KEYS = Object.freeze(new Set([
   // corrected record. Already on the client's safe list, so a refusal keeps its
   // numbers instead of arriving empty.
   'archiveId', 'archiveRevision', 'restoredContextId', 'contextRevision', 'recordId', 'revision',
+  // Заявки на смену: человек и точная ревизия заявки, на которой разошлись.
+  'uid', 'expectedRequestRevision', 'actualRequestRevision', 'rejectScope',
   'retryAfterSeconds', 'replayed'
 ]));
 

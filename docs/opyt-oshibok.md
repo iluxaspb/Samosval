@@ -1256,3 +1256,19 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка — фейковый DOM в тестах:** `deepEqual` на объекте тела команды падает как «same structure but not reference-equal», если объект создан в другом vm-контексте. Сравнивать поля (`body.scope`), а не объект целиком.
 
 **Как проверять:** `node --test working-test/source/core/50-lobby.test.mjs` (24 pass), `node --test working-test/source/core/*.test.mjs` (558 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), `python3 tools/build-working-test.py`, затем прогон собранной страницы в Chromium 393×852 (лобби не разъезжается, ошибок страницы нет).
+
+## 96. 30.11.2026: серверная часть лобби — заявки на смену и передача хозяина
+
+**Что сделано:** миграция `035_shift_join_requests.sql` (таблица `shift_join_requests` со статусами `pending|approved|rejected|withdrawn`, ревизией и причиной отказа `now|shift`; триггер `enforce_shift_member_role` пропускает любую активную роль), модуль `server/src/shift-join-v2.mjs` (попроситься, одобрить, отклонить, отозвать, список заявок, передача хозяина), чистые правила `server/src/shift-lobby-rules.mjs`, состояние `joinState`/`overdue` в `GET /api/v2/shifts`. Наблюдателя видит и решает только администратор; закрывать смену и снимать участника могут только хозяин, старший прораб и администратор; закрытие переводит ожидающие заявки в отказ `shift`.
+
+**Ловушка — автора смены переписывать нельзя:** первая версия передачи хозяина меняла `payload.startedByUid`/`startedBy`, и запись падала `23514 legacy-field-not-unresolved: a source identity is never rewritten` — это защита триггера 025. Хозяин хранится в отдельных колонках `owner_uid`/`owner_name_snapshot`/`owner_since` (миграция 035), а «владелец» читается как `COALESCE(owner_uid, payload->>'startedByUid')`. Колонки добавляются без backfill: у старых смен владелец — автор.
+
+**Ловушка — `FOR SHARE` в READ ONLY:** `listShiftJoinRequests` открывает `BEGIN ... READ ONLY`, а общий помощник `hasAnyRight` брал права с `FOR SHARE`; PostgreSQL отвечает «cannot execute SELECT FOR SHARE in a read-only transaction». У `hasAnyRight` появился параметр `{share:false}` для чтения.
+
+**Ловушка — новые колонки и старые базовые линии тестов:** `v2-shift-members-db` (до 32), `v2-shift-read-db` (24/27) и `v2-shift-close-db` (29) не применяют 035, поэтому код спрашивает схему через `server/src/shift-owner-columns.mjs` (кэш на соединение, как у колонки `shift_id` квитанций) и откатывается к автору смены. Без этого падало `column "owner_uid" does not exist`.
+
+**Изменение поведения — список смен стал лобби:** `GET /api/v2/shifts` больше не фильтруется по участию (`visibleShiftPredicate` из списка убран): открытые смены рабочего пространства видит любой активный пользователь, а `joinState` говорит, что он может сделать. Доступ к содержимому смены не изменился — его по-прежнему закрывает `authorizeShift('shift.read')` в снапшоте (404 `shift-not-visible`). Наблюдатель инкогнито и в снапшоте: его строку участника видят только администратор и он сам, и он не попадает в счётчик участников у остальных.
+
+**Ловушка — тест закрытия держался на старом праве:** `v2-shift-close-db` готовил смену от лица простого прораба; по новому решению это запрещено (`not-shift-manager`). Смены создаёт старший прораб, он же теперь и готовит — тест обновлён, поведение сервера не ослаблено.
+
+**Как проверять (изолированная БД, по одному файлу):** `node --test --test-concurrency=1 tests/v2-shift-join-db.test.mjs` (13 pass), плюс `v2-shift-access`, `v2-shift-members-db`, `v2-shift-read-db`, `v2-shift-close-db`, `v2-parallel-acceptance-db`, `v2-query-isolation-db`, `v2-line-operations-db`, `v2-truck-transfer-db`, `v2-detached-completion-db`, `v2-derived-effects-db`, `migration-registry`, `db-test-discovery`, `db-test-manifest`, `shift-lobby-rules` и `v2-router` — все зелёные. Новый DB-корень зарегистрирован в `db-test-manifest.mjs` (`migrationsThrough: 35`), счётчик корней — 114.

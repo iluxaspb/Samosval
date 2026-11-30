@@ -351,7 +351,8 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
     const shiftT = await create(objects.t);
 
     // Shift A: one complete cycle plus a second assigned truck, and foreman as a
-    // member. It is prepared by the foreman, so rule 1 and rule 8 share it.
+    // member. It is prepared by its owner (senior foreman — shifts are created
+    // by `ids.senior`), so rule 1 and rule 8 share it.
     await assign(shiftA, trucks.a);
     await assign(shiftA, trucks.a2);
     await fullCycle(shiftA, trucks.a);
@@ -385,7 +386,7 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
     await t.test('prepare moves only the addressed shift to closing and freezes its commands', async () => {
       const before = await shiftRow(shiftA);
       const revision = Number(before.revision);
-      const prepared = await prepare(shiftA, actors[ids.foreman], {expectedShiftRevision: revision});
+      const prepared = await prepare(shiftA, actors[ids.senior], {expectedShiftRevision: revision});
       assert.equal(prepared.replayed, false);
       assert.equal(prepared.result.phase, 'prepared');
       assert.equal(prepared.result.shiftRevision, revision + 1);
@@ -400,8 +401,8 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
       assert.equal(after.close_token, prepared.result.closeToken);
       assert.equal(after.close_token_operation_id, prepared.operationId);
       assert.equal(after.payload.closing, true);
-      assert.equal(after.payload.closingByUid, ids.foreman);
-      assert.equal(after.closing_by_uid, ids.foreman);
+      assert.equal(after.payload.closingByUid, ids.senior);
+      assert.equal(after.closing_by_uid, ids.senior);
       assert.notEqual(after.closing_started_at, null);
 
       const series = await seriesRow(`closed_${shiftA}`);
@@ -1034,9 +1035,10 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
     });
 
     await t.test('access is recomputed between prepare and finish; admin keeps it', async () => {
-      // Shift A was prepared by the foreman. Removing that membership after the
-      // prepare is a direct row change here: the normal command is itself frozen
-      // by closing, and this root proves the server re-reads the current ACL.
+      // Shift A was prepared by its owner (senior foreman). Removing the foreman
+      // membership after the prepare is a direct row change here: the normal
+      // command is itself frozen by closing, and this root proves the server
+      // re-reads the current ACL.
       const prepared = await (async () => {
         const row = await shiftRow(shiftA);
         return {closeToken: row.close_token, shiftRevision: Number(row.revision)};

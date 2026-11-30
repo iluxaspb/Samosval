@@ -1,15 +1,18 @@
 import { v2Error } from './v2-errors.mjs';
 import { ROLES } from './identity-rules.mjs';
-import { authorizeShift, visibleShiftPredicate } from './shift-access-v2.mjs';
+import { authorizeShift } from './shift-access-v2.mjs';
+import { isOverdueShift, joinStateFor, moscowDate } from './shift-lobby-rules.mjs';
+import { hasShiftOwnerColumns } from './shift-owner-columns.mjs';
 
 // Visible shift list and scoped snapshot (design §5.1, §6, §8, plan Task 18).
 //
 // Reads are workspace+shift scoped and never workspace-wide: the list is one
-// keyset page of the caller's visible active/closing shifts, and the snapshot
-// loads exactly one shift plus its own members, statuses, logs and the detached
-// trips that legitimately reference it. Authorization is not re-implemented
-// here — it is `visibleShiftPredicate` (list) and `authorizeShift('shift.read')`
-// (snapshot), the only two ACL paths of the parallel-shift domain.
+// keyset page of the workspace's open active/closing shifts (the lobby), and
+// the snapshot loads exactly one shift plus its own members, statuses, logs and
+// the detached trips that legitimately reference it. Authorization of content
+// is not re-implemented here — it is `authorizeShift('shift.read')` (snapshot),
+// the only ACL path of the parallel-shift domain. The list itself is metadata
+// for every active user; `joinState` says what they may do with a shift.
 //
 // Two rows can never be listed:
 //   * `historical` — an unproven legacy row is not a live line and not a list
@@ -132,6 +135,32 @@ async function pendingReceiptsByShift(client, workspaceId, shiftIds) {
   return new Map(rows.map(row => [row.shift_id, Number(row.pending)]));
 }
 
+// `shift_join_requests` приходит миграцией 035. Список смен обязан работать и на
+// более старых цепочках, поэтому таблица проверяется, а не предполагается.
+async function joinRequestsByShift(client, workspaceId, uid, shiftIds) {
+  if (shiftIds.length === 0) return new Map();
+  const present = (await client.query(
+    "SELECT to_regclass('public.shift_join_requests') IS NOT NULL AS present",
+  )).rows[0]?.present === true;
+  if (!present) return new Map();
+  const rows = (await client.query(
+    `SELECT shift_id,status,reject_scope FROM shift_join_requests
+      WHERE workspace_id=$1 AND uid=$2 AND shift_id = ANY($3::text[])`,
+    [workspaceId, uid, shiftIds],
+  )).rows;
+  return new Map(rows.map(row => [row.shift_id, {status: row.status, rejectScope: row.reject_scope}]));
+}
+
+async function memberShiftIds(client, workspaceId, uid, shiftIds) {
+  if (shiftIds.length === 0) return new Set();
+  const rows = (await client.query(
+    `SELECT shift_id FROM shift_members
+      WHERE workspace_id=$1 AND uid=$2 AND removed_at IS NULL AND shift_id = ANY($3::text[])`,
+    [workspaceId, uid, shiftIds],
+  )).rows;
+  return new Set(rows.map(row => row.shift_id));
+}
+
 export async function listVisibleShifts(pool, actor, options = {}) {
   if (!pool || typeof pool.connect !== 'function') throw new TypeError('listVisibleShifts requires a database pool');
   const who = requireActor(actor);
@@ -142,9 +171,12 @@ export async function listVisibleShifts(pool, actor, options = {}) {
     ? null
     : decodeShiftCursor(options.cursor);
 
-  // `$1` workspace, `$2` states; the visibility predicate takes `$3` for uid.
-  const visible = visibleShiftPredicate(who, 's', 3);
-  const params = [workspaceId, states, ...visible.params];
+  // Список смен — это лобби (этап 1, 30.11.2026): любой активный пользователь
+  // видит открытые смены рабочего пространства (объект, дата, тип, хозяин,
+  // число участников), а `joinState` говорит, что он может с ними сделать.
+  // Доступ к содержимому смены по-прежнему только у участников — его проверяет
+  // `authorizeShift` в снапшоте, а не список.
+  const params = [workspaceId, states];
   let keyset = '';
   if (cursor) {
     params.push(cursor.openedAt.toISOString(), cursor.shiftId);
@@ -159,21 +191,36 @@ export async function listVisibleShifts(pool, actor, options = {}) {
   try {
     // One consistent read: the page and its receipt counts cannot disagree.
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    // Хозяин переданный (035) или автор смены: на старых линиях колонки нет.
+    const hasOwner = await hasShiftOwnerColumns(client);
+    const ownerExpr = hasOwner
+      ? "COALESCE(s.owner_uid, s.payload->>'startedByUid')"
+      : "s.payload->>'startedByUid'";
+    // Имя хозяина нужно лобби и окнам подтверждения («хозяин смены — Пётр»).
+    const ownerNameExpr = hasOwner
+      ? 'COALESCE(s.owner_name_snapshot, s.opened_by_name_snapshot)'
+      : 's.opened_by_name_snapshot';
+    // Наблюдатель инкогнито (design, правило 12): его участие не попадает даже
+    // в счётчик участников открытой смены, кроме как для администратора.
+    const memberFilter = who.role === 'admin' ? '' : "AND u.role <> 'viewer'";
     const rows = (await client.query(
       `SELECT s.shift_id, s.object_id, s.object_name_snapshot,
               to_char(s.work_date,'YYYY-MM-DD') AS work_date,
               s.shift_type, s.state, s.opened_at, s.revision,
-              (SELECT count(*)::int FROM shift_members m
+              ${ownerExpr} AS owner_uid,
+              ${ownerNameExpr} AS owner_name,
+              (SELECT count(*)::int FROM shift_members m JOIN app_users u ON u.uid=m.uid
                 WHERE m.workspace_id=s.workspace_id AND m.shift_id=s.shift_id
-                  AND m.removed_at IS NULL) AS active_members,
-              (SELECT COALESCE(sum(m.revision),0)::bigint FROM shift_members m
-                WHERE m.workspace_id=s.workspace_id AND m.shift_id=s.shift_id) AS member_revision_sum
+                  AND m.removed_at IS NULL ${memberFilter}) AS active_members,
+              (SELECT COALESCE(sum(m.revision),0)::bigint
+                 FROM shift_members m JOIN app_users u ON u.uid=m.uid
+                WHERE m.workspace_id=s.workspace_id AND m.shift_id=s.shift_id
+                  ${memberFilter}) AS member_revision_sum
          FROM shifts s
         WHERE s.workspace_id=$1
           AND s.state = ANY($2::text[])
           AND s.shift_type_resolution IN ('source','manual')
           AND s.payload->>'restored' IS DISTINCT FROM 'true'
-          AND ${visible.sql}
           ${keyset}
         ORDER BY s.opened_at DESC, s.shift_id COLLATE "C" ASC
         LIMIT ${pageSize}`,
@@ -181,6 +228,12 @@ export async function listVisibleShifts(pool, actor, options = {}) {
     )).rows;
     const page = rows.slice(0, limit);
     const pending = await pendingReceiptsByShift(client, workspaceId, page.map(row => row.shift_id));
+    const pageShiftIds = page.map(row => row.shift_id);
+    const requests = await joinRequestsByShift(client, workspaceId, who.uid, pageShiftIds);
+    const memberships = who.role === 'admin'
+      ? new Set()
+      : await memberShiftIds(client, workspaceId, who.uid, pageShiftIds);
+    const today = moscowDate();
     await client.query('COMMIT');
     return {
       items: page.map(row => ({
@@ -190,6 +243,9 @@ export async function listVisibleShifts(pool, actor, options = {}) {
         workDate: row.work_date,
         shiftType: row.shift_type,
         state: row.state,
+        // Хозяин смены: имя и uid нужны карточке лобби и окнам подтверждения.
+        ownerUid: typeof row.owner_uid === 'string' ? row.owner_uid : null,
+        ownerName: typeof row.owner_name === 'string' ? row.owner_name : null,
         openedAt: new Date(row.opened_at).toISOString(),
         shiftRevision: Number(row.revision),
         memberRevisionSummary: {
@@ -197,6 +253,16 @@ export async function listVisibleShifts(pool, actor, options = {}) {
           revisionSum: Number(row.member_revision_sum),
         },
         pendingServerReceipts: pending.get(row.shift_id) ?? 0,
+        // Состояние лобби для текущего человека (design §Сервер). Права оно не
+        // выдаёт: окончательное решение принимает команда заявки.
+        joinState: joinStateFor({
+          role: who.role,
+          isMember: memberships.has(row.shift_id),
+          isOwner: typeof row.owner_uid === 'string' && row.owner_uid === who.uid,
+          request: requests.get(row.shift_id) ?? null,
+        }),
+        // Честная пометка «рабочая дата прошла»; смена сама не закрывается.
+        overdue: isOverdueShift({ state: row.state, workDate: row.work_date, today }),
       })),
       nextCursor: rows.length > limit
         ? encodeShiftCursor({ openedAt: new Date(page[page.length - 1].opened_at), shiftId: page[page.length - 1].shift_id })
@@ -276,24 +342,36 @@ export async function readShiftSnapshot(pool, actor, options = {}) {
     // member (design §6: closed answers 410 for commands, stays readable).
     await authorizeShift(client, actor, { workspaceId, shiftId, action: 'shift.read' });
 
+    // Хозяин смены нужен окну передачи смены: имя и uid текущего ответственного.
+    const hasOwner = await hasShiftOwnerColumns(client);
+    const ownerFields = hasOwner ? ', owner_uid, owner_name_snapshot' : '';
     const shift = (await client.query(
       `SELECT shift_id, object_id, object_name_snapshot,
               to_char(work_date,'YYYY-MM-DD') AS work_date,
               shift_type, shift_type_resolution, state, opened_at, opened_by_uid,
               opened_by_name_snapshot, payload_schema_version, identity_resolution,
               revision, object_locked_at, closing_started_at, closing_by_uid,
-              closed_at, closed_by_uid, payload
+              closed_at, closed_by_uid, payload${ownerFields}
          FROM shifts WHERE workspace_id=$1 AND shift_id=$2`,
       [workspaceId, shiftId],
     )).rows[0];
     if (!shift) throw v2Error('shift-not-visible', 404, { shiftId });
 
+    // Наблюдатель инкогнито: чужие строки наблюдателя не отдаются никому,
+    // кроме администратора. Свою строку человек видит всегда.
+    const membersQuery = actor?.role === 'admin'
+      ? `SELECT uid, assigned_at, assigned_by_uid, removed_at, removed_by_uid, revision
+           FROM shift_members
+          WHERE workspace_id=$1 AND shift_id=$2
+          ORDER BY uid COLLATE "C"`
+      : `SELECT m.uid, m.assigned_at, m.assigned_by_uid, m.removed_at, m.removed_by_uid, m.revision
+           FROM shift_members m JOIN app_users u ON u.uid=m.uid
+          WHERE m.workspace_id=$1 AND m.shift_id=$2
+            AND (m.uid=$3 OR u.role <> 'viewer')
+          ORDER BY m.uid COLLATE "C"`;
     const members = (await client.query(
-      `SELECT uid, assigned_at, assigned_by_uid, removed_at, removed_by_uid, revision
-         FROM shift_members
-        WHERE workspace_id=$1 AND shift_id=$2
-        ORDER BY uid COLLATE "C"`,
-      [workspaceId, shiftId],
+      membersQuery,
+      actor?.role === 'admin' ? [workspaceId, shiftId] : [workspaceId, shiftId, actor.uid],
     )).rows.map(row => ({
       workspaceId,
       shiftId,
@@ -362,6 +440,13 @@ export async function readShiftSnapshot(pool, actor, options = {}) {
         openedAt: isoOrNull(shift.opened_at),
         openedByUid: shift.opened_by_uid,
         openedByName: shift.opened_by_name_snapshot,
+        // Текущий хозяин: переданный (035) или автор смены.
+        ownerUid: typeof shift.owner_uid === 'string' && shift.owner_uid.length > 0
+          ? shift.owner_uid
+          : (typeof shift.payload?.startedByUid === 'string' ? shift.payload.startedByUid : null),
+        ownerName: typeof shift.owner_name_snapshot === 'string'
+          ? shift.owner_name_snapshot
+          : (typeof shift.payload?.startedBy === 'string' ? shift.payload.startedBy : shift.opened_by_name_snapshot),
         payloadSchemaVersion: Number(shift.payload_schema_version),
         identityResolution: shift.identity_resolution,
         revision: Number(shift.revision),
@@ -371,6 +456,10 @@ export async function readShiftSnapshot(pool, actor, options = {}) {
         closedAt: isoOrNull(shift.closed_at),
         closedByUid: shift.closed_by_uid,
         payload: shift.payload,
+        // «Просрочена»: смена ещё открыта, а рабочая дата уже прошла.
+        overdue: isOverdueShift({
+          state: shift.state, workDate: shift.work_date, today: moscowDate(),
+        }),
       },
       members,
       statuses,

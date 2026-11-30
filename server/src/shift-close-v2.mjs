@@ -14,6 +14,8 @@ import {
   statusConflict,
 } from './shift-trucks-v2.mjs';
 import {buildShiftArchive} from './shift-archive.mjs';
+import {canCloseShift} from './shift-lobby-rules.mjs';
+import {hasShiftOwnerColumns} from './shift-owner-columns.mjs';
 
 // Two-phase close and the material marker (design §3.1, §4.5, §4.6, §5.5, §7,
 // §11, plan Task 22).
@@ -188,11 +190,26 @@ async function buildCloseArchive(client, workspaceId, shiftId, closingPayload) {
 }
 
 async function loadCloseRow(client, workspaceId, shiftId) {
+  // `owner_uid` есть только с миграцией 035; без неё хозяин — автор смены.
+  const owner = (await hasShiftOwnerColumns(client)) ? ',owner_uid' : '';
   return (await client.query(
-    `SELECT payload,close_token,close_token_operation_id
+    `SELECT payload${owner},close_token,close_token_operation_id
        FROM shifts WHERE workspace_id=$1 AND shift_id=$2`,
     [workspaceId, shiftId],
   )).rows[0] ?? null;
+}
+
+// Права закрытия (решение владельца 30.11.2026): хозяин смены, старший прораб,
+// администратор. Право матрицы `close_shift` само по себе недостаточно:
+// обычный прораб-участник закрыть смену не может. Хозяин — переданный
+// (`owner_uid`) или автор смены (`payload.startedByUid`).
+function requireCloseManager(actor, row, shiftId) {
+  const ownerUid = typeof row?.owner_uid === 'string' && row.owner_uid.length > 0
+    ? row.owner_uid
+    : (typeof row?.payload?.startedByUid === 'string' ? row.payload.startedByUid : null);
+  if (!canCloseShift({actorUid: actor.uid, actorRole: actor.role, shiftOwnerUid: ownerUid})) {
+    throw v2Error('forbidden', 403, {shiftId, reason: 'not-shift-manager'});
+  }
 }
 
 function requireMarkerRevision(value) {
@@ -225,6 +242,25 @@ function requireVolume(value) {
     throw v2Error('invalid-command', 400, {field: 'volume'});
   }
   return value;
+}
+
+// Закрытая смена заявок не принимает: все ожидающие заявки закрываются отказом
+// «на эту смену». На цепочках, где миграция 035 ещё не применена, таблицы нет —
+// тогда закрытие работает как раньше (проверка `to_regclass`, как у прочих
+// необязательных таблиц).
+async function rejectPendingJoinRequests(client, workspaceId, shiftId, uid) {
+  const present = (await client.query(
+    "SELECT to_regclass('public.shift_join_requests') IS NOT NULL AS present",
+  )).rows[0]?.present === true;
+  if (!present) return 0;
+  const rejected = await client.query(
+    `UPDATE shift_join_requests
+        SET status='rejected',reject_scope='shift',decided_at=now(),
+            decided_by_uid=$3,revision=revision+1
+      WHERE workspace_id=$1 AND shift_id=$2 AND status='pending'`,
+    [workspaceId, shiftId, uid],
+  );
+  return rejected.rowCount;
 }
 
 // The token names exactly (shiftId, next shift revision, archive candidate hash):
@@ -260,6 +296,7 @@ export async function prepareShiftClose(pool, actor, input) {
     requireShiftChanged(shift, expectedShiftRevision);
 
     const row = await loadCloseRow(client, workspaceId, shiftId);
+    requireCloseManager(context.actor, row, shiftId);
     const archiveId = `closed_${shiftId}`;
     const closingStartedAt = Date.now();
     const closingPayload = {
@@ -380,6 +417,7 @@ export async function confirmShiftMaterial(pool, actor, input) {
     if (!shift) throw v2Error('shift-not-visible', 404, {shiftId});
     requireClosePhase(shift, 'material');
     const row = await loadCloseRow(client, workspaceId, shiftId);
+    requireCloseManager(context.actor, row, shiftId);
     if (!row?.close_token || row.close_token !== closeToken) {
       throw v2Error('revision-conflict', 409, {field: 'closeToken'});
     }
@@ -521,6 +559,7 @@ export async function finishShiftClose(pool, actor, input) {
     if (!shift) throw v2Error('shift-not-visible', 404, {shiftId});
     requireClosePhase(shift, 'finish');
     const row = await loadCloseRow(client, workspaceId, shiftId);
+    requireCloseManager(context.actor, row, shiftId);
     if (!row?.close_token || row.close_token !== closeToken) {
       throw v2Error('revision-conflict', 409, {field: 'closeToken'});
     }
@@ -633,6 +672,13 @@ export async function finishShiftClose(pool, actor, input) {
       throw v2Error('revision-conflict', 409, {shiftId, expectedShiftRevision});
     }
 
+    // Закрытая смена заявок не принимает: все ожидающие заявки закрываются
+    // отказом «на эту смену» в той же транзакции (design §Сервер). Одобренные
+    // участники остаются в истории смены, их строки не трогаются.
+    const rejectedJoinRequests = await rejectPendingJoinRequests(
+      client, workspaceId, shiftId, context.actor.uid,
+    );
+
     return {
       result: {
         phase: 'closed',
@@ -641,6 +687,7 @@ export async function finishShiftClose(pool, actor, input) {
         archiveRevision,
         archiveSha256: publishedSha256,
         materialMarkerRevision: markerRevision,
+        rejectedJoinRequests,
       },
       before: {state: 'closing', shiftRevision: expectedShiftRevision, archiveRevision},
       after: {state: 'closed', shiftRevision, archiveRevision, archiveSha256: publishedSha256},

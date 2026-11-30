@@ -61,7 +61,9 @@ function legacyPayload({ id, objectId, startedAt, isActive, extra = {} }) {
 
 const LIST_ITEM_FIELDS = [
   'shiftId', 'objectId', 'objectName', 'workDate', 'shiftType', 'state',
+  'ownerUid', 'ownerName',
   'openedAt', 'shiftRevision', 'memberRevisionSummary', 'pendingServerReceipts',
+  'joinState', 'overdue',
 ];
 
 test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !process.env.TEST_DATABASE_URL }, async t => {
@@ -333,19 +335,29 @@ test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !proces
       assert.equal(itemA.workDate, '2026-11-23');
       assert.equal(itemA.shiftType, 'day');
       assert.equal(itemA.state, 'active');
+      // Хозяин карточки лобби: автор смены (передачи не было).
+      assert.equal(typeof itemA.ownerUid, 'string');
+      assert.ok(itemA.ownerUid.length > 0);
+      assert.equal(typeof itemA.ownerName, 'string');
       assert.equal(new Date(itemA.openedAt).getTime(), NIGHT_START);
       assert.equal(itemA.shiftRevision, 1);
       assert.deepEqual(itemA.memberRevisionSummary, { activeMembers: 1, revisionSum: 1 });
       const itemC = first.items.find(item => item.shiftId === shift.c);
       assert.equal(itemC.state, 'closing');
 
-      // A foreman sees only active memberships; admin sees every workspace shift.
+      // Список — это лобби: открытые смены рабочего пространства видит любой
+      // активный пользователь, а не только участник. Содержимое смены при этом
+      // остаётся закрытым (снапшот ниже).
       const foremanList = await listVisibleShifts(pool, foreman, { workspaceId: WORKSPACE, limit: 100 });
-      assert.deepEqual(foremanList.items.map(item => item.shiftId), [shift.c, shift.a]);
+      assert.deepEqual(foremanList.items.map(item => item.shiftId).sort(),
+        [shift.b, shift.d, shift.c, shift.a, shift.a2, shift.e].sort());
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.a).joinState, 'member');
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.b).joinState, 'can-request');
       const foremanBList = await listVisibleShifts(pool, foremanB, { workspaceId: WORKSPACE, limit: 100 });
-      assert.deepEqual(foremanBList.items.map(item => item.shiftId), [shift.b]);
+      assert.equal(foremanBList.items.length, 6);
       const outsiderList = await listVisibleShifts(pool, outsider, { workspaceId: WORKSPACE, limit: 100 });
-      assert.deepEqual(outsiderList.items, []);
+      assert.equal(outsiderList.items.length, 6);
+      assert.equal(outsiderList.items.every(item => item.joinState === 'can-request'), true);
       assert.equal(outsiderList.nextCursor, null);
       // Another workspace is never mixed into this one.
       const otherList = await listVisibleShifts(pool, admin, { workspaceId: OTHER_WORKSPACE, limit: 100 });

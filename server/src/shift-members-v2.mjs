@@ -2,6 +2,9 @@ import {createHash} from 'node:crypto';
 import {v2Error} from './v2-errors.mjs';
 import {runV2Command} from './v2-command.mjs';
 import {authorizeShift, hasAnyRight, loadActor} from './shift-access-v2.mjs';
+import {ROLES} from './identity-rules.mjs';
+import {canRemoveShiftMember} from './shift-lobby-rules.mjs';
+import {hasShiftOwnerColumns} from './shift-owner-columns.mjs';
 
 // Shift creation, object change and memberships (design §5.2, §5.3, §6, §7,
 // plan Task 19).
@@ -26,10 +29,13 @@ import {authorizeShift, hasAnyRight, loadActor} from './shift-access-v2.mjs';
 //                            membership rev+1 and shift rev+1
 
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
-// §3.2: участник смены — старший прораб, прораб или мастер. Мастер работает
-// на линии, но не управляет составом: `manage_shift_members` остаётся у
-// прорабов, поэтому добавить мастера в смену может прораб или admin.
-const MEMBER_ROLES = Object.freeze(['senior_foreman', 'foreman', 'master']);
+// §3.2 (изменено 30.11.2026, миграция 035): участником смены может быть любая
+// активная роль, кроме администратора — он работает во всех сменах без записи
+// в участники. Наблюдатель входит только по своей заявке и только с одобрения
+// администратора, поэтому прямой `addShiftMember` его не добавляет (проверка
+// ниже), хотя триггер 035 его строку пропускает. Мастер по-прежнему не
+// управляет составом: `manage_shift_members` остаётся у прорабов.
+const MEMBER_ROLES = Object.freeze(ROLES.filter(role => role !== 'admin'));
 const SHIFT_TYPES = Object.freeze(['day', 'night']);
 // shift_id is derived from the operation id so a retry is stable even before a
 // receipt exists. The id stays an opaque token of the same shape as any other.
@@ -178,8 +184,10 @@ async function loadObject(client, workspaceId, objectId) {
 }
 
 async function lockShift(client, workspaceId, shiftId) {
+  // `owner_uid` есть только с миграцией 035; на старых линиях хозяин — автор.
+  const owner = (await hasShiftOwnerColumns(client)) ? ',owner_uid' : '';
   return (await client.query(
-    `SELECT ${SHIFT_FIELDS},payload FROM shifts
+    `SELECT ${SHIFT_FIELDS}${owner},payload FROM shifts
       WHERE workspace_id=$1 AND shift_id=$2 FOR UPDATE`,
     [workspaceId, shiftId],
   )).rows[0] ?? null;
@@ -394,6 +402,11 @@ export async function addShiftMember(pool, actor, input) {
     if (!target || target.status !== 'active' || !MEMBER_ROLES.includes(target.role)) {
       throw v2Error('member-not-eligible', 400, {field: 'uid'});
     }
+    // Наблюдатель — только по заявке и только с одобрения администратора
+    // (design §Сервер, 30.11.2026). Прямое добавление его строку не создаёт.
+    if (target.role === 'viewer') {
+      throw v2Error('member-not-eligible', 400, {field: 'uid', reason: 'viewer-request-only'});
+    }
     const existing = (await client.query(
       `SELECT ${MEMBERSHIP_FIELDS} FROM shift_members
         WHERE workspace_id=$1 AND shift_id=$2 AND uid=$3 FOR UPDATE`,
@@ -472,6 +485,17 @@ export async function removeShiftMember(pool, actor, input) {
   const mutate = async (client, context) => {
     const manager = context.actor;
     const shift = await requireActiveShift(client, workspaceId, shiftId, expectedShiftRevision);
+    // Права снятия (решение владельца 30.11.2026): хозяин смены, старший прораб,
+    // администратор. Права матрицы недостаточно — обычный прораб-участник
+    // снять коллегу не может.
+    const ownerUid = typeof shift.owner_uid === 'string' && shift.owner_uid.length > 0
+      ? shift.owner_uid
+      : (typeof shift.payload?.startedByUid === 'string' ? shift.payload.startedByUid : null);
+    if (!canRemoveShiftMember({
+      actorUid: manager.uid, actorRole: manager.role, shiftOwnerUid: ownerUid,
+    })) {
+      throw v2Error('forbidden', 403, {reason: 'not-shift-manager'});
+    }
     const existing = (await client.query(
       `SELECT ${MEMBERSHIP_FIELDS} FROM shift_members
         WHERE workspace_id=$1 AND shift_id=$2 AND uid=$3 FOR UPDATE`,

@@ -11,6 +11,14 @@ import { assignTruck, removeTruck } from './shift-trucks-v2.mjs';
 import { completeDetachedTrip, forceTransferTruck } from './shift-transfer-v2.mjs';
 import { submitLineOperationV2 } from './line-store-v2.mjs';
 import { finishShiftClose, confirmShiftMaterial, prepareShiftClose } from './shift-close-v2.mjs';
+import {
+  approveShiftJoinRequest,
+  listShiftJoinRequests,
+  rejectShiftJoinRequest,
+  requestShiftJoin,
+  transferShiftOwner,
+  withdrawShiftJoinRequest,
+} from './shift-join-v2.mjs';
 import { openRestoredArchive, submitArchiveOperationV2 } from './archive-restored-v2.mjs';
 
 // `/api/v2` router (design §5, §14, plan Tasks 18–19).
@@ -38,6 +46,11 @@ const LINE_OPERATIONS_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/line-operations$/;
 const CLOSE_PREPARE_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/prepare$/;
 const CLOSE_MATERIAL_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/material$/;
 const CLOSE_FINISH_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/finish$/;
+// Лобби и заявки (этап 1, 30.11.2026): список/подача/отзыв заявки, решение по
+// конкретному человеку и передача смены другому участнику.
+const JOIN_REQUESTS_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/join-requests$/;
+const JOIN_DECISION_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/join-requests\/([^/]+)\/(approve|reject)$/;
+const OWNER_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/owner$/;
 // Restored archive (design §5.6): opening a context and correcting its trips/TTN.
 const ARCHIVE_RESTORED_ROUTE = /^\/api\/v2\/archives\/([^/]+)\/restored$/;
 const ARCHIVE_OPERATIONS_ROUTE = /^\/api\/v2\/archives\/([^/]+)\/operations$/;
@@ -106,6 +119,24 @@ function resolveV2Path(pathname) {
       const shiftId = decodeToken(closeFinish[1]);
       return shiftId ? { kind: 'close-finish', shiftId } : null;
     }
+    const joinDecision = JOIN_DECISION_ROUTE.exec(pathname);
+    if (joinDecision) {
+      const shiftId = decodeToken(joinDecision[1]);
+      const uid = decodeToken(joinDecision[2]);
+      return shiftId && uid
+        ? { kind: 'join-decision', shiftId, uid, decision: joinDecision[3] }
+        : null;
+    }
+    const joinRequests = JOIN_REQUESTS_ROUTE.exec(pathname);
+    if (joinRequests) {
+      const shiftId = decodeToken(joinRequests[1]);
+      return shiftId ? { kind: 'join-requests', shiftId } : null;
+    }
+    const owner = OWNER_ROUTE.exec(pathname);
+    if (owner) {
+      const shiftId = decodeToken(owner[1]);
+      return shiftId ? { kind: 'owner', shiftId } : null;
+    }
     const truck = TRUCK_ROUTE.exec(pathname);
     if (truck) {
       const shiftId = decodeToken(truck[1]);
@@ -166,6 +197,18 @@ export function matchV2Route(pathname, method = 'GET') {
       return method === 'POST' ? { kind: 'close-material', shiftId: path.shiftId } : null;
     case 'close-finish':
       return method === 'POST' ? { kind: 'close-finish', shiftId: path.shiftId } : null;
+    case 'join-requests':
+      if (method === 'GET') return { kind: 'join-request-list', shiftId: path.shiftId };
+      if (method === 'POST') return { kind: 'join-request', shiftId: path.shiftId };
+      if (method === 'DELETE') return { kind: 'join-withdraw', shiftId: path.shiftId };
+      return null;
+    case 'join-decision':
+      if (method !== 'POST') return null;
+      return path.decision === 'approve'
+        ? { kind: 'join-approve', shiftId: path.shiftId, uid: path.uid }
+        : { kind: 'join-reject', shiftId: path.shiftId, uid: path.uid };
+    case 'owner':
+      return method === 'POST' ? { kind: 'owner-transfer', shiftId: path.shiftId } : null;
     case 'archive-restored':
       return method === 'GET' ? { kind: 'archive-restored', archiveId: path.archiveId } : null;
     case 'archive-operations':
@@ -273,6 +316,12 @@ export async function handleV2Request(options) {
   const prepareCloseCommand = services.prepareShiftClose ?? prepareShiftClose;
   const confirmMaterialCommand = services.confirmShiftMaterial ?? confirmShiftMaterial;
   const finishCloseCommand = services.finishShiftClose ?? finishShiftClose;
+  const listJoinCommand = services.listShiftJoinRequests ?? listShiftJoinRequests;
+  const requestJoinCommand = services.requestShiftJoin ?? requestShiftJoin;
+  const approveJoinCommand = services.approveShiftJoinRequest ?? approveShiftJoinRequest;
+  const rejectJoinCommand = services.rejectShiftJoinRequest ?? rejectShiftJoinRequest;
+  const withdrawJoinCommand = services.withdrawShiftJoinRequest ?? withdrawShiftJoinRequest;
+  const transferOwnerCommand = services.transferShiftOwner ?? transferShiftOwner;
   const openArchiveCommand = services.openRestoredArchive ?? openRestoredArchive;
   const archiveOperationCommand = services.submitArchiveOperationV2 ?? submitArchiveOperationV2;
   const workspaceId = input.workspaceId ?? process.env.WORKSPACE_ID ?? 'main_workspace';
@@ -293,6 +342,17 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'snapshot') {
       send(res, 200, await readSnapshot(pool, actor, { workspaceId, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'join-request-list') {
+      // Список заявок — чтение, тело не нужно. `limit`/`cursor` проверяет домен:
+      // плохое значение остаётся `400 invalid-command`, а не другой страницей.
+      send(res, 200, await listJoinCommand(pool, actor, {
+        workspaceId,
+        shiftId: route.shiftId,
+        limit: url.searchParams.get('limit') ?? undefined,
+        cursor: url.searchParams.get('cursor') ?? undefined,
+      }));
       return true;
     }
     if (route.kind === 'archive-restored') {
@@ -372,6 +432,30 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'close-finish') {
       send(res, 200, await finishCloseCommand(pool, actor, { ...command, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'join-request') {
+      send(res, 200, await requestJoinCommand(pool, actor, { ...command, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'join-approve') {
+      send(res, 200, await approveJoinCommand(pool, actor, {
+        ...command, shiftId: route.shiftId, uid: route.uid,
+      }));
+      return true;
+    }
+    if (route.kind === 'join-reject') {
+      send(res, 200, await rejectJoinCommand(pool, actor, {
+        ...command, shiftId: route.shiftId, uid: route.uid,
+      }));
+      return true;
+    }
+    if (route.kind === 'join-withdraw') {
+      send(res, 200, await withdrawJoinCommand(pool, actor, { ...command, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'owner-transfer') {
+      send(res, 200, await transferOwnerCommand(pool, actor, { ...command, shiftId: route.shiftId }));
       return true;
     }
     if (route.kind === 'archive-operations') {

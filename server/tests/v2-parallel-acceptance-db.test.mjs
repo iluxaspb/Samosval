@@ -317,13 +317,23 @@ test('v2 parallel shifts accept the full server flow', {skip: !process.env.TEST_
       const adminItems = await list(admin);
       const aItems = await list(actors[ids.foremanA]);
       const bItems = await list(actors[ids.foremanB]);
+      // Лобби: открытые смены видит любой активный пользователь, а `joinState`
+      // говорит, что он может с ними сделать. Содержимое смены закрыто (ниже).
       assert.deepEqual(adminItems.map(item => item.shiftId).sort(), [shiftA, shiftB].sort());
-      assert.deepEqual(aItems.map(item => item.shiftId), [shiftA]);
-      assert.deepEqual(bItems.map(item => item.shiftId), [shiftB]);
-      assert.equal(aItems[0].shiftType, 'day');
-      assert.equal(bItems[0].shiftType, 'night');
-      assert.equal(aItems[0].objectId, objectId);
-      assert.equal(bItems[0].objectId, objectId);
+      assert.deepEqual(aItems.map(item => item.shiftId).sort(), [shiftA, shiftB].sort());
+      assert.deepEqual(bItems.map(item => item.shiftId).sort(), [shiftA, shiftB].sort());
+      const aShiftA = aItems.find(item => item.shiftId === shiftA);
+      const aShiftB = aItems.find(item => item.shiftId === shiftB);
+      const bShiftA = bItems.find(item => item.shiftId === shiftA);
+      const bShiftB = bItems.find(item => item.shiftId === shiftB);
+      assert.equal(aShiftA.joinState, 'member');
+      assert.equal(aShiftB.joinState, 'can-request');
+      assert.equal(bShiftA.joinState, 'can-request');
+      assert.equal(bShiftB.joinState, 'member');
+      assert.equal(aShiftA.shiftType, 'day');
+      assert.equal(bShiftB.shiftType, 'night');
+      assert.equal(aShiftA.objectId, objectId);
+      assert.equal(bShiftB.objectId, objectId);
 
       // A non-member cannot even read the other shift: existence is not disclosed.
       await assert.rejects(
@@ -457,7 +467,10 @@ test('v2 parallel shifts accept the full server flow', {skip: !process.env.TEST_
       await checkB(trapB1, 'member remove on A');
 
       const hiddenAgain = (await listVisibleShifts(pool, actors[ids.foremanB], {workspaceId: WORKSPACE})).items;
-      assert.deepEqual(hiddenAgain.map(item => item.shiftId), [shiftB]);
+      // Смена A остаётся в лобби как открытая, но без участия: только заявка.
+      assert.deepEqual(hiddenAgain.map(item => item.shiftId).sort(), [shiftA, shiftB].sort());
+      assert.equal(hiddenAgain.find(item => item.shiftId === shiftA).joinState, 'can-request');
+      assert.equal(hiddenAgain.find(item => item.shiftId === shiftB).joinState, 'member');
       await assert.rejects(
         readShiftSnapshot(pool, actors[ids.foremanB], {workspaceId: WORKSPACE, shiftId: shiftA}),
         error => error?.code === 'shift-not-visible' && error?.status === 404,

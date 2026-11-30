@@ -45,8 +45,11 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 110 = 106 + the direction/material roots (rules, report version, archive
   // and the live line-store check of the trip material).
   // 112 = 110 + the change-feed unit root and its db root (migration 033).
-  assert.equal(discovery.roots.length, 112);
+  // 114 = 112 + the lobby unit root and the join-request db root (migration 035).
+  assert.equal(discovery.roots.length, 114);
   assert.ok(discovery.roots.some(item => item.file === 'tests/change-feed.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/shift-lobby-rules.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/v2-shift-join-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/change-feed-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/line-status-mirror-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/snapshot-cache.test.mjs'));

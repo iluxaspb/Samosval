@@ -7,7 +7,7 @@ const unitFiles = [
   'presence-ui', 'seed-identity-unit', 'seed-objects-unit', 'service-rules',
   'snapshot-cache', 'snapshot-text', 'moscow-time',
   'session-client-background', 'session-client', 'service-gate', 'shift-archive',
-  'shift-archive-direction', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
+  'shift-archive-direction', 'shift-lobby-rules', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
   'truck-phone', 'updater', 'v2-archive-restore', 'v2-router',
   'line-rules-direction', 'report-destination'
 ];
@@ -24,7 +24,7 @@ const dbFiles = [
   'restored-context-store', 'seed-identity-db', 'seed-objects-db',
   'senior-foreman', 'server-control', 'settings', 'shift-close', 'shift-start',
   'tabel-presence', 'tabel-store', 'truck-phone-http', 'truck-phone-store',
-  'v2-command', 'v2-shift-access', 'v2-shift-members-db', 'v2-shift-read-db',
+  'v2-command', 'v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'v2-shift-read-db',
   'v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-derived-effects-db',
   'v2-line-operations-db', 'v2-shift-close-db', 'v2-query-isolation-db',
   'v2-parallel-acceptance-db', 'v2-archive-restore-db',
@@ -389,6 +389,14 @@ const consumersByFile = {
     "tests/v2-shift-access.test.mjs:db-env",
     "tests/v2-shift-access.test.mjs:pg"
   ],
+  "v2-shift-join-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg",
+    "tests/v2-shift-join-db.test.mjs:db-env",
+    "tests/v2-shift-join-db.test.mjs:pg"
+  ],
   "v2-shift-members-db": [
     "scripts/apply-migrations.mjs:pg",
     "tests/helpers/isolated-db.mjs:db-env",
@@ -496,6 +504,7 @@ const dbReasons = {
   'seed-identity-db': 'Imports pg and reads TEST_DATABASE_URL for identity promotion from explicit import tables',
   'seed-objects-db': 'Imports pg and reads TEST_DATABASE_URL for object promotion from explicit import tables',
   'v2-command': 'Imports pg and reads TEST_DATABASE_URL for v2 receipt/audit atomicity and replay',
+  'v2-shift-join-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for lobby join requests, owner transfer, close/remove rights and the joinState/overdue list contract on the S25 baseline',
   'v2-shift-members-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for strict v2 shift creation, object change and membership CAS on the S25 baseline',
   'v2-truck-transfer-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for one truck assignment, force transfer and the detached-cycle gates on the S25 baseline',
   'v2-detached-completion-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for the online completion of a detached source trip on the S25 baseline',
@@ -525,6 +534,7 @@ const timeoutsByFile = {
   'replica-store': 180_000,
   'restored-context-migration': 240_000,
   'restored-context-store': 180_000,
+  'v2-shift-join-db': 180_000,
   'v2-shift-members-db': 180_000,
   'v2-shift-read-db': 240_000,
   'v2-truck-transfer-db': 180_000,
@@ -598,6 +608,7 @@ const bootstrapEnvByFile = {
   'restored-context-migration': ['bootstrap-url', 'runtime-password', 'maintenance-password'],
   'restored-context-store': ['bootstrap-url'],
   'v2-shift-access': ['bootstrap-url'],
+  'v2-shift-join-db': ['bootstrap-url'],
   'v2-shift-members-db': ['bootstrap-url'],
   'v2-shift-read-db': ['bootstrap-url'],
   'v2-truck-transfer-db': ['bootstrap-url'],
@@ -653,8 +664,8 @@ const dbEntries = dbFiles.map(name => ({
   // applies 025/026/027 itself (docs/opyt-oshibok.md, lesson 19).
   // `v2-shift-close-db` also starts from S25 and applies 026–029 itself: the
   // close gate needs the 028 detached table and its own 029 marker/token schema.
-  baseline: ['v2-shift-access', 'v2-shift-members-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
-migrationsThrough: name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : name === 'v2-shift-members-db' ? 32 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : null,
+  baseline: ['v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
+migrationsThrough: name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : name === 'v2-shift-members-db' ? 32 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : null,
   customSchema: [],
   importTables: importTablesByFile[name] ?? [],
   fixtures: fixturesByFile[name] ?? [],
