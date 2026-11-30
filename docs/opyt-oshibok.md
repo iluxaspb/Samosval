@@ -1300,3 +1300,17 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Как проверять перед пушем:** `SAMOSVAL_NODE_BIN=<node22> python3 tools/build-working-test.py` → `{"release":"1.11.0","build":"…"}`, `node --test tests/tabel-v2/*.test.mjs` (190 pass), `node --test working-test/source/core/*.test.mjs` (566 pass), `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` → «ИТОГ: УСПЕШНО» (19 разделов), браузерные `tests/global/button-no-select-browser.py index-working-test.html` и `tests/tabel-v2/line-materials-browser.py` → «ИТОГ: OK». В клоне публикации перед коммитом сверять SHA-256 всех 148 ассетов манифеста по локальным файлам.
 
 **Неочевидно — первый `git push` в клоне может упасть «Disconnected from … port 22»:** это разовый обрыв SSH к GitHub, а не отказ доступа. Проверить `ssh -T git@github.com` (должно быть «Hi iluxaspb!»), затем повторить `git push origin main` — коммит остаётся локальным и уходит со второго раза.
+
+## 99. 01.12.2026: клиент «Кто сейчас онлайн» (этап 2) — экран поверх, heartbeat и пути presence
+
+**Что сделано:** новый модуль `working-test/source/core/51-online.js` (номер `51` свободен после `50-lobby.js`) + тест `51-online.test.mjs` (18 pass). Экран — лист поверх текущего: группы по сменам с заголовком «Сетевая ул. · День · 01.12», строки «Иван · Прораб · онлайн» / «Пётр · Мастер · был в 12:40», группа «Вне смены» внизу, счётчик онлайна в заголовке группы, текстовые подписи рядом с цветной точкой. Кнопки входа: «Кто онлайн» в приветственном экране (`50-lobby.js`, `data-action="online"`) и в шапке смены рядом со «Сменить смену». Обновление — при открытии, по `visibilitychange` и раз в 45 с, пока экран открыт; отдельно `createPresenceBeacon` шлёт heartbeat раз в 45 с, пока приложение открыто. Пути в клиентском транспорте: `readPresenceOverview` (`GET /api/v2/presence/overview`) и `presenceHeartbeat` (`POST /api/v2/presence/heartbeat`) в `41-v2-transport.js`.
+
+**Неочевидно — в `50-lobby.js` уже была локальная функция `onOnline`** (обработчик события браузера `online`). Второй `const onOnline` для кнопки «Кто онлайн» роняет весь classic script с `SyntaxError: Identifier 'onOnline' has already been declared`, причём молча: страница просто остаётся без лобби. Вход в экран назван `openOnline` (config-поле по-прежнему `onOnline`).
+
+**Неочевидно — heartbeat без тела:** `requestV2` считает запрос записью только при `operation !== undefined`, поэтому `POST` без тела уходит обычным POST с сессией (как и требует дизайн: это отметка, а не команда данных). Валидацию ответа на клиенте не делаем — важен факт `ok`, иначе лишняя строгая схема ломала бы отметку при любом расширении ответа сервера.
+
+**Неочевидно — без сети молчим:** heartbeat и список не пишут в консоль и не показывают всплывающих ошибок; экран честно рисует «Не удалось обновить список» + «Повторить». Пока API не готов (404), экран ведёт себя так же — это ожидаемое состояние, а не баг.
+
+**Ловушка тестов — `deepEqual` между vm-контекстами:** массивы, собранные внутри vm-контекста модуля, не равны массивам теста по ссылке («same structure but not reference-equal»). Сравнивать через `.join('|')` или поля, как и в `50-lobby.test.mjs`.
+
+**Как проверять:** `node --test working-test/source/core/51-online.test.mjs` (18 pass), `node --test working-test/source/core/*.test.mjs` (584 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), затем сборка во временном каталоге и прогон в Chromium 393×852 на тёмной и светлой теме: лист 393 px без горизонтальной прокрутки, контраст подписей ≥16:1, ошибок страницы нет.

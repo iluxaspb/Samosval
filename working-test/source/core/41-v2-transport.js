@@ -285,6 +285,35 @@
       };
     }
 
+    // Кто сейчас онлайн (design «Этап 2»): список приходит с сервера целиком.
+    // Клиент не фильтрует наблюдателя и не решает, кто онлайн, — это правила
+    // сервера. Здесь только запрос и проверка формы ответа.
+    async function readPresenceOverview() {
+      const response = await call('/api/v2/presence/overview', { method: 'GET' });
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data)) return failure('invalid-api-response', { reason: 'presence' }, { retried: !!response.retried });
+      if (data.format !== undefined && data.format !== 'samosval-presence-overview') {
+        return failure('invalid-api-response', { reason: 'presence-format' }, { retried: !!response.retried });
+      }
+      if (data.version !== undefined && data.version !== 1) {
+        return failure('invalid-api-response', { reason: 'presence-version' }, { retried: !!response.retried });
+      }
+      if (!Array.isArray(data.shifts) || !Array.isArray(data.outside)) {
+        return failure('invalid-api-response', { reason: 'presence-lists' }, { retried: !!response.retried });
+      }
+      return { ok: true, overview: data, retried: !!response.retried };
+    }
+
+    // Отметка «я ещё в приложении». Это не команда данных: operationId не
+    // нужен, тело пустое, обычный POST с сессией. Ответ не разбираем по
+    // полям — важен сам факт, что сервер принял отметку.
+    async function presenceHeartbeat() {
+      const response = await call('/api/v2/presence/heartbeat', { method: 'POST' });
+      if (!response.ok) return response;
+      return { ok: true, retried: !!response.retried };
+    }
+
     async function readShiftSnapshot(input) {
       const settings = input || {};
       const shiftId = settings.shiftId;
@@ -817,6 +846,8 @@
     return Object.freeze({
       listShifts,
       readJoinRequests,
+      readPresenceOverview,
+      presenceHeartbeat,
       readShiftSnapshot,
       createShift,
       changeShiftObject,

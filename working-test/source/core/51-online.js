@@ -1,0 +1,528 @@
+// Экран «Кто сейчас онлайн»: группы по открытым сменам и люди вне смены
+// (design §«Этап 2. Экран "Кто сейчас онлайн"», решение владельца 30.11.2026).
+//
+// Клиент ничего не решает сам: кто онлайн, кого видно и в какой смене человек
+// работает — это приходит с сервера (GET /api/v2/presence/overview). Экран
+// только раскладывает ответ по группам, считает онлайновых для подписи группы
+// и рисует строки «Иван · Прораб · онлайн» / «Пётр · Мастер · был в 12:40».
+// Наблюдателя и права видимости фильтрует сервер — здесь таких правил нет.
+//
+// Обновление: при открытии, при возврате приложения в активное состояние и
+// раз в 45 секунд, пока экран открыт. Отдельно, пока приложение открыто,
+// отправляется heartbeat (POST /api/v2/presence/heartbeat): по нему сервер
+// понимает, что человек ещё в приложении. Без сети оба запроса молча
+// пропускаются — без ошибок в консоли; экран показывает «Не удалось обновить
+// список» и кнопку «Повторить».
+//
+// Экран компактный: плотные строки, только переменные темы (--bg/--card/
+// --text/--muted/--border/--primary/--success/--danger), поэтому он читается
+// и на светлой, и на тёмной теме. Цвет точки не единственный признак: рядом
+// всегда стоит текст «онлайн» или «был в 12:40».
+//
+// Файл — classic script (IIFE → globalThis). DOM, сеть, время и таймеры
+// инжектируются, поэтому правила раскладки проверяются фейковым DOM без
+// браузера и без сети.
+(function (root) {
+  'use strict';
+
+  const REFRESH_MS = 45000;
+  const HEARTBEAT_MS = 45000;
+  const PRESENCE_FORMAT = 'samosval-presence-overview';
+  const PRESENCE_VERSION = 1;
+  const SHIFT_KIND_LABELS = { day: 'День', night: 'Ночь' };
+  const ROLE_LABELS = {
+    admin: 'Администратор',
+    senior_foreman: 'Старший прораб',
+    foreman: 'Прораб',
+    master: 'Мастер',
+    lopater: 'Лопатер',
+    viewer: 'Наблюдатель'
+  };
+  const ERROR_TEXT = 'Не удалось обновить список';
+  const RETRY_LABEL = 'Повторить';
+  const LOADING_TEXT = 'Обновляем список…';
+  const EMPTY_TEXT = 'Сейчас никого нет в сети.';
+  const OUTSIDE_TITLE = 'Вне смены';
+  const UNKNOWN_OBJECT = 'Объект не указан';
+  const UNKNOWN_PERSON = 'Без имени';
+  const UNKNOWN_ROLE = 'Участник';
+  const NEVER_SEEN = 'не заходил';
+
+  function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function isNonEmptyString(value) {
+    return typeof value === 'string' && value.length > 0;
+  }
+
+  function pad2(value) {
+    return (value < 10 ? '0' : '') + String(value);
+  }
+
+  // '2026-12-01' → '01.12' — в заголовке группы год не нужен.
+  function dateShort(value) {
+    if (!isNonEmptyString(value)) return '';
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    return match ? match[3] + '.' + match[2] : value;
+  }
+
+  function dateOf(date) {
+    return pad2(date.getDate()) + '.' + pad2(date.getMonth() + 1);
+  }
+
+  function sameDay(left, right) {
+    return left.getFullYear() === right.getFullYear()
+      && left.getMonth() === right.getMonth()
+      && left.getDate() === right.getDate();
+  }
+
+  // «был в 12:40» — время последнего обновления на сервере. Если это было не
+  // сегодня, добавляем дату: «был 30.11 в 12:40». Не заходил ни разу —
+  // «не заходил».
+  function lastSeenText(lastSeenAt, nowMs) {
+    const ms = Number(lastSeenAt);
+    if (!Number.isFinite(ms) || ms <= 0) return NEVER_SEEN;
+    const at = new Date(ms);
+    if (Number.isNaN(at.getTime())) return NEVER_SEEN;
+    const current = new Date(Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Number(nowMs) : Date.now());
+    const time = pad2(at.getHours()) + ':' + pad2(at.getMinutes());
+    return sameDay(at, current) ? 'был в ' + time : 'был ' + dateOf(at) + ' в ' + time;
+  }
+
+  // Подпись человека: текст обязателен, цвет точки — только дополнение.
+  function presenceText(member, nowMs) {
+    if (isRecord(member) && member.online === true) return 'онлайн';
+    return lastSeenText(isRecord(member) ? member.lastSeenAt : null, nowMs);
+  }
+
+  function roleLabel(role) {
+    return ROLE_LABELS[role] || UNKNOWN_ROLE;
+  }
+
+  function personName(member) {
+    const name = isRecord(member) ? (member.name || member.displayName) : '';
+    return isNonEmptyString(name) ? name : UNKNOWN_PERSON;
+  }
+
+  // «Сетевая ул. · День · 01.12» — тот же порядок, что в дизайне.
+  function shiftTitle(shift) {
+    if (!isRecord(shift)) return '';
+    const parts = [];
+    parts.push(isNonEmptyString(shift.objectName) ? shift.objectName : UNKNOWN_OBJECT);
+    const kind = SHIFT_KIND_LABELS[shift.shiftKind];
+    if (kind) parts.push(kind);
+    const date = dateShort(shift.workDate);
+    if (date) parts.push(date);
+    return parts.join(' · ');
+  }
+
+  function membersOf(row) {
+    return isRecord(row) && Array.isArray(row.members) ? row.members.filter(isRecord) : [];
+  }
+
+  // Счётчик онлайна: берём серверное число, а если его нет — считаем по
+  // флагам участников. Никого не скрываем и не досчитываем «своих».
+  function onlineCountOf(row, members) {
+    if (isRecord(row) && Number.isSafeInteger(row.online) && row.online >= 0) return row.online;
+    const list = Array.isArray(members) ? members : membersOf(row);
+    return list.filter(member => member.online === true).length;
+  }
+
+  // Ответ сервера в понятную модель. Пустой список — это честный ответ
+  // «никого нет», а не ошибка; ошибка — только когда ответ не разобрать.
+  function normalizeOverview(data) {
+    if (!isRecord(data)) return null;
+    if (data.format !== undefined && data.format !== PRESENCE_FORMAT) return null;
+    if (data.version !== undefined && data.version !== PRESENCE_VERSION) return null;
+    if (!Array.isArray(data.shifts) || !Array.isArray(data.outside)) return null;
+    const readAt = Number(data.readAt);
+    return {
+      shifts: data.shifts.filter(isRecord),
+      outside: data.outside.filter(isRecord),
+      readAt: Number.isFinite(readAt) && readAt > 0 ? readAt : null
+    };
+  }
+
+  function peopleOf(row, nowMs) {
+    return membersOf(row).map(member => ({
+      uid: isNonEmptyString(member.uid) ? member.uid : '',
+      name: personName(member),
+      role: roleLabel(member.role),
+      online: member.online === true,
+      text: presenceText(member, nowMs)
+    }));
+  }
+
+  // Группы идут в порядке ответа сервера: он уже поставил смены с онлайном
+  // вперёд, а внутри — онлайн сверху и затем по имени. Клиент порядок не
+  // переставляет и людей не скрывает. «Вне смены» — всегда внизу.
+  function buildGroups(overview, nowMs) {
+    if (!isRecord(overview)) return [];
+    const groups = [];
+    for (const shift of Array.isArray(overview.shifts) ? overview.shifts : []) {
+      if (!isRecord(shift)) continue;
+      const people = peopleOf(shift, nowMs);
+      groups.push({
+        key: 'shift:' + (isNonEmptyString(shift.shiftId) ? shift.shiftId : String(groups.length)),
+        kind: 'shift',
+        title: shiftTitle(shift),
+        online: onlineCountOf(shift, membersOf(shift)),
+        people: people
+      });
+    }
+    const outside = (Array.isArray(overview.outside) ? overview.outside : []).filter(isRecord);
+    if (outside.length) {
+      const people = outside.map(member => ({
+        uid: isNonEmptyString(member.uid) ? member.uid : '',
+        name: personName(member),
+        role: roleLabel(member.role),
+        online: member.online === true,
+        text: presenceText(member, nowMs)
+      }));
+      groups.push({
+        key: 'outside',
+        kind: 'outside',
+        title: OUTSIDE_TITLE,
+        online: onlineCountOf(null, outside),
+        people: people
+      });
+    }
+    return groups;
+  }
+
+  function createOnlineScreen(options) {
+    const config = options || {};
+    const doc = config.doc || root.document;
+    if (!doc || typeof doc.createElement !== 'function') throw new TypeError('online-requires-document');
+    const mount = config.mount || null;
+    const transport = config.transport || null;
+    const now = typeof config.now === 'function' ? config.now : function () { return Date.now(); };
+    const setIntervalFn = typeof config.setInterval === 'function'
+      ? config.setInterval : (typeof root.setInterval === 'function' ? root.setInterval.bind(root) : null);
+    const clearIntervalFn = typeof config.clearInterval === 'function'
+      ? config.clearInterval : (typeof root.clearInterval === 'function' ? root.clearInterval.bind(root) : null);
+    const visibilityTarget = config.visibilityTarget || root;
+    const onClose = typeof config.onClose === 'function' ? config.onClose : function () {};
+    const refreshMs = Number.isSafeInteger(config.refreshMs) && config.refreshMs >= 1000 ? config.refreshMs : REFRESH_MS;
+
+    const state = {
+      open: false,
+      loading: false,
+      error: '',
+      overview: null,
+      groups: [],
+      readAt: null,
+      timer: null,
+      visibility: null
+    };
+
+    function onlineNow() {
+      if (typeof config.online === 'function') return config.online() !== false;
+      if (typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false) return false;
+      return true;
+    }
+
+    function el(tag, className, textValue) {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (textValue !== undefined && textValue !== null) node.textContent = String(textValue);
+      return node;
+    }
+
+    function clear(node) {
+      if (!node) return;
+      while (node.children && node.children.length) node.removeChild(node.children[0]);
+      if (!node.children && 'textContent' in node) node.textContent = '';
+    }
+
+    function stampText() {
+      if (!state.readAt) return '';
+      const at = new Date(state.readAt);
+      if (Number.isNaN(at.getTime())) return '';
+      return 'Обновлено в ' + pad2(at.getHours()) + ':' + pad2(at.getMinutes());
+    }
+
+    function personRow(person) {
+      const row = el('div', 'online-person' + (person.online ? ' is-online' : ''));
+      const dot = el('span', 'online-dot' + (person.online ? ' is-online' : ''));
+      dot.setAttribute('aria-hidden', 'true');
+      row.appendChild(dot);
+      row.appendChild(el('span', 'online-person-name', person.name));
+      row.appendChild(el('span', 'online-person-role', person.role));
+      row.appendChild(el('span', 'online-person-when', person.text));
+      return row;
+    }
+
+    function groupBlock(group) {
+      const box = el('div', 'online-group');
+      const head = el('div', 'online-group-head');
+      head.appendChild(el('div', 'online-group-title', group.title));
+      head.appendChild(el('span', 'online-chip', group.online + ' онлайн'));
+      box.appendChild(head);
+      if (!group.people.length) {
+        box.appendChild(el('div', 'online-group-empty', 'В этой смене никого нет.'));
+      } else {
+        group.people.forEach(person => box.appendChild(personRow(person)));
+      }
+      return box;
+    }
+
+    function render() {
+      if (!mount) return null;
+      clear(mount);
+      const panel = el('div', 'online-panel');
+      const sheet = el('div', 'online-sheet');
+
+      const head = el('div', 'online-head');
+      head.appendChild(el('div', 'online-title', 'Кто сейчас онлайн'));
+      const close = el('button', 'online-close', '✕');
+      close.type = 'button';
+      close.setAttribute('aria-label', 'Закрыть');
+      close.dataset.action = 'close';
+      close.addEventListener('click', function () { closeScreen(); });
+      head.appendChild(close);
+      sheet.appendChild(head);
+
+      const body = el('div', 'online-body');
+      if (state.error) {
+        const error = el('div', 'online-error');
+        error.appendChild(el('div', 'online-error-text', state.error));
+        const retry = el('button', 'online-btn online-btn-retry', RETRY_LABEL);
+        retry.type = 'button';
+        retry.dataset.action = 'retry';
+        retry.addEventListener('click', function () { return refresh(); });
+        error.appendChild(retry);
+        body.appendChild(error);
+      }
+      if (state.loading && !state.groups.length) {
+        body.appendChild(el('div', 'online-note', LOADING_TEXT));
+      } else if (state.groups.length) {
+        state.groups.forEach(group => body.appendChild(groupBlock(group)));
+      } else if (!state.error) {
+        body.appendChild(el('div', 'online-note', EMPTY_TEXT));
+      }
+      const stamp = stampText();
+      if (stamp) body.appendChild(el('div', 'online-stamp', stamp));
+      sheet.appendChild(body);
+
+      panel.appendChild(sheet);
+      mount.appendChild(panel);
+      mount.hidden = state.open !== true;
+      return panel;
+    }
+
+    function applyOverview(data) {
+      const overview = normalizeOverview(data);
+      if (!overview) return false;
+      state.overview = overview;
+      state.groups = buildGroups(overview, now());
+      state.readAt = overview.readAt || Number(now()) || null;
+      state.error = '';
+      return true;
+    }
+
+    async function refresh() {
+      if (!transport || typeof transport.readPresenceOverview !== 'function') {
+        state.error = ERROR_TEXT;
+        render();
+        return { ok: false, code: 'transport-unavailable' };
+      }
+      state.loading = true;
+      render();
+      let result = null;
+      try {
+        result = await transport.readPresenceOverview();
+      } catch (_) {
+        result = null;
+      }
+      state.loading = false;
+      const data = result && result.ok === true ? result.overview : null;
+      if (!applyOverview(data)) {
+        state.error = ERROR_TEXT;
+        render();
+        return { ok: false, code: 'overview-failed' };
+      }
+      render();
+      return { ok: true, groups: state.groups.slice() };
+    }
+
+    function onVisibility() {
+      if (!state.open) return;
+      const visibility = typeof doc.visibilityState === 'string' ? doc.visibilityState : 'visible';
+      if (visibility === 'visible') void refresh();
+    }
+
+    function startTimers() {
+      if (state.timer === null && setIntervalFn) {
+        state.timer = setIntervalFn(function () {
+          if (state.open) void refresh();
+        }, refreshMs);
+      }
+      if (!state.visibility && visibilityTarget && typeof visibilityTarget.addEventListener === 'function') {
+        state.visibility = onVisibility;
+        visibilityTarget.addEventListener('visibilitychange', state.visibility);
+      }
+    }
+
+    function stopTimers() {
+      if (state.timer !== null && clearIntervalFn) {
+        clearIntervalFn(state.timer);
+        state.timer = null;
+      }
+      if (state.visibility && visibilityTarget && typeof visibilityTarget.removeEventListener === 'function') {
+        visibilityTarget.removeEventListener('visibilitychange', state.visibility);
+        state.visibility = null;
+      }
+    }
+
+    // Открытие — поверх текущего экрана: лобби и шапка остаются под листом,
+    // закрытие возвращает ровно туда, откуда открыли.
+    function open() {
+      if (state.open) {
+        void refresh();
+        return api;
+      }
+      state.open = true;
+      if (mount) mount.hidden = false;
+      render();
+      startTimers();
+      void refresh();
+      return api;
+    }
+
+    function closeScreen() {
+      if (!state.open) return api;
+      state.open = false;
+      stopTimers();
+      if (mount) mount.hidden = true;
+      try { onClose(); } catch (_) { /* возврат не критичен для списка */ }
+      return api;
+    }
+
+    const api = {
+      open: open,
+      close: closeScreen,
+      toggle: function () { return state.open ? closeScreen() : open(); },
+      refresh: refresh,
+      render: render,
+      isOpen: function () { return state.open === true; },
+      setOverview: function (data) {
+        const ok = applyOverview(data);
+        render();
+        return ok;
+      },
+      setError: function (text) {
+        state.error = isNonEmptyString(text) ? text : ERROR_TEXT;
+        render();
+        return api;
+      },
+      destroy: function () {
+        closeScreen();
+        clear(mount);
+      },
+      state: function () {
+        return {
+          open: state.open,
+          loading: state.loading,
+          error: state.error,
+          groups: state.groups.slice(),
+          readAt: state.readAt
+        };
+      }
+    };
+    return api;
+  }
+
+  // Heartbeat: пока приложение открыто, раз в 45 секунд отмечаемся на сервере.
+  // Это не команда данных — operationId не нужен, обычный POST с сессией.
+  // Без сети, без сессии или при ошибке сервера молчим: консоль не засоряем.
+  function createPresenceBeacon(options) {
+    const config = options || {};
+    const transport = config.transport || null;
+    const intervalMs = Number.isSafeInteger(config.intervalMs) && config.intervalMs >= 1000
+      ? config.intervalMs : HEARTBEAT_MS;
+    const setIntervalFn = typeof config.setInterval === 'function'
+      ? config.setInterval : (typeof root.setInterval === 'function' ? root.setInterval.bind(root) : null);
+    const clearIntervalFn = typeof config.clearInterval === 'function'
+      ? config.clearInterval : (typeof root.clearInterval === 'function' ? root.clearInterval.bind(root) : null);
+    const visibilityTarget = config.visibilityTarget || root;
+
+    let timer = null;
+    let visibility = null;
+    let started = false;
+
+    function onlineNow() {
+      if (typeof config.online === 'function') return config.online() !== false;
+      if (typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false) return false;
+      return true;
+    }
+
+    function beat() {
+      if (!transport || typeof transport.presenceHeartbeat !== 'function') {
+        return Promise.resolve({ ok: false, code: 'transport-unavailable' });
+      }
+      if (!onlineNow()) return Promise.resolve({ ok: false, code: 'offline' });
+      try {
+        return Promise.resolve(transport.presenceHeartbeat()).then(
+          function (result) { return result || { ok: false }; },
+          function () { return { ok: false, code: 'heartbeat-failed' }; }
+        );
+      } catch (_) {
+        return Promise.resolve({ ok: false, code: 'heartbeat-failed' });
+      }
+    }
+
+    function onVisibility() {
+      const visibilityState = typeof root.document === 'undefined' || !root.document
+        ? 'visible' : (root.document.visibilityState || 'visible');
+      if (visibilityState === 'visible') void beat();
+    }
+
+    function start() {
+      if (started) return api;
+      started = true;
+      void beat();
+      if (setIntervalFn) timer = setIntervalFn(function () { void beat(); }, intervalMs);
+      if (visibilityTarget && typeof visibilityTarget.addEventListener === 'function') {
+        visibility = onVisibility;
+        visibilityTarget.addEventListener('visibilitychange', visibility);
+      }
+      return api;
+    }
+
+    function stop() {
+      if (!started) return api;
+      started = false;
+      if (timer !== null && clearIntervalFn) clearIntervalFn(timer);
+      timer = null;
+      if (visibility && visibilityTarget && typeof visibilityTarget.removeEventListener === 'function') {
+        visibilityTarget.removeEventListener('visibilitychange', visibility);
+      }
+      visibility = null;
+      return api;
+    }
+
+    const api = { start: start, stop: stop, beat: beat, isStarted: function () { return started; } };
+    return api;
+  }
+
+  root.WorkingTestOnline = Object.freeze({
+    createOnlineScreen: createOnlineScreen,
+    createPresenceBeacon: createPresenceBeacon,
+    normalizeOverview: normalizeOverview,
+    buildGroups: buildGroups,
+    shiftTitle: shiftTitle,
+    presenceText: presenceText,
+    lastSeenText: lastSeenText,
+    dateShort: dateShort,
+    roleLabel: roleLabel,
+    onlineCountOf: onlineCountOf,
+    REFRESH_MS: REFRESH_MS,
+    HEARTBEAT_MS: HEARTBEAT_MS,
+    PRESENCE_FORMAT: PRESENCE_FORMAT,
+    ERROR_TEXT: ERROR_TEXT,
+    EMPTY_TEXT: EMPTY_TEXT,
+    OUTSIDE_TITLE: OUTSIDE_TITLE
+  });
+})(typeof window !== 'undefined' ? window : globalThis);

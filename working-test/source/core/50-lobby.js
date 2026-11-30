@@ -243,6 +243,7 @@
     const onOpenShift = typeof config.onOpenShift === 'function' ? config.onOpenShift : function () {};
     const onLeaveShift = typeof config.onLeaveShift === 'function' ? config.onLeaveShift : null;
     const onSection = typeof config.onSection === 'function' ? config.onSection : function () {};
+    const openOnline = typeof config.onOnline === 'function' ? config.onOnline : function () {};
     const onChanged = typeof config.onChanged === 'function' ? config.onChanged : function () {};
     const activeShiftIdOf = typeof config.activeShiftId === 'function'
       ? config.activeShiftId : function () { return state.activeShiftId; };
@@ -465,6 +466,13 @@
         });
         headerMount.appendChild(change);
       }
+      // «Кто онлайн» стоит рядом со «Сменить смену»: экран открывается поверх
+      // текущего, поэтому человек не теряет ни смену, ни рабочий экран.
+      const online = el('button', 'lobby-btn lobby-btn-ghost lobby-header-online', 'Кто онлайн');
+      online.type = 'button';
+      online.dataset.action = 'online';
+      online.addEventListener('click', function () { return openOnline(); });
+      headerMount.appendChild(online);
       headerMount.hidden = false;
       return headerMount;
     }
@@ -478,6 +486,14 @@
         'Здравствуйте' + (isNonEmptyString(me.displayName) ? ', ' + me.displayName : '')));
       hello.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
       screen.appendChild(hello);
+
+      // Вход в экран «Кто сейчас онлайн»: он открывается поверх лобби и
+      // закрывается обратно в лобби (design §«Этап 2 → Экран»).
+      const onlineEntry = el('button', 'lobby-btn lobby-btn-ghost lobby-online-open', 'Кто онлайн');
+      onlineEntry.type = 'button';
+      onlineEntry.dataset.action = 'online';
+      onlineEntry.addEventListener('click', function () { return openOnline(); });
+      screen.appendChild(onlineEntry);
 
       if (!onlineNow()) screen.appendChild(el('div', 'lobby-offline', OFFLINE_NOTE));
       if (state.error) screen.appendChild(el('div', 'lobby-error', state.error));

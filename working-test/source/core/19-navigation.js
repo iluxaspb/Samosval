@@ -5,6 +5,8 @@
   let shiftTransferUi = null;
   let shiftUiBridge = null;
   let lobby = null;
+  let onlineScreen = null;
+  let presenceBeacon = null;
   function shiftRights() {
     return {
       start_shift: typeof hasPermission === 'function' && hasPermission('start_shift'),
@@ -105,8 +107,12 @@
       shiftTransferUi = null;
       shiftUiBridge = null;
       if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
+      if (presenceBeacon) { try { presenceBeacon.stop(); } catch (_) { /* уже остановлен */ } presenceBeacon = null; }
+      if (onlineScreen) { try { onlineScreen.destroy(); } catch (_) { /* уже снят */ } onlineScreen = null; }
       const lobbyMount = document.getElementById('lobbyScreen');
       if (lobbyMount) { lobbyMount.textContent = ''; lobbyMount.hidden = true; }
+      const onlineMount = document.getElementById('onlineSheet');
+      if (onlineMount) { onlineMount.textContent = ''; onlineMount.hidden = true; }
       const lobbyHeader = document.getElementById('shiftHeaderLobby');
       if (lobbyHeader) { lobbyHeader.textContent = ''; lobbyHeader.hidden = true; }
       hideDetachedTrips();
@@ -124,6 +130,8 @@
       shiftManagement = null;
       shiftTransferUi = null;
       if (lobby) { try { lobby.destroy(); } catch (_) { /* уже снят */ } lobby = null; }
+      if (presenceBeacon) { try { presenceBeacon.stop(); } catch (_) { /* уже остановлен */ } presenceBeacon = null; }
+      if (onlineScreen) { try { onlineScreen.destroy(); } catch (_) { /* уже снят */ } onlineScreen = null; }
       shiftUiBridge = bridge;
     }
     if (!shiftSelector) {
@@ -290,6 +298,11 @@
             } catch (error) {
               if (typeof showError === 'function') showError(error.message);
             }
+          },
+          // «Кто онлайн» из лобби и из шапки смены открывает один и тот же
+          // лист поверх экрана (51-online.js).
+          onOnline: function () {
+            if (onlineScreen) { try { onlineScreen.open(); } catch (_) { /* лист не открылся */ } }
           }
         });
         lobby.start();
@@ -299,6 +312,35 @@
         document.querySelectorAll('#bottomNav .nav-btn').forEach(function (button) {
           button.addEventListener('click', function () { try { lobby.hide(); } catch (_) { /* скрыт */ } });
         });
+      }
+      // Экран «Кто сейчас онлайн» и heartbeat: данные только с сервера,
+      // никаких собственных правил видимости. Heartbeat работает, пока
+      // приложение открыто, а не только на этом экране.
+      if (typeof WorkingTestOnline !== 'undefined' && !onlineScreen) {
+        const presenceTransport = {
+          readPresenceOverview: function () {
+            return typeof bridge.transport.readPresenceOverview === 'function'
+              ? bridge.transport.readPresenceOverview()
+              : Promise.resolve({ ok: false, code: 'transport-unavailable' });
+          },
+          presenceHeartbeat: function () {
+            return typeof bridge.transport.presenceHeartbeat === 'function'
+              ? bridge.transport.presenceHeartbeat()
+              : Promise.resolve({ ok: false, code: 'transport-unavailable' });
+          }
+        };
+        onlineScreen = WorkingTestOnline.createOnlineScreen({
+          doc: document,
+          mount: document.getElementById('onlineSheet'),
+          transport: presenceTransport,
+          now: function () { return Date.now(); },
+          online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; }
+        });
+        presenceBeacon = WorkingTestOnline.createPresenceBeacon({
+          transport: presenceTransport,
+          online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; }
+        });
+        presenceBeacon.start();
       }
       window.__wtRenderShiftStrip = function () { shiftSelector?.render(); };
       window.__wtRenderDetachedTrips = function () {
