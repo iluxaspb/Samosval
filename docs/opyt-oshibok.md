@@ -370,3 +370,16 @@
 - Любая новая строка шапки листка обязана считать по тому же набору рейсов, что и верхняя таблица. Если наборы разные — это дефект, а не «особенность».
 - Проверка на реальных числах: сумма строк шапки должна равняться объёму смены, а «Общий объём» + «по месту» + объекты = общий объём. Тест `рейс «по месту» не попадает ни в материал, ни в общий объём` фиксирует сценарий 207 + 69.
 - Браузерные тесты, которые закрепляли старое (лишнее) число, надо править вместе с кодом, иначе они «защищают» дефект.
+
+## 38. 30.11.2026 (тестовая линия 1.10.15): модули `tabel-v2` на сайте канала синхронизируются отдельно от бандла
+
+**Симптом:** после публикации 1.10.14 live-страница канала открывалась и работала, но при первой же проверке 1.10.15 выяснилось, что каталог `working-test/tabel-v2` на сайте `iluxaspb/samosval-working-test` остался от предыдущей версии: файлов `line-materials.mjs` там не было, а `grid.mjs`, `workspace.mjs`, `table-domain.mjs`, `entry.mjs`, `material-transfer.mjs`, `workspace.css` отличались от рабочих.
+**Причина:** сборка (`tools/build-working-test.py`) кладёт в каталог `working-test/build/<hash>/` только модули из `working-test/modules.json`. Каталоги `working-test/tabel-v2`, `tabel`, `synology` страница подгружает динамическим импортом по прямому пути (`./working-test/tabel-v2/entry.mjs`), то есть с сайта берутся файлы как есть. В выпуске 1.10.14 эти модули не менялись, поэтому расхождение было незаметно; в 1.10.15 меняются — и без ручной синхронизации живой перенос материалов просто не заработал бы (404 на `line-materials.mjs`).
+**Решение:** в коммит сайта канала включены `working-test/tabel-v2/*` (включая новый `line-materials.mjs`), `tabel`, `synology`, `vendor`, `icons`; сверено `diff -rq` с рабочим деревом перед коммитом.
+**Что делать в следующий раз:**
+- Публикация канала = бандл (`working-test/build/<hash>/`, `index-working-test.html`, `index.html`, `sw-working-test.js`, `version.json`, `build-manifest.json`) **плюс** каталоги `working-test/tabel-v2`, `tabel`, `synology`, `vendor`, `icons`.
+- Перед коммитом сайта: `diff -rq working-test/tabel-v2 <сайт>/working-test/tabel-v2` и то же для `synology` — должно быть пусто.
+- `rsync --delete` по `working-test/icons` удаляет файлы, которые есть только на сайте (`icon-test-red-*.png`) и нужны старым манифестам: синхронизировать без `--delete` или возвращать их сразу.
+- Проверка live после публикации: `curl -o /dev/null -w "%{http_code}" https://iluxaspb.github.io/samosval-working-test/working-test/tabel-v2/line-materials.mjs` (или другого нового модуля) должен дать 200, плюс импорт модуля в Chromium.
+- Старый перенос при закрытии смены (`transferClosedLine`) и живой синк не должны считать объём дважды: маркер `lineImports[shiftId]={mode:'live'}` (или любая ячейка `origin:'line'`) выключает легаси-перенос; тест `tests/tabel-v2/line-close.test.mjs` это держит.
+- `tests/direction/report-edit-direction-browser.py` требует кандидатный API со серверным входом: контейнер из образа `samosval-working-test:wt-1.10.14-cand` на порту 18099 с базой `samosval_test_dirqa` (у `samosval-api-dirqa` на 18098 `/api/v1/auth/login` = 404, тест на нём не поднимется).
