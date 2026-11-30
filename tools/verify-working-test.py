@@ -133,6 +133,12 @@ ALLOWED_NEW_FILES = {
     # 1.10.13: роль master становится участником смены (миграция 032) и
     # тексты отказов участников/права человекопонятны.
     'server/sql/032_master_shift_member.sql',
+    # Серверная часть обмена: свой журнал изменений и поток событий вместо
+    # опроса всего состояния каждые 4–5 секунд.
+    'server/sql/033_change_feed.sql',
+    'server/src/change-feed.mjs',
+    'server/tests/change-feed.test.mjs',
+    'server/tests/change-feed-db.test.mjs',
     'server/src/shift-members-v2.mjs',
     'server/tests/v2-shift-members-db.test.mjs',
     'server/tests/v2-shift-access.test.mjs',

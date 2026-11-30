@@ -44,7 +44,10 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // normalized status columns (migration 030).
   // 110 = 106 + the direction/material roots (rules, report version, archive
   // and the live line-store check of the trip material).
-  assert.equal(discovery.roots.length, 110);
+  // 112 = 110 + the change-feed unit root and its db root (migration 033).
+  assert.equal(discovery.roots.length, 112);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/change-feed.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/change-feed-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/line-status-mirror-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/snapshot-cache.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/snapshot-text.test.mjs'));
