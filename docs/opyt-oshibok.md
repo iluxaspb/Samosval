@@ -1282,3 +1282,21 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка — право хозяина на клиенте:** `canTransferOwner` берёт актора из `config.currentUser`. Оба места создания `createShiftManagement` в `19-navigation.js` передают `currentUser` (`uid`, `role`, `displayName`), иначе действие видел бы только администратор.
 
 **Как проверять:** `node --test working-test/source/core/50-lobby.test.mjs` (29 pass), `node --test working-test/source/core/*.test.mjs` (566 pass), `node --test tests/tabel-v2/*.test.mjs` (190 pass), сборка, прогон в Chromium 393×852 (блок и окно не разъезжаются, контраст ≥5:1 на светлой и тёмной теме).
+
+## 98. 30.11.2026: выпуск тестовой 1.11.0 (лобби и заявки) — чего не было в прежних выпусках
+
+**Что выпущено:** тестовая линия `1.11.0`, build `2eda8c81e5435ccb`: приветственный экран «Лобби», заявки на вход в смену, отказ `now`/`shift`, бейдж заявок и окно «Одобрить/Отклонить/Позже», передача хозяина смены, окна подтверждения критичных действий, наблюдатель только для администратора. Это первый выпуск линии 3.0 Next (нумерация продолжает 1.10.x).
+
+**Неочевидно — номер версии живёт в четырёх местах, а не в трёх:** помимо `shell.html` (meta + два видимых «Версия: …»), `working-test-release.js` и первой записи `release-history.js`, номер зашит константой `REQUIRED_VERSION` в `tools/verify-working-test.py`. Если её забыть, сборка пройдёт, а независимая проверка упадёт на `meta working-test-version` и первой записи истории — всегда менять все четыре синхронно.
+
+**Неочевидно — `release-history.js` начинается с того же объекта `window.WORKING_TEST_RELEASE`:** номер версии в строке 1 обязан смениться вместе с первой записью массива `releases`; проверка считает версии только внутри `releases`, поэтому рассинхрон шапки истории сам не всплывёт.
+
+**Неочевидно — новые файлы задачи надо сразу вписать в `ALLOWED_NEW_FILES`:** `tools/verify-working-test.py` проверяет git status и валит раздел «git-базис» на любом изменении вне белого списка. Каталог `working-test/` покрыт префиксом, но серверные файлы (`server/sql/035_shift_join_requests.sql`, `server/src/shift-join-v2.mjs`, `shift-lobby-rules.mjs`, `shift-owner-columns.mjs`, `server/tests/shift-lobby-rules.test.mjs`, `v2-shift-join-db.test.mjs`) — нет: их надо дописывать в список при выпуске. После git add раздел показывает «новые файлы задачи: 9» и остаётся зелёным, поскольку всё уже в индексе.
+
+**Неочевидно — в клон `publish-wt` переносится больше, чем index/sw/version:** в прошлых выпусках туда уходят `index.html` (байт в байт тот же, что `index-working-test.html` — на сайте это отдельный вход), `working-test/build/<buildid>/**`, `working-test/build-manifest.json`, пустой маркер `working-test/.complete-<buildid>` (SW проверяет его наличие в кэше), а также изменённые общие модули (`working-test/tabel-v2`, `tabel`, `synology`, `vendor`, `src`, `icons`). Переносить только четыре файла нельзя: страница тянет модули из `working-test/build/`, а таблица — из `working-test/tabel-v2/`.
+
+**Неочевидно — иконки канала не совпадают с рабочей копией:** в клоне `working-test/icons` лежат ещё `icon-test-red-*.png`, которых нет в release-ветке; это не расхождение, а исторический комплект сайта. Сравнивать каталоги надо с исключением этих файлов.
+
+**Как проверять перед пушем:** `SAMOSVAL_NODE_BIN=<node22> python3 tools/build-working-test.py` → `{"release":"1.11.0","build":"…"}`, `node --test tests/tabel-v2/*.test.mjs` (190 pass), `node --test working-test/source/core/*.test.mjs` (566 pass), `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` → «ИТОГ: УСПЕШНО» (19 разделов), браузерные `tests/global/button-no-select-browser.py index-working-test.html` и `tests/tabel-v2/line-materials-browser.py` → «ИТОГ: OK». В клоне публикации перед коммитом сверять SHA-256 всех 148 ассетов манифеста по локальным файлам.
+
+**Неочевидно — первый `git push` в клоне может упасть «Disconnected from … port 22»:** это разовый обрыв SSH к GitHub, а не отказ доступа. Проверить `ssh -T git@github.com` (должно быть «Hi iluxaspb!»), затем повторить `git push origin main` — коммит остаётся локальным и уходит со второго раза.
