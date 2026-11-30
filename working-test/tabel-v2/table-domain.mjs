@@ -395,6 +395,44 @@ export function setValue(row, d, raw) {
   }
   e[row.field] = n;
 }
+// Живая запись материала с Линии (plan Task 3): материал ищется по паре
+// «название + направление», итог перезаписывается целиком (без прибавления).
+// Ручную ячейку не трогаем: manual:true или число без origin:'line'.
+// quantity === null — пара исчезла: ячейка обнуляется, материал убирается из
+// состава смены, но остаётся в справочнике объекта. Мутирует d, как setValue.
+export function setLineValue(c, d, material, direction, quantity, sourceId) {
+  if (!Array.isArray(c.materials)) c.materials = [];
+  if (!d.values) d.values = {};
+  const name = String(material == null ? "" : material),
+    dir = String(direction == null ? "" : direction);
+  let m = c.materials.find(
+    (x) => String(x.name) === name && String(x.direction || "") === dir,
+  );
+  if (quantity === null) {
+    if (!m) return "removed";
+    delete d.values[m.id];
+    if (Array.isArray(d.materialIds))
+      d.materialIds = d.materialIds.filter((id) => id !== m.id);
+    return "removed";
+  }
+  if (!m) {
+    m = { id: uid(), name, unit: "м³", direction: dir, section: "granulate" };
+    c.materials.push(m);
+  }
+  const cell = d.values[m.id];
+  if (
+    cell &&
+    (cell.manual === true ||
+      (cell.quantity != null && cell.origin !== "line"))
+  )
+    return "manual";
+  d.values[m.id] = { quantity, direction: dir, origin: "line", sourceId };
+  // Строка материала должна быть в составе смены, даже если материал уже был
+  // в справочнике объекта (например, из прошлой смены).
+  if (!Array.isArray(d.materialIds)) d.materialIds = [];
+  if (!d.materialIds.includes(m.id)) d.materialIds.push(m.id);
+  return "written";
+}
 export function plate(s) {
   return String(s || "")
     .toUpperCase()
