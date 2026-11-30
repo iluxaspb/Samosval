@@ -24,6 +24,7 @@ import {readGames,submitGame} from './game-store.mjs';
 import {readAuxiliary,submitAuxiliary} from './auxiliary-store.mjs';
 import {handleHealthRequest} from './health.mjs';
 import {readAuthorityState,switchAuthority,assertWriteAuthority,touchPresence} from './authority.mjs';
+import {readChanges,createChangeHub,changeSince} from './change-feed.mjs';
 
 const required = ['POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'FIREBASE_PROJECT_ID'];
 for (const key of required) {
@@ -38,6 +39,11 @@ const pool = new Pool({
   connectionTimeoutMillis:2000, idleTimeoutMillis:30000
 });
 installDatasetGuard(pool);
+const changeWorkspace=process.env.WORKSPACE_ID||'main_workspace';
+// Один таймер журнала изменений на процесс: пока есть подписчики SSE, раз в
+// секунду читается только номер версии (миграция 032). Таймер сам останавливается,
+// когда подписчиков нет, и не мешает процессу завершиться (unref).
+const changeHub=createChangeHub(pool,{workspaceId:changeWorkspace});
 const tabelPresence=createPresenceService({authorize:(uid,target)=>authorizeTabelPresence(pool,uid,target),workspaceId:process.env.WORKSPACE_ID||'main_workspace'});
 function readJson(req,limit=32768) {
   return new Promise((resolve,reject)=>{
@@ -90,6 +96,61 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await touchPresence(pool,uid,await readJson(req)));
     }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;return send(res,status,{error:status===500?'presence-unavailable':e.code||e.message});}
+  }
+  // Журнал изменений: «что изменилось с номера N» обычным JSON и потоком SSE.
+  // Клиент больше не опрашивает всё состояние каждые 4–5 секунд: сервер сам
+  // сообщает, какие виды данных изменились, а клиент перезагружает только их.
+  if(path==='/api/v1/changes/stream'&&req.method==='GET'){
+    const uid=await verifyFirebaseUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    const since=changeSince(requestUrl.searchParams.get('since'));
+    let sentSeq=since,closed=false,heartbeat=null,unsubscribe=null;
+    const write=chunk=>{if(closed)return;try{res.write(chunk);}catch{/* поток уже закрыт */}};
+    const event=(name,data)=>write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    // Догоняем только то, что новее уже отправленного номера: полную историю
+    // поток не пересылает, даже если клиент отстал надолго.
+    const flush=async()=>{
+      if(closed)return;
+      let result;
+      try{result=await readChanges(pool,{workspaceId:changeWorkspace,since:sentSeq});}
+      catch(e){console.error('[changes-api] stream read failed',e?.code||e?.name||'unknown');return;}
+      if(closed||!result.changes.length)return;
+      sentSeq=result.seq;
+      event('changes',{seq:result.seq,changes:result.changes});
+    };
+    const cleanup=()=>{if(closed)return;closed=true;if(heartbeat)clearInterval(heartbeat);heartbeat=null;if(unsubscribe)unsubscribe();unsubscribe=null;};
+    // Заголовки SSE: без ETag и без сжатия, прокси не должен буферизовать.
+    res.writeHead(200,{
+      'Content-Type':'text/event-stream; charset=utf-8',
+      'Cache-Control':'no-cache, no-transform',
+      'X-Accel-Buffering':'no',
+      'Connection':'keep-alive'
+    });
+    res.write('retry: 3000\n\n');
+    try{
+      const initial=await readChanges(pool,{workspaceId:changeWorkspace,since});
+      if(!closed){
+        if(initial.changes.length){sentSeq=initial.seq;event('changes',{seq:initial.seq,changes:initial.changes});}
+        else{sentSeq=Math.max(sentSeq,initial.seq);event('ready',{seq:initial.seq});}
+      }
+    }catch(e){console.error('[changes-api] stream initial read failed',e?.code||e?.name||'unknown');}
+    if(!closed){
+      unsubscribe=changeHub.subscribe(()=>flush());
+      heartbeat=setInterval(()=>write(': ping\n\n'),20000);
+      if(typeof heartbeat.unref==='function')heartbeat.unref();
+    }
+    req.on('close',cleanup);
+    res.on('close',cleanup);
+    res.on('error',cleanup);
+    return;
+  }
+  if(path==='/api/v1/changes'&&req.method==='GET'){
+    const uid=await verifyFirebaseUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      return send(res,200,await readChanges(pool,{workspaceId:changeWorkspace,since:requestUrl.searchParams.get('since')}));
+    }catch(e){
+      console.error('[changes-api] read failed',e?.code||e?.name||'unknown');
+      return send(res,500,{error:'server-error'});
+    }
   }
   // Single-writer gate. Reads stay open; every authenticated application write
   // is refused unless this server is the declared authority at the current
@@ -304,6 +365,7 @@ let stopping=false;
 async function shutdown(){
   if(stopping)return;
   stopping=true;clearInterval(notificationTimer);
+  changeHub.close();
   server.close();
   try{await pool.end();}finally{process.exit(0);}
 }
