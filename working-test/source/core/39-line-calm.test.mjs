@@ -425,6 +425,9 @@ test('поведение: nasActiveRefresh читает живые источн�
     nasScreenActive: () => true, nasConnectionOnline: () => true,
     nasActivityApi: () => null, nasActivityGateState: () => ({}),
     nasActivityInFlight: false, nasActivityPending: false,
+    // Поток изменений в этом прогоне не поднят: периодический опрос не режется.
+    nasFeedActive: () => false,
+    nasFeedAllowPoll: () => true,
     nasNetworkWake: async () => {}, nasRefreshLine: async () => { calls.nas++; },
     nasSyncApi: () => ({
       due: (state, source) => source !== 'nas-games', // games «в бэкоффе»

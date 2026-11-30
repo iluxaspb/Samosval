@@ -88,6 +88,15 @@ function harness() {
     },
     navigator: { onLine: true },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    // Доставка изменений (49-change-feed.js) в этот харнесс не загружена:
+    // интервалы остаются прежними, поток не поднимается.
+    nasFeedIntervalMs: ms => ms,
+    nasFeedActive: () => false,
+    nasFeedAllowPoll: () => true,
+    nasFeedTabelPollMs: () => 5000,
+    nasFeedBindVisibility: () => {},
+    nasFeedStart: async () => false,
+    nasFeedStop: () => {},
     // Зависимости настоящего getSyncStatus (03-formatting.js): без них шапку
     // в этом харнессе не проверить.
     offlinePendingCount: () => 0,

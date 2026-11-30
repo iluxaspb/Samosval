@@ -75,6 +75,7 @@
   function stopNasRuntime() {
     if(typeof resetTruckPhones==='function')resetTruckPhones();
     nasStopV2Shifts();
+    nasFeedStop();
     nasRuntimeEpoch++;nasReadGeneration++;nasResumePolling=null;nasPollHolds=0;
     nasConnectionStop();
     nasWakeStop?.();nasWakeStop=null;nasWakeInFlight=false;nasWakeAt=0;
@@ -160,6 +161,9 @@
       installNasReturnToFirebase();
     }
     markSync('profile',false,false,profile?1:0);markSync('permissions',false,false,active?1:0);
+    // Доставка изменений поднимается только с подтверждённым активным сеансом:
+    // на старте рантайма профиль ещё не пришёл, и раньше поток не открывался.
+    if(active)void nasFeedStart().catch(()=>{});
     if(!sessionChanged)return;
     updateUserBadge();updateNavUI();applyRoleUI();renderAll();
   }
@@ -325,6 +329,12 @@
     // Периодический опрос не идёт, пока супервизор считает связь потерянной:
     // он сам перечитает все источники после первой успешной пробы.
     if(reason==='poll'&&!nasConnectionOnline())return false;
+    // При живом потоке изменений полного веера источников нет вовсе: каждый
+    // вид приходит событием, а пропущенное догоняет страховочное чтение журнала
+    // раз в минуту (оно дешевле одного источника). Веер возвращается сам, как
+    // только поток пропал или приложение ушло в фон.
+    if(reason==='poll'&&nasFeedActive())return false;
+    if(reason==='poll'&&!nasFeedAllowPoll())return false;
     // Оффлайн по решению супервизора: не шлём новые запросы каналов до
     // восстановления пробы. Исключение — браузер сообщил «сеть вернулась»:
     // это и есть сигнал для пробуждения.
@@ -392,7 +402,9 @@
         ()=>{resume.recordFailure(nasSyncRetry,source,Date.now());});
     }
     // Долгая тишина в подписке: поднимаем её и проверяем связь принудительно.
-    if(now-nasLastSessionAt>20000&&!nasWakeInFlight){nasLastSessionAt=now;nasResumePolling?.();void nasNetworkWake(epoch,client,{force:true});}
+    // При живом потоке изменений тишина подписки — норма: события идут другим
+    // каналом, и будить сеанс каждые 20 секунд незачем.
+    if(!nasFeedActive()&&now-nasLastSessionAt>20000&&!nasWakeInFlight){nasLastSessionAt=now;nasResumePolling?.();void nasNetworkWake(epoch,client,{force:true});}
   }
   // Мост параллельных смен v2: сервер v2 ↔ store контекстов (задача 13).
   // Каждый ответ несёт generation-токен, поэтому поздний ответ не публикуется и
@@ -711,7 +723,7 @@
     });
     const live=()=>epoch===nasRuntimeEpoch&&client===nasRuntimeClient;
     const handle=transport.subscribeShifts({
-      intervalMs:4000,
+      intervalMs:nasFeedIntervalMs(4000),
       onList:list=>{if(!live())return;
         nasV2BridgeSynced(store);
         const visible=Array.isArray(list?.items)&&list.items.length>0;
@@ -791,6 +803,8 @@
       let registering=false;
       nasResumePolling=()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||nasPollHolds)return;nasRuntimeStop?.();nasRuntimeStop=client.subscribeLine({
         lineEnabled:nasLegacyLineReadAllowed,
+        // Живой поток изменений замедляет страховочный опрос сеанса и линии.
+        intervalMs:nasFeedIntervalMs(4000),
         onSession:session=>{if(epoch!==nasRuntimeEpoch)return;
           // Отмечаем живой ответ сервера: по этой метке надзиратель понимает,
           // что подписка молчит слишком долго.
@@ -798,13 +812,17 @@
           // Любой успешный ответ сервера доказывает, что связь есть: снимаем
           // «Работа локально» и накопленный бэкофф повтора очереди.
           offlineTransportRecovered();applyNasSession(session);
-          if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasSettings().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-settings',error);});
-          if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasGames().catch(error=>{if(epoch===nasRuntimeEpoch)nasGameReadError(error);});
-          if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasAuxiliary().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-auxiliary',error);});
-          if(session.profile?.status==='active'&&(hasTabAccess('archive')||hasTabAccess('analytics')))void refreshNasArchive().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-archive',error);});
-          if(session.identityReady&&!session.profile&&!registering){registering=true;void ensureNasPendingAccount(user).catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-registration',error);}).finally(()=>{registering=false;});}
-          if(session.profile?.status==='active'&&(session.permissions.tabs.includes('line')||session.permissions.tabs.includes('trucks')||session.permissions.tabs.includes('timesheet')))void refreshNasObjects().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-objects',error);});
-          if(canAdmin())void refreshNasAdministration().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-admin',error);});},
+          // При живом потоке изменений источники обновляются событиями, а не
+          // каждым сеансом: иначе веер из пяти чтений повторялся бы впустую.
+          if(!nasFeedActive()){
+            if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasSettings().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-settings',error);});
+            if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasGames().catch(error=>{if(epoch===nasRuntimeEpoch)nasGameReadError(error);});
+            if(session.profile?.status==='active'&&!session.profile.deleted)void refreshNasAuxiliary().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-auxiliary',error);});
+            if(session.profile?.status==='active'&&(hasTabAccess('archive')||hasTabAccess('analytics')))void refreshNasArchive().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-archive',error);});
+            if(session.profile?.status==='active'&&(session.permissions.tabs.includes('line')||session.permissions.tabs.includes('trucks')||session.permissions.tabs.includes('timesheet')))void refreshNasObjects().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-objects',error);});
+            if(canAdmin())void refreshNasAdministration().catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-admin',error);});
+          }
+          if(session.identityReady&&!session.profile&&!registering){registering=true;void ensureNasPendingAccount(user).catch(error=>{if(epoch===nasRuntimeEpoch)reportSyncError('nas-registration',error);}).finally(()=>{registering=false;});}},
         onSnapshot:snapshot=>{if(epoch!==nasRuntimeEpoch)return;
           // v1 только что отдал линию — значит, отказа больше нет.
           nasV2LineRefused=false;
@@ -866,6 +884,10 @@
       // кнопки игр оставались вечно неактивными. Пробуем снова каждые 30 секунд.
       if(nasGamesTimer&&typeof clearInterval==='function')clearInterval(nasGamesTimer);
       nasGamesTimer=typeof setInterval==='function'?setInterval(()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||currentUserStatus!=='active'||nasGameReady)return;void refreshNasGames().catch(error=>{if(epoch===nasRuntimeEpoch)nasGameReadError(error);});},30000):null;
+      // Доставка изменений: одно соединение вместо частого опроса. Флаг отката
+      // проверяется внутри; при выключении поведение остаётся прежним.
+      nasFeedBindVisibility();
+      void nasFeedStart().catch(()=>{});
     }catch(error){if(epoch===nasRuntimeEpoch)reportSyncError('nas',error);}
   }
   function loadNasTabelRemote(){return import(new URL('./working-test/synology/tabel-remote.mjs',document.baseURI).href);}
@@ -1033,6 +1055,7 @@
     const remoteFactory=async jobGuard=>{
       guard();const {createTabelRemote}=await loadNasTabelRemote();guard();
       return createTabelRemote({datasetEpoch:client.datasetEpoch,baseUrl:nasApiBase(),
+        pollMs:nasFeedTabelPollMs(),
         getIdToken:async force=>{guard();const token=await user.getIdToken(force);guard();return token;},
         guard:job=>{guard();jobGuard?.(job);}});
     };

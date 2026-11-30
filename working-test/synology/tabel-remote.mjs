@@ -5,6 +5,10 @@ export function createTabelRemote({baseUrl,getIdToken,fetchImpl=globalThis.fetch
   if (base.protocol!=='https:' || base.username || base.password || base.search || base.hash) throw TypeError('invalid-api-url');
   if (typeof getIdToken!=='function' || typeof fetchImpl!=='function' || !Number.isSafeInteger(timeoutMs) || timeoutMs<1 || timeoutMs>120000 || !Number.isSafeInteger(pollMs) || pollMs<1000) throw TypeError('invalid-transport-options');
   const endpoint=base.href.replace(/\/$/,'')+'/api/v1/tabel/records';
+  // Интервал страховочного опроса и живые подписки: замедляются доставкой
+  // изменений и будятся её событиями.
+  let pollInterval=pollMs;
+  const watchers=new Set();
   async function request(query,job) {
     guard(job);
     const body=job===undefined?undefined:JSON.stringify({id:job.id,key:job.key,data:job.data,before:{revision:job.before.revision,data:job.before.data},label:job.label});
@@ -47,14 +51,39 @@ export function createTabelRemote({baseUrl,getIdToken,fetchImpl=globalThis.fetch
       return result;
     },
     watch(objectId,from,to,onData,onError) {
-      let stopped=false,busy=false;
-      const poll=async()=>{if(stopped||busy)return;busy=true;try{
-        const rows=await remote.list(objectId);
-        for(const key of ['_catalog/config','_defaults/config']){const row=await remote.read(key);rows.push([key,row]);}
-        if(!stopped)onData(rows);
-      }catch(e){if(!stopped)onError?.(e);}finally{busy=false;}};
-      const timer=setInterval(poll,pollMs);poll();
-      return ()=>{stopped=true;clearInterval(timer);};
+      // Опрос остаётся страховкой. Когда поток изменений жив, интервал
+      // замедляется (setPollMs), а событие сервера будит проверку сразу
+      // (wake): данные приходят по факту изменения, а не по расписанию.
+      let stopped=false,busy=false,timer=null,wakePending=false;
+      const tick=async()=>{
+        if(stopped||busy)return;busy=true;
+        try{
+          const rows=await remote.list(objectId);
+          for(const key of ['_catalog/config','_defaults/config']){const row=await remote.read(key);rows.push([key,row]);}
+          if(!stopped)onData(rows);
+        }catch(e){if(!stopped)onError?.(e);}
+        finally{busy=false;}
+        if(stopped)return;
+        if(wakePending){wakePending=false;schedule(0);}else schedule(pollInterval);
+      };
+      const schedule=delay=>{if(stopped)return;clearTimeout(timer);timer=setTimeout(()=>{timer=null;void tick();},delay);};
+      const stop=()=>{stopped=true;clearTimeout(timer);timer=null;watchers.delete(api);};
+      const api={
+        stop,
+        reschedule(){if(!stopped)schedule(pollInterval);},
+        wake(){if(stopped)return;if(busy){wakePending=true;return;}schedule(0);},
+      };
+      watchers.add(api);
+      stop.wake=api.wake;
+      schedule(0);
+      return stop;
+    },
+    // Замедлить (поток жив) или вернуть (поток недоступен) страховочный опрос.
+    setPollMs(ms) {
+      if(!Number.isSafeInteger(ms)||ms<1000||ms>600000)return false;
+      pollInterval=ms;
+      for(const w of watchers)w.reschedule();
+      return true;
     }
   };
   return Object.freeze(remote);

@@ -130,6 +130,8 @@ async function openInner(
     async show(settings=false){container.hidden=false;await runtime.show();if(settings)await runtime.settings(host.session().objectId);},
     ensureDay: (request) => runtime.ensureDay(request),
     syncLineMaterials: (request) => runtime.syncLineMaterials(request),
+    refreshRemote: () => runtime.refreshRemote(),
+    setPollMs: (ms) => runtime.setPollMs(ms),
     hide(){container.hidden=true;},
     async dispose() {
       disposed=true;globalThis.removeEventListener("online",connect);
@@ -153,6 +155,21 @@ async function openInner(
 
 // Start the same durable queue even when the user stays on the Line after a reload.
 export async function background(host){if(opened?.scope===storageScope(host.session())&&opened?.runtimeId===host.session().runtimeId)return;await open(host,false,{backgroundMode:true});}
+
+// Доставка изменений: сервер сказал, что записи табеля изменились — будим
+// живой цикл чтения. Если табель не открыт, будить нечего: следующий старт
+// прочитает всё сам.
+export function refreshRemote(host){
+  if(!opened)return false;
+  try{if(storageScope(host.session())!==opened.scope)return false;}catch(_){return false;}
+  return opened.refreshRemote();
+}
+// Интервал страховочного опроса табеля: реже при живом потоке, прежний при
+// откате. Открытого табеля нет — менять нечего.
+export function setTabelPollMs(ms){
+  if(!opened)return false;
+  return opened.setPollMs(ms);
+}
 
 // Смена на линии открыта — открываем смену в табеле на ту же дату и объект.
 // Табель монтируется в фоне, поэтому это работает и без открытой вкладки табеля.

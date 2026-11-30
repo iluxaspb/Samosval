@@ -672,6 +672,9 @@
       const intervalMs = Number.isSafeInteger(settings.intervalMs) && settings.intervalMs >= 1000 && settings.intervalMs <= 60000
         ? settings.intervalMs
         : DEFAULT_INTERVAL_MS;
+      // Интервал опроса можно менять на ходу: при живом потоке изменений он
+      // замедляется, событие сервера будит проверку через wake().
+      let pollMs = intervalMs;
       const timers = settings.timers && typeof settings.timers.setTimeout === 'function' ? settings.timers : null;
       const schedule = (callback, delay) => {
         if (timers) return timers.setTimeout(callback, delay);
@@ -737,7 +740,7 @@
       async function run() {
         await tick();
         if (closed) return;
-        const delay = wakeRequested ? 0 : intervalMs;
+        const delay = wakeRequested ? 0 : pollMs;
         wakeRequested = false;
         scheduleNext(delay);
       }
@@ -751,6 +754,14 @@
         scheduleNext(0);
       }
 
+      // Смена интервала без пересоздания подписки: живому потоку изменений
+      // достаточно редкой страховки, откат возвращает прежний темп.
+      function setIntervalMs(ms) {
+        if (!Number.isSafeInteger(ms) || ms < 1000 || ms > 60000) return false;
+        pollMs = ms;
+        return true;
+      }
+
       function close() {
         closed = true;
         if (timer !== null) cancel(timer);
@@ -758,7 +769,7 @@
       }
 
       scheduleNext(0);
-      return { close, tick, wake };
+      return { close, tick, wake, setIntervalMs };
     }
 
     return Object.freeze({
