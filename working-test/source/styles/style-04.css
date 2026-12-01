@@ -29,8 +29,11 @@
        Высота фиксирована: сообщения связи приходят и уходят, а шапка не должна
        прыгать. Версия закреплена, остальное — бегущая строка. */
     .hdr-status-row {
-      height: 14px; display: flex; align-items: center; gap: 6px;
-      padding: 0 6px; min-width: 0; overflow: hidden;
+      /* Строка чуть выше прежней (16 вместо 14 px), чтобы шрифт сообщений
+         стал читаемым: в ней теперь все сообщения, включая обновление
+         (решение владельца 01.12.2026). */
+      height: 16px; display: flex; align-items: center; gap: 6px;
+      padding: 0 8px; min-width: 0; overflow: hidden;
       background: rgba(148, 163, 184, 0.08);
       border-top: 1px solid rgba(148, 163, 184, 0.12);
       /* Строка только показывает состояние: нажатия на ней нет, диагностика
@@ -41,7 +44,7 @@
        экране входа: красный цвет здесь читался бы как ошибка. !important
        перебивает общее правило .version-text из style-05.css. */
     .hdr-status-row .version-text {
-      flex: 0 0 auto; font-size: 9.5px; line-height: 14px; text-decoration: none;
+      flex: 0 0 auto; font-size: 10.5px; line-height: 16px; text-decoration: none;
       color: var(--muted) !important; letter-spacing: 0.2px;
     }
     .hdr-status-row .version-text:hover { color: var(--text) !important; }
@@ -56,7 +59,7 @@
       white-space: nowrap;
     }
     .hdr-status-text {
-      font-size: 9.5px; line-height: 14px; font-weight: 700;
+      font-size: 11px; line-height: 16px; font-weight: 700;
       color: var(--muted); white-space: nowrap; display: inline-block;
     }
     /* Бегущая строка включается только длинным сообщениям: две копии текста
@@ -230,8 +233,10 @@
       .hdr-line-row { gap: 3px; padding-left: 4px; padding-right: 7px; }
       .hdr-num { font-size: 9px; letter-spacing: -0.1px; }
       .hdr-num b { font-size: 10.5px; }
-      .hdr-status-row .version-text { font-size: 9px; }
-      .hdr-status-text { font-size: 9px; }
+      /* Сообщения в третьей строке читаются с телефона: 10.5 px вместо
+         прежних 9 px (решение владельца 01.12.2026). */
+      .hdr-status-row .version-text { font-size: 10px; }
+      .hdr-status-text { font-size: 10.5px; }
       .hdr-date { font-size: 11px; }
       .object-banner-compact { font-size: 11px; }
     }
@@ -241,8 +246,8 @@
       .hdr-line-row { gap: 2px; padding-left: 2px; padding-right: 2px; }
       .hdr-num { font-size: 8.5px; }
       .hdr-num b { font-size: 10px; }
-      .hdr-status-row .version-text { font-size: 8.5px; }
-      .hdr-status-text { font-size: 8.5px; }
+      .hdr-status-row .version-text { font-size: 9.5px; }
+      .hdr-status-text { font-size: 10px; }
       .hdr-date { font-size: 10.5px; }
       .object-banner-compact { font-size: 10.5px; }
     }

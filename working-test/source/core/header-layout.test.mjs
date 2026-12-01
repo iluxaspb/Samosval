@@ -77,7 +77,10 @@ test('разметка шапки: строка состояния внизу, �
 
 test('нулевая строка: бегущая строка обрезана дорожкой и не наезжает на версию', () => {
   const formatting = readFileSync(here + '03-formatting.js', 'utf8');
-  const body = formatting.slice(formatting.indexOf('function updateSyncUI()'));
+  // Рисование строки вынесено в paintHeaderStatus(): в ней живут и состояние
+  // связи, и сообщения обновления (решение владельца 01.12.2026).
+  const body = formatting.slice(formatting.indexOf('function paintHeaderStatus()'),
+                                formatting.indexOf('function updateSyncUI()'));
   // Две копии текста едут на 50% дорожки: стык незаметен, текст обрезан.
   assert.match(body, /hdrStatusMove/, 'вторая копия ставится в дорожку');
   assert.match(body, /classList\.toggle\('is-marquee'/, 'бегущая строка включается классом строки');
@@ -88,9 +91,12 @@ test('нулевая строка: бегущая строка обрезана 
     'номер версии серый, а не красный');
 });
 
-test('стили: нулевая строка 14 px и две строки по 28 px, шапка укладывается в 72 px', () => {
+test('стили: нулевая строка 16 px и две строки по 28 px, шапка укладывается в 74 px', () => {
+  // Строка подросла с 14 до 16 px: в ней теперь все сообщения, включая
+  // «устанавливаю обновление», и шрифт должен читаться (решение владельца
+  // 01.12.2026).
   const status = rule(style04, '.hdr-status-row');
-  assert.match(status, /height:\s*14px/, 'нулевая строка 14 px');
+  assert.match(status, /height:\s*16px/, 'нулевая строка 16 px');
   assert.match(status, /display:\s*flex/);
   assert.match(status, /overflow:\s*hidden/);
   for (const selector of ['.top-row', '.hdr-line-row']) {
@@ -111,8 +117,8 @@ test('стили: нулевая строка 14 px и две строки по 
   assert.match(line, /overflow:\s*hidden/);
   assert.match(line, /white-space:\s*nowrap/);
 
-  // 14 + 28 + 28 = 70 px содержимого; рамки дают 72 px.
-  assert.equal(14 + 28 * 2 <= 72, true);
+  // 16 + 28 + 28 = 72 px содержимого; рамки дают 74 px.
+  assert.equal(16 + 28 * 2 <= 74, true);
   assert.match(rule(style04, '.header-inner'), /padding:\s*0/);
 });
 
@@ -291,3 +297,28 @@ test('окно диагностики: прокрутка и «Закрыть» 
   assert.match(rule(css, '.wt-diag-foot'), /flex:\s*0 0 auto/, 'нижняя кнопка всегда на месте');
   assert.match(rule(css, '.online-diag'), /font-size:\s*11px/, '«Диагностика» в шапке листа — маленькая');
 });
+
+test('сообщение об обновлении живёт в третьей строке шапки, а не под ней', () => {
+  // Замечание владельца 01.12.2026: «устанавливаю обновление» появлялась
+  // отдельной полосой под третьей строкой и сдвигала экран. Теперь все
+  // сообщения — в самой строке, через window.__wtHeaderNotice.
+  const formatting = readFileSync(here + '03-formatting.js', 'utf8');
+  assert.match(formatting, /window\.__wtHeaderNotice\s*=\s*\{/, 'строка принимает сообщения от других модулей');
+  const api = formatting.slice(formatting.indexOf('window.__wtHeaderNotice'));
+  assert.match(api, /set\(key, text\)/, 'есть set(key, text)');
+  assert.match(api, /clear\(key\)/, 'есть clear(key)');
+  const paint = formatting.slice(formatting.indexOf('function paintHeaderStatus()'),
+                                 formatting.indexOf('function updateSyncUI()'));
+  assert.match(paint, /headerNoticeText\(\)/, 'сообщение перекрывает состояние связи');
+  assert.match(paint, /marquee = text\.length > 40/, 'длинные сообщения едут, короткие стоят');
+  assert.match(paint, /if \(marquee\) \{/, 'вторая копия ставится только в бегущую строку');
+
+  // Обе копии pwa.js: исходник канала и опубликованная копия сборки.
+  for (const path of ['../src/pwa.js', '../../../working-test/src/pwa.js']) {
+    const pwa = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.doesNotMatch(pwa, /#mainHeader'\)\?\.after\(statusLine\)/,
+      path + ': полоса под шапкой больше не вставляется в документ');
+    assert.match(pwa, /__wtHeaderNotice/, path + ': текст обновления уходит в третью строку');
+  }
+});
+

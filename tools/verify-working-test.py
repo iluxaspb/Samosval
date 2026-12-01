@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.1'
+REQUIRED_VERSION = '1.17.2'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -101,6 +101,9 @@ ALLOWED_NEW_FILES = {
     # 1.17.1: шестерёнка «Настройки линии» больше не открывает Табель —
     # браузерная проверка именно этого сценария (замечание владельца 01.12.2026).
     'tests/tabel-v2/line-settings-browser.py',
+    # 1.17.2: вибрация на имени пользователя (бейдж стал кнопкой) — браузерная
+    # проверка доверенными нажатиями (замечание владельца 01.12.2026).
+    'tests/global/badge-haptics-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

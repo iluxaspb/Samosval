@@ -14,10 +14,14 @@
   const releaseVersion = window.WORKING_TEST_RELEASE?.version || document.querySelector('meta[name="working-test-version"]')?.content || '';
   let registration, installPrompt, shellReady = false, registrationError = '', statusError = '', installed = false;
   let latestPublished = null, publishedCheck = null;
+  // Сообщения об обновлении показываются в третьей (нулевой) строке шапки —
+  // там же, где состояние связи (решение владельца 01.12.2026). Отдельной
+  // полосы под шапкой больше нет: она отнимала место и сдвигала экран.
+  // Сам элемент оставлен как источник текста для чтения и проверок, в
+  // документ он не вставляется.
   const statusLine=document.createElement('div');
   statusLine.id='app-update-status-line';statusLine.hidden=true;  statusLine.setAttribute('role','status');
   statusLine.style.cssText='display:none;padding:3px 12px;font-size:12px;line-height:1.5;color:var(--muted,#94a3b8);background:transparent;text-align:center';
-  document.querySelector('#mainHeader')?.after(statusLine);
   const group = document.createElement('div');
   group.id = 'test-pwa-settings'; group.className = 'form-group';
   group.style.cssText = 'border-top:1px solid var(--border);padding-top:12px;margin-top:12px';
@@ -48,6 +52,9 @@
       statusLine.hidden=!statusText;statusLine.style.display=statusText?'block':'none';
       statusLine.textContent=statusText||'';
     }
+    publishStatus(updateFailedText
+      ? 'Обновление не применилось · откройте queue-doctor.html'
+      : (updateStatusText()||''));
     install.hidden = s.installed;
     check.disabled = checking || !eligible || !('serviceWorker' in navigator) || !window.isSecureContext || !navigator.onLine;
     // Номер версии в настройках виден ВСЕГДА (не только администратору):
@@ -68,12 +75,21 @@
     if (s.installed) status.textContent += ' Приложение установлено.';
     window.dispatchEvent(new CustomEvent('test-pwa-state',{detail:s}));
   }
-  // Тихая строка под шапкой: версия и состояние автоматического обновления.
-  // Никаких кнопок и блокировок — обновление ставится само.
+  // Строка состояния обновления. На экране её нет: текст уходит в третью
+  // строку шапки, к состоянию связи. Никаких кнопок и блокировок —
+  // обновление ставится само.
+  // Текст обновления уезжает в третью строку шапки: там его рисует
+  // updateSyncUI() из 03-formatting.js вместе с состоянием связи.
+  function publishStatus(text) {
+    const host = typeof window !== 'undefined' ? window.__wtHeaderNotice : null;
+    if (!host || typeof host.set !== 'function') return;
+    try { host.set('update', text); } catch (_) { /* строка не критична */ }
+  }
   function updateStatusText() {
     if (updateFailedText) return updateFailedText;
     if (appliedVersion) return 'Версия '+(releaseVersion || appliedVersion)+' · обновление установлено';
-    if (!!latestPublished && updateNeeded(latestPublished.version)) return 'Версия '+(releaseVersion || '?')+' · устанавливаю обновление…';
+    if (!!latestPublished && updateNeeded(latestPublished.version)) // Номер версии закреплён слева в этой же строке — второй раз не пишем.
+      return 'Устанавливаю обновление…';
     return '';
   }
   // Подтверждённая версия АКТИВНОГО воркера: '' — пока не знаем или нет

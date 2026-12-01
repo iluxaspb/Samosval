@@ -170,9 +170,9 @@ test('«← Лобби» больше нет кнопкой в шапке', () =
   assert.equal(h.returnMount.hidden, true, 'узел всегда скрыт');
 });
 
-test('в исходниках стилей нулевая строка 14 px и две по 28 px', () => {
+test('в исходниках стилей нулевая строка 16 px и две по 28 px', () => {
   const css = readFileSync(here + '../styles/style-04.css', 'utf8');
-  assert.match(css, /\.hdr-status-row\s*\{[^}]*height:\s*14px/, 'нулевая строка 14 px');
+  assert.match(css, /\.hdr-status-row\s*\{[^}]*height:\s*16px/, 'нулевая строка 16 px');
   assert.match(css, /\.top-row\s*\{[^}]*height:\s*28px/);
   assert.match(css, /\.hdr-line-row\s*\{[^}]*height:\s*28px/);
   assert.equal(/\.hdr-actions-row\s*\{/.test(css), false, 'прежней второй строки нет');

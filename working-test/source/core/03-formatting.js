@@ -159,43 +159,76 @@
     if(failures)return {state:'error',text:'Не подтверждено действий: '+failures+' · Нажмите индикатор для подробностей'};
     return { state: 'ok', text: 'Всё на сервере' };
   }
+  // Третья (нулевая) строка шапки — единственное место для сообщений:
+  // состояние связи и автообновление. Другие модули кладут свой текст через
+  // window.__wtHeaderNotice.set('update', '…') и убирают его clear('update').
+  // Решение владельца 01.12.2026: отдельной полосы под шапкой больше нет,
+  // иначе надпись «устанавливаю обновление» появлялась под третьей строкой.
+  const headerNotices = new Map();
+  let headerSyncText = '';
+  let headerSyncState = 'init';
+  function headerNoticeText() {
+    // Порядок важен: сообщение обновления перекрывает состояние связи, потому
+    // что оно короткое и временное.
+    for (const key of ['update', 'sync']) {
+      const value = headerNotices.get(key);
+      if (value) return value;
+    }
+    return '';
+  }
+  function paintHeaderStatus() {
+    const statusRow = document.getElementById('hdrStatusRow');
+    const statusText = document.getElementById('hdrStatusText');
+    if (!statusText) return;
+    const notice = headerNoticeText();
+    const text = notice || headerSyncText;
+    // Бегущая строка — только длинным сообщениям: короткие стоят на месте и
+    // читаются целиком (решение владельца 01.12.2026).
+    const marquee = text.length > 40;
+    if (statusText.dataset.text !== text) {
+      statusText.dataset.text = text;
+      statusText.textContent = text;
+      // Вторая копия нужна ТОЛЬКО бегущей строке: две одинаковые надписи едут
+      // на половину дорожки, стык незаметен. У стоящего сообщения копии нет —
+      // иначе текст виден дважды подряд.
+      const move = document.getElementById('hdrStatusMove');
+      if (move) {
+        while (move.children.length > 1) move.removeChild(move.lastChild);
+        if (marquee) {
+          const twin = statusText.cloneNode(true);
+          twin.removeAttribute('id');
+          twin.setAttribute('aria-hidden', 'true');
+          move.appendChild(twin);
+        }
+      }
+    }
+    if (statusRow) statusRow.classList.toggle('is-marquee', marquee);
+    if (statusRow) statusRow.dataset.state = notice ? 'syncing' : headerSyncState;
+  }
+  window.__wtHeaderNotice = {
+    set(key, text) {
+      const value = String(text == null ? '' : text);
+      if (value) headerNotices.set(String(key), value); else headerNotices.delete(String(key));
+      paintHeaderStatus();
+    },
+    clear(key) {
+      headerNotices.delete(String(key));
+      paintHeaderStatus();
+    }
+  };
   function updateSyncUI() {
     const dot = document.getElementById('syncDot'), badge = document.getElementById('syncBadge');
     if (!dot) return;
     const st = getSyncStatus();
     const backend = getTestBackendIndicator(st);
     renderTestBackendControls(st);
-    // Состояние связи живёт в нулевой строке шапки: номер версии закреплён
-    // слева, сообщение едет бегущей строкой и ничего не сдвигает. Прежнюю
-    // жёлтую полосу под шапкой убрали — она отнимала место на экране.
-    const statusRow = document.getElementById('hdrStatusRow');
-    const statusText = document.getElementById('hdrStatusText');
-    if (statusText) {
-      // «Всё на сервере» и фоновые сбои (degraded) не показываем: строка пустая,
-      // когда данные читаются. Тревожные состояния (ошибка загрузки, работа
-      // локально) едут бегущей строкой.
-      const quiet = st.state === 'ok' || st.state === 'degraded' || !currentUid;
-      const text = quiet ? '' : (st.state === 'error' ? st.text + ' · нажмите для подробностей' : st.text);
-      if (statusText.dataset.text !== text) {
-        statusText.dataset.text = text;
-        statusText.textContent = text;
-        // Вторая копия нужна бегущей строке: две одинаковые надписи едут на
-        // половину дорожки, стык незаметен. Пустой текст — копий нет.
-        const move = document.getElementById('hdrStatusMove');
-        if (move) {
-          while (move.children.length > 1) move.removeChild(move.lastChild);
-          if (text) {
-            const twin = statusText.cloneNode(true);
-            twin.removeAttribute('id');
-            twin.setAttribute('aria-hidden', 'true');
-            move.appendChild(twin);
-          }
-        }
-        // Бегущая строка — только длинным сообщениям: короткие стоят на месте.
-        if (statusRow) statusRow.classList.toggle('is-marquee', text.length > 42);
-      }
-    }
-    if (statusRow) statusRow.dataset.state = currentUid ? st.state : 'init';
+    // «Всё на сервере» и фоновые сбои (degraded) не показываем: строка пустая,
+    // когда данные читаются. Тревожные состояния (ошибка загрузки, работа
+    // локально) едут бегущей строкой.
+    const quiet = st.state === 'ok' || st.state === 'degraded' || !currentUid;
+    headerSyncText = quiet ? '' : (st.state === 'error' ? st.text + ' · нажмите для подробностей' : st.text);
+    headerSyncState = currentUid ? st.state : 'init';
+    paintHeaderStatus();
     const conn = document.getElementById('hdrConnBtn');
     if (conn) conn.dataset.state = currentUid ? st.state : 'init';
     dot.className = 'sync-dot ' + st.state;

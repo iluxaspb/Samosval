@@ -101,3 +101,22 @@ test('модуль отладочной смены подключён к сбо�
   assert.deepEqual(entry.sources, ['features/debug-accounts.js']);
   assert.match(shell, /<!-- TEST-MODULE:debug-accounts -->/, 'место подключения есть в оболочке');
 });
+
+test('бейдж — кнопка: на него приходит вибрация интерфейса, как на все кнопки', () => {
+  // Замечание владельца 01.12.2026: нажатие на имя пользователя шло без
+  // вибрации, потому что это был обычный div. Модуль вибрации
+  // (features/global-interface-haptics.js) вешает импульс только на
+  // button/[role=button] и подобные элементы, поэтому бейдж обязан быть
+  // кнопкой — заодно он стал доступен с клавиатуры.
+  const badge = shell.match(/<div class="user-badge"[^>]*id="userBadgeLabel"[^>]*>/);
+  assert.ok(badge, 'бейдж в шапке на месте');
+  const tag = badge[0];
+  assert.match(tag, /role="button"/, 'бейдж помечен как кнопка');
+  assert.match(tag, /tabindex="0"/, 'бейдж в порядке табуляции');
+  assert.match(tag, /onkeydown=/, 'Enter и пробел открывают меню аккаунта');
+  const haptics = readFileSync(here + '../features/global-interface-haptics.js', 'utf8');
+  const controls = haptics.match(/const controls='([^']+)'/);
+  assert.ok(controls, 'селектор элементов с вибрацией объявлен');
+  assert.ok(controls[1].includes('[role="button"]'), 'role=button входит в элементы с вибрацией');
+});
+
