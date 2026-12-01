@@ -237,9 +237,15 @@
     const spent=window.RoadShop?.spent(records,currentUid)||0,balance=window.RoadShop?window.RoadShop.available(coins,spent,currentUserRole,currentUserStatus):coins-spent;
     if(visualOwner!==currentUid){visualOwner=currentUid;visualBalance=null;}
     if(ready&&(!window.RoadArcade||window.RoadArcade.status().hydrated)){if(visualBalance!==null&&balance<visualBalance)window.__gameMoneyFlow?.(balance-visualBalance);visualBalance=balance;}
+    // Пока монетки летят или ждём подтверждение, число в кошельке ведёт себя
+    // само (прибавляется по монетке), и данные его не перебивают.
+    walletReal=balance;
+    if(!walletFlying&&!walletPending)walletShown=balance;
+    else if(walletShown===null)walletShown=balance;
+    if(walletPending&&!walletFlying&&balance===walletShown){walletPending=false;clearTimeout(walletSettleTimer);walletSettleTimer=null;}
     const objects=objectOptions(records);if(!rankingObject)rankingObject=state.shift?.objectId?'id:'+state.shift.objectId:objects[0]?.key||'';
     const filter=rankingScope==='shift'?{shiftId:state.shift?.id||'__none__'}:rankingScope==='object'?{objectKey:rankingObject||'__none__'}:{};board=calculate(records,filter);
-    wallet.textContent='🪙 '+(ready?balance.toLocaleString('ru-RU'):'…');wallet.title=rank(coins).name+' · Открыть рейтинг';
+    wallet.textContent='🪙 '+(ready?(walletShown===null?balance:walletShown).toLocaleString('ru-RU'):'…');wallet.title=rank(coins).name+' · Открыть рейтинг';
     if(!modal.open)return;
     const displayNames=board.map(r=>resolveUserDisplayName(r.user,r.name)),myName=resolveUserDisplayName(currentEmail,getUserName());
     const view=JSON.stringify([board,coins,balance,currentEmail,myName,displayNames,ready,error,rankingScope,rankingObject,state.shift?.id,objects,rankGuideOpen,rewardsAt(appConfig),ledgerOpen,ledgerUser,ledgerLimit,grantTargets.map(u=>u.id),grantBusy,grantMessage,grantAmount,grantReason,grantTarget,ledgerOpen?ledgerEntries(records):null]);if(view===lastView&&modal.innerHTML)return;lastView=view;
@@ -512,6 +518,27 @@
   // Coordinate the toast with all in-flight coins and the last wallet impact.
   const coinFlights=new Set();
   let feedbackUntil=0,feedbackTimer=null,walletHitTimer=null,deferredToast=null;
+  // Кошелёк прибавляет по монетке за каждую упавшую (замечание владельца
+  // 01.12.2026: «монетка упала в копилку — прибавилось, упала — прибавилось»).
+  // walletShown — что видно сейчас, walletReal — что пришло в данных,
+  // walletFlying — сколько монеток ещё в полёте, walletPending — ждём данные
+  // после последней монетки, чтобы не откатить число назад.
+  let walletShown=null,walletReal=null,walletFlying=0,walletPending=false,walletSettleTimer=null;
+  function walletTick(step){
+    const base=walletShown===null?(walletReal===null?0:walletReal):walletShown;
+    walletShown=base+Math.max(1,Number(step)||1);
+    wallet.textContent='🪙 '+walletShown.toLocaleString('ru-RU');
+  }
+  function walletLanded(){
+    if(walletFlying)return;
+    walletPending=true;
+    clearTimeout(walletSettleTimer);
+    walletSettleTimer=setTimeout(()=>{
+      walletPending=false;
+      if(!walletFlying&&walletReal!==null)walletShown=walletReal;
+      paint();
+    },4000);
+  }
   function resumeCoinToast(){
     clearTimeout(feedbackTimer);feedbackTimer=null;
     if(coinFlights.size)return;
@@ -547,6 +574,7 @@
   function cancelCoinFeedback(){
     deferredToast=null;feedbackUntil=0;
     for(const finish of [...coinFlights])finish(false);
+    walletFlying=0;walletPending=false;clearTimeout(walletSettleTimer);walletSettleTimer=null;
     clearTimeout(feedbackTimer);clearTimeout(walletHitTimer);feedbackTimer=null;walletHitTimer=null;
     wallet.classList.remove('game-wallet-hit');document.body.classList.remove('game-coin-feedback');
     document.querySelectorAll('.game-wallet-burst').forEach(e=>e.remove());
@@ -562,20 +590,23 @@
   window.__gameCoinQueued=function(op){
     if(!enabled()||!(op.type==='load'||op.type==='arrive'&&op.wantArrived&&op.lastLoadTimestamp||op.type==='ttn'&&op.collect))return;
     const amount=rewardsAt(appConfig,Number(op.createdAt)||Date.now())[op.type];if(!amount)return;
-    const count=Math.min(5,amount);
+    // До десяти монеток — по одной на монетку; больше — по монетке, а
+    // остаток добавляет последняя. Число в кошельке растёт ровно на награду.
+    const count=Math.min(10,amount);
     if(appConfig?.testReviewFlags?.game_effects===false){coinDing();return;}
     const card=[...document.querySelectorAll('.truck-card[data-truck-id]')].find(c=>c.dataset.truckId===op.truckId),button=card?.querySelector(op.type==='load'?'.btn-quick':op.type==='ttn'?'.btn-ttn':'.btn-arrive');
     const icon=button?.querySelector('.game-button-coin'),r=(icon||button)?.getBoundingClientRect(),target=wallet.getBoundingClientRect();
     if(!target.width||!target.height){coinDing();return;}holdCoinToast();
     if(!r||matchMedia('(prefers-reduced-motion: reduce)').matches){walletImpact();resumeCoinToast();return;}
-    let remaining=count;if(icon)icon.style.visibility='hidden';
+    let remaining=count;if(icon)icon.style.visibility='hidden';walletFlying+=count;
     for(let i=0;i<count;i++){
+      const step=i===count-1?amount-(count-1):1;
       const coin=document.createElement('span');coin.className='game-flying-coin';coin.textContent='🪙';coin.setAttribute('aria-hidden','true');
       const sx=r.left+r.width/2+(i-(count-1)/2)*12,sy=r.top+r.height/2;coin.style.left=(sx-15)+'px';coin.style.top=(sy-15)+'px';document.body.append(coin);
       const dx=target.left+target.width/2-sx,dy=target.top+target.height/2-sy;let finished=false,animation=null,failsafe=null;
-      function finish(sound){if(finished)return;finished=true;clearTimeout(failsafe);animation?.cancel();coin.remove();remaining--;if(!remaining&&icon)icon.style.visibility='';coinFlights.delete(finish);if(sound)walletImpact();resumeCoinToast();}
+      function finish(sound){if(finished)return;finished=true;clearTimeout(failsafe);animation?.cancel();coin.remove();remaining--;walletFlying=Math.max(0,walletFlying-1);if(!remaining&&icon)icon.style.visibility='';coinFlights.delete(finish);if(sound){walletTick(step);walletImpact();walletLanded();}resumeCoinToast();}
       coinFlights.add(finish);if(typeof coin.animate!=='function'){finish(true);continue;}
-      try{animation=coin.animate([{transform:'translate(0,0)',opacity:1},{transform:'translate('+dx+'px,'+dy+'px)',opacity:1}],{duration:1800,delay:i*220,easing:'linear',fill:'backwards'});animation.onfinish=()=>finish(coin.isConnected);animation.oncancel=()=>finish(false);failsafe=setTimeout(()=>finish(false),2300+i*220);}catch(e){finish(false);}
+      try{animation=coin.animate([{transform:'translate(0,0)',opacity:1},{transform:'translate('+dx+'px,'+dy+'px)',opacity:1}],{duration:800,delay:i*130,easing:'linear',fill:'backwards'});animation.onfinish=()=>finish(coin.isConnected);animation.oncancel=()=>finish(false);failsafe=setTimeout(()=>finish(false),1200+i*130);}catch(e){finish(false);}
     }
   };
   window.__gameMoneyFlow=function(delta){

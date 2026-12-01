@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.7'
+REQUIRED_VERSION = '1.17.8'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -119,6 +119,11 @@ ALLOWED_NEW_FILES = {
     # 1.17.7: хозяин смены — матрица «Хозяин смены» у админа и шестерёнка на
     # своём чипе (решения владельца 01.12.2026). Проверка собранной страницы.
     'tests/global/shift-owner-rights-browser.py',
+    # 1.17.8: монеты за подтверждённое действие линии видны сразу, без
+    # перезагрузки (замечание владельца 01.12.2026) — тест повтора очереди и
+    # браузерная проверка, что кошелёк прибавляет по одной монетке.
+    'working-test/source/core/21-nas-runtime-coins.test.mjs',
+    'tests/global/coin-tick-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

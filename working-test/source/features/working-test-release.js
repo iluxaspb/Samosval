@@ -1,1 +1,1 @@
-window.WORKING_TEST_RELEASE={version:'1.17.7',label:'Рабочая тестовая версия 1.17.7',channel:'working-test'};
+window.WORKING_TEST_RELEASE={version:'1.17.8',label:'Рабочая тестовая версия 1.17.8',channel:'working-test'};

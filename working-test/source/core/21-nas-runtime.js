@@ -1180,6 +1180,12 @@
     if(!nasCanWrite())return;
     const live=()=>epoch===nasRuntimeEpoch&&nasRuntimeClient===client&&client.uid===currentUid;
     offlineReplayRunning=true;
+    // Монеты за подтверждённое действие (погрузка, ТТН, прибытие) сервер
+    // записывает вместе с рейсом в историю, а кошелёк читает их из снимка игр.
+    // Без этого чтения число монет и рейтинг обновлялись только после
+    // перезагрузки страницы (замечание владельца 01.12.2026: «нажимаю на
+    // погрузку, монетки улетают, а не отображаются сразу»).
+    let gamesChanged=false;
     try{
       for(const op of offlinePendingOps()){
         if(!live()||!navigator.onLine||currentUserStatus!=='active')break;
@@ -1187,6 +1193,7 @@
         try{
           const result=await client.submitLine(op,{operationScope:op.operationScope});
           if(!live())return;
+          if(result.outcome==='confirmed')gamesChanged=true;
           if(result.status)nasReceiptFloors.set(op.truckId,{truckId:op.truckId,shiftId:op.shiftId,cycle:Number(result.status.cycleRevision||0),ttn:Number(result.status.ttnRevision||0)});
           // The NAS transaction owns audit/history. Never deliver Firebase effects.
           const all=offlineJournalRead(),saved=all.find(x=>x.id===op.id&&x.status==='pending');
@@ -1219,7 +1226,18 @@
           break;
         }
       }
-    }finally{offlineReplayRunning=false;if(live())updateSyncUI();}
+    }finally{
+      offlineReplayRunning=false;if(live())updateSyncUI();
+      // Одно чтение игр на пачку подтверждённых действий: ETag-кэш вернёт
+      // 304, если сервер ничего не изменил. Если чтение уже шло до отправки,
+      // дожидаемся его и только потом просим свежее — иначе кошелёк остался
+      // бы со старым снимком.
+      if(gamesChanged&&live()){
+        const pending=nasGameRead;
+        void (pending?pending.catch(()=>{}):Promise.resolve()).then(()=>live()?refreshNasGames():null)
+          .catch(error=>{if(live())reportSyncError('nas-games',error);});
+      }
+    }
   }
 
   function nasCanWrite(){return nasAuthority.provider==='ubuntu';}
