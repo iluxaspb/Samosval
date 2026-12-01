@@ -123,17 +123,21 @@ test('навигация: шапка и «←» передаются в лобб
     'после входа/выхода из смены шапка перерисовывается');
 });
 
-test('дата в шапке сокращается до «01.12.2026 · День» и переживает перерисовку', () => {
+test('дата в шапке сокращается до «01.12 · День» и переживает перерисовку', () => {
   // Полная форма renderHeaderStats() («Смена от 01.12.2026 · День») в строке
-  // 28 px не помещается: дата обрезалась бы до «01.12.2…». Поэтому шапка
-  // снимает приставку «Смена от » и следит за узлом через MutationObserver.
+  // 28 px не помещается: замер на 393 px даёт 76 px текста при 63 свободных.
+  // Поэтому шапка снимает приставку «Смена от » и год, а за узлом следит
+  // MutationObserver — дату переписывает 18-line-ui.js при каждой сводке.
   const line = /const HEADER_DATE_PREFIX = (\/[^\n]+?\/[a-z]*);/.exec(navigation);
   assert.ok(line, 'в 19-navigation.js нет HEADER_DATE_PREFIX');
+  const yearLine = /const HEADER_DATE_YEAR = (\/[^\n]+?\/[a-z]*);/.exec(navigation);
+  assert.ok(yearLine, 'в 19-navigation.js нет HEADER_DATE_YEAR');
   const prefix = vm.runInNewContext(line[1]);
-  const strip = (text) => String(text).replace(prefix, '');
-  assert.equal(strip('Смена от 01.12.2026 · День'), '01.12.2026 · День');
-  assert.equal(strip('Смена от 01.12.2026'), '01.12.2026');
-  assert.equal(strip('01.12.2026 · День'), '01.12.2026 · День', 'повторное сокращение ничего не портит');
+  const year = vm.runInNewContext(yearLine[1]);
+  const strip = (text) => String(text).replace(prefix, '').replace(year, '$1.$2');
+  assert.equal(strip('Смена от 01.12.2026 · День'), '01.12 · День');
+  assert.equal(strip('Смена от 01.12.2026'), '01.12');
+  assert.equal(strip('01.12 · День'), '01.12 · День', 'повторное сокращение ничего не портит');
   assert.equal(strip('Смена не начата'), 'Смена не начата', 'до входа смены текст не трогаем');
   assert.match(navigation, /new MutationObserver\(/,
     'дату переписывает 18-line-ui.js, поэтому нужен наблюдатель за узлом');

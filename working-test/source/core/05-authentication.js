@@ -443,6 +443,8 @@
     if (tab === 'appsettings') renderAppSettingsIfActive();
     // Матрица разделов приветственного экрана (52-lobby-settings.js).
     if (tab === 'lobby' && typeof window.renderLobbySectionsAdmin === 'function') window.renderLobbySectionsAdmin();
+    // Ссылки и QR-коды «Поделиться приложением» (54-share-app.js).
+    if (tab === 'share' && typeof window.renderShareAppAdmin === 'function') window.renderShareAppAdmin();
   }
 
   // Регистрация обработчика откладывается до конца загрузки документа:

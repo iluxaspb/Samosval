@@ -28,7 +28,7 @@
   <!-- TEST-MODULE:style-04 -->
   <!-- TEST-MODULE:style-05 -->
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.14.0">
+  <meta name="working-test-version" content="1.15.0">
   <meta name="working-test-build" content="0000000000000000">
 </head>
 <body>
@@ -36,7 +36,7 @@
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.14.0</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.15.0</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -100,7 +100,7 @@
         <!-- «Сменить смену» и «Кто онлайн» на приветственном экране
              (50-lobby.js). Пока смена не выбрана, блок пуст. -->
         <div id="shiftHeaderLobby" class="lobby-header-lobby" hidden></div>
-        <span class="version-text" title="История изменений">Версия: 1.14.0</span>
+        <span class="version-text" title="История изменений">Версия: 1.15.0</span>
       </div>
     </div>
   </div>
@@ -261,6 +261,7 @@
       <button class="admin-tab-btn" onclick="switchAdminTab('users', this)">Юзеры</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('permissions', this)">Права</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('lobby', this)">🏠 Лобби</button>
+      <button class="admin-tab-btn" onclick="switchAdminTab('share', this)">📤 Поделиться</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('plugins', this)">🧩 Расширения</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('console', this)">🖥 Консоль</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('appsettings', this)">⚙️ Настройки</button>
@@ -293,6 +294,14 @@
       <div id="lobbySettingsRoot"></div>
     </div>
 
+    <!-- «Поделиться приложением» (решение владельца 01.12.2026): ссылки на
+         рабочую версию, тестовую и приложение для печати бланков + QR-коды.
+         Содержимое рисует 54-share-app.js, экран открывается при переходе
+         на вкладку «Поделиться». -->
+    <div id="admin-sub-share" class="admin-section">
+      <div id="shareAppRoot"></div>
+    </div>
+
     <div id="admin-sub-plugins" class="admin-section">
       <div class="section-title section-title-first">🧩 Менеджер расширений</div>
       <div class="plugins-note">Добавляйте сюда код новых функций. Они появятся в меню автоматически.</div>
@@ -307,13 +316,17 @@
       </div>
       <div class="console-actions">
         <button class="btn btn-secondary btn-small flex-1" onclick="consoleClear()">🗑 Очистить</button>
-        <button class="btn btn-quick btn-small flex-1" onclick="consoleCopy()">📋 Копировать всё</button>
+        <button class="btn btn-quick btn-small flex-1" onclick="consoleCopy()">📋 Копировать</button>
+        <button class="btn btn-secondary btn-small flex-1" onclick="consoleShare()">📤 Отправить</button>
       </div>
       <div class="console-filters">
         <button class="btn btn-quick btn-small console-filter-btn" data-console-filter="all" onclick="consoleFilter('all')">Все</button>
         <button class="btn btn-secondary btn-small console-filter-btn" data-console-filter="error" onclick="consoleFilter('error')">❌ Ошиб.</button>
         <button class="btn btn-secondary btn-small console-filter-btn" data-console-filter="warn" onclick="consoleFilter('warn')">⚠️ Варн.</button>
         <button class="btn btn-secondary btn-small console-filter-btn" data-console-filter="log" onclick="consoleFilter('log')">ℹ️ Логи</button>
+        <!-- «Сеть» — запросы к серверу (метод, путь, код, время). Отбор идёт по
+             источнику записи src:'net' (00-config-state.js). -->
+        <button class="btn btn-secondary btn-small console-filter-btn" data-console-filter="net" onclick="consoleFilter('net')">⇄ Сеть</button>
       </div>
       <div id="consoleView" class="console-view"></div>
     </div>

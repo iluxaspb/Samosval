@@ -279,7 +279,7 @@ body.lobby-back-open .tn-app {
 /* Действия по смене во второй строке шапки (50-lobby.js): компактные значки
    26×26 в строке 28 px. Длинных подписей нет — смысл держат aria-label/title,
    иначе строка не влезает в 393 px (решение владельца 01.12.2026). */
-.lobby-header-lobby { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto; align-self: flex-start; }
+.lobby-header-lobby { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto; align-self: flex-start; margin-right: 3px; }
 .lobby-header-lobby[hidden] { display: none !important; }
 .lobby-header-change, .lobby-header-online {
   width: 26px; height: 26px; min-width: 26px; min-height: 26px; padding: 0;

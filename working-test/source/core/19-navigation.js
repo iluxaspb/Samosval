@@ -1,15 +1,18 @@
   // Шапка в две плотные строки (решение владельца 01.12.2026). Во второй
   // строке 28 px рядом стоят дата смены, три цифры линии, значки смены и
-  // онлайн, счётчик заявок и версия — на 393 px это влезает только если
-  // дата записана коротко: «Смена от 01.12.2026 · День» → «01.12.2026 · День».
+  // онлайн, счётчик заявок и версия. Замер на 393 px: «Смена от 01.12.2026 ·
+  // День» требует 76 px, а свободно 63 — дата обрезалась до «01.12.2026, …».
+  // Поэтому в шапке дата записана без года: «01.12 · День» (55 px). Год
+  // смены виден в архиве и табеле, в шапке он не нужен.
   // Длинную форму ставит renderHeaderStats() (18-line-ui.js), поэтому
   // сокращаем ровно то, что попало в шапку, и не трогаем сам источник данных.
   const HEADER_DATE_PREFIX = /^\s*Смена\s+от\s+/i;
+  const HEADER_DATE_YEAR = /^(\d{2})\.(\d{2})\.\d{4}/;
   function compactHeaderDate(node) {
     if (!node) return false;
     const text = String(node.textContent || '');
     if (!HEADER_DATE_PREFIX.test(text)) return false;
-    const short = text.replace(HEADER_DATE_PREFIX, '');
+    const short = text.replace(HEADER_DATE_PREFIX, '').replace(HEADER_DATE_YEAR, '$1.$2');
     if (short === text || !short) return false;
     node.textContent = short;
     return true;
