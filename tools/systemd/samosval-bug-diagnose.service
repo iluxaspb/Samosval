@@ -9,9 +9,8 @@ Type=oneshot
 # Служба работает от владельца: у него есть доступ к docker без sudo,
 # к рабочей копии репозитория и к конфигурации OpenCode с ключом шлюза.
 User=iluxa
-# Каталог — рабочая копия с веткой жалоб.
-# После слияния в основную копию путь меняется на /home/iluxa/Samosval-repo-main.
-WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/bug-reports
+# Каталог — рабочая копия с веткой release/working-test (тестовый канал).
+WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/testline-direction-material
 ExecStart=/usr/bin/node tools/bug-diagnose.mjs --once
 # Один проход может включать прогон тестов (до 60 с на файл), поэтому запас по времени.
 TimeoutStartSec=300
