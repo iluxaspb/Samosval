@@ -5172,7 +5172,29 @@ function addTruckPhone(id){
     if(state.shift?.isActive)return;
     startShiftInFlight=true;
     try {
-      if(isNasRuntime()){await nasBusinessCommand('start','current',{objectId:objId,workShift});await nasRefreshLine();closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;}
+      if(isNasRuntime()){
+        // Параллельные смены: старый маршрут start разрешает одну смену на всё
+        // пространство и отказывает 409 shift-already-active, если смена уже
+        // открыта другим. v2 создаёт смену по «объект + дата + тип» и сразу
+        // делает создателя участником — мастер открывает свою смену при
+        // открытой смене администратора (замечание владельца 01.12.2026:
+        // «нажимает, выбирает дневную — и ничего не происходит»).
+        if(typeof window.__wtCreateShiftV2==='function'&&typeof nasV2ShiftsEnabled==='function'&&nasV2ShiftsEnabled()){
+          const created=await window.__wtCreateShiftV2({
+            objectId:objId,
+            workDate:new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
+            shiftType:workShift,
+            cycleMinutes:Math.min(10080,Math.max(15,Math.round(Number(settings.cycleMinutes)||15)))
+          });
+          if(!created||created.ok!==true){
+            showError(created&&created.message?created.message:'Не удалось открыть смену. Попробуйте ещё раз.');
+            return;
+          }
+          await nasRefreshLine();
+          closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;
+        }
+        await nasBusinessCommand('start','current',{objectId:objId,workShift});await nasRefreshLine();closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;
+      }
       await cleanupOldShiftData(); await clearAllNotifications();
       let sid = 'shift_' + Date.now();
       const startedAt=Date.now();
@@ -6980,6 +7002,14 @@ function addTruckPhone(id){
     return (typeof window !== 'undefined' && window.__wtLobby) || null;
   }
 
+  // Лист «Кто онлайн» показывает заявки сверху. Когда список заявок
+  // меняется в лобби, открытый лист перерисовывается сразу — иначе решение
+  // по одной заявке оставляло бы в листе устаревшую строку до таймера.
+  function refreshOnlineRequests() {
+    if (!onlineScreen || typeof onlineScreen.refreshRequests !== 'function') return;
+    try { onlineScreen.refreshRequests(); } catch (_) { /* лист обновится сам */ }
+  }
+
   function openLobbyRoute(id) {
     const routes = ensureLobbyRoutes();
     if (!routes) return { ok: false, id: id, code: 'unavailable' };
@@ -7152,6 +7182,7 @@ function addTruckPhone(id){
       window.__wtRenderDetachedTrips = hideDetachedTrips;
       // Без v2-моста занятый самосвал добавляется старым путём: v2-функции нет.
       delete window.__wtAddTruckToShift;
+      delete window.__wtCreateShiftV2;
       const button = document.getElementById('shiftManagementBtn');
       if (button) button.hidden = false;
       return null;
@@ -7336,7 +7367,13 @@ function addTruckPhone(id){
             }
             return out;
           },
-          onIncoming: function (row) { try { lobby.notifyRequest(row); } catch (_) { /* окно не критично */ } },
+          onIncoming: function (row) {
+            try { lobby.notifyRequest(row); } catch (_) { /* окно не критично */ }
+            refreshOnlineRequests();
+          },
+          // Список заявок поменялся (пришла, одобрена, отклонена) — открытый
+          // лист «Кто онлайн» обновляется сразу, а не по таймеру.
+          onChanged: function () { refreshOnlineRequests(); },
           onOpenShift: function (row) {
             const shiftId = row && (row.shiftId || row.id);
             if (!shiftId) return;
@@ -7390,6 +7427,22 @@ function addTruckPhone(id){
           mount: document.getElementById('onlineSheet'),
           transport: presenceTransport,
           now: function () { return Date.now(); },
+          // Заявки в мои смены — сверху листа (решение владельца 01.12.2026):
+          // красная цифра на значке связи ведёт именно сюда, и решать заявку
+          // можно здесь же, не уходя в лобби. Список и решения остаются у
+          // лобби — второго источника и второго набора правил не появляется.
+          requests: function () {
+            const screen = currentLobby();
+            if (!screen || typeof screen.state !== 'function') return [];
+            try { return screen.state().incoming || []; } catch (_) { return []; }
+          },
+          onDecide: function (row, decision) {
+            const screen = currentLobby();
+            if (!screen) return Promise.resolve({ ok: false, code: 'lobby-unavailable' });
+            if (decision === 'approve') return screen.approve(row);
+            if (decision === 'reject-shift') return screen.reject(row, 'shift');
+            return screen.reject(row, 'now');
+          },
           // Число людей онлайн показывается прямо в значке связи в шапке.
           onCount: function (total) { setHeaderOnlineCount(total); },
           // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
@@ -7414,10 +7467,47 @@ function addTruckPhone(id){
         if (shiftTransferUi) shiftTransferUi.render();
         else hideDetachedTrips();
       };
+      // Открытие своей смены при уже открытой чужой. Старый маршрут start
+      // разрешает одну смену на всё пространство и отвечает 409
+      // shift-already-active, поэтому у мастера кнопка «Открыть смену» молчала
+      // (замечание владельца 01.12.2026). v2 создаёт параллельную смену по
+      // «объект + дата + тип» и сразу делает создателя участником, а понятный
+      // текст отказа приходит вместе с результатом.
+      window.__wtCreateShiftV2 = function (input) {
+        if (!shiftManagement) return Promise.resolve({ ok: false, code: 'transport-unavailable', message: 'Смены ещё загружаются. Подождите немного и повторите.' });
+        const settings = input || {};
+        return shiftManagement.createShift({
+          objectId: settings.objectId,
+          workDate: settings.workDate,
+          shiftType: settings.shiftType,
+          cycleMinutes: settings.cycleMinutes
+        }).then(function (result) {
+          if (!result || result.ok !== true) {
+            return Object.assign({ ok: false }, result || {}, {
+              message: shiftManagement.describe(result) || 'Не удалось открыть смену. Попробуйте ещё раз.'
+            });
+          }
+          const shift = result.result && result.result.shift ? result.result.shift : null;
+          const shiftId = shift && shift.shiftId ? shift.shiftId : '';
+          // Новый список смен с сервера, затем новая смена становится рабочей:
+          // человек сразу видит свою линию, а не ждёт следующего опроса.
+          return Promise.resolve(bridge.transport.listShifts({})).then(function (list) {
+            if (list && list.ok === true && shiftId) {
+              try {
+                if (typeof bridge.store.markShiftOpen === 'function') bridge.store.markShiftOpen(shiftId);
+                else bridge.store.selectShift(shiftId);
+                if (typeof window.__wtRenderShiftStrip === 'function') window.__wtRenderShiftStrip();
+              } catch (_) { /* выбор догонит следующий список */ }
+            }
+            return result;
+          }, function () { return result; });
+        }, function () {
+          return { ok: false, code: 'transport-failed', message: 'Не удалось связаться с сервером. Проверьте связь и повторите.' };
+        });
+      };
       // Добавление самосвала на линию в режиме v2 идёт через v2-транспорт:
       // занятый самосвал получает предупреждение или крупный confirm перевода.
-      window.__wtAddTruckToShift = function (truckId) {
-        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
+      window.__wtAddTruckToShift = function (truckId) {        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
         return shiftTransferUi.addTruckToShift({ truckId: truckId }).then(function (result) {
           if (!result.ok && result.code !== 'truck-assigned-to-other-shift' && !result.cancelled) {
             if (typeof showError === 'function') showError(result.message);
@@ -14073,6 +14163,22 @@ window.addEventListener('DOMContentLoaded',()=>{
       action.dataset.action = button.action || 'none';
       action.dataset.shiftId = shiftIdOf(row);
       if (button.enabled) action.addEventListener('click', function () { return onShiftAction(row); });
+      // Ждём одобрения — отзыв живёт в этой же карточке. Отдельного блока
+      // «Мои заявки» больше нет: две карточки одной смены путали (замечание
+      // владельца 01.12.2026: «должно быть одна карточка»).
+      if (button.state === 'pending') {
+        const withdraw = el('button', 'lobby-btn lobby-btn-ghost lobby-btn-withdraw', 'Отозвать');
+        withdraw.type = 'button';
+        withdraw.dataset.action = 'withdraw';
+        withdraw.dataset.shiftId = shiftIdOf(row);
+        withdraw.addEventListener('click', function () {
+          const request = state.myRequests.find(item => shiftIdOf(item) === shiftIdOf(row));
+          return withdrawRequest(request || row);
+        });
+        card.appendChild(action);
+        card.appendChild(withdraw);
+        return card;
+      }
       card.appendChild(action);
       return card;
     }
@@ -14295,13 +14401,8 @@ window.addEventListener('DOMContentLoaded',()=>{
       }
       screen.appendChild(shifts);
 
-      // 2. Мои заявки.
-      if (state.myRequests.length) {
-        const mine = el('div', 'lobby-block lobby-my-requests');
-        mine.appendChild(sectionTitle('Мои заявки'));
-        state.myRequests.forEach(row => mine.appendChild(requestRow(row)));
-        screen.appendChild(mine);
-      }
+      // 2. Заявки больше не рисуются отдельным блоком: состояние ожидания и
+      // отзыв живут в карточке смены (решение владельца 01.12.2026).
 
       // 3. Заявки в мои смены — только тем, кто может решать.
       if (canSeeIncoming() && state.incoming.length) {
@@ -14578,7 +14679,12 @@ window.addEventListener('DOMContentLoaded',()=>{
     // ---------- данные ----------
 
     function setShifts(rows) {
-      state.shifts = Array.isArray(rows) ? rows.filter(isRecord).slice() : [];
+      // Каждая строка — своя копия: лобби меняет у неё `joinState` (заявка
+      // отправлена, отозвана), и общий объект списка смен не должен из-за
+      // этого меняться у того, кто его передал.
+      state.shifts = Array.isArray(rows)
+        ? rows.filter(isRecord).map(row => Object.assign({}, row))
+        : [];
       state.ready = true;
       // Ожидающие заявки видны и без отдельного ответа: сервер отдаёт их в
       // списке состоянием `pending`.
@@ -15241,6 +15347,12 @@ window.addEventListener('DOMContentLoaded',()=>{
       ? config.clearInterval : (typeof root.clearInterval === 'function' ? root.clearInterval.bind(root) : null);
     const visibilityTarget = config.visibilityTarget || root;
     const onClose = typeof config.onClose === 'function' ? config.onClose : function () {};
+    // Заявки в мои смены показываются прямо здесь, сверху листа (решение
+    // владельца 01.12.2026): красная цифра на значке связи вела в лист, где
+    // заявок не было, и одобрить их было нечем. Список и решение приходят
+    // снаружи — этот экран ничего не решает сам.
+    const readRequests = typeof config.requests === 'function' ? config.requests : function () { return []; };
+    const decideRequest = typeof config.onDecide === 'function' ? config.onDecide : null;
     const refreshMs = Number.isSafeInteger(config.refreshMs) && config.refreshMs >= 1000 ? config.refreshMs : REFRESH_MS;
 
     const state = {
@@ -15251,7 +15363,11 @@ window.addEventListener('DOMContentLoaded',()=>{
       groups: [],
       readAt: null,
       timer: null,
-      visibility: null
+      visibility: null,
+      // Ожидающие заявки и ключ той, по которой сейчас идёт решение: во время
+      // запроса её кнопки гаснут, чтобы не отправить команду дважды.
+      requests: [],
+      deciding: ''
     };
 
     function onlineNow() {
@@ -15305,6 +15421,109 @@ window.addEventListener('DOMContentLoaded',()=>{
       return box;
     }
 
+    // ---------- заявки в мои смены ----------
+
+    // Один человек на одну смену — одна строка: ключ тот же, что у лобби.
+    function requestKey(row) {
+      return String(row && row.uid || '') + '/' + String(row && row.shiftId || '');
+    }
+
+    function requestPerson(row) {
+      if (isNonEmptyString(row && row.displayName)) return row.displayName;
+      if (isNonEmptyString(row && row.name)) return row.name;
+      return UNKNOWN_PERSON;
+    }
+
+    function requestShift(row) {
+      const shift = isRecord(row && row.shift) ? row.shift : null;
+      if (shift && isNonEmptyString(shift.objectName)) return shift.objectName;
+      if (isNonEmptyString(row && row.objectName)) return row.objectName;
+      return '';
+    }
+
+    function requestRole(row) {
+      const role = row && (row.targetRole || row.role);
+      return isNonEmptyString(role) ? roleLabel(role) : UNKNOWN_ROLE;
+    }
+
+    // Список заявок читается при каждой отрисовке: лобби — единственный
+    // владелец этого списка, экран ничего не запоминает между обновлениями.
+    function readPending() {
+      let rows = [];
+      try { rows = readRequests(); } catch (_) { rows = []; }
+      if (!Array.isArray(rows)) return [];
+      return rows.filter(row => isRecord(row) && (!row.status || row.status === 'pending'));
+    }
+
+    function requestRow(row) {
+      const key = requestKey(row);
+      const box = el('div', 'online-request');
+      box.dataset.requestKey = key;
+      const head = el('div', 'online-request-head');
+      head.appendChild(el('div', 'online-request-name', requestPerson(row)));
+      head.appendChild(el('span', 'online-chip', requestRole(row)));
+      box.appendChild(head);
+      const shiftName = requestShift(row);
+      if (shiftName) box.appendChild(el('div', 'online-request-meta', shiftName));
+      if (!decideRequest || row.canDecide === false) {
+        box.appendChild(el('div', 'online-request-meta', 'Решает администратор'));
+        return box;
+      }
+      const busy = state.deciding === key;
+      const actions = el('div', 'online-request-actions');
+      const approve = el('button', 'online-req-btn is-ok', 'Одобрить');
+      approve.type = 'button';
+      approve.dataset.action = 'approve';
+      approve.dataset.requestKey = key;
+      approve.disabled = busy;
+      approve.addEventListener('click', function () { return decide(row, 'approve'); });
+      const reject = el('button', 'online-req-btn', 'Отклонить');
+      reject.type = 'button';
+      reject.dataset.action = 'reject-now';
+      reject.dataset.requestKey = key;
+      reject.disabled = busy;
+      reject.addEventListener('click', function () { return decide(row, 'reject-now'); });
+      const rejectShift = el('button', 'online-req-btn is-danger', 'Отклонить на эту смену');
+      rejectShift.type = 'button';
+      rejectShift.dataset.action = 'reject-shift';
+      rejectShift.dataset.requestKey = key;
+      rejectShift.disabled = busy;
+      rejectShift.addEventListener('click', function () { return decide(row, 'reject-shift'); });
+      actions.appendChild(approve);
+      actions.appendChild(reject);
+      actions.appendChild(rejectShift);
+      box.appendChild(actions);
+      return box;
+    }
+
+    function requestsBlock(rows) {
+      const block = el('div', 'online-requests');
+      const head = el('div', 'online-requests-head');
+      head.appendChild(el('div', 'online-requests-title', 'Заявки в мои смены'));
+      head.appendChild(el('span', 'online-chip is-warn', String(rows.length)));
+      block.appendChild(head);
+      rows.forEach(row => block.appendChild(requestRow(row)));
+      return block;
+    }
+
+    // Решение по заявке: подтверждение и сама команда — в лобби, здесь только
+    // вызов и мгновенное обновление списка. Пока идёт запрос, кнопки этой
+    // строки погашены.
+    async function decide(row, decision) {
+      if (!decideRequest) return null;
+      const key = requestKey(row);
+      if (state.deciding) return null;
+      state.deciding = key;
+      state.requests = readPending();
+      render();
+      let result = null;
+      try { result = await decideRequest(row, decision); } catch (_) { result = null; }
+      state.deciding = '';
+      state.requests = readPending();
+      render();
+      return result;
+    }
+
     function render() {
       if (!mount) return null;
       clear(mount);
@@ -15336,6 +15555,10 @@ window.addEventListener('DOMContentLoaded',()=>{
       sheet.appendChild(head);
 
       const body = el('div', 'online-body');
+      // Заявки — первыми: владелец пришёл сюда по красной цифре и должен
+      // увидеть, кого добавлять, раньше списка людей (решение 01.12.2026).
+      state.requests = readPending();
+      if (state.requests.length) body.appendChild(requestsBlock(state.requests));
       if (state.error) {
         const error = el('div', 'online-error');
         error.appendChild(el('div', 'online-error-text', state.error));
@@ -15475,6 +15698,13 @@ window.addEventListener('DOMContentLoaded',()=>{
         render();
         return api;
       },
+      // Список заявок изменился снаружи (пришла новая, её одобрили в лобби):
+      // перерисовываем открытый лист сразу, а не ждём опроса.
+      refreshRequests: function () {
+        state.requests = readPending();
+        if (state.open) render();
+        return state.requests.slice();
+      },
       destroy: function () {
         closeScreen();
         clear(mount);
@@ -15485,7 +15715,9 @@ window.addEventListener('DOMContentLoaded',()=>{
           loading: state.loading,
           error: state.error,
           groups: state.groups.slice(),
-          readAt: state.readAt
+          readAt: state.readAt,
+          requests: state.requests.slice(),
+          deciding: state.deciding
         };
       }
     };

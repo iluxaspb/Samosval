@@ -173,7 +173,9 @@ function makeScreen(overrides) {
     setInterval: timers.setInterval,
     clearInterval: timers.clearInterval,
     visibilityTarget: opts.visibilityTarget || new FakeElement('div'),
-    onDiagnostics: opts.onDiagnostics
+    onDiagnostics: opts.onDiagnostics,
+    requests: opts.requests,
+    onDecide: opts.onDecide
   });
   return { screen, mount, calls, timers };
 }
@@ -496,4 +498,93 @@ test('в шапке листа есть маленькая «Диагности�
   return diag[0].dispatch('click').then(() => {
     assert.equal(called, 1, 'нажатие открывает диагностику');
   });
+});
+
+// Замечание владельца 01.12.2026: красная цифра заявок на значке связи вела в
+// лист «Кто сейчас онлайн», где заявок не было — одобрить их было нечем.
+// Теперь заявки стоят сверху листа, с теми же кнопками, что в лобби.
+function sampleRequests() {
+  return [
+    { uid: 'u2', displayName: 'Пётр', role: 'master', shiftId: 'shift_a',
+      shift: { objectName: 'Сетевая ул.' }, status: 'pending', canDecide: true },
+    { uid: 'u4', displayName: 'Сергей', role: 'lopater', shiftId: 'shift_a',
+      shift: { objectName: 'Сетевая ул.' }, status: 'pending', canDecide: false }
+  ];
+}
+
+test('заявки показываются сверху листа, до групп людей', () => {
+  const built = makeScreen({ requests: () => sampleRequests() });
+  built.screen.open();
+  const body = byClass(built.mount, 'online-body')[0];
+  const block = byClass(body, 'online-requests')[0];
+  assert.ok(block, 'блок заявок есть');
+  assert.equal(body.children[0], block, 'блок стоит первым в теле листа');
+  assert.deepEqual(texts(block, 'online-request-name'), ['Пётр', 'Сергей']);
+  assert.equal(byClass(block, 'online-requests-title')[0].textContent, 'Заявки в мои смены');
+  assert.equal(byClass(block, 'online-request-meta')[0].textContent, 'Сетевая ул.');
+  // Роль и название смены видны: администратор решает, кого добавляет.
+  assert.deepEqual(texts(block, 'online-chip').slice(1), ['Мастер', 'Лопатер']);
+});
+
+test('по заявке можно одобрить и отклонить прямо в листе', () => {
+  const decisions = [];
+  const built = makeScreen({
+    requests: () => sampleRequests(),
+    onDecide: (row, decision) => { decisions.push([row.uid, decision]); return Promise.resolve({ ok: true }); }
+  });
+  built.screen.open();
+  const block = byClass(built.mount, 'online-requests')[0];
+  const approve = byAction(block, 'approve')[0];
+  const reject = byAction(block, 'reject-now')[0];
+  const rejectShift = byAction(block, 'reject-shift')[0];
+  assert.ok(approve && reject && rejectShift, 'все три решения на месте');
+  assert.equal(approve.textContent, 'Одобрить');
+  assert.equal(reject.textContent, 'Отклонить');
+  assert.equal(rejectShift.textContent, 'Отклонить на эту смену');
+  return approve.dispatch('click')
+    .then(() => reject.dispatch('click'))
+    .then(() => rejectShift.dispatch('click'))
+    .then(() => {
+      assert.deepEqual(decisions, [['u2', 'approve'], ['u2', 'reject-now'], ['u2', 'reject-shift']]);
+    });
+});
+
+test('заявку, которую решает другой, лист не подписывает кнопками', () => {
+  const built = makeScreen({ requests: () => sampleRequests() });
+  built.screen.open();
+  const rows = byClass(built.mount, 'online-request');
+  const second = rows[1];
+  assert.equal(byClass(second, 'online-req-btn').length, 0, 'кнопок решения нет');
+  assert.match(second.textContent, /Решает администратор/);
+});
+
+test('когда заявок нет, блока нет и лист выглядит как раньше', async () => {
+  const built = makeScreen({ requests: () => [] });
+  built.screen.open();
+  built.screen.setOverview(sampleOverview());
+  assert.equal(byClass(built.mount, 'online-requests').length, 0);
+  assert.ok(byClass(built.mount, 'online-group').length >= 2, 'группы людей на месте');
+});
+
+test('решение обновляет список заявок и снимает ожидание', async () => {
+  let rows = sampleRequests();
+  const built = makeScreen({
+    requests: () => rows,
+    onDecide: () => { rows = rows.slice(1); return Promise.resolve({ ok: true }); }
+  });
+  built.screen.open();
+  assert.equal(byClass(built.mount, 'online-request').length, 2);
+  await byAction(built.mount, 'approve')[0].dispatch('click');
+  assert.equal(byClass(built.mount, 'online-request').length, 1, 'решение сразу убирает строку');
+  assert.equal(built.screen.state().deciding, '', 'ожидание снято');
+});
+
+test('заявки обновляются снаружи без переоткрытия листа', () => {
+  let rows = [];
+  const built = makeScreen({ requests: () => rows });
+  built.screen.open();
+  assert.equal(byClass(built.mount, 'online-requests').length, 0);
+  rows = sampleRequests();
+  built.screen.refreshRequests();
+  assert.equal(byClass(built.mount, 'online-request').length, 2, 'новая заявка видна сразу');
 });

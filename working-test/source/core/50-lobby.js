@@ -560,6 +560,22 @@
       action.dataset.action = button.action || 'none';
       action.dataset.shiftId = shiftIdOf(row);
       if (button.enabled) action.addEventListener('click', function () { return onShiftAction(row); });
+      // Ждём одобрения — отзыв живёт в этой же карточке. Отдельного блока
+      // «Мои заявки» больше нет: две карточки одной смены путали (замечание
+      // владельца 01.12.2026: «должно быть одна карточка»).
+      if (button.state === 'pending') {
+        const withdraw = el('button', 'lobby-btn lobby-btn-ghost lobby-btn-withdraw', 'Отозвать');
+        withdraw.type = 'button';
+        withdraw.dataset.action = 'withdraw';
+        withdraw.dataset.shiftId = shiftIdOf(row);
+        withdraw.addEventListener('click', function () {
+          const request = state.myRequests.find(item => shiftIdOf(item) === shiftIdOf(row));
+          return withdrawRequest(request || row);
+        });
+        card.appendChild(action);
+        card.appendChild(withdraw);
+        return card;
+      }
       card.appendChild(action);
       return card;
     }
@@ -782,13 +798,8 @@
       }
       screen.appendChild(shifts);
 
-      // 2. Мои заявки.
-      if (state.myRequests.length) {
-        const mine = el('div', 'lobby-block lobby-my-requests');
-        mine.appendChild(sectionTitle('Мои заявки'));
-        state.myRequests.forEach(row => mine.appendChild(requestRow(row)));
-        screen.appendChild(mine);
-      }
+      // 2. Заявки больше не рисуются отдельным блоком: состояние ожидания и
+      // отзыв живут в карточке смены (решение владельца 01.12.2026).
 
       // 3. Заявки в мои смены — только тем, кто может решать.
       if (canSeeIncoming() && state.incoming.length) {
@@ -1065,7 +1076,12 @@
     // ---------- данные ----------
 
     function setShifts(rows) {
-      state.shifts = Array.isArray(rows) ? rows.filter(isRecord).slice() : [];
+      // Каждая строка — своя копия: лобби меняет у неё `joinState` (заявка
+      // отправлена, отозвана), и общий объект списка смен не должен из-за
+      // этого меняться у того, кто его передал.
+      state.shifts = Array.isArray(rows)
+        ? rows.filter(isRecord).map(row => Object.assign({}, row))
+        : [];
       state.ready = true;
       // Ожидающие заявки видны и без отдельного ответа: сервер отдаёт их в
       // списке состоянием `pending`.

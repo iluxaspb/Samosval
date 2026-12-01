@@ -204,6 +204,12 @@
       ? config.clearInterval : (typeof root.clearInterval === 'function' ? root.clearInterval.bind(root) : null);
     const visibilityTarget = config.visibilityTarget || root;
     const onClose = typeof config.onClose === 'function' ? config.onClose : function () {};
+    // Заявки в мои смены показываются прямо здесь, сверху листа (решение
+    // владельца 01.12.2026): красная цифра на значке связи вела в лист, где
+    // заявок не было, и одобрить их было нечем. Список и решение приходят
+    // снаружи — этот экран ничего не решает сам.
+    const readRequests = typeof config.requests === 'function' ? config.requests : function () { return []; };
+    const decideRequest = typeof config.onDecide === 'function' ? config.onDecide : null;
     const refreshMs = Number.isSafeInteger(config.refreshMs) && config.refreshMs >= 1000 ? config.refreshMs : REFRESH_MS;
 
     const state = {
@@ -214,7 +220,11 @@
       groups: [],
       readAt: null,
       timer: null,
-      visibility: null
+      visibility: null,
+      // Ожидающие заявки и ключ той, по которой сейчас идёт решение: во время
+      // запроса её кнопки гаснут, чтобы не отправить команду дважды.
+      requests: [],
+      deciding: ''
     };
 
     function onlineNow() {
@@ -268,6 +278,109 @@
       return box;
     }
 
+    // ---------- заявки в мои смены ----------
+
+    // Один человек на одну смену — одна строка: ключ тот же, что у лобби.
+    function requestKey(row) {
+      return String(row && row.uid || '') + '/' + String(row && row.shiftId || '');
+    }
+
+    function requestPerson(row) {
+      if (isNonEmptyString(row && row.displayName)) return row.displayName;
+      if (isNonEmptyString(row && row.name)) return row.name;
+      return UNKNOWN_PERSON;
+    }
+
+    function requestShift(row) {
+      const shift = isRecord(row && row.shift) ? row.shift : null;
+      if (shift && isNonEmptyString(shift.objectName)) return shift.objectName;
+      if (isNonEmptyString(row && row.objectName)) return row.objectName;
+      return '';
+    }
+
+    function requestRole(row) {
+      const role = row && (row.targetRole || row.role);
+      return isNonEmptyString(role) ? roleLabel(role) : UNKNOWN_ROLE;
+    }
+
+    // Список заявок читается при каждой отрисовке: лобби — единственный
+    // владелец этого списка, экран ничего не запоминает между обновлениями.
+    function readPending() {
+      let rows = [];
+      try { rows = readRequests(); } catch (_) { rows = []; }
+      if (!Array.isArray(rows)) return [];
+      return rows.filter(row => isRecord(row) && (!row.status || row.status === 'pending'));
+    }
+
+    function requestRow(row) {
+      const key = requestKey(row);
+      const box = el('div', 'online-request');
+      box.dataset.requestKey = key;
+      const head = el('div', 'online-request-head');
+      head.appendChild(el('div', 'online-request-name', requestPerson(row)));
+      head.appendChild(el('span', 'online-chip', requestRole(row)));
+      box.appendChild(head);
+      const shiftName = requestShift(row);
+      if (shiftName) box.appendChild(el('div', 'online-request-meta', shiftName));
+      if (!decideRequest || row.canDecide === false) {
+        box.appendChild(el('div', 'online-request-meta', 'Решает администратор'));
+        return box;
+      }
+      const busy = state.deciding === key;
+      const actions = el('div', 'online-request-actions');
+      const approve = el('button', 'online-req-btn is-ok', 'Одобрить');
+      approve.type = 'button';
+      approve.dataset.action = 'approve';
+      approve.dataset.requestKey = key;
+      approve.disabled = busy;
+      approve.addEventListener('click', function () { return decide(row, 'approve'); });
+      const reject = el('button', 'online-req-btn', 'Отклонить');
+      reject.type = 'button';
+      reject.dataset.action = 'reject-now';
+      reject.dataset.requestKey = key;
+      reject.disabled = busy;
+      reject.addEventListener('click', function () { return decide(row, 'reject-now'); });
+      const rejectShift = el('button', 'online-req-btn is-danger', 'Отклонить на эту смену');
+      rejectShift.type = 'button';
+      rejectShift.dataset.action = 'reject-shift';
+      rejectShift.dataset.requestKey = key;
+      rejectShift.disabled = busy;
+      rejectShift.addEventListener('click', function () { return decide(row, 'reject-shift'); });
+      actions.appendChild(approve);
+      actions.appendChild(reject);
+      actions.appendChild(rejectShift);
+      box.appendChild(actions);
+      return box;
+    }
+
+    function requestsBlock(rows) {
+      const block = el('div', 'online-requests');
+      const head = el('div', 'online-requests-head');
+      head.appendChild(el('div', 'online-requests-title', 'Заявки в мои смены'));
+      head.appendChild(el('span', 'online-chip is-warn', String(rows.length)));
+      block.appendChild(head);
+      rows.forEach(row => block.appendChild(requestRow(row)));
+      return block;
+    }
+
+    // Решение по заявке: подтверждение и сама команда — в лобби, здесь только
+    // вызов и мгновенное обновление списка. Пока идёт запрос, кнопки этой
+    // строки погашены.
+    async function decide(row, decision) {
+      if (!decideRequest) return null;
+      const key = requestKey(row);
+      if (state.deciding) return null;
+      state.deciding = key;
+      state.requests = readPending();
+      render();
+      let result = null;
+      try { result = await decideRequest(row, decision); } catch (_) { result = null; }
+      state.deciding = '';
+      state.requests = readPending();
+      render();
+      return result;
+    }
+
     function render() {
       if (!mount) return null;
       clear(mount);
@@ -299,6 +412,10 @@
       sheet.appendChild(head);
 
       const body = el('div', 'online-body');
+      // Заявки — первыми: владелец пришёл сюда по красной цифре и должен
+      // увидеть, кого добавлять, раньше списка людей (решение 01.12.2026).
+      state.requests = readPending();
+      if (state.requests.length) body.appendChild(requestsBlock(state.requests));
       if (state.error) {
         const error = el('div', 'online-error');
         error.appendChild(el('div', 'online-error-text', state.error));
@@ -438,6 +555,13 @@
         render();
         return api;
       },
+      // Список заявок изменился снаружи (пришла новая, её одобрили в лобби):
+      // перерисовываем открытый лист сразу, а не ждём опроса.
+      refreshRequests: function () {
+        state.requests = readPending();
+        if (state.open) render();
+        return state.requests.slice();
+      },
       destroy: function () {
         closeScreen();
         clear(mount);
@@ -448,7 +572,9 @@
           loading: state.loading,
           error: state.error,
           groups: state.groups.slice(),
-          readAt: state.readAt
+          readAt: state.readAt,
+          requests: state.requests.slice(),
+          deciding: state.deciding
         };
       }
     };

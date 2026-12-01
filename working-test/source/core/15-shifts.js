@@ -14,7 +14,29 @@
     if(state.shift?.isActive)return;
     startShiftInFlight=true;
     try {
-      if(isNasRuntime()){await nasBusinessCommand('start','current',{objectId:objId,workShift});await nasRefreshLine();closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;}
+      if(isNasRuntime()){
+        // Параллельные смены: старый маршрут start разрешает одну смену на всё
+        // пространство и отказывает 409 shift-already-active, если смена уже
+        // открыта другим. v2 создаёт смену по «объект + дата + тип» и сразу
+        // делает создателя участником — мастер открывает свою смену при
+        // открытой смене администратора (замечание владельца 01.12.2026:
+        // «нажимает, выбирает дневную — и ничего не происходит»).
+        if(typeof window.__wtCreateShiftV2==='function'&&typeof nasV2ShiftsEnabled==='function'&&nasV2ShiftsEnabled()){
+          const created=await window.__wtCreateShiftV2({
+            objectId:objId,
+            workDate:new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
+            shiftType:workShift,
+            cycleMinutes:Math.min(10080,Math.max(15,Math.round(Number(settings.cycleMinutes)||15)))
+          });
+          if(!created||created.ok!==true){
+            showError(created&&created.message?created.message:'Не удалось открыть смену. Попробуйте ещё раз.');
+            return;
+          }
+          await nasRefreshLine();
+          closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;
+        }
+        await nasBusinessCommand('start','current',{objectId:objId,workShift});await nasRefreshLine();closeStartShiftModal();showToastEl('Смена начата',false);openTabelShiftForLine(objName,objId);return;
+      }
       await cleanupOldShiftData(); await clearAllNotifications();
       let sid = 'shift_' + Date.now();
       const startedAt=Date.now();

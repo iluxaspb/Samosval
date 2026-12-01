@@ -1628,3 +1628,30 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Ловушка — «непустой список = есть смена».** Раньше `nasV2Visible` означал «в списке есть элементы». Теперь это «есть смена, куда пускают», а `nasV2Listed` — «список непустой». Не путать: первый управляет сбросом отказа v1, второй — тем, кто владеет линией.
 
 **Проверки.** `shift-contexts.test.mjs` (+5), `43-shift-selector.test.mjs` (+2), `v2-bridge-default.test.mjs` (+3), `39-line-calm.test.mjs` (+1, два старых переписаны под `nasV2Listed`), браузерный `tests/global/non-member-calm-browser.py` на собранной странице. Всего: `working-test/source/core/*.test.mjs` — 735 pass, `tests/tabel-v2/*.test.mjs` — 192 pass.
+
+## 118. 01.12.2026: одна карточка заявки, заявки в «Кто онлайн», мастер открывает свою смену (выпуск 1.17.4)
+
+**Симптомы (три замечания владельца сразу).**
+1. Мастер нажал «Присоединиться» и ждёт одобрения — под карточкой смены появился второй блок «Мои заявки» с той же сменой и кнопкой «Отозвать». Две карточки одной смены, непонятно, какая главная.
+2. Администратор видел красную цифру заявок на значке связи, но нажатие открывало лист «Кто сейчас онлайн» без заявок: одобрить можно было только через лобби, найдя блок ниже списка смен.
+3. Мастер в лобби выбирал объект и «дневная» — «ничего не происходит», смена не открывается.
+
+**Причина №1 и №2.** «Мои заявки» были отдельным блоком в `50-lobby.js` (`render()`, шаг 2), хотя состояние ожидания уже есть в карточке смены (`buttonFor` → `joinState === 'pending'`). Заявки в мои смены (`incomingRow`) жили только в лобби, а лист «Кто онлайн» (`51-online.js`) о них не знал — при этом красная цифра (`renderHeader` → `.lobby-header-badge`) вела именно в лист.
+
+**Причина №3 — не права, а маршрут.** `startShiftWithObject` (`15-shifts.js`) при `isNasRuntime()` шёл старым путём `nasBusinessCommand('start')` → `POST /api/v1/.../start`. `startShiftOperation` (`server/src/shift-start.mjs`) разрешает одну смену на всё рабочее пространство и отвечает `409 shift-already-active`, если открыта чужая. Право `start_shift` у мастера есть, параллельные смены живут в v2 (`POST /api/v2/shifts`, `createShift` в `server/src/shift-members-v2.mjs`, уникальность по «объект + дата + тип»). Ошибку клиент показывал тостом, но окно закрывалось — со стороны это выглядело как «ничего не произошло».
+
+**Исправление.**
+- `50-lobby.js`: блок «Мои заявки» убран совсем. В карточке смены при `button.state === 'pending'` рядом с неактивным «Ждём одобрения» стоит `lobby-btn-withdraw` («Отозвать») — тот же `withdrawRequest`, то же окно подтверждения. `state.myRequests` остался источником данных для отзыва.
+- `50-lobby.js`: `setShifts` теперь копирует строки (`Object.assign({}, row)`), а не берёт ссылки. Лобби пишет в строку `joinState` (заявка отправлена/отозвана), и раньше это меняло объект списка у вызывающего: тест «карточка без заявки» падал, потому что предыдущий тест мутировал общий `DAY`.
+- `51-online.js`: новые входные параметры `requests()` и `onDecide(row, decision)`; сверху `.online-body` рисуется `.online-requests` («Заявки в мои смены», имя, роль, объект, кнопки «Одобрить»/«Отклонить»/«Отклонить на эту смену»). Решение идёт существующими `lobby.approve`/`lobby.reject` — второго набора правил нет. `refreshRequests()` перерисовывает открытый лист, когда список поменялся.
+- `19-navigation.js`: `requests`/`onDecide` прокинуты из лобби в лист, `onChanged`/`onIncoming` лобби зовут `refreshOnlineRequests()`; появился `window.__wtCreateShiftV2(input)` — `shiftManagement.createShift` + `transport.listShifts` + `markShiftOpen`, понятный `message` из `describe()` при отказе. Без v2-моста функция удаляется.
+- `15-shifts.js`: при поднятом v2 `startShiftWithObject` создаёт смену через `__wtCreateShiftV2` (объект, дата по Москве, тип, `cycleMinutes` из настроек), перечитывает линию и делает смену рабочей. Старый путь остался запасным; отказ показывается текстом, окно выбора не закрывается.
+- `style-05.css`: `.online-requests`, `.online-request*`, `.online-req-btn` — те же цвета и крупные зоны нажатия, что у кнопок лобби.
+
+**Ловушка — `closeStartShiftModal` и `openTabelShiftForLine` нельзя подменить в тесте.** Обе объявлены в самом `15-shifts.js` (function declaration), поэтому подстановка одноимённых функций в vm-контекст не работает: окно закрывается через `document.getElementById(...).classList.remove('open')`. В `shift-start-v2.test.mjs` подставлен `document`, а `permissionsLoaded = false` отключает открытие табеля.
+
+**Ловушка — `assert.deepEqual` между vm-контекстами.** Объект, созданный внутри vm, имеет чужой `Object.prototype`, и `deepEqual` падает с «same structure but are not reference-equal». Сравнивать через `JSON.stringify`.
+
+**Ловушка — Node 18.** `/tmp/opencode/node22` пропал после перезагрузки; рабочий путь теперь `/home/iluxa/.local/node22/bin/node` (Node 22.11.0, скачан с nodejs.org). На Node 18 часть тестов не запускается, `verify-working-test.py` требует `SAMOSVAL_NODE_BIN`.
+
+**Проверки.** `50-lobby.test.mjs` (+3: одна карточка с отзывом, отзыв командой, отсутствие кнопки без заявки), `51-online.test.mjs` (+6: блок сверху, три решения, «решает администратор», пустой список, обновление после решения, `refreshRequests`), новый `shift-start-v2.test.mjs` (+5: v2 вместо старого маршрута, понятный отказ, запасной путь, обязательный тип). Браузерный `tests/global/lobby-requests-browser.py` на собранной странице (393×852): одна карточка, `DELETE .../join-requests`, заявки первым блоком листа, `POST .../u2/approve`, `__wtCreateShiftV2` с объектом/датой/типом, старый путь не зовётся. Всего: `working-test/source/core/*.test.mjs` — 750 pass, `tests/tabel-v2/*.test.mjs` — 192 pass, `header-compact`, `console-log`, `non-member-calm`, `badge-haptics` — OK, `tools/verify-working-test.py` — УСПЕШНО.

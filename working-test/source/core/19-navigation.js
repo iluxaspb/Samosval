@@ -96,6 +96,14 @@
     return (typeof window !== 'undefined' && window.__wtLobby) || null;
   }
 
+  // Лист «Кто онлайн» показывает заявки сверху. Когда список заявок
+  // меняется в лобби, открытый лист перерисовывается сразу — иначе решение
+  // по одной заявке оставляло бы в листе устаревшую строку до таймера.
+  function refreshOnlineRequests() {
+    if (!onlineScreen || typeof onlineScreen.refreshRequests !== 'function') return;
+    try { onlineScreen.refreshRequests(); } catch (_) { /* лист обновится сам */ }
+  }
+
   function openLobbyRoute(id) {
     const routes = ensureLobbyRoutes();
     if (!routes) return { ok: false, id: id, code: 'unavailable' };
@@ -268,6 +276,7 @@
       window.__wtRenderDetachedTrips = hideDetachedTrips;
       // Без v2-моста занятый самосвал добавляется старым путём: v2-функции нет.
       delete window.__wtAddTruckToShift;
+      delete window.__wtCreateShiftV2;
       const button = document.getElementById('shiftManagementBtn');
       if (button) button.hidden = false;
       return null;
@@ -452,7 +461,13 @@
             }
             return out;
           },
-          onIncoming: function (row) { try { lobby.notifyRequest(row); } catch (_) { /* окно не критично */ } },
+          onIncoming: function (row) {
+            try { lobby.notifyRequest(row); } catch (_) { /* окно не критично */ }
+            refreshOnlineRequests();
+          },
+          // Список заявок поменялся (пришла, одобрена, отклонена) — открытый
+          // лист «Кто онлайн» обновляется сразу, а не по таймеру.
+          onChanged: function () { refreshOnlineRequests(); },
           onOpenShift: function (row) {
             const shiftId = row && (row.shiftId || row.id);
             if (!shiftId) return;
@@ -506,6 +521,22 @@
           mount: document.getElementById('onlineSheet'),
           transport: presenceTransport,
           now: function () { return Date.now(); },
+          // Заявки в мои смены — сверху листа (решение владельца 01.12.2026):
+          // красная цифра на значке связи ведёт именно сюда, и решать заявку
+          // можно здесь же, не уходя в лобби. Список и решения остаются у
+          // лобби — второго источника и второго набора правил не появляется.
+          requests: function () {
+            const screen = currentLobby();
+            if (!screen || typeof screen.state !== 'function') return [];
+            try { return screen.state().incoming || []; } catch (_) { return []; }
+          },
+          onDecide: function (row, decision) {
+            const screen = currentLobby();
+            if (!screen) return Promise.resolve({ ok: false, code: 'lobby-unavailable' });
+            if (decision === 'approve') return screen.approve(row);
+            if (decision === 'reject-shift') return screen.reject(row, 'shift');
+            return screen.reject(row, 'now');
+          },
           // Число людей онлайн показывается прямо в значке связи в шапке.
           onCount: function (total) { setHeaderOnlineCount(total); },
           // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
@@ -530,10 +561,47 @@
         if (shiftTransferUi) shiftTransferUi.render();
         else hideDetachedTrips();
       };
+      // Открытие своей смены при уже открытой чужой. Старый маршрут start
+      // разрешает одну смену на всё пространство и отвечает 409
+      // shift-already-active, поэтому у мастера кнопка «Открыть смену» молчала
+      // (замечание владельца 01.12.2026). v2 создаёт параллельную смену по
+      // «объект + дата + тип» и сразу делает создателя участником, а понятный
+      // текст отказа приходит вместе с результатом.
+      window.__wtCreateShiftV2 = function (input) {
+        if (!shiftManagement) return Promise.resolve({ ok: false, code: 'transport-unavailable', message: 'Смены ещё загружаются. Подождите немного и повторите.' });
+        const settings = input || {};
+        return shiftManagement.createShift({
+          objectId: settings.objectId,
+          workDate: settings.workDate,
+          shiftType: settings.shiftType,
+          cycleMinutes: settings.cycleMinutes
+        }).then(function (result) {
+          if (!result || result.ok !== true) {
+            return Object.assign({ ok: false }, result || {}, {
+              message: shiftManagement.describe(result) || 'Не удалось открыть смену. Попробуйте ещё раз.'
+            });
+          }
+          const shift = result.result && result.result.shift ? result.result.shift : null;
+          const shiftId = shift && shift.shiftId ? shift.shiftId : '';
+          // Новый список смен с сервера, затем новая смена становится рабочей:
+          // человек сразу видит свою линию, а не ждёт следующего опроса.
+          return Promise.resolve(bridge.transport.listShifts({})).then(function (list) {
+            if (list && list.ok === true && shiftId) {
+              try {
+                if (typeof bridge.store.markShiftOpen === 'function') bridge.store.markShiftOpen(shiftId);
+                else bridge.store.selectShift(shiftId);
+                if (typeof window.__wtRenderShiftStrip === 'function') window.__wtRenderShiftStrip();
+              } catch (_) { /* выбор догонит следующий список */ }
+            }
+            return result;
+          }, function () { return result; });
+        }, function () {
+          return { ok: false, code: 'transport-failed', message: 'Не удалось связаться с сервером. Проверьте связь и повторите.' };
+        });
+      };
       // Добавление самосвала на линию в режиме v2 идёт через v2-транспорт:
       // занятый самосвал получает предупреждение или крупный confirm перевода.
-      window.__wtAddTruckToShift = function (truckId) {
-        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
+      window.__wtAddTruckToShift = function (truckId) {        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
         return shiftTransferUi.addTruckToShift({ truckId: truckId }).then(function (result) {
           if (!result.ok && result.code !== 'truck-assigned-to-other-shift' && !result.cancelled) {
             if (typeof showError === 'function') showError(result.message);

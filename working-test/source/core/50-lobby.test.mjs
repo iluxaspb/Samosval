@@ -655,3 +655,45 @@ test('buttonFor: закрытие важнее joinState — заявку всё
   // Обычная смена по-прежнему «Присоединиться».
   assert.equal(lobbyApi.buttonFor({ shiftId: 's', joinState: 'can-request' }).label, 'Присоединиться');
 });
+
+// Замечание владельца 01.12.2026: мастер нажал «Присоединиться» и ждёт
+// одобрения, а ниже появлялся ещё один блок «Мои заявки» с той же сменой.
+// Нужна одна карточка: состояние ожидания и отзыв в ней же.
+test('ожидание одобрения и отзыв — в одной карточке, без блока «Мои заявки»', () => {
+  const h = makeHarness();
+  h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'pending' })]);
+  const screen = h.lobby.render();
+  const cards = byClass(screen, 'lobby-shift');
+  assert.equal(cards.length, 1, 'карточка смены одна');
+  assert.equal(byClass(screen, 'lobby-my-requests').length, 0, 'отдельного блока «Мои заявки» нет');
+  assert.equal(byClass(screen, 'lobby-request').length, 0, 'второй карточки той же смены нет');
+  const wait = byClass(cards[0], 'lobby-btn-shift')[0];
+  assert.equal(wait.textContent, 'Ждём одобрения');
+  assert.equal(wait.disabled, true);
+  const withdraw = byClass(cards[0], 'lobby-btn-withdraw');
+  assert.equal(withdraw.length, 1, 'кнопка «Отозвать» в той же карточке');
+  assert.equal(withdraw[0].textContent, 'Отозвать');
+});
+
+test('отзыв из карточки отправляет ту же команду и возвращает «Присоединиться»', async () => {
+  const h = makeHarness();
+  h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'pending' })]);
+  const screen = h.lobby.render();
+  const withdraw = byClass(screen, 'lobby-btn-withdraw')[0];
+  await withdraw.dispatch('click');
+  assert.equal(h.calls.confirm.length, 1, 'спрашиваем подтверждение перед отзывом');
+  assert.equal(h.calls.command.length, 1);
+  assert.equal(h.calls.command[0].method, 'DELETE');
+  assert.equal(h.calls.command[0].path, '/api/v2/shifts/shift_a/join-requests');
+  assert.equal(h.lobby.state().myRequests.length, 0);
+  const after = byClass(h.lobby.render(), 'lobby-btn-shift')[0];
+  assert.equal(after.textContent, 'Присоединиться');
+  assert.equal(byClass(h.lobby.render(), 'lobby-btn-withdraw').length, 0);
+});
+
+test('карточка без заявки кнопку «Отозвать» не показывает', () => {
+  const h = makeHarness();
+  h.lobby.setShifts([DAY]);
+  const screen = h.lobby.render();
+  assert.equal(byClass(screen, 'lobby-btn-withdraw').length, 0);
+});

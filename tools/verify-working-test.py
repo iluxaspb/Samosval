@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.3'
+REQUIRED_VERSION = '1.17.4'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -108,6 +108,10 @@ ALLOWED_NEW_FILES = {
     # nas-shifts» — браузерная проверка собранной страницы (замечание
     # владельца 01.12.2026, аккаунты мастера и лопатаря).
     'tests/global/non-member-calm-browser.py',
+    # 1.17.4: одна карточка заявки, заявки сверху «Кто онлайн» и открытие
+    # своей смены мастером — браузерная проверка собранной страницы
+    # (замечания владельца 01.12.2026).
+    'tests/global/lobby-requests-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',
