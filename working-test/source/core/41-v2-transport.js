@@ -966,6 +966,11 @@
     }
 
     return Object.freeze({
+      // Общая команда записи. Её ждёт лобби (50-lobby.js, sendCommand) для
+      // заявок на вход, одобрения, отказа и отзыва. Без неё каждое действие
+      // в лобби падало с transport-unavailable: метод был объявлен, но не
+      // отдавался наружу (жалоба владельца 01.12.2026, вход лопатёра).
+      command,
       listShifts,
       readJoinRequests,
       readPresenceOverview,

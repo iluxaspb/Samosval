@@ -1538,3 +1538,17 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Неочевидно — проверять собранную страницу, а не только исходники.** Собранный `index-working-test.html` отстаёт от `working-test/source/` до сборки. Настоящая вкладка «Поделиться» и кнопка «Сеть» в консоли видны только после `tools/build-working-test.py`; проверка в браузере должна открывать именно собранную страницу и дополнительно выставлять `body[data-perms-ready="1"]` и класс `active` у `#tab-admin`, иначе секции админки имеют нулевую высоту (выглядят как пустой экран).
 
 **Как проверять (числа этого выпуска):** `node --test working-test/source/core/*.test.mjs` — 704 pass; `node --test tests/tabel-v2/*.test.mjs` — 190 pass; браузерные `tests/global/header-compact-browser.py`, `share-app-browser.py`, `console-log-browser.py`, `button-no-select-browser.py index-working-test.html`, `tests/tabel-v2/line-materials-browser.py` — «ИТОГ: OK»; `active-address-browser.py` (копия с `chromium_sandbox=False`) — PASS; `verify-working-test.py` — «ИТОГ: УСПЕШНО». На собранной странице: шапка 76 px (со сменой) и 48 px (без смены, с «←»), 3 карточки «Поделиться», QR-canvas 185×185, фильтр «Сеть» показывает `GET /api/v2/shifts → 200 · 118 мс` без query, pageerror 0.
+
+## 115. 01.12.2026: «лопатёр не может присоединиться» — транспорт не отдавал `command` (выпуск 1.16.0)
+
+**Жалоба владельца:** при входе в смену лопатёром — «Не удалось выполнить действие (код: transport-unavailable). Обновите экран и повторите». Ошибка повторялась всегда, на любом устройстве.
+
+**Корневая причина (не догадка, проверено):** в `working-test/source/core/41-v2-transport.js` функция `command()` была объявлена, но **не входила в `Object.freeze({...})`** — публичный набор транспорта. Лобби (`50-lobby.js`, `sendCommand`) проверяет `typeof transport.command !== 'function'` и при отсутствии сразу возвращает `transport-unavailable`. Значит заявки на вход, одобрение, отказ и отзыв были сломаны с самого появления лобби (1.11.0), а серверных запросов экран даже не отправлял. Диагностика «409 shift-closing» в прошлый раз была верной для прямого серверного вызова, но до сервера из интерфейса дело не доходило.
+
+**Почему не поймали тесты:** юнит-тесты лобби подставляют свой фейковый транспорт с `command`, а тесты транспорта проверяли методы по отдельности и никогда не сверяли, что экранные вызовы есть в публичном наборе. Классический разрыв «модуль ↔ его экспорт».
+
+**Исправление:** `command` добавлен в публичный набор. Плюс постоянная проверка в `v2-transport.test.mjs`: из файлов, которые получают живой транспорт (`50-lobby.js`, `19-navigation.js`, `47-shift-transfer-ui.js`, `44-shift-management.js`, `52-lobby-settings.js`) вычитываются все обращения `transport.<метод>` и сверяются с набором. Новая экранная команда без экспорта теперь валит тесты, а не доходит до владельца.
+
+**Как проверять:** на собранной странице создать транспорт через `WorkingTestV2Transport.createV2Transport({request})` и вызвать `transport.command({operationId, method:'POST', path:'/api/v2/shifts/<id>/join-requests', shiftId, body:{}})` — должно вернуть `ok:true`, а `request` получить тело `{operationId, protocolVersion:2}`. Серверная сторона подтверждена `server/tests/v2-shift-join-db.test.mjs` (receipt `{replayed, result.state:'pending'}`).
+
+**Числа выпуска 1.16.0:** build `59c022f9da68a758`, модули 706/706, табель 190/190, `verify-working-test.py` УСПЕШНО, собранная страница отдаёт `command` и правильное тело запроса, pageerror 0.

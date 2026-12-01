@@ -750,3 +750,48 @@ test('отмена закрытия идёт на /close/cancel с пустым 
   assert.equal(missing.ok, false, 'без operationId запрос не уходит');
   assert.equal(calls.length, 1);
 });
+
+// Регрессия 01.12.2026: владелец-лопатёр не мог попроситься в смену, экран
+// отвечал «Не удалось выполнить действие (код: transport-unavailable)».
+// Причина: команда записи `command` была объявлена в транспорте, но не
+// отдавалась наружу, а лобби вызывает именно transport.command.
+test('транспорт отдаёт наружу command: заявка на вход уходит на сервер', async () => {
+  const { transport, calls } = harness(call => receipt(call.body.operationId, { state: 'pending' }));
+  assert.equal(typeof transport.command, 'function', 'command обязателен для лобби');
+
+  const result = await transport.command({
+    operationId: 'op-join',
+    method: 'POST',
+    path: '/api/v2/shifts/shift_a/join-requests',
+    shiftId: 'shift_a',
+    body: {}
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].path, '/api/v2/shifts/shift_a/join-requests');
+  assert.deepEqual(calls[0].body, { operationId: 'op-join', protocolVersion: 2 });
+});
+
+test('все методы транспорта, которые зовут экраны, есть в публичном наборе', () => {
+  // Ровно тот класс ошибки, что дал transport-unavailable: экран зовёт метод,
+  // а транспорт его наружу не отдал. Поэтому сверяем не список руками, а все
+  // обращения `transport.<метод>` в файлах, которые получают живой транспорт.
+  const screens = [
+    '50-lobby.js',
+    '19-navigation.js',
+    '47-shift-transfer-ui.js',
+    '44-shift-management.js',
+    '52-lobby-settings.js'
+  ];
+  const used = new Set();
+  for (const name of screens) {
+    const source = readFileSync(here + name, 'utf8');
+    for (const match of source.matchAll(/transport\.([a-zA-Z0-9_]+)/g)) {
+      if (match[1] !== 'js') used.add(match[1]);
+    }
+  }
+  assert.ok(used.size >= 10, 'обращения к транспорту действительно найдены');
+  const { transport } = harness(() => ({ ok: false, code: 'unused' }));
+  const missing = [...used].filter(name => typeof transport[name] !== 'function');
+  assert.deepEqual(missing, [], 'экраны зовут методы, которых нет в наборе транспорта');
+});
