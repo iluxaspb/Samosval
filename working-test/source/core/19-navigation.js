@@ -295,6 +295,86 @@
   window.__wtRefreshShiftBadges = function () {
     try { if (shiftSelector) shiftSelector.refreshBadges(); } catch (_) { /* полосы нет — обновлять нечего */ }
   };
+
+  // Админ в чужой смене только смотрит (решение владельца 01.12.2026): смена
+  // видна целиком, но менять в ней ничего нельзя, пока он не войдёт. Первая
+  // же правка открывает окно «Войти в смену?» — «Войти» делает его участником,
+  // и дальше он работает наравне с остальными и виден в «Кто онлайн».
+  // Само правило решения — в 40-shift-contexts.js (`needsJoin`).
+  function shiftRowById(shiftId) {
+    const bridge = shiftBridge();
+    if (!bridge || !bridge.store || typeof bridge.store.visibleShifts !== 'function') return null;
+    if (typeof shiftId !== 'string' || !shiftId) return null;
+    try {
+      const rows = bridge.store.visibleShifts();
+      return (Array.isArray(rows) ? rows : []).find(row => row && row.shiftId === shiftId) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+  window.shiftJoinRequired = function (shiftId) {
+    if (!currentUid) return false;
+    const rules = typeof WorkingTestShiftContexts !== 'undefined' ? WorkingTestShiftContexts : null;
+    if (!rules || typeof rules.needsJoin !== 'function') return false;
+    const row = shiftRowById(shiftId || (state.shift && state.shift.id) || '');
+    if (!row) return false;
+    return rules.needsJoin(row, { uid: currentUid, role: currentUserRole });
+  };
+  // После входа строка смены сразу становится «своей»: без этого окно входа
+  // спрашивало бы снова и снова до следующего опроса списка смен.
+  function markShiftMember(shiftId) {
+    const bridge = shiftBridge();
+    if (!bridge || !bridge.store || typeof bridge.store.replaceVisibleShifts !== 'function') return;
+    try {
+      const rows = bridge.store.visibleShifts();
+      const next = (Array.isArray(rows) ? rows : []).map(row => (row && row.shiftId === shiftId
+        ? Object.assign({}, row, { isMember: true })
+        : row));
+      bridge.store.replaceVisibleShifts(next);
+    } catch (_) { /* строка обновится опросом списка смен */ }
+  }
+  window.ensureShiftJoined = function (shiftId) {
+    const id = shiftId || (state.shift && state.shift.id) || '';
+    if (!window.shiftJoinRequired(id)) return Promise.resolve(true);
+    const question = typeof window.showConfirmModal === 'function'
+      ? window.showConfirmModal(
+        'Войти в смену?',
+        'Вы смотрите чужую смену. Чтобы отмечать рейсы и что-то в ней менять, войдите — тогда вы появитесь в списке участников и сможете работать наравне с остальными.',
+        {
+          confirmLabel: 'Войти', cancelLabel: 'Отмена', variant: 'primary',
+          icon: '❓', focus: 'cancel', enterConfirms: false
+        }
+      )
+      : Promise.resolve(false);
+    return Promise.resolve(question).then(function (ok) {
+      if (!ok) return false;
+      const ui = ensureShiftUi();
+      const management = ui && ui.management;
+      if (!management || typeof management.addMember !== 'function') {
+        if (typeof showError === 'function') showError('Смена ещё загружается. Подождите немного и повторите.');
+        return false;
+      }
+      return management.addMember({ shiftId: id, uid: currentUid }).then(function (result) {
+        if (!result || result.ok !== true) {
+          if (typeof showError === 'function') {
+            showError('Не удалось войти в смену: ' + (management.describe(result) || 'проверьте связь'));
+          }
+          return false;
+        }
+        markShiftMember(id);
+        // Отметка «я онлайн» сразу, а не через 45 секунд: человек только что
+        // вошёл и должен видеть себя в списке участников.
+        if (presenceBeacon && typeof presenceBeacon.beat === 'function') void presenceBeacon.beat();
+        if (typeof showToastEl === 'function') showToastEl('Вы вошли в смену', false);
+        try { if (shiftSelector) shiftSelector.refreshBadges(); } catch (_) { /* полоса обновится сама */ }
+        renderAll();
+        return true;
+      }, function () {
+        if (typeof showError === 'function') showError('Не удалось войти в смену: проверьте связь');
+        return false;
+      });
+    });
+  };
   function ensureShiftUi() {
     const bridge = shiftBridge();
     const mount = document.getElementById('shiftStrip');

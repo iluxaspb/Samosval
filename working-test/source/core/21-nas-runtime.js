@@ -959,7 +959,21 @@
   }
   async function nasBackupRead(id){if(!canAdmin()||!nasRuntimeClient)throw Error('Требуется администратор Ubuntu');return nasRuntimeClient.readBackups(id);}
   async function nasBackupCommand(target,fields){return nasBusinessCommand('backup',target,fields);}
+  // Общий вход для правок смены: админ в чужой смене сначала входит в неё
+  // (решение владельца 01.12.2026). Пока не вошёл — только просмотр, поэтому
+  // действие не выполняется, а окно спрашивает «Войти в смену?».
+  async function nasShiftWriteAllowed(shiftId){
+    const active=state.shift?.id||'';
+    const id=shiftId||active;
+    // Правило только про открытую смену на экране: архив и восстановленные
+    // смены живут по своим маршрутам, там админ ничего не «входит».
+    if(!id||!active||id!==active)return true;
+    if(typeof window.shiftJoinRequired!=='function'||!window.shiftJoinRequired(id))return true;
+    if(typeof window.ensureShiftJoined!=='function')return true;
+    return await window.ensureShiftJoined(id);
+  }
   async function nasReportAction(type,log,data){
+    if(!(await nasShiftWriteAllowed(log?.shiftId)))return {outcome:'cancelled'};
     // Рейс восстановленной архивной смены живёт в restored_context_logs, а не в
     // line_logs активной линии: v1-команда report.* его не найдёт, а при
     // совпадении id адресовала бы чужую смену. Правка и удаление идут
@@ -1356,6 +1370,7 @@
     await Promise.allSettled([refreshNasObjects(),nasRefreshLine()]);renderAll();
   }
   async function nasChangeMembership(id,adding){
+    if(!(await nasShiftWriteAllowed()))return;
     if(offlinePendingForTruck(id))throw Error('Сначала синхронизируйте действия этого самосвала');
     const status=state.truckStatus[id],shiftId=state.shift?.id;if(!shiftId)throw Error('Смена не открыта');
     const result=await nasBusinessCommand('control','membership:'+id,{type:adding?'line.add':'line.remove',truckId:id,shiftId,expectedRevision:Number(status?.cycleRevision||0),expectedTtnRevision:Number(status?.ttnRevision||0)});
@@ -1366,6 +1381,7 @@
   function loadNasMaterialTransfer(){return import(new URL('./working-test/tabel-v2/material-transfer.mjs',document.baseURI).href);}
   const unresolvedShiftTypeNotice='Смена открыта без выбранного типа (дневная/ночная). Закрыто без переноса в табель — объёмы остались в архиве.';
   async function nasCloseCurrentShift(shiftId){
+    if(!(await nasShiftWriteAllowed(shiftId)))return;
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;if(!client)throw Error('Сеанс Ubuntu не загружен');
     const guard=()=>{if(epoch!==nasRuntimeEpoch||client!==nasRuntimeClient||currentUid!==client.uid)throw Error('Учётная запись изменилась');};
     const key='samosval_working_test_nas_close_v1:'+client.scope+':'+shiftId;

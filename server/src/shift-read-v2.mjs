@@ -230,9 +230,11 @@ export async function listVisibleShifts(pool, actor, options = {}) {
     const pending = await pendingReceiptsByShift(client, workspaceId, page.map(row => row.shift_id));
     const pageShiftIds = page.map(row => row.shift_id);
     const requests = await joinRequestsByShift(client, workspaceId, who.uid, pageShiftIds);
-    const memberships = who.role === 'admin'
-      ? new Set()
-      : await memberShiftIds(client, workspaceId, who.uid, pageShiftIds);
+    // Участие читается и администратору (решение владельца 01.12.2026): админ
+    // видит любую смену, но менять в ней может только после входа. Без этого
+    // поля клиент не отличил бы «смотрит» от «участвует», и окно «Войти в
+    // смену» не смогло бы решить, спрашивать его или нет.
+    const memberships = await memberShiftIds(client, workspaceId, who.uid, pageShiftIds);
     const today = moscowDate();
     await client.query('COMMIT');
     return {
@@ -256,6 +258,10 @@ export async function listVisibleShifts(pool, actor, options = {}) {
         // Смена уже закрывается: вход закрыт всем, кроме текущих участников.
         // Клиент показывает «Смена закрывается» вместо кнопки «Присоединиться».
         closing: row.state === 'closing',
+        // Участвует ли сам зритель в этой смене. Администратору это нужно
+        // отдельно (решение владельца 01.12.2026): он видит любую смену, но
+        // правки доступны только после входа в неё.
+        isMember: memberships.has(row.shift_id),
         // Состояние лобби для текущего человека (design §Сервер). Права оно не
         // выдаёт: окончательное решение принимает команда заявки.
         joinState: joinStateFor({

@@ -612,6 +612,10 @@ test('v2 shift join requests, owner transfer, close rights and lobby state', {sk
 
       const adminList = (await listVisibleShifts(pool, actors[ids.admin], {workspaceId: WORKSPACE})).items;
       assert.equal(adminList.find(item => item.shiftId === shift.main).joinState, 'bypass');
+      // Решение владельца 01.12.2026: админ видит любую смену, но менять в ней
+      // может только после входа. Клиент отличает это по isMember.
+      assert.equal(mainItem.isMember, true);
+      assert.equal(adminList.find(item => item.shiftId === shift.main).isMember, false);
 
       // Снапшот тоже честно помечает просроченную смену.
       const snapshot = await readShiftSnapshot(pool, actors[ids.owner], {

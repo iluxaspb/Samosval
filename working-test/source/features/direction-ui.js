@@ -824,6 +824,18 @@
     chain.catch(function () { /* офлайн: операция останется в журнале и повторится */ });
   }
 
+  // Админ в чужой смене сначала входит в неё (решение владельца 01.12.2026):
+  // пока он не участник, направление и материал менять нельзя — окно
+  // «Войти в смену?» спрашивает, и после «Войти» действие повторяется само.
+  async function joinGateOpen() {
+    var required = G('shiftJoinRequired'), join = G('ensureShiftJoined');
+    var state = stateRef();
+    var shiftId = state && state.shift && state.shift.id;
+    if (!shiftId || typeof required !== 'function' || !required(shiftId)) return true;
+    if (typeof join !== 'function') return true;
+    return (await join(shiftId)) === true;
+  }
+
   function saveDirection(truckId, direction, scope, material) {
     if (!hasEditRight()) { notifyError('Нет прав на изменение рейсов'); return false; }
     var dest = normalizeDestination(direction);
@@ -834,6 +846,12 @@
     notifyToast('Сохранено');
     flushDirectionQueue();
     return true;
+  }
+
+  // То же сохранение, но с проверкой входа в смену: кнопки карточки зовут его.
+  async function saveDirectionChecked(truckId, direction, scope, material) {
+    if (!(await joinGateOpen())) return false;
+    return saveDirection(truckId, direction, scope, material);
   }
 
   // ===== Окно настройки направления =====
@@ -1036,11 +1054,11 @@
             if (warning && !(await confirmMaterialChange(warning))) return;
           }
         }
-        if (saveDirection(view.truckId, { mode: view.mode, label: view.label }, view.scope, view.material)) closeDirectionModal();
+        if (await saveDirectionChecked(view.truckId, { mode: view.mode, label: view.label }, view.scope, view.material)) closeDirectionModal();
       });
       var reset = card.querySelector('[data-dir="reset"]');
-      if (reset) reset.addEventListener('click', function () {
-        if (saveDirection(view.truckId, { mode: 'default' }, 'following', '')) closeDirectionModal();
+      if (reset) reset.addEventListener('click', async function () {
+        if (await saveDirectionChecked(view.truckId, { mode: 'default' }, 'following', '')) closeDirectionModal();
       });
     }
 

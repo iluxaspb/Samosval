@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.8'
+REQUIRED_VERSION = '1.17.9'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -124,6 +124,16 @@ ALLOWED_NEW_FILES = {
     # браузерная проверка, что кошелёк прибавляет по одной монетке.
     'working-test/source/core/21-nas-runtime-coins.test.mjs',
     'tests/global/coin-tick-browser.py',
+    # 1.17.9: админ в чужой смене смотрит всё, но меняет только после «Войти в
+    # смену» (решение владельца 01.12.2026) — правило, развилка очереди и
+    # браузерная проверка окна входа.
+    'working-test/source/core/40-shift-needs-join.test.mjs',
+    'working-test/source/core/16-shift-join-gate.test.mjs',
+    'tests/global/admin-join-shift-browser.py',
+    # 1.17.9: сервер отдаёт в списке смен `isMember` (в том числе админу) —
+    # без него клиент не отличил бы «смотрит» от «участвует».
+    'server/src/shift-read-v2.mjs',
+    'server/tests/v2-shift-join-db.test.mjs',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

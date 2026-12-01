@@ -76,6 +76,21 @@
     return OPEN_JOIN_STATES[joinState] === true;
   }
 
+  // Нужно ли администратору сначала войти в смену, чтобы что-то в ней менять
+  // (решение владельца 01.12.2026). Админ видит любую смену и ничего не меняет,
+  // пока не станет её участником: тогда он появляется в списке «Кто онлайн» и
+  // работает наравне с остальными. Хозяин смены и участник входят без вопроса.
+  // `isMember` приходит от сервера; если поля нет (старый ответ или фикстура),
+  // не выдумываем запрет — работаем как раньше.
+  function needsJoin(shift, user) {
+    if (!shift || typeof shift !== 'object') return false;
+    if (!user || typeof user !== 'object' || user.role !== 'admin') return false;
+    if (shift.isMember === true) return false;
+    if (shift.isMember !== false) return false;
+    const owner = shift.ownerUid || shift.startedByUid || shift.openedByUid || '';
+    return !(owner && owner === user.uid);
+  }
+
   function emptyContext(shift) {
     return {
       shiftId: shift.shiftId,
@@ -550,7 +565,7 @@
     };
   }
 
-  const api = { createShiftContextStore };
+  const api = { createShiftContextStore, needsJoin };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.WorkingTestShiftContexts = api;
 })(typeof window !== 'undefined' ? window : globalThis);
