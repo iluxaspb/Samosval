@@ -12,7 +12,7 @@ import {
 import {assignTruck} from '../src/shift-trucks-v2.mjs';
 import {submitLineOperationV2} from '../src/line-store-v2.mjs';
 import {readArchiveRevision, readLatestFinalizedArchive} from '../src/archive-latest.mjs';
-import {confirmShiftMaterial, prepareShiftClose, finishShiftClose} from '../src/shift-close-v2.mjs';
+import {confirmShiftMaterial, prepareShiftClose, finishShiftClose, cancelShiftClose} from '../src/shift-close-v2.mjs';
 import {closeShiftOperation} from '../src/shift-close.mjs';
 
 // Two-phase close and the material marker (design §3.1, §4.5, §4.6, §5.5, §7,
@@ -46,7 +46,11 @@ import {closeShiftOperation} from '../src/shift-close.mjs';
 //  10. the `material` command is the only way a shift with trips gets a marker:
 //      it works in `closing` only, needs the exact token and archive revision,
 //      inserts at `null`/updates at `revision`, bumps the marker revision by one
-//      without creating a second row, and is replay-safe.
+//      without creating a second row, and is replay-safe;
+//  11. `cancel` returns a closing shift to `active`, clears the close token,
+//      drops the material marker, keeps the append-only draft evidence, is
+//      replay-safe and refuses `active`/`closed`; the next prepare appends the
+//      next archive revision so the shift can still be closed.
 //
 // Numbers (revisions, counters, volumes) are derived from the actual rows, never
 // hardcoded: a hardcoded revision silently turns a refusal test into a real
@@ -272,6 +276,15 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
     expectedShiftRevision: 1,
     expectedArchiveRevision: 1,
     expectedMaterialMarkerRevision: null,
+    ...overrides,
+  });
+  // Отмена начатого закрытия (01.12.2026): закрытие не должно уметь застрять.
+  const cancel = (shiftId, actor, overrides = {}) => cancelShiftClose(pool, actor, {
+    workspaceId: WORKSPACE,
+    shiftId,
+    operationId: nextOperation('cancel'),
+    protocolVersion: 2,
+    expectedShiftRevision: 1,
     ...overrides,
   });
   // Kept only for the schema proof below: a direct second INSERT must lose to the
@@ -1002,6 +1015,161 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
         error => error.code === '23505',
       );
       assert.equal(Number((await markerRow(shiftM)).revision), 3);
+    });
+
+    await t.test('cancel returns a closing shift to active and abandons only the unpublished draft', async () => {
+      const objectId = `${prefix}_object_r`;
+      const truckId = `${prefix}_truck_r`;
+      await pool.query(
+        'INSERT INTO workspace_objects(workspace_id,object_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, objectId, {id: objectId, name: 'Object cancel'}],
+      );
+      await pool.query(
+        'INSERT INTO line_trucks(workspace_id,truck_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, truckId, {id: truckId, brand: 'Камаз', number: '9090', defaultVol: 10, isGAI: false}],
+      );
+      const shiftR = await create(objectId);
+      await assign(shiftR, truckId);
+      await fullCycle(shiftR, truckId);
+      await addShiftMember(pool, actors[ids.senior], {
+        workspaceId: WORKSPACE,
+        shiftId: shiftR,
+        uid: ids.foreman,
+        operationId: nextOperation('add_foreman_cancel'),
+        protocolVersion: 2,
+        expectedShiftRevision: await shiftRevision(shiftR),
+        expectedMembershipRevision: null,
+      });
+
+      const activeBefore = await shiftRow(shiftR);
+      assert.equal(activeBefore.state, 'active');
+      const prepared = await prepare(shiftR, actors[ids.senior], {
+        expectedShiftRevision: Number(activeBefore.revision),
+      });
+      const archiveId = `closed_${shiftR}`;
+      assert.equal((await seriesRow(archiveId)).latest_finalized_revision, null);
+      assert.equal(await revisionCount(archiveId), 1);
+      const draft = await readArchiveRevision(pool, WORKSPACE, archiveId, 1);
+      assert.ok(draft.payload.totalTrips > 0);
+
+      // Материал подтверждён: маркер относится к выбрасываемому черновику.
+      await confirmMaterial(shiftR, actors[ids.senior], {
+        closeToken: prepared.result.closeToken,
+        volume: Number(draft.payload.totalVolume),
+        expectedShiftRevision: prepared.result.shiftRevision,
+        expectedArchiveRevision: 1,
+        expectedMaterialMarkerRevision: null,
+      });
+      assert.equal(Number((await markerRow(shiftR)).revision), 1);
+
+      const closing = await shiftRow(shiftR);
+      assert.equal(closing.state, 'closing');
+      assert.ok(closing.close_token, 'prepare bound a close token');
+
+      // Права отмены те же, что у закрытия: участник-прораб не распоряжается.
+      const denied = await expectError(cancel(shiftR, actors[ids.foreman], {
+        expectedShiftRevision: Number(closing.revision),
+      }), 'forbidden', 403);
+      assert.equal(denied.details.reason, 'not-shift-manager');
+      assert.equal((await shiftRow(shiftR)).state, 'closing');
+      assert.equal(await revisionCount(archiveId), 1);
+      assert.ok(await markerRow(shiftR), 'a refused cancel writes nothing');
+
+      const cancelOperation = nextOperation('cancel_r');
+      const cancelled = await cancel(shiftR, actors[ids.senior], {
+        operationId: cancelOperation,
+        expectedShiftRevision: Number(closing.revision),
+      });
+      assert.equal(cancelled.result.shift.shiftId, shiftR);
+      assert.equal(cancelled.result.shift.state, 'active');
+      assert.equal(cancelled.result.shift.shiftRevision, Number(closing.revision) + 1);
+
+      const after = await shiftRow(shiftR);
+      assert.equal(after.state, 'active');
+      assert.equal(Number(after.revision), Number(closing.revision) + 1);
+      assert.equal(after.close_token, null);
+      assert.equal(after.close_token_operation_id, null);
+      assert.equal(after.closing_started_at, null);
+      assert.equal(after.closing_by_uid, null);
+      assert.equal(after.payload.isActive, true);
+      for (const key of ['closing', 'closingBy', 'closingByUid', 'closingStartedAt',
+        'closeToken', 'closeArchiveId']) {
+        assert.equal(Object.hasOwn(after.payload, key), false, `payload keeps no ${key}`);
+      }
+      // Архивные строки черновика остаются: 025 запрещает DELETE (append-only).
+      // Отмена снимает только маркер и возвращает смену в работу.
+      assert.equal((await seriesRow(archiveId)).latest_finalized_revision, null);
+      assert.equal(await revisionCount(archiveId), 1);
+      assert.equal((await archiveAuditRows(archiveId)).length, 1);
+      assert.equal(await markerRow(shiftR), undefined);
+
+      // Факт отмены остаётся в аудите команды, с before/after.
+      const audit = await auditRow(cancelOperation);
+      assert.equal(audit.type, 'shift.close.cancel');
+      assert.equal(audit.before_data.shiftId, shiftR);
+      assert.equal(audit.before_data.state, 'closing');
+      assert.equal(audit.before_data.archiveRevision, 1);
+      assert.equal(audit.after_data.state, 'active');
+      assert.equal(audit.after_data.archiveRevision, null);
+      assert.deepEqual(audit.after_data.materialMarkerRevision, null);
+      const receipt = await receiptRow(cancelOperation);
+      assert.deepEqual(receipt.result, cancelled.result);
+
+      // Повтор той же операции — это реплей, а не вторая отмена.
+      const replay = await cancel(shiftR, actors[ids.senior], {
+        operationId: cancelOperation,
+        expectedShiftRevision: Number(closing.revision),
+      });
+      assert.equal(replay.replayed, true);
+      assert.deepEqual(replay.result, cancelled.result);
+      assert.equal(await shiftRevision(shiftR), Number(closing.revision) + 1);
+
+      // Отменять можно только закрывающуюся смену.
+      const notClosing = await expectError(cancel(shiftR, actors[ids.senior], {
+        expectedShiftRevision: await shiftRevision(shiftR),
+      }), 'shift-not-closing', 409);
+      assert.equal(notClosing.details.state, 'active');
+      const closedRow = await shiftRow(shiftT);
+      const alreadyClosed = await expectError(cancel(shiftT, actors[ids.senior], {
+        expectedShiftRevision: Number(closedRow.revision),
+      }), 'shift-closed', 409);
+      assert.equal(alreadyClosed.details.state, 'closed');
+
+      // Черновик можно готовить заново: prepare дописывает новую ревизию той же
+      // серии (старая остаётся свидетельством брошенной попытки), а
+      // администратор тоже вправе отменить.
+      const reprepared = await prepare(shiftR, actors[ids.senior], {
+        expectedShiftRevision: await shiftRevision(shiftR),
+      });
+      assert.equal(reprepared.result.archiveRevision, 2);
+      assert.equal((await seriesRow(archiveId)).latest_finalized_revision, null);
+      assert.equal(await revisionCount(archiveId), 2);
+      const adminCancelled = await cancel(shiftR, actors[ids.admin], {
+        expectedShiftRevision: reprepared.result.shiftRevision,
+      });
+      assert.equal(adminCancelled.result.shift.state, 'active');
+      assert.equal(await revisionCount(archiveId), 2);
+      assert.equal((await shiftRow(shiftR)).state, 'active');
+
+      // Опубликованный/чужой архив — уже не черновик: квитанция операции над
+      // архивом закрывает отмену стабильным 409 и ничего не меняет.
+      const blockedPrepare = await prepare(shiftR, actors[ids.senior], {
+        expectedShiftRevision: await shiftRevision(shiftR),
+      });
+      await pool.query(
+        `INSERT INTO archive_operation_receipts(workspace_id,operation_id,archive_id,uid,command_hash,result)
+         VALUES($1,$2,$3,$4,$5,'{}')`,
+        [WORKSPACE, nextOperation('archive_receipt'), archiveId, ids.admin,
+          sha256(`archive receipt ${shiftR}`)],
+      );
+      const blocked = await expectError(cancel(shiftR, actors[ids.admin], {
+        expectedShiftRevision: blockedPrepare.result.shiftRevision,
+      }), 'close-cancel-blocked', 409);
+      assert.equal(blocked.details.archiveId, archiveId);
+      const stillClosing = await shiftRow(shiftR);
+      assert.equal(stillClosing.state, 'closing');
+      assert.equal(Number(stillClosing.revision), blockedPrepare.result.shiftRevision);
+      assert.ok(stillClosing.close_token, 'a blocked cancel keeps the close token');
     });
 
     await t.test('a historical row never enters close and a closed row is a stable 409', async () => {

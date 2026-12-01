@@ -35,6 +35,11 @@ const CODES = Object.freeze({
   'replica-stream-immutable': 409,
   'shift-changed': 409,
   'shift-closing': 409,
+  // Отмена начатого закрытия (решение владельца 01.12.2026): смена застревала в
+  // `closing`, если закрытие начали и не довели. Отменять можно только
+  // закрывающуюся смену, а уже опубликованный черновик — нет.
+  'shift-not-closing': 409,
+  'close-cancel-blocked': 409,
   'shift-duplicate': 409,
   'object-not-available': 409,
   'object-locked': 409,

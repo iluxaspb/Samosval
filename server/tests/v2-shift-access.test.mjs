@@ -317,7 +317,7 @@ test('parallel shift ACL: defaults, membership, visibility, closing and replay',
         const error = await expectError(authorizeShift(pool, foreman, { workspaceId: WORKSPACE, shiftId: shift.closing, action }), 'shift-closing', 409);
         assert.equal(error.details.state, 'closing');
       }
-      for (const action of ['shift.read', 'shift.close.prepare', 'shift.close.finish']) {
+      for (const action of ['shift.read', 'shift.close.prepare', 'shift.close.finish', 'shift.close.cancel']) {
         const allowed = await authorizeShift(pool, foreman, { workspaceId: WORKSPACE, shiftId: shift.closing, action });
         assert.equal(allowed.shift.state, 'closing', action);
       }
@@ -337,7 +337,7 @@ test('parallel shift ACL: defaults, membership, visibility, closing and replay',
       // close actions through on a closed row, so an identical replay still reaches
       // its receipt and a new close is refused by the domain with a stable 409
       // instead of the generic 410. Permissions are still re-checked here.
-      for (const action of ['shift.close.prepare', 'shift.close.finish']) {
+      for (const action of ['shift.close.prepare', 'shift.close.finish', 'shift.close.cancel']) {
         const allowed = await authorizeShift(pool, foreman, { workspaceId: WORKSPACE, shiftId: shift.closed, action });
         assert.equal(allowed.shift.state, 'closed', action);
       }

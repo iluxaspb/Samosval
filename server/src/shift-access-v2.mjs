@@ -51,6 +51,10 @@ export const SHIFT_ACTIONS = Object.freeze({
   'shift.close.prepare': Object.freeze({ rights: Object.freeze(['close_shift']), closing: 'allowed', terminal: 'domain' }),
   'shift.close.material': Object.freeze({ rights: Object.freeze(['close_shift']), closing: 'allowed', terminal: 'domain' }),
   'shift.close.finish': Object.freeze({ rights: Object.freeze(['close_shift']), closing: 'allowed', terminal: 'domain' }),
+  // Отмена начатого закрытия (01.12.2026): права те же, что у остальных команд
+  // закрытия, но домен отвечает сам — из `active` это 409 `shift-not-closing`, а
+  // из `closed` стабильный 409 `shift-closed`, а не общий 410.
+  'shift.close.cancel': Object.freeze({ rights: Object.freeze(['close_shift']), closing: 'allowed', terminal: 'domain' }),
 });
 
 // A detached trip can only be completed by the action that saved its stage.

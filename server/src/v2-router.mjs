@@ -10,7 +10,7 @@ import {
 import { assignTruck, removeTruck } from './shift-trucks-v2.mjs';
 import { completeDetachedTrip, forceTransferTruck } from './shift-transfer-v2.mjs';
 import { submitLineOperationV2 } from './line-store-v2.mjs';
-import { finishShiftClose, confirmShiftMaterial, prepareShiftClose } from './shift-close-v2.mjs';
+import { finishShiftClose, cancelShiftClose, confirmShiftMaterial, prepareShiftClose } from './shift-close-v2.mjs';
 import {
   approveShiftJoinRequest,
   listShiftJoinRequests,
@@ -52,6 +52,10 @@ const LINE_OPERATIONS_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/line-operations$/;
 const CLOSE_PREPARE_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/prepare$/;
 const CLOSE_MATERIAL_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/material$/;
 const CLOSE_FINISH_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/finish$/;
+// Отмена начатого закрытия (01.12.2026): смена, зависшая в `closing`, снова
+// становится рабочей. Маршрут отдельный от `prepare`, чтобы клиент не путал
+// «начать закрытие» и «отменить начатое».
+const CLOSE_CANCEL_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/close\/cancel$/;
 // Лобби и заявки (этап 1, 30.11.2026): список/подача/отзыв заявки, решение по
 // конкретному человеку и передача смены другому участнику.
 const JOIN_REQUESTS_ROUTE = /^\/api\/v2\/shifts\/([^/]+)\/join-requests$/;
@@ -136,6 +140,11 @@ function resolveV2Path(pathname) {
     if (closeFinish) {
       const shiftId = decodeToken(closeFinish[1]);
       return shiftId ? { kind: 'close-finish', shiftId } : null;
+    }
+    const closeCancel = CLOSE_CANCEL_ROUTE.exec(pathname);
+    if (closeCancel) {
+      const shiftId = decodeToken(closeCancel[1]);
+      return shiftId ? { kind: 'close-cancel', shiftId } : null;
     }
     const joinDecision = JOIN_DECISION_ROUTE.exec(pathname);
     if (joinDecision) {
@@ -225,6 +234,8 @@ export function matchV2Route(pathname, method = 'GET') {
       return method === 'POST' ? { kind: 'close-material', shiftId: path.shiftId } : null;
     case 'close-finish':
       return method === 'POST' ? { kind: 'close-finish', shiftId: path.shiftId } : null;
+    case 'close-cancel':
+      return method === 'POST' ? { kind: 'close-cancel', shiftId: path.shiftId } : null;
     case 'join-requests':
       if (method === 'GET') return { kind: 'join-request-list', shiftId: path.shiftId };
       if (method === 'POST') return { kind: 'join-request', shiftId: path.shiftId };
@@ -344,6 +355,7 @@ export async function handleV2Request(options) {
   const prepareCloseCommand = services.prepareShiftClose ?? prepareShiftClose;
   const confirmMaterialCommand = services.confirmShiftMaterial ?? confirmShiftMaterial;
   const finishCloseCommand = services.finishShiftClose ?? finishShiftClose;
+  const cancelCloseCommand = services.cancelShiftClose ?? cancelShiftClose;
   const listJoinCommand = services.listShiftJoinRequests ?? listShiftJoinRequests;
   const requestJoinCommand = services.requestShiftJoin ?? requestShiftJoin;
   const approveJoinCommand = services.approveShiftJoinRequest ?? approveShiftJoinRequest;
@@ -491,6 +503,10 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'close-finish') {
       send(res, 200, await finishCloseCommand(pool, actor, { ...command, shiftId: route.shiftId }));
+      return true;
+    }
+    if (route.kind === 'close-cancel') {
+      send(res, 200, await cancelCloseCommand(pool, actor, { ...command, shiftId: route.shiftId }));
       return true;
     }
     if (route.kind === 'join-request') {

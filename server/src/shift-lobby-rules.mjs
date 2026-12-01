@@ -11,7 +11,14 @@
 //   pending     — его заявка ждёт решения;
 //   can-request — можно попроситься;
 //   bypass      — входит без заявки (администратор, старший прораб, хозяин);
-//   blocked     — по нему стоит отказ «на эту смену» (reject_scope='shift').
+//   blocked     — вход закрыт: по нему стоит отказ «на эту смену»
+//                 (reject_scope='shift') либо смена уже закрывается.
+//
+// `blocked` для закрывающейся смены появился 01.12.2026: сервер и раньше
+// отказывал в заявке (`canRequestJoin` требует `active`), но список отдавал
+// `can-request`, и клиент предлагал «Присоединиться» на смену, куда вход уже
+// закрыт. Отдельное поле `closing` говорит клиенту показать «Смена закрывается»,
+// а не «отказ».
 //
 // Роли, которые входят в любую смену без заявки: администратор работает во
 // всех сменах без записи в участники, старший прораб — «Войти» без заявки.
@@ -36,8 +43,14 @@ export function isBypassRole(role) {
 // Состояние текущего человека для одной смены. `request` — сохранённая заявка
 // ({status, rejectScope}) или null. Участник и обход важнее заявки: если человек
 // уже в смене, остаток старой заявки ничего не меняет.
-export function joinStateFor({ role, isMember = false, isOwner = false, request = null } = {}) {
+//
+// `closing` — смена уже закрывается (`state='closing'`). Войти в неё нельзя
+// никому, кроме тех, кто уже участник: участник остаётся `member` (он внутри и
+// видит смену), все остальные получают `blocked`, даже администратор и хозяин —
+// «Войти» в закрывающуюся смену сервер всё равно откажет.
+export function joinStateFor({ role, isMember = false, isOwner = false, request = null, closing = false } = {}) {
   if (isMember === true) return 'member';
+  if (closing === true) return 'blocked';
   if (isBypassRole(role) || isOwner === true) return 'bypass';
   if (request?.status === 'pending') return 'pending';
   if (request?.status === 'rejected' && request.rejectScope === SHIFT_WIDE_REJECT) return 'blocked';

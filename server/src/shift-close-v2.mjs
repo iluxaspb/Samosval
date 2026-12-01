@@ -31,10 +31,11 @@ import {hasShiftOwnerColumns} from './shift-owner-columns.mjs';
 //     never reordered here.
 //
 // Lifecycle (§3.1, §11): `active → closing → closed`, with three commands that map
-// exactly onto it:
+// exactly onto it, plus the cancel of a started close (01.12.2026):
 //   `prepare`  active  → closing (archive candidate + close token)
 //   `material` closing → closing (confirmed material marker, revision +1)
 //   `finish`   closing → closed  (publishes the prepared revision, drops statuses)
+//   `cancel`   closing → active  (abandons the unpublished draft, returns to work)
 //
 // `historical` is a cutover classification and never enters close; a
 // `closed`/`historical` row answers a stable `409 shift-closed` (not the generic
@@ -74,6 +75,17 @@ function requireClosePhase(shift, phase) {
   // only while the shift is closing.
   if (shift.state === 'closing') return;
   if (shift.state === 'active') throw v2Error('shift-changed', 409, {shiftId: shift.shift_id});
+  throw v2Error('shift-closed', 409, {shiftId: shift.shift_id, state: shift.state});
+}
+
+// Отмена начатого закрытия возможна только из `closing`. Из `active` закрывать
+// нечего (`shift-not-closing`), из `closed`/`historical` смена уже не
+// закрывается — стабильный `409 shift-closed`, как у остальных команд закрытия.
+function requireCancelPhase(shift) {
+  if (shift.state === 'closing') return;
+  if (shift.state === 'active') {
+    throw v2Error('shift-not-closing', 409, {shiftId: shift.shift_id, state: shift.state});
+  }
   throw v2Error('shift-closed', 409, {shiftId: shift.shift_id, state: shift.state});
 }
 
@@ -312,20 +324,49 @@ export async function prepareShiftClose(pool, actor, input) {
     const {bytes, sha256} = await buildCloseArchive(client, workspaceId, shiftId, closingPayload);
 
     // One canonical series per business shift (025 UNIQUE workspace+source_shift).
-    const series = (await client.query(
-      `INSERT INTO shift_archive_series(workspace_id,archive_id,source_shift_id)
-       VALUES($1,$2,$3) ON CONFLICT (workspace_id,archive_id) DO NOTHING
-       RETURNING archive_id`,
-      [workspaceId, archiveId, shiftId],
-    )).rows[0];
-    if (!series) throw v2Error('archive-changed', 409, {shiftId});
+    // An unpublished series is reused: a cancelled close leaves its append-only
+    // revision and audit rows behind (the 025 guard forbids DELETE), so the next
+    // prepare appends a new revision instead of pretending the draft never
+    // existed. A published series is not a draft: prepare refuses.
+    const existing = (await client.query(
+      `SELECT latest_finalized_revision FROM shift_archive_series
+        WHERE workspace_id=$1 AND archive_id=$2 FOR UPDATE`,
+      [workspaceId, archiveId],
+    )).rows[0] ?? null;
+    let archiveRevision = 1;
+    let previousRevision = null;
+    let previousSha256 = null;
+    if (existing) {
+      if (existing.latest_finalized_revision !== null) {
+        throw v2Error('archive-changed', 409, {shiftId});
+      }
+      const previous = (await client.query(
+        `SELECT archive_revision,payload_sha256 FROM shift_archive_revisions
+          WHERE workspace_id=$1 AND archive_id=$2
+          ORDER BY archive_revision DESC LIMIT 1`,
+        [workspaceId, archiveId],
+      )).rows[0];
+      if (!previous) throw v2Error('archive-changed', 409, {shiftId});
+      archiveRevision = Number(previous.archive_revision) + 1;
+      previousRevision = Number(previous.archive_revision);
+      previousSha256 = previous.payload_sha256;
+    } else {
+      const series = (await client.query(
+        `INSERT INTO shift_archive_series(workspace_id,archive_id,source_shift_id)
+         VALUES($1,$2,$3) ON CONFLICT (workspace_id,archive_id) DO NOTHING
+         RETURNING archive_id`,
+        [workspaceId, archiveId, shiftId],
+      )).rows[0];
+      if (!series) throw v2Error('archive-changed', 409, {shiftId});
+    }
     await client.query(
       `INSERT INTO shift_archive_revisions(
          workspace_id,archive_id,archive_revision,previous_revision,previous_sha256,
          payload_bytes,payload_sha256,payload_schema_version,source_kind,source_locator,created_by_uid)
-       VALUES($1,$2,1,NULL,NULL,$3,$4,$5,$6,$7,$8)`,
-      [workspaceId, archiveId, bytes, sha256, CLOSE_PAYLOAD_SCHEMA_VERSION, CLOSE_SOURCE_KIND,
-        `close:${archiveId}:1`, context.actor.uid],
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [workspaceId, archiveId, archiveRevision, previousRevision, previousSha256,
+        bytes, sha256, CLOSE_PAYLOAD_SCHEMA_VERSION, CLOSE_SOURCE_KIND,
+        `close:${archiveId}:${archiveRevision}`, context.actor.uid],
     );
 
     const shiftRevision = expectedShiftRevision + 1;
@@ -346,7 +387,7 @@ export async function prepareShiftClose(pool, actor, input) {
        VALUES($1,$2,$3,$4,$5,$6)`,
       [workspaceId, archiveId, shiftId,
         JSON.stringify({state: shift.state, shiftRevision: expectedShiftRevision, archiveRevision: null}),
-        JSON.stringify({state: 'closing', shiftRevision, archiveRevision: 1, archiveSha256: sha256}),
+        JSON.stringify({state: 'closing', shiftRevision, archiveRevision, archiveSha256: sha256}),
         context.actor.uid],
     );
 
@@ -356,11 +397,11 @@ export async function prepareShiftClose(pool, actor, input) {
         closeToken,
         shiftRevision,
         archiveId,
-        archiveRevision: 1,
+        archiveRevision,
         materialMarkerRevision: null,
       },
       before: {state: shift.state, shiftRevision: expectedShiftRevision, archiveRevision: null},
-      after: {state: 'closing', shiftRevision, archiveRevision: 1, archiveSha256: sha256},
+      after: {state: 'closing', shiftRevision, archiveRevision, archiveSha256: sha256},
     };
   };
 
@@ -533,6 +574,166 @@ export async function confirmShiftMaterial(pool, actor, input) {
     authorize: authorizeOnShift('shift.close.material', workspaceId, shiftId),
     mutate,
   });
+}
+
+// POST /api/v2/shifts/{shiftId}/close/cancel
+//
+// Отмена начатого закрытия (решение владельца 01.12.2026, дефект «смена висит в
+// closing»). Раньше у закрытия не было отмены: если `prepare` прошёл, а
+// `finish` не довели (закрыли приложение, отвлеклись), смена навсегда оставалась
+// в `closing` — присоединиться нельзя, работать нельзя, закрыть заново нельзя.
+//
+// `closing → active` only. Одна транзакция:
+//   * вернуть документ в `active` (убрать closing/closingBy/closingByUid/
+//     closingStartedAt/closeToken/closeArchiveId) и поднять ревизию;
+//   * снять подтверждение материала: маркер привязан к ревизии брошенного
+//     черновика, и после новой подготовки он подтверждал бы другой архив;
+//   * аудит (before/after) пишет `runV2Command` в `workspace_service_audit`.
+//
+// Архивные строки черновика НЕ удаляются: 025 объявляет `shift_archive_revisions`
+// и `archive_audit` append-only, и DELETE запрещён триггером. Поэтому отмена
+// оставляет их как свидетельство попытки закрытия, а следующий `prepare`
+// дописывает новую ревизию той же серии (закрытие с другим `closingStartedAt`
+// даёт другой sha, так что UNIQUE(archive_id,payload_sha256) не мешает).
+//
+// Отменить можно только черновик. Если архив уже опубликован
+// (`latest_finalized_revision`), есть строка v1-архива, квитанция операции над
+// архивом или восстановленный контекст — это чужие данные, и отмена отвечает
+// `409 close-cancel-blocked`, ничего не меняя.
+export async function cancelShiftClose(pool, actor, input) {
+  const options = input ?? {};
+  const workspaceId = requireWorkspace(options.workspaceId);
+  const shiftId = requireId(options.shiftId, 'shiftId');
+  const operationId = requireOperation(options.operationId);
+  const protocolVersion = requireProtocol(options.protocolVersion);
+  const expectedShiftRevision = requireRevision(options.expectedShiftRevision, 'expectedShiftRevision');
+  const body = {expectedShiftRevision};
+
+  const mutate = async (client, context) => {
+    const shift = await lockShift(client, workspaceId, shiftId);
+    if (!shift) throw v2Error('shift-not-visible', 404, {shiftId});
+    requireCancelPhase(shift);
+    const row = await loadCloseRow(client, workspaceId, shiftId);
+    requireCloseManager(context.actor, row, shiftId);
+    requireShiftRevision(shift, expectedShiftRevision);
+
+    const archiveId = `closed_${shiftId}`;
+    const draft = await requireCancellableDraft(client, workspaceId, shiftId, archiveId);
+
+    // Подтверждение материала относится к брошенному черновику: запоминаем его
+    // для аудита и снимаем, чтобы новая подготовка начиналась с чистого листа.
+    const marker = (await client.query(
+      `SELECT material_id,volume,revision FROM shift_material_markers
+        WHERE workspace_id=$1 AND shift_id=$2 FOR UPDATE`,
+      [workspaceId, shiftId],
+    )).rows[0] ?? null;
+    if (marker) {
+      await client.query(
+        'DELETE FROM shift_material_markers WHERE workspace_id=$1 AND shift_id=$2',
+        [workspaceId, shiftId],
+      );
+    }
+
+    const archiveRevision = draft ? draft.archive_revision : null;
+
+    const activePayload = {...row.payload, state: 'active', isActive: true};
+    // Ключи закрытия убираются целиком: документ должен быть тем же, что до
+    // `prepare`, иначе триггер 025 выведет из него `closing`.
+    for (const key of ['closing', 'closingBy', 'closingByUid', 'closingStartedAt',
+      'closeToken', 'closeArchiveId']) {
+      delete activePayload[key];
+    }
+
+    const shiftRevision = expectedShiftRevision + 1;
+    const updated = (await client.query(
+      `UPDATE shifts
+          SET payload=$3::jsonb,revision=revision+1,
+              close_token=NULL,close_token_operation_id=NULL
+        WHERE workspace_id=$1 AND shift_id=$2 AND revision=$4
+        RETURNING revision`,
+      [workspaceId, shiftId, activePayload, expectedShiftRevision],
+    )).rows[0];
+    if (!updated) {
+      throw v2Error('revision-conflict', 409, {shiftId, expectedShiftRevision});
+    }
+
+    return {
+      result: {
+        shift: {shiftId, state: 'active', shiftRevision},
+      },
+      before: {
+        state: 'closing',
+        shiftRevision: expectedShiftRevision,
+        archiveRevision,
+        materialMarkerRevision: marker ? Number(marker.revision) : null,
+        materialVolume: marker ? Number(marker.volume) : null,
+      },
+      after: {
+        state: 'active',
+        shiftRevision,
+        archiveRevision: null,
+        materialMarkerRevision: null,
+      },
+    };
+  };
+
+  return runV2Command({
+    pool, uid: actor?.uid, workspaceId, shiftId, protocolVersion,
+    operation: operationId, type: 'shift.close.cancel', body,
+    authorize: authorizeOnShift('shift.close.cancel', workspaceId, shiftId),
+    mutate,
+  });
+}
+
+// Черновик закрытия — это серия `closed_<shiftId>`, которую `prepare` записал, но
+// ещё не опубликовал. Возвращает `{archive_revision}` последней ревизии или null,
+// если серии нет. Публикация, строка v1-архива, квитанция операции над архивом
+// или восстановленный контекст означают «это уже не черновик»: 409 без записи.
+async function requireCancellableDraft(client, workspaceId, shiftId, archiveId) {
+  const v1 = (await client.query(
+    'SELECT 1 FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
+    [workspaceId, shiftId],
+  )).rowCount > 0;
+  if (v1) throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
+
+  const series = (await client.query(
+    `SELECT latest_finalized_revision FROM shift_archive_series
+      WHERE workspace_id=$1 AND archive_id=$2 FOR UPDATE`,
+    [workspaceId, archiveId],
+  )).rows[0] ?? null;
+  if (!series) return null;
+  if (series.latest_finalized_revision !== null) {
+    throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
+  }
+
+  // Необязательные таблицы 025: на короткой цепочке их может не быть.
+  const present = (await client.query(
+    `SELECT to_regclass('public.archive_operation_receipts') IS NOT NULL AS receipts,
+            to_regclass('public.restored_shift_contexts') IS NOT NULL AS contexts`,
+  )).rows[0] ?? {};
+  const receipts = present.receipts === true
+    ? Number((await client.query(
+      'SELECT count(*)::int AS n FROM archive_operation_receipts WHERE workspace_id=$1 AND archive_id=$2',
+      [workspaceId, archiveId],
+    )).rows[0]?.n ?? 0)
+    : 0;
+  const contexts = present.contexts === true
+    ? Number((await client.query(
+      'SELECT count(*)::int AS n FROM restored_shift_contexts WHERE workspace_id=$1 AND archive_id=$2',
+      [workspaceId, archiveId],
+    )).rows[0]?.n ?? 0)
+    : 0;
+  if (receipts > 0 || contexts > 0) {
+    throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
+  }
+
+  const revision = (await client.query(
+    `SELECT archive_revision FROM shift_archive_revisions
+      WHERE workspace_id=$1 AND archive_id=$2
+      ORDER BY archive_revision DESC LIMIT 1`,
+    [workspaceId, archiveId],
+  )).rows[0];
+  return {archive_revision: revision ? Number(revision.archive_revision) : null};
 }
 
 // POST /api/v2/shifts/{shiftId}/close/finish

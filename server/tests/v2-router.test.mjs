@@ -29,7 +29,7 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
   const req = fakeRequest({ method, headers });
   const res = fakeResponse();
   const sent = [];
-  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], presenceHeartbeat: [], presenceOverview: [], lobbySections: [], lobbySectionsAdmin: [], lobbySectionsSave: [] };
+  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], closeCancel: [], presenceHeartbeat: [], presenceOverview: [], lobbySections: [], lobbySectionsAdmin: [], lobbySectionsSave: [] };
   const defaultActor = { uid: 'uid_reader', displayName: 'Reader', role: 'foreman', status: 'active' };
   const options = {
     pool: { connect() { throw new Error('the router must not open a connection itself'); } },
@@ -99,6 +99,12 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
         calls.closeFinish.push({ actor, command });
         return commandEnvelope(command.operationId, { phase: 'closed' });
       },
+      cancelShiftClose: async (pool, actor, command) => {
+        calls.closeCancel.push({ actor, command });
+        return commandEnvelope(command.operationId, {
+          shift: { shiftId: command.shiftId, state: 'active', shiftRevision: command.expectedShiftRevision + 1 },
+        });
+      },
       heartbeat: async (pool, actor, query) => {
         calls.presenceHeartbeat.push({ actor, query });
         return { format: 'samosval-presence-heartbeat', version: 1, saved: true, lastSeenAt: 1000 };
@@ -164,6 +170,9 @@ test('matchV2Route recognises the read and command routes per method', () => {
   assert.deepEqual(matchV2Route('/api/v2/shifts/shift_a1/close/finish', 'POST'), {
     kind: 'close-finish', shiftId: 'shift_a1',
   });
+  assert.deepEqual(matchV2Route('/api/v2/shifts/shift_a1/close/cancel', 'POST'), {
+    kind: 'close-cancel', shiftId: 'shift_a1',
+  });
   // «Кто сейчас онлайн»: отметка — обычный POST, чтение — GET.
   assert.deepEqual(matchV2Route('/api/v2/presence/heartbeat', 'POST'), { kind: 'presence-heartbeat' });
   assert.deepEqual(matchV2Route('/api/v2/presence/overview', 'GET'), { kind: 'presence-overview' });
@@ -196,6 +205,8 @@ test('matchV2Route recognises the read and command routes per method', () => {
     ['/api/v2/shifts/a/close/material', 'DELETE'],
     ['/api/v2/shifts/a/close/finish', 'GET'],
     ['/api/v2/shifts/a/close/finish', 'PATCH'],
+    ['/api/v2/shifts/a/close/cancel', 'GET'],
+    ['/api/v2/shifts/a/close/cancel', 'PATCH'],
     ['/api/v2/presence/heartbeat', 'GET'],
     ['/api/v2/presence/heartbeat', 'PUT'],
     ['/api/v2/presence/overview', 'POST'],
@@ -216,6 +227,7 @@ test('matchV2Route recognises the read and command routes per method', () => {
     '/api/v2/shifts/a/line-operations/', '/api/v2/shifts/a/line-operations/x',
     '/api/v2/shifts/a/close', '/api/v2/shifts/a/close/prepare/',
     '/api/v2/shifts/a/close/prepare/x', '/api/v2/shifts/a/close/finish/x',
+    '/api/v2/shifts/a/close/cancel/x',
     '/api/v2/shifts/a/close/material/', '/api/v2/shifts/a/close/material/x',
     '/api/v2/presence', '/api/v2/presence/', '/api/v2/presence/heartbeat/',
     '/api/v2/presence/heartbeat/x', '/api/v2/presence/overview/x',
@@ -235,6 +247,7 @@ test('matchV2Route recognises the read and command routes per method', () => {
   assert.equal(matchV2Route('/api/v2/shifts/a%20b/close/prepare', 'POST'), null);
   assert.equal(matchV2Route('/api/v2/shifts/a%20b/close/material', 'POST'), null);
   assert.equal(matchV2Route('/api/v2/shifts/a%20b/close/finish', 'POST'), null);
+  assert.equal(matchV2Route('/api/v2/shifts/a%20b/close/cancel', 'POST'), null);
 });
 
 test('unknown v2 path answers 404 with the stable v2 body', async () => {
@@ -261,6 +274,8 @@ test('a known v2 path with a wrong method answers 405', async () => {
     ['DELETE', '/api/v2/shifts/shift_a1/close/material'],
     ['GET', '/api/v2/shifts/shift_a1/close/finish'],
     ['DELETE', '/api/v2/shifts/shift_a1/close/finish'],
+    ['GET', '/api/v2/shifts/shift_a1/close/cancel'],
+    ['DELETE', '/api/v2/shifts/shift_a1/close/cancel'],
     ['GET', '/api/v2/presence/heartbeat'],
     ['PATCH', '/api/v2/presence/heartbeat'],
     ['POST', '/api/v2/presence/overview'],
@@ -675,6 +690,22 @@ test('the close routes take the shift from the path and forward the phase body',
   assert.equal(finish.calls.closeFinish[0].command.closeToken, 'token_000000000000');
   assert.equal(finish.calls.closeFinish[0].command.expectedMaterialMarkerRevision, 1);
   assert.equal(finish.calls.closePrepare.length, 0);
+
+  // Отмена начатого закрытия — отдельный маршрут и отдельная команда: тело
+  // несёт только операцию, версию протокола и ожидаемую ревизию смены.
+  const cancel = harness({
+    method: 'POST',
+    path: '/api/v2/shifts/shift_path/close/cancel',
+    body: { operationId: 'op_close_cancel', protocolVersion: 2, expectedShiftRevision: 5 },
+  });
+  await handleV2Request(cancel.options);
+  assert.equal(cancel.res.status, 200);
+  assert.equal(cancel.calls.closeCancel.length, 1);
+  assert.equal(cancel.calls.closeCancel[0].command.shiftId, 'shift_path');
+  assert.equal(cancel.calls.closeCancel[0].command.expectedShiftRevision, 5);
+  assert.equal(cancel.res.body.result.shift.state, 'active');
+  assert.equal(cancel.calls.closePrepare.length, 0);
+  assert.equal(cancel.calls.closeFinish.length, 0);
 
   // The body never supplies the addressed shift: a different value is ignored by
   // the router and the path wins.

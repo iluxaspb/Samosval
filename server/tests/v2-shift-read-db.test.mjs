@@ -63,7 +63,7 @@ const LIST_ITEM_FIELDS = [
   'shiftId', 'objectId', 'objectName', 'workDate', 'shiftType', 'state',
   'ownerUid', 'ownerName',
   'openedAt', 'shiftRevision', 'memberRevisionSummary', 'pendingServerReceipts',
-  'joinState', 'overdue',
+  'joinState', 'closing', 'overdue',
 ];
 
 test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !process.env.TEST_DATABASE_URL }, async t => {
@@ -344,6 +344,9 @@ test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !proces
       assert.deepEqual(itemA.memberRevisionSummary, { activeMembers: 1, revisionSum: 1 });
       const itemC = first.items.find(item => item.shiftId === shift.c);
       assert.equal(itemC.state, 'closing');
+      // Закрывающаяся смена помечена явно: клиент показывает «Смена закрывается».
+      assert.equal(itemC.closing, true);
+      assert.equal(itemA.closing, false);
 
       // Список — это лобби: открытые смены рабочего пространства видит любой
       // активный пользователь, а не только участник. Содержимое смены при этом
@@ -353,11 +356,18 @@ test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !proces
         [shift.b, shift.d, shift.c, shift.a, shift.a2, shift.e].sort());
       assert.equal(foremanList.items.find(item => item.shiftId === shift.a).joinState, 'member');
       assert.equal(foremanList.items.find(item => item.shiftId === shift.b).joinState, 'can-request');
+      // Участник закрывающейся смены остаётся `member`: он внутри и видит её.
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.c).joinState, 'member');
       const foremanBList = await listVisibleShifts(pool, foremanB, { workspaceId: WORKSPACE, limit: 100 });
       assert.equal(foremanBList.items.length, 6);
       const outsiderList = await listVisibleShifts(pool, outsider, { workspaceId: WORKSPACE, limit: 100 });
       assert.equal(outsiderList.items.length, 6);
-      assert.equal(outsiderList.items.every(item => item.joinState === 'can-request'), true);
+      // В закрывающуюся смену войти нельзя никому: список отдаёт `blocked`, а не
+      // `can-request` (иначе клиент предлагает «Присоединиться» впустую).
+      assert.equal(outsiderList.items.find(item => item.shiftId === shift.c).joinState, 'blocked');
+      assert.equal(outsiderList.items
+        .filter(item => item.shiftId !== shift.c)
+        .every(item => item.joinState === 'can-request'), true);
       assert.equal(outsiderList.nextCursor, null);
       // Another workspace is never mixed into this one.
       const otherList = await listVisibleShifts(pool, admin, { workspaceId: OTHER_WORKSPACE, limit: 100 });

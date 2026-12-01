@@ -253,6 +253,9 @@ export async function listVisibleShifts(pool, actor, options = {}) {
           revisionSum: Number(row.member_revision_sum),
         },
         pendingServerReceipts: pending.get(row.shift_id) ?? 0,
+        // Смена уже закрывается: вход закрыт всем, кроме текущих участников.
+        // Клиент показывает «Смена закрывается» вместо кнопки «Присоединиться».
+        closing: row.state === 'closing',
         // Состояние лобби для текущего человека (design §Сервер). Права оно не
         // выдаёт: окончательное решение принимает команда заявки.
         joinState: joinStateFor({
@@ -260,6 +263,7 @@ export async function listVisibleShifts(pool, actor, options = {}) {
           isMember: memberships.has(row.shift_id),
           isOwner: typeof row.owner_uid === 'string' && row.owner_uid === who.uid,
           request: requests.get(row.shift_id) ?? null,
+          closing: row.state === 'closing',
         }),
         // Честная пометка «рабочая дата прошла»; смена сама не закрывается.
         overdue: isOverdueShift({ state: row.state, workDate: row.work_date, today }),
