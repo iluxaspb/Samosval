@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {parseCandidate} from './bug-work.mjs';
+import {parseCandidate, skillAttachments} from './bug-work.mjs';
 
 // Разбор ответа агента: служба обязана принимать ответ как есть — модель
 // отвечает человеку, а не машине, и строгий JSON.parse тут не годится.
@@ -50,4 +50,14 @@ test('кандидат: published читается строго булевым',
 test('кандидат: длинный текст обрезается, а не рвёт базу', () => {
   const result = parseCandidate('я'.repeat(20000));
   assert.ok(result.summary.length <= 4000, `длина ${result.summary.length}`);
+});
+
+// Схема API OpenCode ждёт объекты навыков: строки дают HTTP 400
+// «Expected PromptInput.SkillAttachment» (живой отказ 02.12.2026).
+test('навыки уходят в API объектами, а не строками', () => {
+  assert.deepEqual(skillAttachments(['systematic-debugging', 'test-driven-development']),
+    [{id: 'systematic-debugging'}, {id: 'test-driven-development'}]);
+  assert.deepEqual(skillAttachments([]), []);
+  assert.deepEqual(skillAttachments(null), []);
+  assert.deepEqual(skillAttachments([null, 'x']), [{id: 'x'}]);
 });

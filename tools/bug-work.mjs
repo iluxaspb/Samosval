@@ -122,8 +122,19 @@ async function oc(method, pathname, body) {
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-  if (!response.ok) throw new Error(`OpenCode ${method} ${pathname}: HTTP ${response.status}`);
+  // Тело ответа в ошибке: иначе в журнале видно только «HTTP 400» и причину
+  // приходится искать вручную (так и потерялся час 02.12.2026 — схема skills).
+  if (!response.ok) {
+    const reason = (data && (data.message || data.error)) || String(text || '').slice(0, 200);
+    throw new Error(`OpenCode ${method} ${pathname}: HTTP ${response.status}${reason ? ` — ${reason}` : ''}`);
+  }
   return data;
+}
+
+// Схема API ждёт объекты навыков, а не строки: [{id: 'systematic-debugging'}].
+// Строка даёт «Expected PromptInput.SkillAttachment at ["skills"][0]».
+export function skillAttachments(skills) {
+  return (skills || []).filter(Boolean).map((skill) => ({id: String(skill)}));
 }
 
 // Сессия создаётся с агентом и рабочей папкой. Права не расширяем: агент
@@ -140,7 +151,8 @@ async function createSession(title) {
 }
 
 async function promptSession(sessionId, text, skills) {
-  await oc('POST', `/api/session/${sessionId}/prompt`, {text, ...(skills?.length ? {skills} : {})});
+  const attached = skillAttachments(skills);
+  await oc('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
 }
 
 async function sessionState(sessionId) {
@@ -313,7 +325,19 @@ async function startWork(pool, workspace, report, kind) {
     return null;
   }
   const sessionId = await createSession(title);
-  await promptSession(sessionId, text, skills);
+  try {
+    await promptSession(sessionId, text, skills);
+  } catch (error) {
+    // Сессия без задания — мусор, а жалоба должна получить причину, а не
+    // молча ждать следующего прохода.
+    await oc('POST', `/api/session/${sessionId}/interrupt`).catch(() => {});
+    await pool.query(
+      `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, `не запустилось: ${firstLine(error)}`.slice(0, 300)],
+    );
+    throw error;
+  }
   await pool.query(
     `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, updated_at=now()
       WHERE workspace_id=$1 AND report_id=$2`,
