@@ -255,13 +255,15 @@ const firebaseConfig = {
   const FORCED_ADMIN_EMAIL = 'iluxaspb@gmail.com';
   const GAI_PDF_DELAY_MS = 60000;
 
+  // short — подпись для узкой шапки: полное слово там не помещается и
+  // выдавливает монеты и игры (решение владельца 01.12.2026).
   const ROLES = {
-    admin: { label: 'Администратор', icon: '👑', color: 'admin' },
-    senior_foreman: { label: 'Старший прораб', icon: '👑', color: 'senior_foreman' },
-    foreman: { label: 'Прораб', icon: '🔧', color: 'foreman' },
-    master: { label: 'Мастер', icon: '🛠', color: 'master' },
-    lopater: { label: 'Лопатер', icon: '🪏', color: 'lopater' },
-    viewer: { label: 'Наблюдатель', icon: '👁', color: 'viewer' }
+    admin: { label: 'Администратор', short: 'АДМИН', icon: '👑', color: 'admin' },
+    senior_foreman: { label: 'Старший прораб', short: 'СТ. ПРОРАБ', icon: '👑', color: 'senior_foreman' },
+    foreman: { label: 'Прораб', short: 'ПРОРАБ', icon: '🔧', color: 'foreman' },
+    master: { label: 'Мастер', short: 'МАСТЕР', icon: '🛠', color: 'master' },
+    lopater: { label: 'Лопатер', short: 'ЛОПАТЁР', icon: '🪏', color: 'lopater' },
+    viewer: { label: 'Наблюдатель', short: 'НАБЛЮД.', icon: '👁', color: 'viewer' }
   };
 
   const ALL_TABS = ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'backup', 'admin'];
@@ -503,6 +505,14 @@ const firebaseConfig = {
   // === УТИЛИТЫ ===
   function sanitizeName(name) { if (!name) return ''; let s = String(name).trim(); let at = s.indexOf('@'); if (at > 0) s = s.substring(0, at); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
   function getUserName() { return currentUserNickname || sanitizeName(currentEmail) || '—'; }
+  // Короткое имя для шапки: «Илья Иванов» → «Илья И.». Полное имя остаётся в
+  // меню аккаунта, где места хватает. Одно слово оставляем как есть.
+  function shortUserName(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length < 2) return parts[0] || '—';
+    const initial = parts[parts.length - 1].charAt(0).toUpperCase();
+    return parts[0] + ' ' + initial + '.';
+  }
   function resolveUserDisplayName(email, fallbackNick) {
     const clean=value=>String(value||'').trim(),normal=value=>clean(value).toLowerCase();
     const identity=normal(email);
@@ -680,12 +690,39 @@ const firebaseConfig = {
     const st = getSyncStatus();
     const backend = getTestBackendIndicator(st);
     renderTestBackendControls(st);
-    let notice = document.getElementById('sessionSyncNotice');
-    if (!notice) { notice = document.createElement('div'); notice.id = 'sessionSyncNotice'; notice.style.cssText = 'padding:8px 12px;font-size:12px;background:#332611;color:#fcd34d;line-height:1.4'; document.getElementById('mainHeader')?.append(notice); }
-    // degraded — фоновая ошибка источника при уже загруженных данных: баннер
-    // на весь экран не показываем, сбой виден только цветом точки и подсказкой.
-    notice.hidden = !currentUid || st.state === 'ok' || st.state === 'syncing' || st.state === 'degraded';
-    notice.textContent = st.text + (st.state === 'error' ? ' · Нажмите точку синхронизации для подробностей.' : '');
+    // Состояние связи живёт в нулевой строке шапки: номер версии закреплён
+    // слева, сообщение едет бегущей строкой и ничего не сдвигает. Прежнюю
+    // жёлтую полосу под шапкой убрали — она отнимала место на экране.
+    const statusRow = document.getElementById('hdrStatusRow');
+    const statusText = document.getElementById('hdrStatusText');
+    if (statusText) {
+      // «Всё на сервере» и фоновые сбои (degraded) не показываем: строка пустая,
+      // когда данные читаются. Тревожные состояния (ошибка загрузки, работа
+      // локально) едут бегущей строкой.
+      const quiet = st.state === 'ok' || st.state === 'degraded' || !currentUid;
+      const text = quiet ? '' : (st.state === 'error' ? st.text + ' · нажмите для подробностей' : st.text);
+      if (statusText.dataset.text !== text) {
+        statusText.dataset.text = text;
+        statusText.textContent = text;
+        // Вторая копия нужна бегущей строке: две одинаковые надписи едут на
+        // половину дорожки, стык незаметен. Пустой текст — копий нет.
+        const move = document.getElementById('hdrStatusMove');
+        if (move) {
+          while (move.children.length > 1) move.removeChild(move.lastChild);
+          if (text) {
+            const twin = statusText.cloneNode(true);
+            twin.removeAttribute('id');
+            twin.setAttribute('aria-hidden', 'true');
+            move.appendChild(twin);
+          }
+        }
+        // Бегущая строка — только длинным сообщениям: короткие стоят на месте.
+        if (statusRow) statusRow.classList.toggle('is-marquee', text.length > 42);
+      }
+    }
+    if (statusRow) statusRow.dataset.state = currentUid ? st.state : 'init';
+    const conn = document.getElementById('hdrConnBtn');
+    if (conn) conn.dataset.state = currentUid ? st.state : 'init';
     dot.className = 'sync-dot ' + st.state;
     dot.textContent = backend.letter;
     dot.dataset.provider = backend.provider;
@@ -712,7 +749,7 @@ const firebaseConfig = {
       rejected.forEach(x=>lines.push(x.truckName||truckName(x.truckId),new Date(x.createdAt).toLocaleString('ru-RU'),offlineReasonLabel(x.result),''));
       lines.push('Карточки показывают итоговое серверное состояние.');
     }
-    appNotice(lines.join('\n'));
+    openDiagnosticsDialog(lines.join('\n'));
     if(rejected.length) {
       const all=offlineJournalRead();
       all.forEach(x=>{if(x.status==='rejected')x.reviewed=true;});
@@ -720,9 +757,93 @@ const firebaseConfig = {
     }
     // Инструмент разбора неподтверждённых изменений (панель с кнопками
     // «Повторить/Отбросить») открывается и отсюда, а не только из баннера
-    // обновления.
-    if(typeof window!=='undefined'&&typeof window.__wtShowUnsyncedPanel==='function'){try{window.__wtShowUnsyncedPanel();}catch(_){}}
+    // обновления — но только когда такие изменения действительно есть.
+    // Раньше панель открывалась всегда и накрывала окно диагностики пустым
+    // экраном «все изменения подтверждены» (замечание владельца 01.12.2026).
+    if(rejected.length&&typeof window!=='undefined'&&typeof window.__wtShowUnsyncedPanel==='function'){try{window.__wtShowUnsyncedPanel();}catch(_){}}
   }
+  // Окно диагностики. Данных много, и они не помещаются на экран телефона,
+  // поэтому тело окна прокручивается пальцем, а «Закрыть» есть и сверху, и
+  // снизу: до нижней кнопки можно добраться прокруткой, верхняя всегда видна
+  // (решение владельца 01.12.2026). Текст кладётся в <pre> как есть — без
+  // экранирования и без потери переносов строк.
+  function openDiagnosticsDialog(text) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    const previous = document.getElementById('wtDiagOverlay');
+    if (previous && previous.parentNode) previous.parentNode.removeChild(previous);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'wt-diag-overlay';
+    overlay.id = 'wtDiagOverlay';
+
+    const card = document.createElement('div');
+    card.className = 'wt-diag-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-labelledby', 'wtDiagTitle');
+
+    const head = document.createElement('div');
+    head.className = 'wt-diag-head';
+    const title = document.createElement('div');
+    title.className = 'wt-diag-title';
+    title.id = 'wtDiagTitle';
+    title.textContent = 'Диагностика';
+    const closeTop = document.createElement('button');
+    closeTop.type = 'button';
+    closeTop.className = 'wt-diag-x';
+    closeTop.setAttribute('aria-label', 'Закрыть');
+    closeTop.dataset.action = 'close';
+    closeTop.textContent = '✕';
+    head.appendChild(title);
+    head.appendChild(closeTop);
+
+    const body = document.createElement('pre');
+    body.className = 'wt-diag-body';
+    body.textContent = String(text == null ? '' : text);
+
+    const foot = document.createElement('div');
+    foot.className = 'wt-diag-foot';
+    const closeBottom = document.createElement('button');
+    closeBottom.type = 'button';
+    closeBottom.className = 'wt-diag-close';
+    closeBottom.dataset.action = 'close';
+    closeBottom.textContent = 'Закрыть';
+    foot.appendChild(closeBottom);
+
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(foot);
+    overlay.appendChild(card);
+
+    let closed = false;
+    function close() {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKey);
+      overlay.classList.remove('is-open');
+      setTimeout(function () {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      }, 180);
+    }
+    function onKey(event) { if (event.key === 'Escape') close(); }
+
+    [closeTop, closeBottom].forEach(function (button) {
+      button.addEventListener('click', close);
+    });
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) close();
+    });
+    document.addEventListener('keydown', onKey);
+
+    document.body.appendChild(overlay);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { overlay.classList.add('is-open'); });
+    } else {
+      overlay.classList.add('is-open');
+    }
+    return overlay;
+  }
+
   function stopSync() {
     stopNasRuntime();
     lineCountAuditStop?.(); lineCountAuditStop = null; lineCountAuditKey = ''; state.lineAudit = [];
@@ -3247,7 +3368,15 @@ function addTruckPhone(id){
     }
   }
 
-  function updateUserBadge() { const badge = document.getElementById('userBadgeLabel'); if (!badge) return; const roleInfo = ROLES[currentUserRole] || ROLES.viewer; const chip = `<span class="role-chip ${roleInfo.color}">${roleInfo.icon} ${roleInfo.label}</span>`; badge.innerHTML = `👤 ${escapeHtml(getUserName())} ${chip}`; }
+  // В шапке имя сокращённое, роль короткая: «Илья И. 👑 АДМИН». Полное имя и
+  // полная роль видны в меню аккаунта по нажатию.
+  function updateUserBadge() {
+    const badge = document.getElementById('userBadgeLabel');
+    if (!badge) return;
+    const roleInfo = ROLES[currentUserRole] || ROLES.viewer;
+    const chip = `<span class="role-chip ${roleInfo.color}">${roleInfo.icon} ${roleInfo.short || roleInfo.label}</span>`;
+    badge.innerHTML = `👤 ${escapeHtml(shortUserName(getUserName()))} ${chip}`;
+  }
   function applyRoleUI() {
     startTabelBackground();
     const versionAllowed = permissionsLoaded && canAdmin();
@@ -3620,14 +3749,286 @@ function addTruckPhone(id){
     // вернётся в прежнюю сессию.
     location.reload();
   }
-  // Бейдж пользователя в шапке: администратору открывается окно аккаунта
-  // (выход и отладочная смена аккаунта), остальным — прежний выход.
-  function handleUserBadgeClick() {
-    if (typeof window.openDebugAccounts === 'function' && typeof canAdmin === 'function' && canAdmin()) {
-      window.openDebugAccounts();
+  // Меню аккаунта в шапке (решение владельца 01.12.2026): нажатие на имя
+  // открывает одно окно с действиями вместо прямого выхода. «Выйти с линии»
+  // снимает участие в текущей смене (смена остаётся открытой), «Выйти из
+  // аккаунта» завершает сессию, «История версий» открывает журнал изменений,
+  // администратору доступна отладочная смена аккаунта.
+  const WT_ROLE_NAMES = {
+    admin: 'Администратор', senior_foreman: 'Старший прораб', foreman: 'Прораб',
+    master: 'Мастер', lopater: 'Лопатёр', viewer: 'Наблюдатель'
+  };
+
+  function wtAccountLobby() {
+    const lobby = window.__wtLobby;
+    return lobby && typeof lobby === 'object' ? lobby : null;
+  }
+
+  function wtCloseAccountMenu() {
+    const node = document.getElementById('wtAccountMenu');
+    if (node && node.parentNode) node.parentNode.removeChild(node);
+  }
+
+  function wtShowAccountError(text) {
+    if (typeof showToastEl === 'function') showToastEl('⚠️ ' + text, true);
+  }
+
+  async function wtLeaveShiftFromMenu() {
+    const lobby = wtAccountLobby();
+    const shift = lobby && typeof lobby.activeShift === 'function' ? lobby.activeShift() : null;
+    if (!shift) { wtShowAccountError('Активная смена не найдена. Обновите экран.'); return; }
+    const name = typeof shift.name === 'string' && shift.name ? shift.name : 'текущая';
+    const question = 'Выйти с линии? Смена «' + name + '» останется открытой, вы сможете вернуться в неё по заявке.';
+    const ok = typeof appConfirm === 'function' ? await appConfirm(question) : window.confirm(question);
+    if (!ok) return;
+    const result = await lobby.leaveActiveShift(shift);
+    if (result && result.ok === true) {
+      wtCloseAccountMenu();
+      try { lobby.refresh(); } catch (_) { /* список обновится тиком */ }
+      try { lobby.show(); lobby.render(); } catch (_) { /* экран уже показан */ }
       return;
     }
-    handleLogout();
+    const code = result && result.code;
+    if (code === 'last-shift-member') {
+      wtShowAccountError('Вы единственный участник смены. Чтобы выйти, сначала закройте смену.');
+    } else if (code === 'forbidden') {
+      wtShowAccountError('Выйти из смены может хозяин смены, старший прораб или администратор.');
+    } else if (code === 'not-shift-member') {
+      wtShowAccountError('Вы уже не участник этой смены.');
+    } else {
+      wtShowAccountError('Не удалось выйти из смены. Обновите экран и повторите.');
+    }
+  }
+
+  // Игровые данные для меню: монеты, ранг, прогресс и место в таблице смены.
+  // Модуль игр может быть выключен — тогда блок просто не показывается.
+  function wtAccountCoins() {
+    try {
+      const snapshot = window.__gameEconomy && typeof window.__gameEconomy.snapshot === 'function'
+        ? window.__gameEconomy.snapshot() : null;
+      const core = window.__gameCoinsCore;
+      if (!snapshot || snapshot.enabled !== true || !core) return null;
+      const coins = Number(snapshot.earned) || 0;
+      const level = typeof core.rank === 'function' ? core.rank(coins) : null;
+      const levels = Array.isArray(core.levels) ? core.levels : [];
+      const next = levels.find(x => x.at > coins) || null;
+      // Место в таблице текущей смены: та же таблица, что открывает кошелёк.
+      let place = null;
+      let total = 0;
+      try {
+        const shiftId = typeof state === 'object' && state && state.shift
+          ? (state.shift.id || state.shift.shiftId) : null;
+        const filter = shiftId ? { shiftId } : {};
+        const rows = typeof core.calculate === 'function' ? core.calculate(snapshot.records, filter) : [];
+        total = Array.isArray(rows) ? rows.length : 0;
+        const me = String(typeof currentEmail === 'string' ? currentEmail : '').trim().toLowerCase();
+        const index = total ? rows.findIndex(row => String(row.user) === me) : -1;
+        place = index >= 0 ? index + 1 : null;
+      } catch (_) { place = null; }
+      return { coins, level, next, place, total, ready: snapshot.ready === true };
+    } catch (_) { return null; }
+  }
+
+  // Время на линии: от открытия смены до сейчас, простыми словами.
+  function wtTimeOnLine(shift) {
+    const opened = shift && Number.isFinite(Number(shift.openedAt)) ? Number(shift.openedAt) : 0;
+    const startedAt = opened || (shift && typeof shift.openedAt === 'string' ? Date.parse(shift.openedAt) : NaN);
+    if (!Number.isFinite(startedAt) || startedAt <= 0) return '';
+    const minutes = Math.max(0, Math.floor((Date.now() - startedAt) / 60000));
+    if (minutes < 60) return 'на линии ' + minutes + ' мин';
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return 'на линии ' + hours + ' ч' + (rest ? ' ' + rest + ' мин' : '');
+  }
+
+  function wtOpenAccountMenu() {
+    wtCloseAccountMenu();
+    const lobby = wtAccountLobby();
+    const shift = lobby && typeof lobby.activeShift === 'function' ? lobby.activeShift() : null;
+    const canLeave = !!(shift && lobby && typeof lobby.canLeaveShift === 'function' && lobby.canLeaveShift());
+    const role = typeof currentUserRole === 'string' ? currentUserRole : '';
+    const name = typeof getUserName === 'function' ? getUserName() : 'Аккаунт';
+
+    const overlay = document.createElement('div');
+    overlay.id = 'wtAccountMenu';
+    overlay.className = 'wt-acct-overlay';
+    const sheet = document.createElement('div');
+    sheet.className = 'wt-acct-sheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', 'Аккаунт');
+
+    const head = document.createElement('div');
+    head.className = 'wt-acct-head';
+    const headText = document.createElement('div');
+    headText.className = 'wt-acct-head-text';
+    const nameNode = document.createElement('div');
+    nameNode.className = 'wt-acct-name';
+    nameNode.textContent = name;
+    const roleNode = document.createElement('div');
+    roleNode.className = 'wt-acct-role';
+    // Роль, объект и время на линии — одной строкой под именем.
+    const roleBits = [WT_ROLE_NAMES[role] || 'Участник'];
+    if (shift) {
+      roleBits.push(shift.objectName || 'смена идёт');
+      const onLine = wtTimeOnLine(shift);
+      if (onLine) roleBits.push(onLine);
+    } else {
+      roleBits.push('не на линии');
+    }
+    roleNode.textContent = roleBits.join(' · ');
+    headText.appendChild(nameNode);
+    headText.appendChild(roleNode);
+    head.appendChild(headText);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'wt-acct-close';
+    close.setAttribute('aria-label', 'Закрыть');
+    close.textContent = '✕';
+    close.addEventListener('click', wtCloseAccountMenu);
+    head.appendChild(close);
+    sheet.appendChild(head);
+
+    // Статус и рейтинг — красиво и коротко: монеты, ранг, полоса до
+    // следующего ранга. Показываются только когда игровой режим включён.
+    const coins = wtAccountCoins();
+    if (coins) {
+      const profile = document.createElement('div');
+      profile.className = 'wt-acct-profile';
+      const walletLine = document.createElement('div');
+      walletLine.className = 'wt-acct-wallet';
+      const walletValue = document.createElement('strong');
+      walletValue.textContent = '🪙 ' + coins.coins.toLocaleString('ru-RU');
+      walletLine.appendChild(walletValue);
+      const rankValue = document.createElement('span');
+      rankValue.className = 'wt-acct-rank';
+      rankValue.textContent = coins.level && coins.level.name ? coins.level.name : '';
+      walletLine.appendChild(rankValue);
+      profile.appendChild(walletLine);
+      // Место в таблице смены — рядом с монетами, чтобы не открывать её зря.
+      if (coins.place) {
+        const placeLine = document.createElement('div');
+        placeLine.className = 'wt-acct-place';
+        placeLine.textContent = '🏅 ' + coins.place + ' место из ' + coins.total
+          + (coins.place === 1 ? ' — вы первый на линии' : ' в таблице смены');
+        profile.appendChild(placeLine);
+      }
+      if (coins.next) {
+        const bar = document.createElement('div');
+        bar.className = 'wt-acct-bar';
+        const fill = document.createElement('span');
+        const from = coins.level ? coins.level.at : 0;
+        const width = Math.max(0, Math.min(100, ((coins.coins - from) / (coins.next.at - from)) * 100));
+        fill.style.width = width + '%';
+        bar.appendChild(fill);
+        profile.appendChild(bar);
+        const hint = document.createElement('div');
+        hint.className = 'wt-acct-hint';
+        hint.textContent = 'Ещё ' + (coins.next.at - coins.coins).toLocaleString('ru-RU')
+          + ' 🪙 до ранга «' + coins.next.name + '»';
+        profile.appendChild(hint);
+      } else if (coins.level) {
+        const hint = document.createElement('div');
+        hint.className = 'wt-acct-hint';
+        hint.textContent = 'Высший ранг — вы легенда команды';
+        profile.appendChild(hint);
+      }
+      sheet.appendChild(profile);
+    }
+
+    const item = (action, glyph, label, note) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'wt-acct-item' + (action === 'logout' ? ' wt-acct-danger' : '');
+      button.dataset.accountAction = action;
+      const icon = document.createElement('span');
+      icon.className = 'wt-acct-icon';
+      icon.textContent = glyph;
+      button.appendChild(icon);
+      const text = document.createElement('span');
+      text.className = 'wt-acct-text';
+      text.textContent = label;
+      if (note) {
+        const small = document.createElement('small');
+        small.textContent = note;
+        text.appendChild(small);
+      }
+      button.appendChild(text);
+      return button;
+    };
+
+    // Игровые экраны: тот же рейтинг команды, что открывает кошелёк.
+    const openGame = function (view) {
+      wtCloseAccountMenu();
+      if (typeof window.__gameCoinsOpen === 'function' && window.__gameCoinsOpen(view)) return;
+      const wallet = document.getElementById('game-wallet');
+      if (wallet && typeof wallet.click === 'function') wallet.click();
+    };
+    if (coins) {
+      const rating = item('rating', '📊', 'Мой рейтинг и таблица команды', 'Кто сколько заработал на линии');
+      rating.addEventListener('click', function () { openGame('rating'); });
+      sheet.appendChild(rating);
+      if (window.RoadShop && typeof window.RoadShop.open === 'function') {
+        const shop = item('shop', '🛍', 'Лавка дорожника', 'Темы оформления за монеты');
+        shop.addEventListener('click', function () {
+          wtCloseAccountMenu();
+          try { window.RoadShop.open(); } catch (_) { wtShowAccountError('Лавка сейчас недоступна.'); }
+        });
+        sheet.appendChild(shop);
+      }
+      const ledger = item('ledger', '🏆', 'Достижения и движение монет', 'Начисления, штрафы и ранги');
+      ledger.addEventListener('click', function () { openGame('ledger'); });
+      sheet.appendChild(ledger);
+    }
+
+    // Смена и лобби.
+    if (shift) {
+      const change = item('change-shift', '🔄', 'Сменить смену', 'Выбрать другую смену');
+      change.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        if (!lobby) { wtShowAccountError('Список смен недоступен. Обновите экран.'); return; }
+        try { lobby.show(); lobby.render(); } catch (_) { wtShowAccountError('Не удалось открыть список смен.'); }
+      });
+      sheet.appendChild(change);
+    } else if (lobby) {
+      const toLobby = item('open-lobby', '←', 'Выйти в лобби', 'Приветственный экран');
+      toLobby.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        try { lobby.show(); lobby.render(); } catch (_) { wtShowAccountError('Не удалось открыть лобби.'); }
+      });
+      sheet.appendChild(toLobby);
+    }
+    if (canLeave) {
+      const leave = item('leave-shift', '↩️', 'Выйти с линии', 'Смена останется открытой');
+      leave.addEventListener('click', function () { return wtLeaveShiftFromMenu(); });
+      sheet.appendChild(leave);
+    }
+
+    const logoutButton = item('logout', '🚪', 'Выйти из аккаунта');
+    logoutButton.addEventListener('click', function () {
+      wtCloseAccountMenu();
+      return handleLogout();
+    });
+    sheet.appendChild(logoutButton);
+
+    if (typeof canAdmin === 'function' && canAdmin() && typeof window.openDebugAccounts === 'function') {
+      const switchAccount = item('switch-account', '🔁', 'Сменить аккаунт', 'Отладочные учётные записи');
+      switchAccount.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        window.openDebugAccounts();
+      });
+      sheet.appendChild(switchAccount);
+    }
+
+    overlay.appendChild(sheet);
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) wtCloseAccountMenu();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  function handleUserBadgeClick() {
+    wtOpenAccountMenu();
   }
   // === ВОССТАНОВЛЕНИЕ ПАРОЛЯ ===
   // Экран входа не переписывается: блок восстановления создаётся рядом с полями
@@ -5871,6 +6272,19 @@ function addTruckPhone(id){
   // (design §10.1). v1 хранит дату в startDate, v2 — в workDate (ГГГГ-ММ-ДД);
   // тип приходит только от смены, а не выводится из времени.
   const SHIFT_TYPE_HEADER = { day: 'День', night: 'Ночь' };
+  // В шапке тип смены — значок, а не слово: солнце днём, луна ночью. Слово
+  // осталось в подсказке и в других местах (решение владельца 01.12.2026).
+  const SHIFT_TYPE_ICON = { day: '☀️', night: '🌙' };
+  function shiftHeaderDate() {
+    if (!state.shift) return '';
+    const raw = String(state.shift.workDate || state.shift.startDate || '');
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    return iso ? iso[3] + '.' + iso[2] : raw;
+  }
+  function shiftHeaderKind() {
+    if (!state.shift) return '';
+    return SHIFT_TYPE_ICON[state.shift.shiftType || state.shift.workShift || state.shift.type] || '';
+  }
   function shiftHeaderText() {
     if (!state.shift) return 'Смена не начата';
     const raw = String(state.shift.workDate || state.shift.startDate || '');
@@ -5884,10 +6298,13 @@ function addTruckPhone(id){
   }
   function renderHeaderStats() {
     window.dispatchEvent(new Event('line-equipment-change'));
-    let d = shiftHeaderText(); let o = state.shift ? objectTitle(state.shift.objectId,state.shift.objectName) : 'Не выбран';
+    let d = shiftHeaderDate() || 'Смена не начата'; let o = state.shift ? objectTitle(state.shift.objectId,state.shift.objectName) : 'Не выбран';
     let act = state.shift ? getActiveLineIds().filter(id => { let t = findTruck(id); if (!t || t.isGAI) return false; return !state.truckStatus[id] || state.truckStatus[id].ttnStatus !== true; }).length : 0;
     let logs = getLogs(); let stdLogs = logs.filter(l => !l.isGAI); let v = stdLogs.reduce((s,l)=>s+l.volume,0);
-    document.getElementById('shiftDate').textContent = d; document.getElementById('headerObject').textContent = 'Объект: ' + o;
+    const dateNode = document.getElementById('shiftDate'); if (dateNode) { dateNode.textContent = d; dateNode.title = shiftHeaderText(); }
+    const kindNode = document.getElementById('shiftKind');
+    if (kindNode) { const kind = shiftHeaderKind(); kindNode.textContent = kind; kindNode.hidden = !kind; kindNode.title = kind === '🌙' ? 'Ночная смена' : kind === '☀️' ? 'Дневная смена' : 'Тип смены'; }
+    document.getElementById('headerObject').textContent = 'Объект: ' + o;
     document.getElementById('activeLineCount').textContent = act + ' маш.'; document.getElementById('totalTrips').textContent = stdLogs.length; document.getElementById('totalVolume').textContent = v + ' м³';
     const tabelCounts=document.getElementById('tabelV2Counts');if(tabelCounts&&permissionsLoaded&&hasTabAccess('timesheet'))import(new URL('./working-test/tabel-v2/summary.mjs',document.baseURI).href).then(m=>m.updateHeader(isNasRuntime()?nasTabelHost():{session:()=>({projectId:firebaseConfig.projectId,workspaceId:WORKSPACE_ID,uid:currentUid,role:currentUserRole,active:currentUserStatus==='active',view:hasTabAccess('timesheet')}),snapshot:()=>({shift:state.shift,trucks:state.trucks,statuses:state.truckStatus,logs:state.logs,audit:state.audit,lineAudit:state.lineAudit,archive:state.archive})},tabelCounts)).catch(()=>{tabelCounts.hidden=true;});else if(tabelCounts)tabelCounts.hidden=true;
   }
@@ -6376,45 +6793,11 @@ function addTruckPhone(id){
   }
 
   // === SWITCH TAB (с жёсткой проверкой безопасности) ===
-  // Шапка в две плотные строки (решение владельца 01.12.2026). Во второй
-  // строке 28 px рядом стоят дата смены, три цифры линии, значки смены и
-  // онлайн, счётчик заявок и версия. Замер на 393 px: «Смена от 01.12.2026 ·
-  // День» требует 76 px, а свободно 63 — дата обрезалась до «01.12.2026, …».
-  // Поэтому в шапке дата записана без года: «01.12 · День» (55 px). Год
-  // смены виден в архиве и табеле, в шапке он не нужен.
-  // Длинную форму ставит renderHeaderStats() (18-line-ui.js), поэтому
-  // сокращаем ровно то, что попало в шапку, и не трогаем сам источник данных.
-  const HEADER_DATE_PREFIX = /^\s*Смена\s+от\s+/i;
-  const HEADER_DATE_YEAR = /^(\d{2})\.(\d{2})\.\d{4}/;
-  function compactHeaderDate(node) {
-    if (!node) return false;
-    const text = String(node.textContent || '');
-    if (!HEADER_DATE_PREFIX.test(text)) return false;
-    const short = text.replace(HEADER_DATE_PREFIX, '').replace(HEADER_DATE_YEAR, '$1.$2');
-    if (short === text || !short) return false;
-    node.textContent = short;
-    return true;
-  }
-  // Текст даты переписывает чужой модуль при каждой перерисовке сводки, поэтому
-  // следим за самим узлом: так сокращение не зависит от порядка вызовов.
-  function watchHeaderDate() {
-    const node = document.getElementById('shiftDate');
-    if (!node) return false;
-    compactHeaderDate(node);
-    if (typeof MutationObserver !== 'function') return true;
-    if (node.__wtCompactDate) return true;
-    const observer = new MutationObserver(function () { compactHeaderDate(node); });
-    observer.observe(node, { childList: true, characterData: true, subtree: true });
-    node.__wtCompactDate = observer;
-    return true;
-  }
-  // Модуль грузится до готовности документа, поэтому узел шапки появляется не
-  // сразу: пробуем на старте, затем на DOMContentLoaded (если он ещё впереди).
-  if (!watchHeaderDate() && typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', watchHeaderDate, { once: true });
-    }
-  }
+  // Шапка (решение владельца 01.12.2026): нулевая строка состояния, первая
+  // строка значков и вторая строка линии. Дата в шапке короткая («01.12»),
+  // тип смены — значок ☀️/🌙, полная дата в подсказке. Это пишет
+  // renderHeaderStats() (18-line-ui.js) сам: отдельного «сокращателя» текста
+  // больше нет.
 
   // UI задачи 25 создаётся только при наличии включённого v2-моста. Если
   // флаг канала выключен, не подменяем операции v2 командами старого клиента.
@@ -6512,6 +6895,34 @@ function addTruckPhone(id){
     const routes = ensureLobbyRoutes();
     if (!routes) return { ok: false, id: id, code: 'unavailable' };
     return routes.open(id);
+  }
+
+  // Число людей онлайн в значке связи. Источник — ответ присутствия
+  // (51-online.js), своего счёта приложение не ведёт.
+  function setHeaderOnlineCount(total) {
+    const node = document.getElementById('hdrOnlineCount');
+    if (!node) return;
+    const value = Number(total);
+    if (!Number.isFinite(value) || value < 0) { node.hidden = true; return; }
+    node.textContent = value > 99 ? '99+' : String(value);
+    node.hidden = value === 0;
+    const conn = document.getElementById('hdrConnBtn');
+    if (conn) conn.setAttribute('aria-label', 'Кто онлайн: ' + value + '. Связь и присутствие');
+  }
+  window.__wtSetHeaderOnlineCount = setHeaderOnlineCount;
+
+  // Объединённый значок связи: нажатие открывает лист «Кто онлайн», а при
+  // недоступном разделе — диагностику соединения.
+  function wireHeaderConnection() {
+    const conn = document.getElementById('hdrConnBtn');
+    if (!conn || conn.dataset.wired === '1') return;
+    conn.dataset.wired = '1';
+    conn.addEventListener('click', function () {
+      const result = openLobbyRoute('online');
+      if (!result || result.ok !== true) {
+        if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics();
+      }
+    });
   }
 
   // «← Лобби» — одна кнопка на всё приложение (она вне шапки, поэтому видна и
@@ -6879,6 +7290,13 @@ function addTruckPhone(id){
           mount: document.getElementById('onlineSheet'),
           transport: presenceTransport,
           now: function () { return Date.now(); },
+          // Число людей онлайн показывается прямо в значке связи в шапке.
+          onCount: function (total) { setHeaderOnlineCount(total); },
+          // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
+          // подробностями соединения (решение владельца 01.12.2026).
+          onDiagnostics: function () {
+            if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics();
+          },
           online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; }
         });
         presenceBeacon = WorkingTestOnline.createPresenceBeacon({
@@ -6887,6 +7305,10 @@ function addTruckPhone(id){
         });
         presenceBeacon.start();
       }
+      // Значок связи и «Кто онлайн» — одна кнопка в шапке. Нажатие открывает
+      // лист «Кто сейчас онлайн»; если раздел недоступен, показываем
+      // диагностику соединения.
+      wireHeaderConnection();
       window.__wtRenderShiftStrip = function () { shiftSelector?.render(); };
       window.__wtRenderDetachedTrips = function () {
         if (shiftTransferUi) shiftTransferUi.render();
@@ -7537,6 +7959,10 @@ function addTruckPhone(id){
       }
       const module = await import(new URL('./working-test/tabel-v2/entry.mjs', document.baseURI).href);
       await module.open(tabelV2Host(), settingsOnly, {requestFirst});
+      // «Настройки линии» (⚙ в шапке) — это только окно настроек объекта:
+      // табель на экран не выходит, вкладки не переключаются, человек остаётся
+      // на «Линии» (замечание владельца 01.12.2026).
+      if (settingsOnly) return true;
       // Табель — отдельный экран поверх приложения: активные вкладки (включая
       // «Админ → Сервер» с его внутренними кнопками) должны быть погашены,
       // иначе под табелем остаются чужие навигационные панели.
@@ -9531,6 +9957,11 @@ window.addEventListener('DOMContentLoaded',()=>{
     }
 
     return Object.freeze({
+      // Общая команда записи. Её ждёт лобби (50-lobby.js, sendCommand) для
+      // заявок на вход, одобрения, отказа и отзыва. Без неё каждое действие
+      // в лобби падало с transport-unavailable: метод был объявлен, но не
+      // отдавался наружу (жалоба владельца 01.12.2026, вход лопатёра).
+      command,
       listShifts,
       readJoinRequests,
       readPresenceOverview,
@@ -13552,69 +13983,42 @@ window.addEventListener('DOMContentLoaded',()=>{
     }
 
     function renderHeader() {
-      if (!headerMount) return null;
-      clear(headerMount);
-      const shift = activeShift();
-      // «Сменить смену» — значок: экран лобби открывается поверх рабочего.
-      if (shift) {
-        const change = headerIcon('hdr-icon lobby-header-change', '🔄', 'Сменить смену', 'change');
-        change.addEventListener('click', function () {
-          show();
-          render();
-        });
-        headerMount.appendChild(change);
-      }
-      // «Кто онлайн» стоит рядом со «Сменить смену»: экран открывается поверх
-      // текущего, поэтому человек не теряет ни смену, ни рабочий экран.
-      // Видимость кнопки — из набора разделов сервера (этап 3).
+      // Решение владельца 01.12.2026: «Сменить смену» и «Выйти в лобби»
+      // переехали в меню аккаунта, «Кто онлайн» слилось со значком связи.
+      // В шапке лобби больше ничего не рисуем — только кружок заявок поверх
+      // объединённого значка связи.
+      if (headerMount) { clear(headerMount); headerMount.hidden = true; }
       const pending = pendingIncoming();
-      let online = null;
-      if (onlineAllowed()) {
-        online = headerIcon('hdr-icon lobby-header-online', '👥', 'Кто онлайн', 'online');
-        online.addEventListener('click', function () { return openOnline(); });
-        headerMount.appendChild(online);
-      }
-      // Заявки в мои смены — маленький красный кружок с числом. Ноль не
-      // показываем: в строке 28 px нет места для пустого бейджа. Кружок лежит
-      // поверх значка «Кто онлайн» (нажатие всё равно открывает экран), а если
-      // значка нет — стоит отдельным элементом строки.
-      if (pending.length) {
+      // Документ в проверках бывает урезанным: значок связи ищем только если
+      // у него есть getElementById.
+      const conn = doc && typeof doc.getElementById === 'function' ? doc.getElementById('hdrConnBtn') : null;
+      const oldBadge = conn ? conn.querySelector('.lobby-header-badge') : null;
+      if (oldBadge && oldBadge.parentNode) oldBadge.parentNode.removeChild(oldBadge);
+      if (conn && pending.length) {
         const badge = el('span', 'lobby-header-badge', String(pending.length));
         badge.title = 'Заявки в мои смены';
         badge.setAttribute('aria-label', 'Заявок: ' + pending.length);
-        if (online) {
-          online.appendChild(badge);
-        } else {
-          const standalone = el('button', 'lobby-header-badge lobby-header-badge-solo', String(pending.length));
-          standalone.type = 'button';
-          standalone.title = 'Заявки в мои смены';
-          standalone.setAttribute('aria-label', 'Заявок: ' + pending.length);
-          standalone.addEventListener('click', function () {
-            show();
-            render();
-          });
-          headerMount.appendChild(standalone);
-        }
+        conn.appendChild(badge);
+        if (conn.dataset) conn.dataset.pending = String(pending.length);
+      } else if (conn && conn.dataset) {
+        delete conn.dataset.pending;
       }
-      headerMount.hidden = false;
       renderReturnButton();
       return headerMount;
     }
 
-    // «← Лобби» в шапке: видна, когда лобби скрыто и активной смены нет —
-    // то есть человек ушёл в раздел (игры, табель, настройки) без смены и
-    // хочет вернуться. В смену она не лезет: там вход — «Сменить смену».
+    // Возврат в лобби живёт в меню аккаунта: отдельной кнопки в шапке нет.
+    // Функция остаётся ради высоты шапки, по которой табель начинает рисоваться
+    // под ней (style-05.css, body.lobby-back-open).
     function renderReturnButton() {
-      if (!returnMount) return null;
+      // Кнопки возврата в шапке больше нет (решение владельца 01.12.2026):
+      // возврат в лобби — пункт меню аккаунта. Узел всегда скрыт, чтобы старая
+      // разметка не всплыла.
+      if (returnMount) returnMount.hidden = true;
       const visible = state.visible !== true && !isNonEmptyString(activeShiftIdOf());
-      returnMount.hidden = !visible;
-      // Табель — отдельный полноэкранный слой и закрыл бы шапку с кнопкой.
-      // Пока кнопка нужна, сообщаем приложению высоту шапки: табель начнётся
-      // под ней (style-05.css, body.lobby-back-open). Без кнопки класс снят и
-      // табель снова занимает весь экран.
       if (doc.body && doc.body.classList) {
         doc.body.classList.toggle('lobby-back-open', visible);
-        if (visible) {
+        if (visible && typeof doc.getElementById === 'function') {
           const header = doc.getElementById('mainHeader');
           const height = header && typeof header.offsetHeight === 'number'
             ? header.offsetHeight : 0;
@@ -13682,18 +14086,35 @@ window.addEventListener('DOMContentLoaded',()=>{
       const me = currentUser();
 
       const hello = el('div', 'lobby-hello');
+      // Нажатие на свою карточку в лобби открывает то же меню аккаунта, что и
+      // в шапке (решение владельца 01.12.2026).
+      hello.setAttribute('role', 'button');
+      hello.setAttribute('tabindex', '0');
+      hello.title = 'Меню аккаунта';
+      hello.dataset.action = 'account-menu';
+      const openAccount = function () {
+        if (typeof handleUserBadgeClick === 'function') handleUserBadgeClick();
+      };
+      hello.addEventListener('click', openAccount);
+      hello.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openAccount(); }
+      });
       const helloText = el('div', 'lobby-hello-text');
       helloText.appendChild(el('div', 'lobby-hello-title',
         'Здравствуйте' + (isNonEmptyString(me.displayName) ? ', ' + me.displayName : '')));
       helloText.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
       hello.appendChild(helloText);
       // Выход из аккаунта: вопрос здесь, действие — handleLogout() приложения.
-      // Кнопка компактная (зона нажатия 44 px), текст не выделяется.
+      // Кнопка компактная (зона нажатия 44 px), текст не выделяется. Нажатие
+      // не должно открывать меню аккаунта — гасим всплывание.
       const logoutButton = el('button', 'lobby-btn lobby-btn-ghost lobby-logout', 'Выйти');
       logoutButton.type = 'button';
       logoutButton.dataset.action = 'logout';
       logoutButton.title = LOGOUT_TITLE;
-      logoutButton.addEventListener('click', function () { return logout(); });
+      logoutButton.addEventListener('click', function (event) {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        return logout();
+      });
       hello.appendChild(logoutButton);
       screen.appendChild(hello);
 
@@ -14156,11 +14577,12 @@ window.addEventListener('DOMContentLoaded',()=>{
       dismiss();
     }
 
-    // Лобби — первый экран после входа (дефект 1.11.0, решение 01.12.2026):
-    // показываем его всем ролям и при любом участии. Дальше видимость меняют
-    // только явные действия: вход в смену, «Сменить смену», переход в раздел
-    // и кнопка «← Лобби». Когда смена закрылась, приветственный экран
-    // возвращается сам — как и обещает окно закрытия смены.
+    // Лобби — приветственный экран, но не «первый любой ценой»: участник
+    // открытой смены после обновления страницы остаётся на рабочем экране
+    // (решение владельца 01.12.2026). Видимость меняют только явные действия:
+    // вход в смену, «Сменить смену», переход в раздел и кнопка «← Лобби».
+    // Когда смена закрылась, приветственный экран возвращается сам — как и
+    // обещает окно закрытия смены.
     function applyVisibility() {
       if (config.autoShow === false) return;
       // До входа в аккаунт лобби не показываем: поверх ещё не загруженного
@@ -14182,9 +14604,17 @@ window.addEventListener('DOMContentLoaded',()=>{
       }
       if (state.visible === true) return;
       if (state.browsing === true) return;
-      // Человек уже вошёл в смену и работает: приветственный экран не лезет
-      // поверх рабочего. Но при первом входе лобби показываем всегда.
-      if (state.autoShown === true && isNonEmptyString(activeShiftIdOf())) return;
+      // Участник открытой смены (в том числе хозяин своей) после обновления
+      // страницы возвращается на рабочий экран, а не в приветственный список
+      // (решение владельца 01.12.2026). Лобби открывают только явные
+      // действия: «Сменить смену» и «← Лобби».
+      if (isNonEmptyString(activeShiftIdOf())) return;
+      const member = memberShift();
+      if (member) {
+        state.autoShown = true;
+        onOpenShift(member);
+        return;
+      }
       state.autoShown = true;
       show();
     }
@@ -14346,6 +14776,21 @@ window.addEventListener('DOMContentLoaded',()=>{
       logout: logout,
       closePopup: closePopup,
       switchTo: switchTo,
+      // Меню аккаунта в шапке (05-authentication.js): «Выйти с линии» должно
+      // видеть текущую смену и пользоваться тем же путём выхода, что и
+      // «Сменить смену», — второго способа не появляется.
+      activeShift: activeShift,
+      leaveActiveShift: leaveActiveShift,
+      // Выйти из смены сервер разрешает хозяину, старшему прорабу и
+      // администратору (canCloseShift). Меню аккаунта спрашивает это здесь,
+      // чтобы не показывать обычному участнику пункт, который сервер отклонит.
+      canLeaveShift: function () {
+        const shift = activeShift();
+        if (!shift) return false;
+        const me = currentUser();
+        if (me.role === 'admin' || me.role === 'senior_foreman') return true;
+        return isNonEmptyString(me.uid) && ownerUidOf(shift) === me.uid;
+      },
       joinShift: joinShift,
       requestJoin: requestJoin,
       withdraw: withdrawRequest,
@@ -14708,12 +15153,26 @@ window.addEventListener('DOMContentLoaded',()=>{
 
       const head = el('div', 'online-head');
       head.appendChild(el('div', 'online-title', 'Кто сейчас онлайн'));
+      const tools = el('div', 'online-head-tools');
+      // Маленькая «Диагностика» рядом с крестиком: подробности соединения
+      // нужны редко, но под рукой (решение владельца 01.12.2026). Прежнее
+      // нажатие на строку состояния шапки убрано.
+      const diag = el('button', 'online-diag', 'Диагностика');
+      diag.type = 'button';
+      diag.title = 'Диагностика соединения';
+      diag.dataset.action = 'diagnostics';
+      diag.addEventListener('click', function () {
+        if (typeof config.onDiagnostics !== 'function') return;
+        try { config.onDiagnostics(); } catch (_) { /* окно не критично */ }
+      });
+      tools.appendChild(diag);
       const close = el('button', 'online-close', '✕');
       close.type = 'button';
       close.setAttribute('aria-label', 'Закрыть');
       close.dataset.action = 'close';
       close.addEventListener('click', function () { closeScreen(); });
-      head.appendChild(close);
+      tools.appendChild(close);
+      head.appendChild(tools);
       sheet.appendChild(head);
 
       const body = el('div', 'online-body');
@@ -14751,6 +15210,13 @@ window.addEventListener('DOMContentLoaded',()=>{
       state.groups = buildGroups(overview, now());
       state.readAt = overview.readAt || Number(now()) || null;
       state.error = '';
+      // Наружу — только общее число людей онлайн: его показывает значок связи
+      // в шапке (решение владельца 01.12.2026).
+      if (typeof config.onCount === 'function') {
+        let total = 0;
+        state.groups.forEach(group => { total += Number(group.online) || 0; });
+        try { config.onCount(total); } catch (_) { /* значок не критичен */ }
+      }
       return true;
     }
 

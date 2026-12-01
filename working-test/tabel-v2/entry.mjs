@@ -39,7 +39,10 @@ async function openInner(
     if (!requestObject) return null;
   }
   const container = document.createElement("div");
-  container.className = "active";container.hidden=backgroundMode;
+  // settingsOnly — «Настройки линии» с шестерёнки: табель монтируется, но на
+  // экран не выходит, человек остаётся на «Линии» и видит только окно
+  // настроек объекта (замечание владельца 01.12.2026).
+  container.className = "active";container.hidden=backgroundMode||settingsOnly;
   document.body.append(container);
   const errors = [];
   const read = async (name) => {
@@ -127,7 +130,12 @@ async function openInner(
   opened = {
     uid:initial.uid,scope:storageScope(initial),runtimeId:initial.runtimeId,
     prepareUpdate:()=>runtime.prepareUpdate(),
-    async show(settings=false){container.hidden=false;await runtime.show();if(settings)await runtime.settings(host.session().objectId);},
+    async show(settings=false){
+      // Настройки показываем, не выводя табель на экран: иначе человек, придя
+      // за настройками линии, оказывался внутри табеля.
+      if(settings){await runtime.settings(host.session().objectId);return;}
+      container.hidden=false;await runtime.show();
+    },
     ensureDay: (request) => runtime.ensureDay(request),
     syncLineMaterials: (request) => runtime.syncLineMaterials(request),
     refreshRemote: () => runtime.refreshRemote(),
@@ -149,7 +157,7 @@ async function openInner(
     }
   }, 500);
   globalThis.__tabelV2Instance = opened;
-  if (settingsOnly) runtime.settings();
+  if (settingsOnly) await runtime.settings(initial.objectId);
   return opened;
 }
 

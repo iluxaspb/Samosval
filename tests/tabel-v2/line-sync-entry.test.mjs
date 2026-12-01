@@ -78,3 +78,33 @@ test('15-shifts.js: после открытия смены вызывается 
   assert.match(open, /ensureDay[\s\S]{0,400}?try\{queueLineMaterialsSync\(\);\}catch\(error\)\{console\.warn\('\[line-materials\]',error\);\}/,
     'после ensureDay — синк, обёрнутый в try/catch с console.warn');
 });
+
+// Замечание владельца 01.12.2026: шестерёнка «Настройки линии» в шапке
+// открывала не только окно настроек объекта, но и сам Табель — человек
+// оказывался внутри чужой вкладки. Настройки должны показываться поверх
+// «Линии», не выводя табель на экран.
+test('entry.mjs: режим «только настройки» не выводит табель на экран', () => {
+  assert.match(entry, /container\.hidden=backgroundMode\|\|settingsOnly/,
+    'при settingsOnly контейнер табеля скрыт');
+  const show = body(entry, 'async show(settings=false){');
+  assert.match(show, /if\(settings\)\{await runtime\.settings\(host\.session\(\)\.objectId\);return;\}/,
+    'show(settings) открывает окно настроек, не показывая табель');
+  assert.doesNotMatch(show, /container\.hidden=false;[\s\S]{0,80}runtime\.show\(\);\s*if\(settings\)/,
+    'прежнего «показать табель, потом настройки» больше нет');
+  assert.match(entry, /if \(settingsOnly\) await runtime\.settings\(initial\.objectId\);/,
+    'настройки ждут своего окна и ошибка не теряется в необработанном отказе');
+});
+
+test('19-navigation.js: openTabelV2(settingsOnly) не переключает вкладки', () => {
+  const nav = read('working-test/source/core/19-navigation.js');
+  const open = body(nav, 'async function openTabelV2(settingsOnly, requestFirst = false) {');
+  const settingsReturn = open.indexOf('if (settingsOnly) return true;');
+  assert.notEqual(settingsReturn, -1, 'есть ранний выход для режима настроек');
+  const tabSwitch = open.indexOf("document.querySelectorAll('.tab-content')");
+  assert.ok(settingsReturn < tabSwitch, 'выход стоит до гашения вкладок');
+  assert.ok(settingsReturn < open.indexOf("getElementById('nav-tabel-v2')"),
+    'выход стоит до подсветки кнопки «Табель»');
+  const shell = read('working-test/source/shell.html');
+  assert.match(shell, /class="tabel-object-gear" onclick="openTabelV2\(true\)"[^>]*aria-label="Настройки линии"/,
+    'шестерёнка в шапке по-прежнему зовёт openTabelV2(true)');
+});
