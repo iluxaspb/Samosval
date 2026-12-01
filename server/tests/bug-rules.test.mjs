@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as rules from '../src/bug-rules.mjs';
 import {
-  SCREENS,STATUSES,CATEGORIES,CATEGORY_COINS,CATEGORY_LABELS,checkBugBody,
-  normalizeBugReport,normalizeBugOperation,bugReward,bugRateLimit,isBugReporterAllowed
+  SCREENS,STATUSES,ARCHIVE_STATUSES,ACTIVE_STATUSES,CATEGORIES,CATEGORY_LABELS,checkBugBody,
+  normalizeBugReport,normalizeBugOperation,bugRateLimit,isBugReporterAllowed
 } from '../src/bug-rules.mjs';
+// Отменённые имена проверяем через пространство модуля: именованный импорт
+// несуществующего экспорта — ошибка загрузки, а не проверка.
+const {bugReward,CATEGORY_COINS}=rules;
 
 // 32 шестнадцатеричных знака — формат reportId из договора §5.
 const ID='bug_'+'a1'.repeat(16);
@@ -83,17 +87,24 @@ test('a report over 32 KB is refused with 413',()=>{
 
 // Решение владельца 02.12.2026: ставка монет зависит от категории жалобы.
 // Критическая ошибка — всегда 50, баг — 2…20, предложение — до 10 и только
-// когда его зачли (начисление идёт при статусе «исправлена»).
-test('coins depend on category: critical 50, bug 2…20, suggestion up to 10',()=>{
+// Монет за жалобы больше нет (решение владельца 02.12.2026): жалоба — работа,
+// а не игра. Проверяем, что отмена полная и обратно не просочилась.
+test('coins are gone: no reward function, no coin table, category stays',()=>{
   assert.deepEqual([...CATEGORIES],['bug','suggestion','critical']);
   assert.equal(CATEGORY_LABELS.critical,'критическая ошибка');
-  for(const score of [0,1,2,3,4,5])assert.equal(bugReward(score,'critical'),50);
-  for(const [score,coins] of [[0,0],[1,2],[2,5],[3,10],[4,15],[5,20]])assert.equal(bugReward(score,'bug'),coins);
-  for(const [score,coins] of [[0,0],[1,2],[2,4],[3,6],[4,8],[5,10]])assert.equal(bugReward(score,'suggestion'),coins);
-  // Жалобы без категории (до миграции 040) считаются багами.
-  for(const [score,coins] of [[1,2],[5,20]])assert.equal(bugReward(score),coins);
-  assert.equal(bugReward(5,'unknown'),20,'неизвестная категория — как баг');
-  for(const bad of [-1,6,1.5,'3',null,undefined])assert.equal(bugReward(bad,'bug'),0);
+  assert.equal(bugReward,undefined,'начисления монет быть не должно');
+  assert.equal(CATEGORY_COINS,undefined,'таблицы монет быть не должно');
+});
+
+// Путь жалобы: проверка → разбор → работа → решение владельца → выпуск,
+// плюс архив отдельной веткой. Старые статусы остаются ради истории.
+test('statuses cover the work path and keep old ones for the archive',()=>{
+  for(const name of ['new','checking','checked','analysis','working','ready','released','archived'])
+    assert.ok(STATUSES.includes(name),`нет статуса ${name}`);
+  for(const name of ['fixed','rejected','duplicate'])
+    assert.ok(ARCHIVE_STATUSES.includes(name),`старый статус ${name} должен считаться архивом`);
+  assert.ok(ARCHIVE_STATUSES.includes('archived'));
+  for(const name of ACTIVE_STATUSES)assert.ok(!ARCHIVE_STATUSES.includes(name),`${name} не может быть в архиве`);
 });
 
 test('rate limit is 20 per hour for the admin and 5 for everyone else',()=>{
@@ -110,29 +121,49 @@ test('the reporter right is personal: admin or profile.bugReport',()=>{
 });
 
 test('admin operations normalize by type and refuse out-of-range values',()=>{
-  assert.deepEqual(normalizeBugOperation({id:'op1',type:'bug.fix',reportId:ID,valueScore:3,fixVersion:' 1.17.9 '}),
-    {id:'op1',type:'bug.fix',reportId:ID,valueScore:3,fixVersion:'1.17.9'});
-  assert.deepEqual(normalizeBugOperation({id:'op2',type:'bug.reject',reportId:ID,reason:'  не баг  '}),
-    {id:'op2',type:'bug.reject',reportId:ID,reason:'не баг'});
+  // Новые действия: без формы (на анализ, запуск, выпуск, сделано) и с
+  // замечанием (доработка, отказ, дубль).
+  assert.deepEqual(normalizeBugOperation({id:'op1',type:'bug.launch',reportId:ID}),
+    {id:'op1',type:'bug.launch',reportId:ID,note:''});
+  assert.deepEqual(normalizeBugOperation({id:'op1a',type:'bug.analyze',reportId:ID}),
+    {id:'op1a',type:'bug.analyze',reportId:ID,note:''});
+  assert.deepEqual(normalizeBugOperation({id:'op1b',type:'bug.release',reportId:ID}),
+    {id:'op1b',type:'bug.release',reportId:ID,note:''});
+  assert.deepEqual(normalizeBugOperation({id:'op1c',type:'bug.rework',reportId:ID,note:'  добавь тест  '}),
+    {id:'op1c',type:'bug.rework',reportId:ID,note:'добавь тест'});
+  assert.deepEqual(normalizeBugOperation({id:'op1d',type:'bug.done',reportId:ID,note:'сделано в 1.17.13'}),
+    {id:'op1d',type:'bug.done',reportId:ID,note:'сделано в 1.17.13'});
+  assert.deepEqual(normalizeBugOperation({id:'op2',type:'bug.reject',reportId:ID,note:'  не баг  '}),
+    {id:'op2',type:'bug.reject',reportId:ID,note:'не баг'});
+  // Старое имя поля `reason` принимаем: телефоны могли закэшировать прошлую админку.
+  assert.equal(normalizeBugOperation({id:'op2b',type:'bug.reject',reportId:ID,reason:'не баг'}).note,'не баг');
   const other='bug_'+'b2'.repeat(16);
   assert.deepEqual(normalizeBugOperation({id:'op3',type:'bug.duplicate',reportId:ID,duplicateOf:other}),
-    {id:'op3',type:'bug.duplicate',reportId:ID,duplicateOf:other});
+    {id:'op3',type:'bug.duplicate',reportId:ID,note:'',duplicateOf:other});
   // Админка показывает номер жалобы, а не reportId: ссылку принимаем и числом.
   for(const [raw,expected] of [['12','12'],[' №12 ','12'],['#7','7']])
     assert.equal(normalizeBugOperation({id:'op3',type:'bug.duplicate',reportId:ID,duplicateOf:raw}).duplicateOf,expected);
   assert.deepEqual(normalizeBugOperation({id:'op4',type:'bug.rescore',reportId:ID,valueScore:5}),
     {id:'op4',type:'bug.rescore',reportId:ID,valueScore:5});
+  // Возврат из архива без замечания: поля note у него нет вовсе.
+  assert.deepEqual(normalizeBugOperation({id:'op5',type:'bug.restore',reportId:ID}),
+    {id:'op5',type:'bug.restore',reportId:ID});
   for(const patch of [
-    {type:'bug.close'},{id:'a/b'},{id:'a'.repeat(129)},{reportId:'bug_'+'c'.repeat(31)},
-    {valueScore:6},{valueScore:-1},{valueScore:1.5},{valueScore:'3'},
-    {fixVersion:'x'.repeat(41)}
-  ])assert.throws(()=>normalizeBugOperation({id:'ok',type:'bug.fix',reportId:ID,valueScore:1,...patch}),{code:'invalid-bug-operation'});
-  // Причина отказа ограничена 1000 знаками — столько же вводит админка.
-  assert.equal(normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,reason:'x'.repeat(1000)}).reason.length,1000);
-  assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,reason:'x'.repeat(1001)}),{code:'invalid-bug-operation'});
-  assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,reason:42}),{code:'invalid-bug-operation'});
+    {type:'bug.close'},{type:'bug.fix'},{id:'a/b'},{id:'a'.repeat(129)},{reportId:'bug_'+'c'.repeat(31)},
+    {valueScore:6},{valueScore:-1},{valueScore:1.5},{valueScore:'3'}
+  ])assert.throws(()=>normalizeBugOperation({id:'ok',type:'bug.rescore',reportId:ID,valueScore:1,...patch}),{code:'invalid-bug-operation'});
+  // Замечание — только строка: число или объект вместо текста не принимаем.
+  for(const bad of [42,{},[]])
+    assert.throws(()=>normalizeBugOperation({id:'ok',type:'bug.done',reportId:ID,note:bad}),{code:'invalid-bug-operation'});
+  // Замечание ограничено 1000 знаками — столько же вводит админка.
+  assert.equal(normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,note:'x'.repeat(1000)}).note.length,1000);
+  assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,note:'x'.repeat(1001)}),{code:'invalid-bug-operation'});
+  // Отказ без причины не принимаем: «не баг» без объяснения ничего не сообщает.
+  assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID}),{code:'invalid-bug-operation'});
+  assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,note:'   '}),{code:'invalid-bug-operation'});
   for(const duplicateOf of [ID,'нет','0','12x',undefined])
     assert.throws(()=>normalizeBugOperation({id:'dup',type:'bug.duplicate',reportId:ID,duplicateOf}),{code:'invalid-bug-operation'});
   assert.throws(()=>normalizeBugOperation(null),{code:'invalid-bug-operation'});
-  assert.deepEqual(STATUSES,['new','checking','checked','fixed','rejected','duplicate']);
+  assert.ok(STATUSES.includes('released'));
+  assert.ok(!STATUSES.includes('fixed')===false,'старые статусы остаются ради истории');
 });

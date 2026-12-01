@@ -1,7 +1,6 @@
 import {createHash} from 'node:crypto';
 import {fail} from './tabel-access.mjs';
-import {moscowTime} from './moscow-time.mjs';
-import {normalizeBugReport,normalizeBugOperation,bugReward,bugRateLimit,isBugReporterAllowed,STATUSES,CATEGORIES,CATEGORY_LABELS} from './bug-rules.mjs';
+import {normalizeBugReport,normalizeBugOperation,bugRateLimit,isBugReporterAllowed,STATUSES,ARCHIVE_STATUSES,CATEGORIES} from './bug-rules.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 const profile=async(client,uid,lock='')=>(await client.query('SELECT uid,email,display_name,role,status,profile FROM app_users WHERE uid=$1 '+lock,[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
@@ -24,6 +23,12 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   channel:row.channel,status:row.status,category:row.category||null,severity:row.severity,value_score:row.value_score,
   reward_coins:Number(row.reward_coins||0),fixer_uid:row.fixer_uid,fixer_name:row.fixer_name,
   fix_version:row.fix_version,duplicate_of:row.duplicate_of,diagnosis:row.diagnosis||null,
+  // Путь работы (миграция 041): что готовит служба и что решил владелец.
+  work_state:row.work_state||null,work_note:row.work_note||null,candidate:row.candidate||null,
+  decision:row.decision||null,prev_status:row.prev_status||null,
+  archived_at:row.archived_at?new Date(row.archived_at).getTime():null,archived_by:row.archived_by||null,
+  archived_by_name:row.archived_by_name||null,archived_reason:row.archived_reason||null,
+  archive_note:row.archive_note||null,
   created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()});
 
 export async function submitBugReport(pool,uid,input){
@@ -86,7 +91,9 @@ export async function submitBugReport(pool,uid,input){
 
 export async function readBugReports(pool,uid,query={}){
   const status=typeof query.status==='string'?query.status.trim():'';
-  if(status&&status!=='all'&&!STATUSES.includes(status))throw fail('invalid-bug-query');
+  // 'archive' — отдельный вид списка: закрытые жалобы, которые можно вернуть
+  // 7 дней. Он не статус в базе, поэтому проверяется отдельно.
+  if(status&&status!=='all'&&status!=='archive'&&!STATUSES.includes(status))throw fail('invalid-bug-query');
   // Фильтр по категории: «все» и «ещё не определена» (жалоба только пришла,
   // служба проверки её ещё не смотрела).
   const category=typeof query.category==='string'?query.category.trim():'';
@@ -103,10 +110,12 @@ export async function readBugReports(pool,uid,query={}){
     const rows=(await client.query(
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
-        WHERE ($2::text='' OR status=$2)
+        WHERE (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])))
+            OR ($2::text<>'archive' AND archived_at IS NULL AND NOT (status=ANY($5::text[]))
+                AND ($2::text='' OR $2::text='all' OR status=$2)))
           AND ($4::text='' OR ($4::text='none' AND category IS NULL) OR category=$4)
         ORDER BY created_at DESC, report_id DESC LIMIT $3`,
-      [WS,status==='all'?'':status,limit,category==='all'?'':category])).rows;
+      [WS,status==='all'?'':status,limit,category==='all'?'':category,ARCHIVE_STATUSES])).rows;
     const steps=rows.length?(await client.query(
       'SELECT report_id,stage,detail,ok,at FROM bug_report_steps WHERE workspace_id=$1 AND report_id=ANY($2::text[]) ORDER BY report_id,step_no',
       [WS,rows.map(row=>row.report_id)])).rows:[];
@@ -119,6 +128,9 @@ export async function readBugReports(pool,uid,query={}){
     const countRows=(await client.query('SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY status',[WS])).rows;
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
     for(const row of countRows)if(row.status in counts)counts[row.status]=Number(row.n);
+    // Архив одним числом: явно закрытые плюс записи прошлых выпусков
+    // (fixed/rejected/duplicate) — иначе кнопка «Архив (N)» врала бы.
+    counts.archive=ARCHIVE_STATUSES.reduce((sum,name)=>sum+counts[name],0);
     // Разбивка по категориям: сколько багов, предложений, критичных и сколько
     // ещё не разобрано («не определена»). Считается по всей базе, а не по
     // фильтру — иначе фильтр обнулял бы остальные счётчики.
@@ -129,27 +141,30 @@ export async function readBugReports(pool,uid,query={}){
       else if(row.category in categories)categories[row.category]=Number(row.n);
     }
     // «Подтверждено» — вердикт проверки confirmed/likely: именно такие жалобы
-    // владелец считает полезными, независимо от того, исправлены они или нет.
+    // владелец считает полезными, независимо от того, что с ними дальше.
+    // Монет нет (решение владельца 02.12.2026): считаем этапы работы.
     const totals=(await client.query(
       `SELECT count(*)::int AS total,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
-              count(*) FILTER (WHERE status='fixed')::int AS fixed,
-              coalesce(sum(reward_coins),0)::int AS coins
-         FROM bug_reports WHERE workspace_id=$1`,[WS])).rows[0];
+              count(*) FILTER (WHERE status='released')::int AS released,
+              count(*) FILTER (WHERE status='working')::int AS working,
+              count(*) FILTER (WHERE status='ready')::int AS waiting,
+              count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[]))::int AS archived
+         FROM bug_reports WHERE workspace_id=$1`,[WS,ARCHIVE_STATUSES])).rows[0];
     const authors=(await client.query(
       `SELECT uid,(array_agg(author_name ORDER BY created_at DESC))[1] AS name,
               count(*)::int AS reports,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
-              count(*) FILTER (WHERE status='fixed')::int AS fixed,
-              coalesce(sum(reward_coins),0)::int AS coins
+              count(*) FILTER (WHERE status='released')::int AS released
          FROM bug_reports WHERE workspace_id=$1
-        GROUP BY uid ORDER BY reports DESC, coins DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name,reports:Number(row.reports),confirmed:Number(row.confirmed),fixed:Number(row.fixed),coins:Number(row.coins)}));
+        GROUP BY uid ORDER BY reports DESC, released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name,reports:Number(row.reports),confirmed:Number(row.confirmed),released:Number(row.released)}));
+    // Рейтинг тех, кто довёл жалобу до выпуска: решение владельца «Выпустить».
     const fixers=(await client.query(
-      `SELECT fixer_uid AS uid,(array_agg(fixer_name ORDER BY updated_at DESC))[1] AS name,
-              count(*)::int AS fixed,
+      `SELECT decision->>'by' AS uid,decision->>'byName' AS name,
+              count(*)::int AS released,
               round((avg(extract(epoch FROM (updated_at-created_at)))/3600.0)::numeric,1) AS avg_hours
-         FROM bug_reports WHERE workspace_id=$1 AND fixer_uid IS NOT NULL
-        GROUP BY fixer_uid ORDER BY fixed DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name,fixed:Number(row.fixed),avgHours:Number(row.avg_hours||0)}));
+         FROM bug_reports WHERE workspace_id=$1 AND status='released' AND decision->>'type'='bug.release'
+        GROUP BY 1,2 ORDER BY released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name||row.uid,released:Number(row.released),avgHours:Number(row.avg_hours||0)}));
     const state=(await client.query('SELECT last_run_at,note FROM bug_worker_state WHERE workspace_id=$1',[WS])).rows[0];
     const worker={alive:false,lastRunAt:null,note:state?.note||null};
     if(state?.last_run_at){
@@ -160,7 +175,8 @@ export async function readBugReports(pool,uid,query={}){
     await client.query('COMMIT');
     return {format:'samosval-bugs',version:1,source:'ubuntu',worker,counts,categories,
       reports:rows.map(row=>({...reportRow(row),number:Number(row.number),steps:stepMap.get(row.report_id)||[]})),
-      stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),fixed:Number(totals.fixed),coins:Number(totals.coins),authors,fixers}};
+      stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),released:Number(totals.released),
+             working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),authors,fixers}};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
@@ -180,37 +196,66 @@ export async function bugOperation(pool,uid,input){
     const target=(await client.query('SELECT * FROM bug_reports WHERE workspace_id=$1 AND report_id=$2 FOR UPDATE',[WS,op.reportId])).rows[0];
     if(!target)throw fail('bug-report-not-found',409);
     const number=Number((await client.query(NUMBER_QUERY,[WS,target.report_id])).rows[0].n);
+    // Архив — отдельная ветка: закрытую жалобу нельзя «запустить» или
+    // «выпустить», пока её не вернули. Старые статусы (fixed/rejected/duplicate)
+    // тоже считаются архивом: это записи прошлых выпусков.
+    const archived=Boolean(target.archived_at)||ARCHIVE_STATUSES.includes(target.status);
+    // Из какого статуса какое действие осмысленно. Проверка на сервере
+    // обязательна: старая админка могла остаться открытой на телефоне, а кнопка
+    // «Выпустить» на недоделанной жалобе — это публикация пустоты.
+    const TRANSITIONS={
+      'bug.analyze':['new','checking','checked'],
+      'bug.launch':['new','checking','checked','analysis'],
+      'bug.rework':['ready'],
+      'bug.release':['ready'],
+    };
+    if(TRANSITIONS[op.type]){
+      if(archived)throw fail('bug-report-archived',409);
+      if(!TRANSITIONS[op.type].includes(target.status))throw fail('bug-report-wrong-status',409);
+    }
+    const actorName=actor.display_name;
+    const nowIso=new Date().toISOString();
+    const decision=extra=>({type:op.type,by:uid,byName:actorName,at:nowIso,note:op.note||'',...extra});
     let result;
-    if(op.type==='bug.fix'){
-      // Ставка монет зависит от категории (решение владельца 02.12.2026):
-      // критическая ошибка — 50, баг — 2…20 по ценности, предложение — до 10.
-      const coins=bugReward(op.valueScore,target.category);
+    if(op.type==='bug.analyze'||op.type==='bug.launch'||op.type==='bug.rework'){
+      // Работу ведёт не сервер, а служба на хосте (tools/bug-work.mjs): она
+      // поднимает сессию OpenCode, следит за ней и складывает результат в
+      // candidate. Здесь только очередь и намерение — так кнопка не зависит от
+      // того, жива ли сессия прямо сейчас.
+      const next=op.type==='bug.analyze'?'analysis':'working';
+      const extra=op.type==='bug.rework'?{rework:{note:op.note||'',at:nowIso,by:actorName}}:{};
       await client.query(
-        `UPDATE bug_reports SET status='fixed',fixer_uid=$3,fixer_name=$4,fix_version=$5,value_score=$6,reward_coins=$7,updated_at=now()
+        `UPDATE bug_reports SET status=$3,work_state='idle',work_note=NULL,updated_at=now(),
+                decision=coalesce(decision,'{}'::jsonb)||$4::jsonb
           WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,uid,actor.display_name,op.fixVersion||null,op.valueScore,coins]);
-      // Монеты автору — запись того же вида, что у game.grant (game-store.mjs):
-      // кошелёк считает поправки по collection='coinTransactions'.
-      if(coins>0){
-        const author=(await client.query('SELECT uid,email,display_name FROM app_users WHERE uid=$1',[target.uid])).rows[0];
-        const now=Date.now(),reason='Жалоба №'+number+' зачтена'+(target.category?` (${CATEGORY_LABELS[target.category]||target.category})`:'');
-        const entry={userUid:uid,userEmail:actor.email,createdByEmail:actor.email,userName:actor.display_name,
-          timestamp:now,timeStr:moscowTime(now),eventType:'game_coin_adjustment',amount:coins,
-          targetUid:author?.uid||target.uid,targetEmail:author?.email||null,
-          targetName:author?.display_name||target.author_name,reason,createdByUid:uid,
-          text:'Начисление +'+coins+' монет: '+reason};
-        // Первичный ключ записи не даёт начислить по той же жалобе второй раз.
-        await client.query("INSERT INTO game_records(workspace_id,record_id,collection,payload) VALUES ($1,$2,'coinTransactions',$3::jsonb) ON CONFLICT DO NOTHING",
-          [WS,'coin_grant_bug_'+op.reportId,JSON.stringify(entry)]);
-      }
-      result={reportId:op.reportId,status:'fixed',category:target.category||null,valueScore:op.valueScore,rewardCoins:coins,fixerUid:uid,fixerName:actor.display_name};
-    }else if(op.type==='bug.reject'){
-      // Причина отказа кладётся рядом с вердиктом проверки: сам диагноз не стираем.
+        [WS,op.reportId,next,JSON.stringify(decision(extra))]);
+      result={reportId:op.reportId,status:next};
+    }else if(op.type==='bug.release'){
+      // Решение владельца: публикацию выполняет та же служба отдельной сессией
+      // (publish.done), чтобы выпуск шёл по правилам проекта, а не «на веру».
       await client.query(
-        `UPDATE bug_reports SET status='rejected',diagnosis=coalesce(diagnosis,'{}'::jsonb)||jsonb_build_object('adminReason',$3::text),updated_at=now()
-          WHERE workspace_id=$1 AND report_id=$2`,[WS,op.reportId,op.reason||'']);
-      result={reportId:op.reportId,status:'rejected'};
+        `UPDATE bug_reports SET status='released',work_state='idle',updated_at=now(),
+                decision=$3::jsonb
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [WS,op.reportId,JSON.stringify(decision({publish:{requested:true,done:false}}))]);
+      result={reportId:op.reportId,status:'released'};
+    }else if(op.type==='bug.done'||op.type==='bug.reject'){
+      // «Сделано» и «Отклонить» уводят жалобу с глаз в архив. Прежний статус
+      // запоминаем: в течение 7 дней запись можно вернуть туда же.
+      if(archived)throw fail('bug-report-archived',409);
+      const reason=op.type==='bug.done'?'done':'rejected';
+      // Сессию, которая ещё работает, останавливает служба: у неё есть доступ к
+      // OpenCode. Сервер только просит — work_state='stopping'.
+      const stop=target.work_state==='running';
+      await client.query(
+        `UPDATE bug_reports SET status='archived',prev_status=$3,archived_at=now(),archived_by=$4,
+                archived_by_name=$5,archived_reason=$6,archive_note=$7,work_state=$8,updated_at=now(),
+                decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [WS,op.reportId,target.status,uid,actorName,reason,op.note||'',stop?'stopping':'idle',JSON.stringify(decision())]);
+      result={reportId:op.reportId,status:'archived',reason,stopped:stop};
     }else if(op.type==='bug.duplicate'){
+      if(archived)throw fail('bug-report-archived',409);
       // Админка показывает номер жалобы, а не reportId, поэтому ссылка может
       // прийти числом. Номер переводим в reportId по тому же порядку, что и в
       // списке: иначе в базе осталась бы ссылка «12», не связанная со строкой.
@@ -224,14 +269,32 @@ export async function bugOperation(pool,uid,input){
         duplicateOf=ref.report_id;
       }
       if(duplicateOf===op.reportId)throw fail('invalid-bug-operation');
-      await client.query("UPDATE bug_reports SET status='duplicate',duplicate_of=$3,updated_at=now() WHERE workspace_id=$1 AND report_id=$2",
-        [WS,op.reportId,duplicateOf]);
-      result={reportId:op.reportId,status:'duplicate',duplicateOf};
+      const stop=target.work_state==='running';
+      await client.query(
+        `UPDATE bug_reports SET status='archived',prev_status=$3,archived_at=now(),archived_by=$4,
+                archived_by_name=$5,archived_reason='duplicate',archive_note=$6,duplicate_of=$7,
+                work_state=$8,updated_at=now(),decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [WS,op.reportId,target.status,uid,actorName,op.note||'',duplicateOf,stop?'stopping':'idle',JSON.stringify(decision({duplicateOf}))]);
+      result={reportId:op.reportId,status:'archived',reason:'duplicate',duplicateOf,stopped:stop};
+    }else if(op.type==='bug.restore'){
+      // Возврат из архива: только 7 дней, дальше запись удаляется службой и
+      // восстанавливать нечего — текст остаётся в общем файле жалоб.
+      if(!archived)throw fail('bug-report-not-archived',409);
+      const closedAt=target.archived_at?new Date(target.archived_at).getTime():new Date(target.updated_at).getTime();
+      if(Date.now()-closedAt>7*24*60*60*1000)throw fail('bug-report-archive-expired',409);
+      const back=target.prev_status&&!ARCHIVE_STATUSES.includes(target.prev_status)?target.prev_status:'checked';
+      await client.query(
+        `UPDATE bug_reports SET status=$3,prev_status=NULL,archived_at=NULL,archived_by=NULL,
+                archived_by_name=NULL,archived_reason=NULL,archive_note=NULL,updated_at=now()
+          WHERE workspace_id=$1 AND report_id=$2`,[WS,op.reportId,back]);
+      result={reportId:op.reportId,status:back};
     }else{
-      // bug.rescore — только ценность, статус и монеты не трогаем.
+      // bug.rescore — только оценка важности. Ни статуса, ни архива, ни монет:
+      // монет за жалобы больше нет (решение владельца 02.12.2026).
       await client.query('UPDATE bug_reports SET value_score=$3,updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
         [WS,op.reportId,op.valueScore]);
-      result={reportId:op.reportId,status:target.status,valueScore:op.valueScore,rewardCoins:Number(target.reward_coins||0)};
+      result={reportId:op.reportId,status:target.status,valueScore:op.valueScore};
     }
     const receipt={outcome:'confirmed',operationId:op.id,result};
     await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[op.id,JSON.stringify(receipt)]);

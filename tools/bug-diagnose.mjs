@@ -54,7 +54,12 @@ const STALE_CHECKING = '15 minutes';
 // Стоп-слова: частые слова жалоб, которые не помогают искать код.
 const STOP_WORDS = new Set(['нажал', 'пишет', 'кнопка', 'страница', 'приложение', 'вместо', 'теперь', 'когда', 'очень', 'чтобы', 'этого']);
 
-export const STATUS_LABELS = {new: 'новая', checking: 'проверяется', checked: 'проверено', fixed: 'исправлено', rejected: 'отклонено', duplicate: 'дубль'};
+// Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
+// OpenCode → решение владельца → выпуск. Старые значения остались ради записей
+// прошлых выпусков и в файле показываются как «в архиве».
+export const STATUS_LABELS = {new: 'новая', checking: 'проверяется', checked: 'проверено',
+  analysis: 'на анализе', working: 'в работе', ready: 'ждёт решения', released: 'выпущено',
+  archived: 'в архиве', fixed: 'в архиве', rejected: 'в архиве', duplicate: 'в архиве'};
 export const VERDICT_LABELS = {confirmed: 'подтверждается', likely: 'скорее подтверждается', unclear: 'неясно', not_reproduced: 'не воспроизводится'};
 export const SEVERITY_LABELS = {low: 'низкая', medium: 'средняя', high: 'высокая'};
 // Категории жалоб (решение владельца 02.12.2026): ставит только служба.
@@ -203,14 +208,25 @@ export function formatReport(report) {
   const diagnosis = report?.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : null;
   if (diagnosis?.verdict) {
     const value = report?.value_score ?? diagnosis.value ?? 0;
-    lines.push(`Вердикт: ${VERDICT_LABELS[diagnosis.verdict] || diagnosis.verdict} · важность ${SEVERITY_LABELS[diagnosis.severity] || diagnosis.severity || '—'} · ценность ${value}`);
+    lines.push(`Вердикт: ${VERDICT_LABELS[diagnosis.verdict] || diagnosis.verdict} · важность ${SEVERITY_LABELS[diagnosis.severity] || diagnosis.severity || '—'} · оценка ${value}`);
   }
   if (diagnosis && (diagnosis.cause || diagnosis.next_step)) {
     lines.push(`Причина: ${shortText(diagnosis.cause, 400) || '—'} Следующий шаг: ${shortText(diagnosis.next_step, 400) || '—'}`);
   }
-  if (report?.fixer_name || report?.fix_version) {
-    lines.push(`Исправил: ${report.fixer_name || '—'}${report.fix_version ? ` (${report.fix_version})` : ''}`);
+  // Что подготовлено и что решил владелец — в файле это главное после вердикта.
+  const candidate = report?.candidate && typeof report.candidate === 'object' ? report.candidate : null;
+  if (candidate?.summary) lines.push(`Подготовлено: ${shortText(candidate.summary, 500)}`);
+  if (candidate?.version || candidate?.build) {
+    lines.push(`Версия ${candidate.version || '—'}${candidate.build ? ` · сборка ${String(candidate.build).slice(0, 8)}` : ''}`);
   }
+  const decision = report?.decision && typeof report.decision === 'object' ? report.decision : null;
+  if (decision?.type) {
+    const words = {analyze: 'на анализ', launch: 'в работу', rework: 'на доработку', release: 'выпуск разрешён',
+      done: 'закрыта как сделанная', reject: 'отклонена', duplicate: 'дубль', restore: 'возвращена из архива'};
+    lines.push(`Решение владельца: ${words[String(decision.type).replace('bug.', '')] || decision.type}` +
+      (decision.byName ? ` · ${decision.byName}` : '') + (decision.note ? ` · ${shortText(decision.note, 300)}` : ''));
+  }
+  if (report?.archive_note) lines.push(`Замечание при закрытии: ${shortText(report.archive_note, 300)}`);
   return lines.join('\n');
 }
 
@@ -220,29 +236,29 @@ export function formatReport(report) {
 // не предусматривает, а прятать их нельзя.
 export function buildMarkdown({reports = [], worker = null, now = new Date()} = {}) {
   const rows = [...reports].sort((a, b) => time(b?.created_at) - time(a?.created_at));
-  const counts = {new: 0, checking: 0, checked: 0, fixed: 0, rejected: 0, duplicate: 0};
-  let coins = 0;
+  const counts = {new: 0, checking: 0, checked: 0, analysis: 0, working: 0, ready: 0, released: 0, archived: 0};
   const authors = new Map();
   for (const row of rows) {
-    counts[row?.status] = (counts[row?.status] || 0) + 1;
-    const reward = Number(row?.reward_coins || 0);
-    coins += reward;
+    // Старые статусы (fixed/rejected/duplicate) считаются архивом: иначе
+    // сумма по разделам не сошлась бы с числом записей в файле.
+    const status = ['fixed', 'rejected', 'duplicate', 'archived'].includes(row?.status) ? 'archived' : row?.status;
+    if (status in counts) counts[status] += 1;
     const key = row?.uid || '—';
-    const author = authors.get(key) || {name: row?.author_name || '—', reports: 0, confirmed: 0, fixed: 0, coins: 0};
+    const author = authors.get(key) || {name: row?.author_name || '—', reports: 0, confirmed: 0, released: 0};
     author.reports += 1;
-    if (['checked', 'fixed'].includes(row?.status)) author.confirmed += 1;
-    if (row?.status === 'fixed') author.fixed += 1;
-    author.coins += reward;
+    if (row?.diagnosis?.verdict && ['confirmed', 'likely'].includes(row.diagnosis.verdict)) author.confirmed += 1;
+    if (row?.status === 'released') author.released += 1;
     if (author.name === '—' && row?.author_name) author.name = row.author_name;
     authors.set(key, author);
   }
-  const top = [...authors.values()].sort((a, b) => b.reports - a.reports || b.coins - a.coins).slice(0, 5);
+  const top = [...authors.values()].sort((a, b) => b.reports - a.reports || b.released - a.released).slice(0, 5);
 
   const out = [];
   out.push('# Жалобы «Самосвал»', '');
   out.push(`Обновлено: ${moscowStamp(now)} (МСК) · всего жалоб: ${rows.length}${workerNote(worker, now)}`, '');
   out.push('# Сводка', '');
-  out.push(`- новые: ${counts.new} · проверяются: ${counts.checking} · проверено: ${counts.checked} · исправлено: ${counts.fixed} · отклонено: ${counts.rejected} · дубль: ${counts.duplicate}`);
+  // Монет нет (решение владельца 02.12.2026): считаем этапы работы.
+  out.push(`- новые: ${counts.new} · проверяются: ${counts.checking} · проверено: ${counts.checked} · на анализе: ${counts.analysis} · в работе: ${counts.working} · ждут решения: ${counts.ready} · выпущено: ${counts.released} · в архиве: ${counts.archived}`);
   // Категории считаются по тем же строкам, что и статусы: список берётся
   // целиком, поэтому цифры в файле всегда сходятся с записями ниже.
   const categories = {bug: 0, suggestion: 0, critical: 0, none: 0};
@@ -251,14 +267,16 @@ export function buildMarkdown({reports = [], worker = null, now = new Date()} = 
     categories[key] += 1;
   }
   out.push(`- категории: баги ${categories.bug} · предложения ${categories.suggestion} · критично ${categories.critical} · не определено ${categories.none}`);
-  out.push(`- монет начислено: ${coins}`);
-  if (top.length) out.push(`- кто находит: ${top.map((a) => `${a.name} — ${a.reports} (исправлено ${a.fixed}, монет ${a.coins})`).join(' · ')}`);
+  if (top.length) out.push(`- кто находит: ${top.map((a) => `${a.name} — ${a.reports} (подтверждено ${a.confirmed}, выпущено ${a.released})`).join(' · ')}`);
   else out.push('- кто находит: пока никто');
 
   const groups = [
-    ['В работе', rows.filter((r) => ['new', 'checking'].includes(r?.status))],
-    ['Проверено', rows.filter((r) => ['checked', 'rejected', 'duplicate'].includes(r?.status))],
-    ['Исправлено', rows.filter((r) => r?.status === 'fixed')],
+    ['Ждут проверки', rows.filter((r) => ['new', 'checking'].includes(r?.status))],
+    ['В работе', rows.filter((r) => ['analysis', 'working'].includes(r?.status))],
+    ['Проверено', rows.filter((r) => r?.status === 'checked')],
+    ['Ждут решения владельца', rows.filter((r) => r?.status === 'ready')],
+    ['Выпущено', rows.filter((r) => r?.status === 'released')],
+    ['В архиве', rows.filter((r) => ['archived', 'fixed', 'rejected', 'duplicate'].includes(r?.status))],
   ];
   for (const [title, list] of groups) {
     out.push('', `# ${title}`, '');
@@ -796,7 +814,8 @@ async function loadReports(pool, workspace) {
   const {rows} = await pool.query(
     `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
             r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.category, r.severity,
-            r.value_score, r.reward_coins, r.fixer_name, r.fix_version, r.diagnosis, r.created_at, r.updated_at,
+            r.value_score, r.diagnosis, r.created_at, r.updated_at,
+            r.candidate, r.decision, r.archive_note,
             (SELECT count(*)::int FROM bug_reports x WHERE x.workspace_id=r.workspace_id AND x.created_at <= r.created_at) AS number
      FROM bug_reports r
      WHERE r.workspace_id=$1

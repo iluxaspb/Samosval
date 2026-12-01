@@ -131,8 +131,15 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-new { color: var(--warning); }
 .bug-admin-status.is-checking { color: var(--primary); }
 .bug-admin-status.is-checked { color: var(--success); }
-.bug-admin-status.is-fixed { color: var(--success); }
-.bug-admin-status.is-rejected { color: var(--danger); }
+/* Путь работы по жалобе (решение владельца 02.12.2026): каждая стадия своим
+   цветом, чтобы в списке было видно, где что стоит, не раскрывая карточку. */
+.bug-admin-status.is-analysis { color: var(--primary); border-style: dashed; }
+.bug-admin-status.is-working { color: var(--warning); }
+.bug-admin-status.is-ready { color: var(--danger); }
+.bug-admin-status.is-released { color: var(--success); font-weight: 800; }
+.bug-admin-status.is-archived { color: var(--muted); }
+.bug-admin-status.is-fixed { color: var(--muted); }
+.bug-admin-status.is-rejected { color: var(--muted); }
 .bug-admin-status.is-duplicate { color: var(--muted); }
 /* Сбой приложения (⚠️) в общем списке — не путать с жалобами людей. */
 .bug-admin-kind { font-size: 11px; font-weight: 600; color: var(--warning); }
@@ -171,7 +178,31 @@ body.tabel-open .bug-report-fab {
 .bug-admin-tech { font-size: 11px; line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
 .bug-admin-steps { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.45; color: var(--muted); }
 .bug-admin-steps .is-bad { color: var(--danger); }
-.bug-admin-verdict { font-size: 12px; line-height: 1.4; }
+.bug-admin-verdict {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bug-admin-verdict.is-empty { color: var(--muted); }
+/* Подготовленный разбор или исправление: то, на что владелец смотрит перед
+   решением «Выпустить / Доработать». */
+.bug-admin-candidate {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--success);
+  background: var(--card);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bug-admin-decision { white-space: pre-wrap; }
+.bug-admin-hint { font-size: 11px; color: var(--muted); }
 .bug-admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .bug-admin-editor {
   display: flex;

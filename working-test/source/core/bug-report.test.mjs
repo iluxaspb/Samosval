@@ -181,9 +181,14 @@ test('право 🐞 не входит в матрицу ролей и отда
 test('раздел «Жалобы» читает список и шлёт операции (договор п. 5)', () => {
   assert.match(adminSource, /'\/api\/v1\/bugs\?status='/, 'GET списка с фильтром по статусу');
   assert.match(adminSource, /'\/api\/v1\/bugs\/operations'/, 'POST действий администратора');
-  for (const type of ['bug.fix', 'bug.reject', 'bug.duplicate', 'bug.rescore']) {
+  // Новый путь работы (решение владельца 02.12.2026): запуск в OpenCode,
+  // решение владельца о выпуске, закрытие и возврат из архива. Часть действий
+  // идёт из формы («Сделано», «Отклонить», «Доработать»), поэтому собираются
+  // как 'bug.' + вид.
+  for (const type of ['bug.analyze', 'bug.launch', 'bug.release', 'bug.restore', 'bug.rescore', 'bug.duplicate']) {
     assert.ok(adminSource.includes("'" + type + "'"), 'действие ' + type);
   }
+  assert.match(adminSource, /operation\('bug\.' \+ kind/, 'действия из формы собираются как bug.<вид>');
   assert.match(adminSource, /newOperationId\(\)/, 'id операции на каждое нажатие');
 });
 
@@ -193,11 +198,13 @@ test('id операции — bugop_ и UUID без дефисов', () => {
   assert.match(id, /^bugop_[0-9a-f]{32}$/, 'формат id операции');
 });
 
-test('монеты по категориям: критично 50, баг 2…20, предложение до 10', () => {
-  assert.match(adminSource, /critical: Object\.freeze\(\{ 0: 50/, 'критичная ошибка — всегда 50');
-  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 5, 3: 10, 4: 15, 5: 20 \}/, 'ставка бага');
-  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10 \}/, 'ставка предложения');
-  assert.match(adminSource, /\[0, 1, 2, 3, 4, 5\]/, 'выбор ценности 0..5');
+// Решение владельца 02.12.2026: монеты за жалобы отменены полностью. Жалоба —
+// работа, а не игра; осталась только оценка важности 0..5.
+test('монет нет: ставки и «🪙» убраны из админки', () => {
+  assert.doesNotMatch(adminSource, /CATEGORY_COINS/, 'таблицы ставок быть не должно');
+  assert.doesNotMatch(adminSource, /🪙/, 'значка монет быть не должно');
+  assert.doesNotMatch(adminSource, /Монет начислено/, 'в статистике нет монет');
+  assert.match(adminSource, /\[0, 1, 2, 3, 4, 5\]/, 'выбор оценки важности 0..5 остаётся');
 });
 
 test('раздел обновляется раз в 15 секунд и только пока открыт', () => {
@@ -212,12 +219,40 @@ test('в разделе есть состояние службы, счётчик
   assert.match(adminSource, /Проверка остановлена/, 'красная строка, если служба стоит');
   assert.match(adminSource, /data-bug-filter=/, 'фильтр по статусам');
   assert.match(adminSource, /bug-admin-steps/, 'шаги проверки');
-  assert.match(adminSource, /Вердикт: /, 'вердикт проверки');
+  assert.match(adminSource, /Вердикт проверки/, 'вердикт проверки крупным блоком');
   assert.match(adminSource, /Кто нашёл/, 'первый рейтинг');
-  assert.match(adminSource, /Кто исправил/, 'второй рейтинг');
-  assert.match(adminSource, /Монет начислено/, 'блок статистики');
+  assert.match(adminSource, /Кто довёл до выпуска/, 'второй рейтинг');
+  assert.match(adminSource, /Ждут решения/, 'блок статистики');
   assert.match(adminSource, /navAdminBadge/, 'красная точка на кнопке «Админ»');
   assert.match(adminSource, /kind === 'error'/, 'сбой приложения помечен отдельно');
+});
+
+// Решение владельца 02.12.2026: нажатие кнопки ≠ «исправлено». В карточке —
+// вердикт проверяющего, кнопки запуска работы в OpenCode и решение владельца.
+test('карточка показывает вердикт, подготовленное и решение владельца', () => {
+  assert.match(adminSource, /function verdictHtml\(/, 'вердикт отдельным блоком');
+  assert.match(adminSource, /bug-admin-verdict/, 'вердикт оформлен');
+  assert.match(adminSource, /function candidateHtml\(/, 'что подготовила служба');
+  assert.match(adminSource, /bug-admin-candidate/, 'блок «что подготовлено»');
+  assert.match(adminSource, /function decisionHtml\(/, 'решение владельца и ход работы');
+  assert.match(adminSource, /function actionsHtml\(/, 'кнопки по стадии');
+  // Кнопки: запуск работы и решение о выпуске — главные.
+  for (const label of ['На анализ', 'Запустить', 'Выпустить', 'Доработать', '✓ Сделано', 'Отклонить', 'Вернуть']) {
+    assert.ok(adminSource.includes(label), 'кнопка «' + label + '»');
+  }
+});
+
+test('архив отдельной кнопкой: закрытые жалобы не мешают работе', () => {
+  assert.match(adminSource, /chip\('archive', 'Архив'/, 'чип «Архив» со счётчиком');
+  assert.match(adminSource, /archived_at/, 'признак архива — дата закрытия');
+  assert.match(adminSource, /вернуть можно /, 'видно, сколько дней осталось на возврат');
+});
+
+test('критические действия идут через окно подтверждения', () => {
+  for (const text of ['Запустить работу по жалобе', 'Выпустить подготовленное', 'убрать в архив', 'Вернуть жалобу']) {
+    assert.ok(adminSource.includes(text), 'подтверждение: ' + text);
+  }
+  assert.match(adminSource, /appConfirm|showConfirmModal/, 'окно подтверждения проекта');
 });
 
 test('вкладка «🐞 Жалобы» есть в админке и включает модуль разбора', () => {
@@ -257,9 +292,8 @@ test('стили жалоб используют переменные темы, 
 
 // Решение владельца 02.12.2026: жалобы делятся на баги, предложения и
 // критические ошибки. Категорию ставит служба проверки, в админке — метка у
-// записи и фильтр по категориям, ставка монет зависит от категории.
-test('категории жалоб видны в админке и меняют ставку монет', () => {
-  assert.match(adminSource, /CATEGORY_COINS/, 'ставки по категориям');
+// записи и фильтр по категориям.
+test('категории жалоб видны в админке и фильтруются', () => {
   assert.match(adminSource, /CATEGORY_LABELS/, 'подписи категорий');
   assert.match(adminSource, /data-bug-category/, 'кнопки фильтра по категориям');
   assert.match(adminSource, /bug-admin-category is-/, 'метка категории у записи');

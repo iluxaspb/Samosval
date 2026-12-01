@@ -70,7 +70,12 @@ REPORT = {
     'tech': {'version': RELEASE_VERSION, 'build': '3ca9dec4d583a507', 'screen': 'line', 'role': 'master',
              'console': [{'t': '22:41', 's': 'error', 'x': 'Ошибка загрузки: nas-shifts'}],
              'net': [{'m': 'POST', 'p': '/api/v1/line/operations', 's': 409, 'ms': 420}]},
-    'status': 'checked', 'category': 'critical', 'severity': 'high', 'value_score': 4, 'reward_coins': 0,
+    'status': 'ready', 'category': 'critical', 'severity': 'high', 'value_score': 4, 'reward_coins': 0,
+    'work_state': 'done', 'work_note': 'исправление готово, ждёт решения владельца',
+    'candidate': {'summary': 'Повторная погрузка больше не проходит', 'files': ['core/18-line-ui.js'],
+                  'tests': ['line-hold-freeze.test.mjs: зелёный'], 'checks': ['сборка: ок'],
+                  'version': '1.17.13', 'build': '0fa28ff7a82ddc17'},
+    'decision': {'type': 'bug.launch', 'byName': 'Илья Игоревич', 'at': '2026-12-02T01:40:00Z', 'note': ''},
     'diagnosis': {'verdict': 'confirmed', 'severity': 'high', 'value': 4,
                   'cause': 'Погрузка уже отмечена другим оператором',
                   'next_step': 'Проверить блокировку повторной погрузки'},
@@ -80,15 +85,21 @@ REPORT = {
     'created_at': 1796159000000, 'updated_at': 1796159100000
 }
 
+ARCHIVED = dict(REPORT, report_id='bug_' + 'c3' * 16, number=11, status='archived',
+                message='Старая жалоба, которую уже закрыли', category='bug',
+                archived_at=1796150000000, archived_by_name='Илья Игоревич',
+                archived_reason='done', archive_note='сделано в 1.17.12', candidate=None, decision=None)
+
 LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
-    'counts': {'new': 2, 'checking': 1, 'checked': 3, 'fixed': 4, 'rejected': 1, 'duplicate': 0},
+    'counts': {'new': 2, 'checking': 1, 'checked': 3, 'analysis': 0, 'working': 1, 'ready': 1,
+               'released': 4, 'archived': 2},
     'categories': {'bug': 6, 'suggestion': 3, 'critical': 2, 'none': 0},
-    'reports': [REPORT],
-    'stats': {'total': 11, 'confirmed': 7, 'fixed': 4, 'coins': 60,
-              'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'fixed': 3, 'coins': 40}],
-              'fixers': [{'uid': 'debug_admin', 'name': 'Пётр Админов', 'fixed': 4, 'avgHours': 2.5}]}
+    'reports': [REPORT, ARCHIVED],
+    'stats': {'total': 11, 'confirmed': 7, 'working': 1, 'waiting': 1, 'released': 4, 'archived': 2,
+              'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'released': 3}],
+              'fixers': [{'uid': 'debug_admin', 'name': 'Пётр Админов', 'released': 4, 'avgHours': 2.5}]}
 }
 
 
@@ -223,7 +234,7 @@ def main():
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*=\"bugs\"]'));
         }""")
-        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 1")
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2")
         page.wait_for_timeout(300)
         page.evaluate("() => document.querySelector('.bug-admin-item__head').click()")
         text = page.locator('#bugAdminRoot').inner_text()
@@ -249,6 +260,54 @@ def main():
         badge = page.evaluate("() => { const b = document.getElementById('navAdminBadge'); return b ? [b.style.display, b.textContent] : null; }")
         assert badge and badge[0] == 'block' and int(badge[1]) >= 2, badge
         print('OK   раздел «Жалобы»: служба, автор, вердикт, шаги, значок админа')
+
+        # 6. Путь работы (решение владельца 02.12.2026): вердикт проверяющего
+        # сверху, что подготовлено, решение владельца и кнопки по стадии.
+        card = page.locator('#bugAdminRoot').inner_text()
+        assert 'Вердикт проверки' in card, 'нет блока вердикта'
+        assert 'Что подготовлено' in card, 'нет блока «что подготовлено»'
+        assert 'Повторная погрузка больше не проходит' in card, 'нет итога работы'
+        assert '1.17.13' in card, 'нет версии подготовленного исправления'
+        assert 'Решение:' in card and 'Запустить' in card, card[:400]
+        # Монет больше нет.
+        assert 'монет' not in card.lower(), 'в админке остались монеты'
+        buttons = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-action]'))"
+                                ".map(e => e.dataset.bugAction)")
+        assert 'release' in buttons and 'rework' in buttons, buttons
+        assert 'launch' not in buttons, 'готовую жалобу нельзя «Запустить» заново'
+        print(f'OK   путь работы: вердикт, подготовленное, решение и кнопки {buttons}')
+
+        # 7. «Выпустить» спрашивает подтверждение и уходит операцией bug.release.
+        ops = []
+        page.on('request', lambda r: ops.append(json.loads(r.post_data or '{}'))
+                if '/api/v1/bugs/operations' in r.url else None)
+        page.evaluate("() => { window.appConfirm = async () => true; }")
+        page.evaluate("() => document.querySelector('[data-bug-action=\"release\"]').click()")
+        page.wait_for_function("() => true")
+        page.wait_for_timeout(800)
+        assert ops and ops[-1].get('type') == 'bug.release', ops
+        assert ops[-1].get('reportId') == REPORT['report_id'], ops[-1]
+        assert str(ops[-1].get('id', '')).startswith('bugop_'), ops[-1]
+        print('OK   «Выпустить» уходит операцией bug.release с номером нажатия')
+
+        # 8. Архив: отдельный чип со счётчиком, закрытая жалоба и кнопка «Вернуть».
+        page.evaluate("() => document.querySelector('[data-bug-filter=\"archive\"]').click()")
+        page.wait_for_timeout(800)
+        assert any('status=archive' in url for url in gets), gets[-3:]
+        archived = page.locator('#bugAdminRoot').inner_text()
+        assert 'Архив' in archived, 'нет кнопки архива'
+        # Раскрываем именно закрытую жалобу: у неё в заголовке её текст.
+        page.locator('.bug-admin-item__head', has_text='Старая жалоба').click()
+        page.wait_for_timeout(300)
+        archived_card = page.locator('#bugAdminRoot').inner_text()
+        assert 'вернуть можно' in archived_card, archived_card[:400]
+        assert 'сделано в 1.17.12' in archived_card, 'нет замечания при закрытии'
+        # Кнопка «Вернуть» есть только у закрытой жалобы — ровно одна на список,
+        # даже если рядом в списке лежит открытая.
+        restore = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-action=\"restore\"]')).length")
+        assert restore == 1, restore
+        page.screenshot(path=str(SHOTS / 'bug-report-archive.png'), full_page=True)
+        print('OK   архив: чип со счётчиком, закрытая жалоба и кнопка «Вернуть»')
 
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'горизонтальная прокрутка'
         assert not errors, errors

@@ -104,6 +104,7 @@
   flex-shrink: 0;
   font-size: 10px;
   padding: 2px 6px;
+  justify-content: flex-end;
 }
 .tn-status span {
   flex: 1;
@@ -115,6 +116,29 @@
   min-height: 24px;
   padding: 2px 5px;
   font-size: 11px;
+}
+/* Строка о проблеме — в самом верху экрана, 14 px, и только когда проблема
+   действительно есть (решение владельца 02.12.2026). Когда всё в порядке,
+   элемента нет: место не занимает и глаза не мозолит. */
+.tn-alert {
+  order: 0;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 14px;
+  line-height: 1.25;
+  color: #7a4b00;
+  background: #fff4d6;
+  border-bottom: 1px solid #f0d79a;
+  overflow-wrap: anywhere;
+}
+.tn-alert.is-error {
+  color: #a82020;
+  background: #fdeaea;
+  border-bottom-color: #f3b7b7;
+}
+.tn-alert[hidden] {
+  display: none !important;
 }
 .tn h3 {
   font-size: 15px;
@@ -1070,7 +1094,7 @@ dialog.tn :is(header, footer) {
 /* Isolate from the host's global nav {position:fixed;height:64px}. */
 .tn-app > nav {position:static!important;inset:auto!important;height:38px!important;flex:0 0 38px!important;z-index:auto!important;}
 .tn-app > .tn-status {max-height:none;min-height:26px;height:auto;flex:0 0 auto;}
-.tn-status [data-status] {white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;font-size:11px;line-height:1.25;}
+.tn-alert {white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:14px;line-height:1.25;}
 .tn-app main {min-height:0!important;}
 
 .tn-conflict-dialog {width:min(760px,96vw);}

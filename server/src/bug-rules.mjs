@@ -4,20 +4,35 @@ import {fail,map} from './tabel-access.mjs';
 // чтобы одинаковая ошибка не разъезжалась между маршрутом и хранилищем.
 export const SCREENS=Object.freeze(['line','report','archive','trucks','analytics','backup','admin','tabel','other']);
 export const KINDS=Object.freeze(['complaint','error']);
-export const STATUSES=Object.freeze(['new','checking','checked','fixed','rejected','duplicate']);
+// Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
+// OpenCode → решение владельца → выпуск. Архив — отдельная ветка с любого шага.
+export const STATUSES=Object.freeze(['new','checking','checked','analysis','working','ready','released','archived',
+  // Старые значения с выпусков до 1.17.13: остаются в базе и в счётчиках,
+  // чтобы сумма сходилась с числом строк. Новых записей с ними не бывает.
+  'fixed','rejected','duplicate']);
+// Что считается архивом: явно закрытые и всё, что закрыто по-старому.
+export const ARCHIVE_STATUSES=Object.freeze(['archived','fixed','rejected','duplicate']);
+// Что видно в обычном списке админки.
+export const ACTIVE_STATUSES=Object.freeze(['new','checking','checked','analysis','working','ready','released']);
 // Категории жалоб (решение владельца 02.12.2026): баг, предложение,
 // критическая ошибка. Ставит только служба проверки, человек не выбирает.
 export const CATEGORIES=Object.freeze(['bug','suggestion','critical']);
 export const CATEGORY_LABELS=Object.freeze({bug:'баг',suggestion:'предложение',critical:'критическая ошибка'});
-// Монеты за жалобу (договор §5, решение владельца 02.12.2026): ставка зависит
-// от категории и ценности. Критическая ошибка — всегда 50: она мешает работе
-// целиком, торговаться не о чем. Баг — 2…20 по ценности, предложение — до 10 и
-// только когда его зачли (монеты начисляются при статусе «исправлена»).
-export const CATEGORY_COINS=Object.freeze({
-  critical:{0:50,1:50,2:50,3:50,4:50,5:50},
-  bug:{0:0,1:2,2:5,3:10,4:15,5:20},
-  suggestion:{0:0,1:2,2:4,3:6,4:8,5:10},
-});
+// Монет за жалобы больше нет (решение владельца 02.12.2026): жалоба — это
+// работа, а не игра. Ценность остаётся только оценкой важности в статистике.
+// Действия администратора над жалобой. Каждое — отдельная операция с квитанцией
+// по id, чтобы двойное нажатие не запустило две сессии и не закрыло дважды.
+export const OPERATIONS=Object.freeze([
+  'bug.analyze',   // разбор без правки кода (глубокая проверка)
+  'bug.launch',    // полная работа в OpenCode: причина → правка → тесты → сборка
+  'bug.rework',    // вернуть на доработку с замечанием владельца
+  'bug.release',   // владелец разрешил публикацию
+  'bug.done',      // закрыть: вопрос решён, жалоба в архив
+  'bug.reject',    // не баг / не будем делать — в архив
+  'bug.duplicate', // дубль другой жалобы — в архив
+  'bug.restore',   // вернуть из архива (7 дней)
+  'bug.rescore',   // только оценка важности, без смены статуса
+]);
 const REPORT_ID=/^bug_[a-f0-9]{32}$/;
 // Ссылка на жалобу-дубль: внутренний reportId или номер для человека («12»).
 const DUPLICATE_REF=/^(bug_[a-f0-9]{32}|[1-9]\d{0,8})$/;
@@ -108,26 +123,25 @@ export function normalizeBugReport(input){
 }
 export function normalizeBugOperation(input){
   if(!map(input)||typeof input.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(input.id))throw fail('invalid-bug-operation');
-  const types=['bug.fix','bug.reject','bug.duplicate','bug.rescore'];
-  if(!types.includes(input.type))throw fail('invalid-bug-operation');
+  if(!OPERATIONS.includes(input.type))throw fail('invalid-bug-operation');
   if(typeof input.reportId!=='string'||!REPORT_ID.test(input.reportId))throw fail('invalid-bug-operation');
   const op={id:input.id,type:input.type,reportId:input.reportId};
-  if(input.type==='bug.fix'||input.type==='bug.rescore'){
+  if(input.type==='bug.rescore'){
     if(!Number.isInteger(input.valueScore)||input.valueScore<0||input.valueScore>5)throw fail('invalid-bug-operation');
     op.valueScore=input.valueScore;
   }
-  if(input.type==='bug.fix'){
-    if(input.fixVersion!==undefined&&input.fixVersion!==null&&typeof input.fixVersion!=='string')throw fail('invalid-bug-operation');
-    const version=(input.fixVersion||'').trim();
-    if(version.length>40)throw fail('invalid-bug-operation');
-    op.fixVersion=version;
-  }
-  if(input.type==='bug.reject'){
-    if(input.reason!==undefined&&input.reason!==null&&typeof input.reason!=='string')throw fail('invalid-bug-operation');
-    const reason=(input.reason||'').trim();
+  // Замечание владельца: одна причина на все действия. У «не баг» она
+  // обязательна (без причины отказ ничего не объясняет), у остальных — по
+  // желанию. Старое имя поля `reason` принимаем: телефоны могли закэшировать
+  // админку прошлой версии.
+  if(input.type!=='bug.restore'&&input.type!=='bug.rescore'){
+    const raw=input.note!==undefined?input.note:input.reason;
+    if(raw!==undefined&&raw!==null&&typeof raw!=='string')throw fail('invalid-bug-operation');
+    const note=(raw||'').trim();
     // Предел совпадает с полем ввода в админке (maxlength=1000).
-    if(reason.length>1000)throw fail('invalid-bug-operation');
-    op.reason=reason;
+    if(note.length>1000)throw fail('invalid-bug-operation');
+    if(input.type==='bug.reject'&&!note)throw fail('invalid-bug-operation');
+    op.note=note;
   }
   if(input.type==='bug.duplicate'){
     // Жалоба не может быть дублем самой себя: это всегда ошибка клиента.
@@ -138,13 +152,6 @@ export function normalizeBugOperation(input){
     op.duplicateOf=ref;
   }
   return op;
-}
-// Жалобы, пришедшие до появления категорий, считаются багами: другого разумного
-// прочтения у них нет, а монеты по ним ещё не начислялись.
-export function bugReward(valueScore, category='bug'){
-  if(!Number.isInteger(valueScore))return 0;
-  const table=CATEGORY_COINS[CATEGORIES.includes(category)?category:'bug'];
-  return table[valueScore]??0;
 }
 // Частота отправки: администратору 20 жалоб в час, остальным 5 — чтобы кнопка
 // не стала способом завалить разборщик.

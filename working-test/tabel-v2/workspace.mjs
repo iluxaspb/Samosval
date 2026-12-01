@@ -391,31 +391,33 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
     return saved && objs.some((o) => o.id === saved) ? saved : null;
   };
   s.object = s.defaultObject(!!host.requestObjectId);
+  // Строка состояния — только по нужде (решение владельца 02.12.2026):
+  // «Убунту подключён · очередь пуста · локально 0 · конфликты 0» ничего не
+  // сообщает, но занимает место внизу. Когда всё в порядке, строки нет вовсе.
+  // Если есть настоящая проблема (ошибка отправки, нет сети, конфликты,
+  // неотправленные записи), она показывается одной короткой строкой 14 px в
+  // самом верху экрана — там её видно, и она не мешает работе.
   s.status = () => {
     const target = root.querySelector("[data-status]");
     if (!target) return;
     const jobs = s.store.state.jobs;
     const provider = providerLabel(session.provider);
-    target.textContent =
-      (s.remote
-        ? navigator.onLine
-          ? s.store.uploadError
-            ? "Ошибка отправки " + provider
-            : jobs.some((j) => j.status === "queued")
-              ? "Ожидает отправки в " + provider
-              : s.store.error
-                ? "Ошибка " + provider
-                : provider + " подключён · очередь пуста"
-          : "Офлайн"
-        : "На устройстве: синхронизация " + provider + " не включена") +
-      " · локально " +
-      jobs.filter((j) => j.status === "queued").length +
-      " · конфликты " +
-      jobs.filter((j) => j.status === "conflict").length +
-      (s.store.uploadError || s.store.error
-        ? " · сервер: " + (s.store.uploadError || s.store.error)
-        : "") +
-      (s.store.uploading ? " · отправляется " + s.store.uploading.key : "");
+    const queued = jobs.filter((j) => j.status === "queued").length;
+    const conflicts = jobs.filter((j) => j.status === "conflict").length;
+    const problem = s.store.uploadError || s.store.error;
+    const notes = [];
+    // Показываем только то, что действительно мешает: строка нужна, когда
+    // данные не уходят или расходятся. Режим «на устройстве» (сервер не
+    // подключён) — это штатная работа табеля, о нём не сообщаем.
+    if (s.remote) {
+      if (problem) notes.push("Ошибка " + (s.store.uploadError ? "отправки" : "синхронизации") + " · " + provider + ": " + problem);
+      if (!navigator.onLine) notes.push("Нет сети — данные сохраняются на устройстве");
+      if (conflicts) notes.push("Конфликтов: " + conflicts);
+      if (queued) notes.push("Ждёт отправки: " + queued);
+    }
+    target.textContent = notes.join(" · ");
+    target.hidden = notes.length === 0;
+    target.classList.toggle("is-error", Boolean(problem) && Boolean(s.remote));
   };
   s.store.listeners.add(s.status);
   const updateEquipmentCounts = () => {
@@ -789,13 +791,13 @@ async function render(s) {
       navViewsNow[0]?.[0];
     if (fallback) s.view = fallback;
   }
-  s.root.innerHTML = `<header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}</header><nav>${navViewsNow
+  s.root.innerHTML = `<p class="tn-alert" data-status role="status" hidden></p><header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}</header><nav>${navViewsNow
     .map(([id, label]) =>
       btn(label, "view", `data-view="${id}" aria-pressed="${s.view === id}"`),
     )
     .join(
       "",
-    )}</nav><p role="alert"></p><main></main><footer class="tn-status"><span data-status></span>${btn("↻", "sync", 'aria-label="Синхронизировать"')}${btn("Конфликты", "conflicts")}</footer>`;
+    )}</nav><p role="alert"></p><main></main><footer class="tn-status">${btn("↻", "sync", 'aria-label="Синхронизировать"')}${btn("Конфликты", "conflicts")}</footer>`;
   s.root.querySelector(".tn-status").before(s.root.querySelector("nav"));
   // Кнопка «Закрыть табель» убрана из шапки: выход — через нижнюю панель приложения.
   // Если кнопка когда-нибудь вернётся, обработчик не должен падать.

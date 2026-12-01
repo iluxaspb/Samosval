@@ -13,23 +13,27 @@
 
   const REFRESH_MS = 15000;
   const BADGE_MS = 60000;
-  // Ставки монет по категориям (решение владельца 02.12.2026): критическая
-  // ошибка — всегда 50, баг — 2…20 по ценности, предложение — до 10 и только
-  // когда его зачли. Те же числа, что в server/src/bug-rules.mjs.
-  const CATEGORY_COINS = Object.freeze({
-    critical: Object.freeze({ 0: 50, 1: 50, 2: 50, 3: 50, 4: 50, 5: 50 }),
-    bug: Object.freeze({ 0: 0, 1: 2, 2: 5, 3: 10, 4: 15, 5: 20 }),
-    suggestion: Object.freeze({ 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10 })
-  });
+  // Монет за жалобы больше нет (решение владельца 02.12.2026): жалоба — это
+  // работа, а не игра. Ценность остаётся оценкой важности и ничего не начисляет.
   const CATEGORY_LABELS = Object.freeze({
     bug: 'баг', suggestion: 'предложение', critical: 'критическая ошибка', none: 'не определена'
   });
   const CATEGORY_ORDER = Object.freeze(['bug', 'suggestion', 'critical', 'none']);
+  // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
+  // OpenCode → решение владельца → выпуск. Архив — отдельная ветка.
   const STATUS_LABELS = Object.freeze({
     new: 'новая', checking: 'проверяется', checked: 'проверена',
-    fixed: 'исправлена', rejected: 'не баг', duplicate: 'дубль'
+    analysis: 'на анализе', working: 'в работе', ready: 'ждёт решения',
+    released: 'выпущена', archived: 'в архиве',
+    fixed: 'в архиве', rejected: 'в архиве', duplicate: 'в архиве'
   });
-  const STATUS_ORDER = Object.freeze(['new', 'checking', 'checked', 'fixed', 'rejected', 'duplicate']);
+  const STATUS_ORDER = Object.freeze(['new', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']);
+  // Что можно нажать на каждой стадии. Те же переходы проверяет сервер
+  // (server/src/bug-store.mjs): админка только не показывает лишних кнопок.
+  const ACTIONS = Object.freeze({
+    analyze: 'На анализ', launch: 'Запустить', release: 'Выпустить', rework: 'Доработать',
+    done: '✓ Сделано', reject: 'Отклонить', duplicate: 'Дубль', restore: 'Вернуть', rescore: 'Ценность'
+  });
   const VERDICT_LABELS = Object.freeze({
     confirmed: 'подтверждается', likely: 'скорее да', unclear: 'непонятно', not_reproduced: 'не повторилось'
   });
@@ -211,8 +215,11 @@
     const total = STATUS_ORDER.reduce((sum, key) => sum + (Number(counts[key]) || 0), 0);
     const chip = (key, label, value) => '<button type="button" class="bug-admin-count' + (filter === key ? ' is-active' : '') +
       '" data-bug-filter="' + esc(key) + '">' + esc(label) + ' · ' + (Number(value) || 0) + '</button>';
+    // «Архив» — отдельная кнопка: закрытые жалобы не мешают работе, но их
+    // можно вернуть 7 дней. Внутри архива живут и записи прошлых выпусков.
     return '<div class="bug-admin-counts">' + chip('all', 'Все', total) +
-      STATUS_ORDER.map(key => chip(key, STATUS_LABELS[key], counts[key])).join('') + '</div>';
+      STATUS_ORDER.map(key => chip(key, STATUS_LABELS[key], counts[key])).join('') +
+      chip('archive', 'Архив', counts.archive) + '</div>';
   }
 
   // Второй ряд кнопок — категории (решение владельца 02.12.2026). Категорию
@@ -255,64 +262,136 @@
     return '<ul class="bug-admin-steps">' + rows + '</ul>';
   }
 
+  // Главное в карточке — вердикт проверяющего (решение владельца 02.12.2026):
+  // категория, вердикт, важность и причина. Всё остальное (журнал, шаги) —
+  // подробности ниже, чтобы не отвлекать от сути.
   function verdictHtml(report) {
     const verdict = report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : null;
-    if (!verdict) return '';
     const parts = [];
-    if (verdict.verdict) parts.push('Вердикт: ' + (VERDICT_LABELS[verdict.verdict] || String(verdict.verdict)));
-    if (verdict.severity) parts.push('важность ' + (SEVERITY_LABELS[verdict.severity] || String(verdict.severity)));
-    if (Number.isFinite(Number(verdict.value))) parts.push('ценность ' + Number(verdict.value));
+    const category = report.category ? (CATEGORY_LABELS[report.category] || report.category) : '';
+    if (category) parts.push('категория: ' + category);
+    if (verdict && verdict.verdict) parts.push('вердикт: ' + (VERDICT_LABELS[verdict.verdict] || String(verdict.verdict)));
+    if (verdict && verdict.severity) parts.push('важность: ' + (SEVERITY_LABELS[verdict.severity] || String(verdict.severity)));
+    if (Number.isFinite(Number(report.value_score))) parts.push('оценка: ' + Number(report.value_score));
+    if (!parts.length) return '<div class="bug-admin-verdict is-empty">Проверка ещё не дала вердикта</div>';
     let text = parts.join(' · ');
-    if (verdict.cause) text += '\nПричина: ' + String(verdict.cause);
-    if (verdict.next_step) text += '\nСледующий шаг: ' + String(verdict.next_step);
-    return '<div class="bug-admin-verdict">' + esc(text) + '</div>';
+    if (verdict && verdict.cause) text += '\nПричина: ' + String(verdict.cause);
+    if (verdict && verdict.next_step) text += '\nЧто проверить: ' + String(verdict.next_step);
+    return '<div class="bug-admin-verdict"><b>Вердикт проверки</b><div>' + esc(text) + '</div></div>';
+  }
+
+  // Что подготовила служба: разбор (анализ) или готовое исправление. Это то,
+  // на что владелец смотрит перед «Выпустить».
+  function candidateHtml(report) {
+    const candidate = report.candidate && typeof report.candidate === 'object' ? report.candidate : null;
+    if (!candidate) return '';
+    const lines = [];
+    if (candidate.summary) lines.push(String(candidate.summary));
+    if (Array.isArray(candidate.files) && candidate.files.length) lines.push('Файлы: ' + candidate.files.join(', '));
+    if (Array.isArray(candidate.checks) && candidate.checks.length) lines.push('Проверки: ' + candidate.checks.join(' · '));
+    if (Array.isArray(candidate.tests) && candidate.tests.length) lines.push('Тесты: ' + candidate.tests.join(' · '));
+    if (candidate.version || candidate.build) {
+      lines.push('Версия ' + (candidate.version || '—') + ' · сборка ' + (candidate.build || '—'));
+    }
+    if (!lines.length) return '';
+    return '<div class="bug-admin-candidate"><b>Что подготовлено</b><div>' + esc(lines.join('\n')) + '</div></div>';
+  }
+
+  // Решение владельца и состояние работы: видно, кто и когда нажал и что
+  // именно решил — в том числе при возврате на доработку.
+  function decisionHtml(report) {
+    const decision = report.decision && typeof report.decision === 'object' ? report.decision : null;
+    const rows = [];
+    if (report.work_state === 'running') rows.push('Идёт работа в OpenCode' + (report.work_note ? ' · ' + report.work_note : ''));
+    else if (report.work_state === 'failed') rows.push('Работа остановилась: ' + (report.work_note || 'причина неизвестна'));
+    if (decision && decision.type) {
+      rows.push('Решение: ' + (ACTIONS[decision.type.replace('bug.', '')] || decision.type) +
+        (decision.byName ? ' · ' + decision.byName : '') + (decision.at ? ' · ' + dateTime(timeOf(decision.at)) : ''));
+    }
+    if (decision && decision.rework && decision.rework.note) rows.push('Замечание: ' + decision.rework.note);
+    if (decision && decision.note && decision.type !== 'bug.rework') rows.push('Комментарий: ' + decision.note);
+    if (report.archived_at) {
+      const left = Math.max(0, 7 - Math.floor((Date.now() - timeOf(report.archived_at)) / 86400000));
+      rows.push('Закрыта' + (report.archived_by_name ? ' · ' + report.archived_by_name : '') +
+        (report.archive_note ? ' · ' + report.archive_note : '') + ' · вернуть можно ' + left + ' дн.');
+    }
+    if (!rows.length) return '';
+    return '<div class="bug-admin-meta bug-admin-decision">' + esc(rows.join('\n')) + '</div>';
   }
 
   function valueHtml(report) {
     const value = Number(report.value_score);
-    return '<div class="bug-admin-meta">Ценность: ' + (Number.isFinite(value) ? value : '—') +
-      ' · монет: ' + (Number(report.reward_coins) || 0) + '</div>';
+    // Оценка важности — без монет: они отменены (решение владельца 02.12.2026).
+    return '<div class="bug-admin-meta">Оценка важности: ' + (Number.isFinite(value) ? value : '—') + '</div>';
   }
 
-  function editorHtml(id, kind, category) {
-    const isValue = kind === 'fix' || kind === 'rescore';
-    // Ставка монет зависит от категории жалобы: админ видит, сколько получит
-    // автор, ещё до нажатия «Зачесть».
-    const coins = CATEGORY_COINS[category] || CATEGORY_COINS.bug;
+  function editorHtml(id, kind, report) {
+    const isValue = kind === 'rescore';
+    // Ценность — только оценка важности. Монет нет: значки монет убраны, чтобы
+    // никто не ждал начисления (решение владельца 02.12.2026).
     const valueButtons = isValue
       ? '<div class="bug-admin-values">' + [0, 1, 2, 3, 4, 5].map(score =>
         '<button type="button" class="' + (editor.value === score ? 'is-active' : '') + '" data-bug-value="' + score + '">' +
-        score + ' · ' + coins[score] + ' 🪙</button>').join('') + '</div>'
+        score + '</button>').join('') + '</div>'
       : '';
     let fieldHtml = '';
-    let runLabel = 'Зачесть';
-    if (kind === 'fix') {
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="fixVersion" placeholder="Версия исправления (необязательно)" maxlength="40">';
-    } else if (kind === 'rescore') {
-      runLabel = 'Сохранить ценность';
+    let runLabel = 'Сохранить';
+    if (kind === 'rescore') {
+      runLabel = 'Сохранить оценку';
+    } else if (kind === 'rework') {
+      runLabel = 'Вернуть в работу';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Что доработать (уйдёт в ту же сессию)" maxlength="1000">';
+    } else if (kind === 'done') {
+      runLabel = '✓ Сделано';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Комментарий (необязательно)" maxlength="1000">';
     } else if (kind === 'reject') {
-      runLabel = 'Не баг';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="reason" placeholder="Почему это не ошибка" maxlength="1000">';
+      runLabel = 'Отклонить';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему не будем делать (обязательно)" maxlength="1000">';
     } else if (kind === 'duplicate') {
       runLabel = 'Дубль';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="duplicateOf" placeholder="Номер жалобы-дубля, например №12" maxlength="80">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="duplicateOf" placeholder="Номер жалобы-дубля, например 12" maxlength="80">';
     }
-    return '<div class="bug-admin-editor">' + valueButtons + fieldHtml +
+    // Что именно произойдёт — прямо над кнопкой: закрытие уводит жалобу из
+    // списка в архив на 7 дней, и это должно быть понятно до нажатия.
+    const hint = kind === 'done' || kind === 'reject' || kind === 'duplicate'
+      ? '<div class="bug-admin-hint">Жалоба уйдёт из списка в архив. Вернуть можно 7 дней.</div>'
+      : '';
+    return '<div class="bug-admin-editor">' + hint + valueButtons + fieldHtml +
       '<div class="bug-admin-actions">' +
       '<button type="button" class="btn btn-quick btn-small" data-bug-run="' + esc(kind) + '" data-bug-id="' + esc(id) + '">' + esc(runLabel) + '</button>' +
       '<button type="button" class="btn btn-secondary btn-small" data-bug-edit-cancel="1">Отмена</button>' +
       '</div></div>';
   }
 
+  // Кнопки по стадии: админка не предлагает «выпустить» то, что ещё не
+  // сделано, и не предлагает «запустить» закрытое. Сервер проверяет то же
+  // самое (bug-store.mjs), это только удобство.
   function actionsHtml(report, id) {
     const status = String(report.status || 'new');
+    const archived = Boolean(report.archived_at) || ['archived', 'fixed', 'rejected', 'duplicate'].includes(status);
     const parts = [];
-    if (status !== 'fixed') parts.push('<button type="button" class="btn btn-quick btn-small" data-bug-action="fix" data-bug-id="' + esc(id) + '">Зачесть</button>');
-    if (status !== 'rejected') parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="reject" data-bug-id="' + esc(id) + '">Не баг</button>');
-    if (status !== 'duplicate') parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="duplicate" data-bug-id="' + esc(id) + '">Дубль</button>');
-    parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="rescore" data-bug-id="' + esc(id) + '">Ценность</button>');
+    const button = (kind, label, style) => '<button type="button" class="btn ' + (style || 'btn-secondary') +
+      ' btn-small" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' + esc(label) + '</button>';
+    if (archived) {
+      parts.push(button('restore', ACTIONS.restore, 'btn-quick'));
+      return '<div class="bug-admin-actions">' + parts.join('') + '</div>';
+    }
+    if (status === 'ready') {
+      // Главное решение владельца: выпустить подготовленное или вернуть.
+      parts.push(button('release', ACTIONS.release, 'btn-quick'));
+      parts.push(button('rework', ACTIONS.rework));
+    } else if (['new', 'checking', 'checked'].includes(status)) {
+      parts.push(button('analyze', ACTIONS.analyze));
+      parts.push(button('launch', ACTIONS.launch, 'btn-quick'));
+    }
+    parts.push(button('done', ACTIONS.done));
+    parts.push(button('reject', ACTIONS.reject));
+    if (['new', 'checking', 'checked'].includes(status)) {
+      parts.push(button('duplicate', ACTIONS.duplicate));
+      parts.push(button('rescore', ACTIONS.rescore));
+    }
     let html = '<div class="bug-admin-actions">' + parts.join('') + '</div>';
-    if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind, report.category);
+    if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind, report);
     return html;
   }
 
@@ -340,16 +419,20 @@
     const referrer = report.referrer_name ? ' · привёл: ' + report.referrer_name : '';
     const body =
       '<div class="bug-admin-item__body">' +
+      // Порядок важен: сначала вердикт проверяющего (что это и насколько
+      // важно), затем то, что подготовлено и что решил владелец, и только
+      // потом журнал и шаги проверки.
+      verdictHtml(report) +
+      candidateHtml(report) +
+      decisionHtml(report) +
       '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
       '<div class="bug-admin-text">' + esc(message) + '</div>' +
       (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
+      actionsHtml(report, id) +
       '<div class="bug-admin-tech">' + techHtml(report) + '</div>' +
       stepsHtml(report) +
-      verdictHtml(report) +
       valueHtml(report) +
-      (report.fix_version ? '<div class="bug-admin-meta">Исправлено в ' + esc(report.fix_version) + (report.fixer_name ? ' · ' + esc(report.fixer_name) : '') + '</div>' : '') +
       (report.duplicate_of ? '<div class="bug-admin-meta">Дубль: ' + esc(report.duplicate_of) + '</div>' : '') +
-      actionsHtml(report, id) +
       '</div>';
     return '<div class="bug-admin-item">' + head + body + '</div>';
   }
@@ -362,18 +445,18 @@
     const list = Array.isArray(rows) ? rows : [];
     if (!list.length) return '<div class="bug-admin-note">' + esc(title) + ': пока пусто.</div>';
     const head = kind === 'fixers'
-      ? '<tr><th>Кто исправил</th><th>Исправил</th><th>Часов</th></tr>'
-      : '<tr><th>Кто нашёл</th><th>Жалоб</th><th>Подтв.</th><th>Испр.</th><th>Монет</th></tr>';
+      ? '<tr><th>Кто довёл до выпуска</th><th>Выпущено</th><th>Часов</th></tr>'
+      : '<tr><th>Кто нашёл</th><th>Жалоб</th><th>Подтв.</th><th>Выпущено</th></tr>';
     const body = list.map(row => {
       if (!row || typeof row !== 'object') return '';
       const name = esc(row.name || row.uid || '—');
       if (kind === 'fixers') {
         const hours = Number(row.avgHours);
-        return '<tr><td>' + name + '</td><td>' + (Number(row.fixed) || 0) + '</td><td>' +
+        return '<tr><td>' + name + '</td><td>' + (Number(row.released) || 0) + '</td><td>' +
           (Number.isFinite(hours) ? Math.round(hours * 10) / 10 : '—') + '</td></tr>';
       }
       return '<tr><td>' + name + '</td><td>' + (Number(row.reports) || 0) + '</td><td>' + (Number(row.confirmed) || 0) +
-        '</td><td>' + (Number(row.fixed) || 0) + '</td><td>' + (Number(row.coins) || 0) + '</td></tr>';
+        '</td><td>' + (Number(row.released) || 0) + '</td></tr>';
     }).join('');
     return '<div class="bug-admin-note">' + esc(title) + '</div><table class="bug-admin-rating">' +
       '<thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
@@ -381,12 +464,14 @@
 
   function statsHtml(stats) {
     if (!stats || typeof stats !== 'object') return '';
+    // Монет в статистике нет (решение владельца 02.12.2026): считаем этапы.
     return '<div class="bug-admin-stats">' +
       statTile('Всего', stats.total) + statTile('Подтверждено', stats.confirmed) +
-      statTile('Исправлено', stats.fixed) + statTile('Монет начислено', stats.coins) +
+      statTile('В работе', stats.working) + statTile('Ждут решения', stats.waiting) +
+      statTile('Выпущено', stats.released) + statTile('В архиве', stats.archived) +
       '</div>' +
       ratingHtml('Кто нашёл', stats.authors, 'authors') +
-      ratingHtml('Кто исправил', stats.fixers, 'fixers');
+      ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
   }
 
   function paint() {
@@ -427,23 +512,39 @@
 
   async function runEditor(kind, id) {
     if (!id) return;
-    if (kind === 'fix' || kind === 'rescore') {
-      const payload = { reportId: id, valueScore: Number(editor.value) || 0 };
-      if (kind === 'fix') payload.fixVersion = fieldValue('fixVersion');
-      await operation(kind === 'fix' ? 'bug.fix' : 'bug.rescore', payload);
+    if (kind === 'rescore') {
+      await operation('bug.rescore', { reportId: id, valueScore: Number(editor.value) || 0 });
       return;
     }
-    if (kind === 'reject') {
-      const reason = fieldValue('reason');
-      if (!reason) { fail('Укажите причину'); return; }
-      await operation('bug.reject', { reportId: id, reason: reason });
+    if (kind === 'rework' || kind === 'done' || kind === 'reject') {
+      const note = fieldValue('note');
+      if (kind === 'reject' && !note) { fail('Укажите причину отказа'); return; }
+      const text = kind === 'rework' ? 'Вернуть жалобу в работу с замечанием?' : 'Закрыть жалобу и убрать в архив?';
+      if (!(await ask(text + (note ? '\n' + note : '')))) return;
+      await operation('bug.' + kind, { reportId: id, note: note });
       return;
     }
     if (kind === 'duplicate') {
       const duplicateOf = fieldValue('duplicateOf');
       if (!duplicateOf) { fail('Укажите номер жалобы-дубля'); return; }
+      if (!(await ask('Закрыть жалобу как дубль №' + duplicateOf + '?'))) return;
       await operation('bug.duplicate', { reportId: id, duplicateOf: duplicateOf });
     }
+  }
+
+  // Окно подтверждения — по правилу проекта для критических действий
+  // (запуск работы, выпуск, закрытие, возврат из архива).
+  async function ask(text) {
+    if (typeof root.appConfirm === 'function') {
+      try { return await root.appConfirm(text); } catch (error) { return false; }
+    }
+    if (typeof window !== 'undefined' && typeof window.showConfirmModal === 'function') {
+      try {
+        return await window.showConfirmModal('Подтверждение', esc(text).replace(/\n/g, '<br>'),
+          { confirmLabel: 'Подтвердить', cancelLabel: 'Назад' });
+      } catch (error) { return false; }
+    }
+    return true;
   }
 
   async function operation(type, payload) {
@@ -453,18 +554,55 @@
       toast('Жалоба обновлена');
       await load();
     } catch (error) {
-      fail('Не сохранено: ' + (error && error.message ? error.message : 'ошибка'));
+      const code = error && error.code;
+      // Понятные причины отказа сервера: не «ошибка», а что именно не так.
+      if (code === 'bug-report-archived') fail('Жалоба уже в архиве');
+      else if (code === 'bug-report-wrong-status') fail('Это действие сейчас недоступно: жалоба на другой стадии');
+      else if (code === 'bug-report-not-archived') fail('Жалоба не в архиве');
+      else if (code === 'bug-report-archive-expired') fail('Прошло больше 7 дней — вернуть нельзя');
+      else fail('Не сохранено: ' + (error && error.message ? error.message : 'ошибка'));
+      await load();
+    }
+  }
+
+  function reportById(id) {
+    return (data.reports || []).find(item => reportIdOf(item) === id) || null;
+  }
+
+  // Действия без формы: сразу операция (с подтверждением там, где оно нужно).
+  async function runAction(kind, id) {
+    if (!id) return;
+    const report = reportById(id);
+    const number = report ? reportNumber(report) : '';
+    if (kind === 'analyze') {
+      await operation('bug.analyze', { reportId: id });
+      return;
+    }
+    if (kind === 'launch') {
+      if (!(await ask('Запустить работу по жалобе ' + number + '?\nАгент найдёт причину, исправит и подготовит сборку. Публикация — только после вашего «Выпустить».'))) return;
+      await operation('bug.launch', { reportId: id });
+      return;
+    }
+    if (kind === 'release') {
+      if (!(await ask('Выпустить подготовленное исправление по жалобе ' + number + '?\nПосле этого уйдёт тестовая версия со всеми проверками.'))) return;
+      await operation('bug.release', { reportId: id });
+      return;
+    }
+    if (kind === 'restore') {
+      if (!(await ask('Вернуть жалобу ' + number + ' из архива в работу?'))) return;
+      await operation('bug.restore', { reportId: id });
     }
   }
 
   function onAction(kind, id) {
     if (!id) return;
+    if (['analyze', 'launch', 'release', 'restore'].includes(kind)) { void runAction(kind, id); return; }
     if (editor.reportId === id && editor.kind === kind) {
       editor = { reportId: '', kind: '', value: 3 };
       paint();
       return;
     }
-    const report = (data.reports || []).find(item => reportIdOf(item) === id);
+    const report = reportById(id);
     const current = Number(report && report.value_score);
     editor = { reportId: id, kind: kind, value: Number.isFinite(current) && current >= 0 ? current : 3 };
     paint();

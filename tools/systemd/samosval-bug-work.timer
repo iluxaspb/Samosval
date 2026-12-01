@@ -1,0 +1,13 @@
+[Unit]
+Description=Таймер работы по жалобам «Самосвал» (рабочий тестовый канал, раз в минуту)
+
+[Timer]
+# Раз в минуту: столько занимает шаг «сессия закончилась — результат в жалобу»,
+# и владелец видит движение почти сразу после нажатия кнопки.
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=samosval-bug-work.service
+
+[Install]
+WantedBy=timers.target

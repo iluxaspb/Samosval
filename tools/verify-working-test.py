@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.12'
+REQUIRED_VERSION = '1.17.13'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -170,6 +170,16 @@ ALLOWED_NEW_FILES = {
     'server/sql/040_bug_categories.sql',
     'server/scripts/isolated-db/legacy-guards.mjs',
     'tests/global/bug-report-fab-tabel-browser.py',
+    # 1.17.13: работа по жалобе вместо «зачесть» — путь статусов, архив на
+    # 7 дней, служба запуска сессий OpenCode, строка состояния табеля только
+    # по нужде (решение владельца 02.12.2026).
+    'server/sql/041_bug_workflow.sql',
+    'tools/bug-work.mjs',
+    'tools/bug-work.test.mjs',
+    'tools/systemd/samosval-bug-work.service',
+    'tools/systemd/samosval-bug-work.timer',
+    'tests/tabel-v2/workspace-status-alert.test.mjs',
+    'tests/global/tabel-status-alert-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',
