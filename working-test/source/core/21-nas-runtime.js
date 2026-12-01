@@ -23,6 +23,8 @@
   // списка этого пользователя (вторую смену закрыли — линия снова одна),
   // поэтому раз в NAS_V2_LINE_REFUSED_RETRY_MS v1 спрашивается заново.
   let nasV2LineRefused = false, nasV2LineRefusedAt = 0;
+  // Один раз за сеанс сообщаем, что очередь ждёт входа в чужую смену.
+  let nasJoinReplayNotified = false;
   const NAS_V2_LINE_REFUSED_RETRY_MS = 60000;
   // Пустой успешный список v2 уже подтвердил, что видимой смены у пользователя
   // нет: источники линии отмечены нулями, первичная загрузка завершена.
@@ -962,12 +964,19 @@
   // Общий вход для правок смены: админ в чужой смене сначала входит в неё
   // (решение владельца 01.12.2026). Пока не вошёл — только просмотр, поэтому
   // действие не выполняется, а окно спрашивает «Войти в смену?».
+  //
+  // Смена берётся та, в которой человек работает сейчас: в многосменном режиме
+  // это выбранная смена полосы (`__wtActiveShiftId`), а не старый снимок линии.
+  // Раньше при двух сменах `state.shift` оставался от прежней смены, сравнение
+  // id не сходилось, и проверка молча пропускала правку — именно так админ
+  // управлял машинами без входа (дефект 01.12.2026).
   async function nasShiftWriteAllowed(shiftId){
-    const active=state.shift?.id||'';
+    const active=(typeof window.__wtActiveShiftId==='function'?window.__wtActiveShiftId():'')||state.shift?.id||'';
     const id=shiftId||active;
     // Правило только про открытую смену на экране: архив и восстановленные
     // смены живут по своим маршрутам, там админ ничего не «входит».
-    if(!id||!active||id!==active)return true;
+    if(!id)return true;
+    if(typeof window.ensureShiftWriteAllowed==='function')return await window.ensureShiftWriteAllowed(id);
     if(typeof window.shiftJoinRequired!=='function'||!window.shiftJoinRequired(id))return true;
     if(typeof window.ensureShiftJoined!=='function')return true;
     return await window.ensureShiftJoined(id);
@@ -1203,6 +1212,18 @@
     try{
       for(const op of offlinePendingOps()){
         if(!live()||!navigator.onLine||currentUserStatus!=='active')break;
+        // Админ в чужой смене: очередь не отправляется, пока он не вошёл
+        // (решение владельца 01.12.2026). Иначе действие ушло бы на сервер
+        // «исподтишка», без окна и без его участия в списке участников.
+        // Останавливаемся и говорим об этом один раз: молчаливое «висит в
+        // очереди» человек принял бы за сбой связи.
+        if(typeof window.shiftJoinRequired==='function'&&window.shiftJoinRequired(op.shiftId)){
+          if(!nasJoinReplayNotified){
+            nasJoinReplayNotified=true;
+            if(typeof appNotice==='function')appNotice('Действия в чужой смене не отправлены: сначала войдите в смену — они уйдут сами.');
+          }
+          break;
+        }
         if(op.dependencyId){const previous=offlineJournalRead().find(x=>x.id===op.dependencyId);if(previous?.status==='pending')break;if(previous?.status==='rejected'){offlineResolve(op.id,'rejected','previous-action-rejected');offlineProjectState();refreshLineViews();continue;}}
         try{
           const result=await client.submitLine(op,{operationScope:op.operationScope});
@@ -1370,9 +1391,11 @@
     await Promise.allSettled([refreshNasObjects(),nasRefreshLine()]);renderAll();
   }
   async function nasChangeMembership(id,adding){
-    if(!(await nasShiftWriteAllowed()))return;
-    if(offlinePendingForTruck(id))throw Error('Сначала синхронизируйте действия этого самосвала');
     const status=state.truckStatus[id],shiftId=state.shift?.id;if(!shiftId)throw Error('Смена не открыта');
+    // Состав линии — такая же правка смены, как рейс: админ в чужой смене
+    // сначала входит в неё (решение владельца 01.12.2026).
+    if(!(await nasShiftWriteAllowed(shiftId)))return;
+    if(offlinePendingForTruck(id))throw Error('Сначала синхронизируйте действия этого самосвала');
     const result=await nasBusinessCommand('control','membership:'+id,{type:adding?'line.add':'line.remove',truckId:id,shiftId,expectedRevision:Number(status?.cycleRevision||0),expectedTtnRevision:Number(status?.ttnRevision||0)});
     const row=result.result;nasReceiptFloors.set(id,{truckId:id,shiftId,cycle:Number(row.cycleRevision||0),ttn:Number(row.ttnRevision||0)});
     offlineRemoteStatuses[id]=row;offlineProjectState();saveCache();renderAll();await nasRefreshLine();queueLineMaterialsSync();
@@ -1381,7 +1404,11 @@
   function loadNasMaterialTransfer(){return import(new URL('./working-test/tabel-v2/material-transfer.mjs',document.baseURI).href);}
   const unresolvedShiftTypeNotice='Смена открыта без выбранного типа (дневная/ночная). Закрыто без переноса в табель — объёмы остались в архиве.';
   async function nasCloseCurrentShift(shiftId){
-    if(!(await nasShiftWriteAllowed(shiftId)))return;
+    // Вход в смену здесь не спрашиваем (решение владельца 01.12.2026 и дефект
+    // «смену нельзя закрыть администратору»): закрытие не пишет линию, а в
+    // закрывающуюся смену сервер всё равно не принимает новых участников.
+    // Права проверяет сам сервер: без `close_shift` и без хозяйства он ответит
+    // отказом, а молчаливый выход оставлял человека с ложным «Смена закрыта».
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;if(!client)throw Error('Сеанс Ubuntu не загружен');
     const guard=()=>{if(epoch!==nasRuntimeEpoch||client!==nasRuntimeClient||currentUid!==client.uid)throw Error('Учётная запись изменилась');};
     const key='samosval_working_test_nas_close_v1:'+client.scope+':'+shiftId;

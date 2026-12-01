@@ -1,0 +1,509 @@
+// Кнопка 🐞 и окно «Сообщить об ошибке» (договор docs/bug-report-20261201.md).
+//
+// Право личное, а не ролевое: администратор видит кнопку всегда, остальным её
+// включает галочка 🐞 в разделе «Юзеры» (профиль: bugReport=true). Поэтому
+// проверка права живёт в 02-permissions.js, а здесь только показ кнопки.
+//
+// Без сети жалоба остаётся в телефоне и уходит сама, когда связь вернётся.
+// reportId создаётся один раз при открытии окна и переживает очередь: повтор
+// того же номера сервер считает той же жалобой и вторую не создаёт.
+(function (root) {
+  'use strict';
+
+  // Модуль входит только в тестовый канал — в рабочую сборку его не кладут.
+  const CHANNEL = 'working-test';
+  const QUEUE_KEY = 'samsval.bugReports.queue.v1';
+  const QUEUE_MAX = 20;
+  const MESSAGE_MIN = 5;
+  const MESSAGE_MAX = 4000;
+  const EXPECTED_MAX = 2000;
+  const CONSOLE_KEEP = 40;
+  const NET_KEEP = 20;
+  const BODY_LIMIT = 32 * 1024;
+  // Строка журнала запроса: «POST /api/v1/line/operations → 409 · 420 мс».
+  // Без ответа сервера вместо кода стоит «нет ответа» — это тоже жалоба.
+  const NET_LINE = /^([A-Z]+)\s+(\S+)\s+→\s+(нет ответа|\d+)\s+·\s+(\d+)\s*мс/;
+
+  const DIALOG_HTML = [
+    '<form class="bug-report-form" novalidate>',
+    '<div class="bug-report-head"><span class="bug-report-title">🐞 Сообщить об ошибке</span>',
+    '<button type="button" class="btn-del" data-bug-cancel aria-label="Закрыть">✕</button></div>',
+    '<label class="bug-report-field">Что не так? <span class="bug-report-hint">обязательно, от 5 символов</span>',
+    '<textarea class="form-control" data-bug-message maxlength="' + MESSAGE_MAX + '" placeholder="Что вы делали и что пошло не так"></textarea></label>',
+    '<label class="bug-report-field">Что вы ожидали? <span class="bug-report-hint">необязательно</span>',
+    '<textarea class="form-control" data-bug-expected maxlength="' + EXPECTED_MAX + '" placeholder="Как должно было быть"></textarea></label>',
+    '<label class="bug-report-tech"><input type="checkbox" data-bug-tech checked> Приложить технические данные</label>',
+    '<p class="bug-report-hint">Экран, версия и последние ошибки уйдут вместе с жалобой. Пароли и токены в журнал не попадают.</p>',
+    '<div class="bug-report-actions">',
+    '<button type="button" class="btn btn-secondary" data-bug-cancel>Отмена</button>',
+    '<button type="button" class="btn btn-quick" data-bug-send>Отправить</button>',
+    '</div>',
+    '</form>'
+  ].join('');
+
+  let reportId = '';
+  let sending = false;
+  let flushing = false;
+  let button = null;
+  let dialog = null;
+
+  // ===================== мелкие помощники =====================
+
+  function meta(name) {
+    try {
+      const node = document.querySelector('meta[name="' + name + '"]');
+      return node && typeof node.content === 'string' ? node.content : '';
+    } catch (error) { return ''; }
+  }
+
+  function toast(html, isError) {
+    if (typeof showToastEl === 'function') {
+      try { showToastEl(html, !!isError); return; } catch (error) { /* панель недоступна */ }
+    }
+  }
+
+  // Короткий текст ошибки — тем же путём, что и остальные отказы приложения:
+  // до 60 символов это toast, длиннее — панель с «Понятно».
+  function fail(text) {
+    if (typeof showError === 'function') {
+      try { showError(text); return; } catch (error) { /* панель недоступна */ }
+    }
+    toast(text, true);
+  }
+
+  function screenNow() {
+    try {
+      const active = document.querySelector('.tab-content.active');
+      if (active && typeof active.id === 'string' && active.id.startsWith('tab-')) return active.id.slice(4);
+    } catch (error) { /* остаёмся на линии */ }
+    return 'line';
+  }
+
+  function screenTitle(screen) {
+    try {
+      if (typeof TAB_LABELS !== 'undefined' && TAB_LABELS && TAB_LABELS[screen]) return TAB_LABELS[screen];
+    } catch (error) { /* подписи нет — отдадим код экрана */ }
+    return screen;
+  }
+
+  function viewportSize() {
+    const width = Number(root.innerWidth) || 0;
+    const height = Number(root.innerHeight) || 0;
+    return width && height ? width + 'x' + height : '';
+  }
+
+  function routePath() {
+    try { return String(root.location && root.location.pathname || ''); } catch (error) { return ''; }
+  }
+
+  function timeLabel(ts) {
+    const date = new Date(Number(ts) || Date.now());
+    return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
+  }
+
+  // Последние записи журнала приложения: только ошибки, предупреждения и
+  // запросы к серверу. Токены и телефоны вырезаны ещё при записи в журнал
+  // (00-config-state.js), поэтому здесь только отбор и обрезка.
+  function consoleTail() {
+    let list = [];
+    try { if (typeof appConsoleLogs !== 'undefined' && Array.isArray(appConsoleLogs)) list = appConsoleLogs; } catch (error) { list = []; }
+    return list
+      .filter(item => item && (item.type === 'error' || item.type === 'warn' || item.src === 'net'))
+      .slice(-CONSOLE_KEEP)
+      .map(item => ({ t: timeLabel(item.ts), s: String(item.type || 'log'), x: String(item.text || '').slice(0, 500) }));
+  }
+
+  function parseNetLine(text) {
+    const match = NET_LINE.exec(String(text || ''));
+    if (!match) return null;
+    const code = match[3];
+    return { m: match[1], p: match[2], s: /^\d+$/.test(code) ? Number(code) : 0, ms: Number(match[4]) || 0 };
+  }
+
+  function netTail() {
+    let list = [];
+    try { if (typeof appConsoleLogs !== 'undefined' && Array.isArray(appConsoleLogs)) list = appConsoleLogs; } catch (error) { list = []; }
+    const out = [];
+    for (const item of list) {
+      if (!item || item.src !== 'net') continue;
+      const parsed = parseNetLine(item.text);
+      if (parsed) out.push(parsed);
+    }
+    return out.slice(-NET_KEEP);
+  }
+
+  // Что было на экране: смена и число машин. Без этого жалоба «не считается
+  // погрузка» не говорит, на каком объекте это было.
+  function contextInfo() {
+    const info = {};
+    try {
+      if (typeof state !== 'undefined' && state && state.shift) {
+        const shift = state.shift;
+        const name = typeof objectTitle === 'function'
+          ? objectTitle(shift.objectId, shift.objectName)
+          : String(shift.objectName || '');
+        const kind = shift.shiftType || shift.workShift || shift.type;
+        const kindText = kind === 'night' ? 'ночная' : kind === 'day' ? 'дневная' : '';
+        info.shift = 'объект «' + name + '»' + (kindText ? ', ' + kindText : '');
+      }
+      if (typeof state !== 'undefined' && state) {
+        const ids = typeof getActiveLineIds === 'function' ? getActiveLineIds() : [];
+        info.trucks = Array.isArray(ids) && ids.length ? ids.length : (state.trucks || []).length || 0;
+      }
+      const counter = document.getElementById('hdrOnlineCount');
+      if (counter && !counter.hidden) info.online = Number(counter.textContent) || 0;
+    } catch (error) { /* контекст необязателен */ }
+    return info;
+  }
+
+  function collectTech() {
+    let role = '';
+    try { if (typeof currentUserRole === 'string' && currentUserRole) role = currentUserRole; } catch (error) { role = ''; }
+    const screen = screenNow();
+    return {
+      version: meta('working-test-version'),
+      build: meta('working-test-build'),
+      channel: CHANNEL,
+      screen: screen,
+      route: routePath(),
+      role: role,
+      online: root.navigator ? root.navigator.onLine !== false : true,
+      ua: String(root.navigator && root.navigator.userAgent || '').slice(0, 300),
+      viewport: viewportSize(),
+      console: consoleTail(),
+      net: netTail(),
+      context: contextInfo()
+    };
+  }
+
+  // ===================== идентификатор и очередь =====================
+
+  function newReportId() {
+    const bytes = new Uint8Array(16);
+    const cryptoApi = root.crypto;
+    if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') cryptoApi.getRandomValues(bytes);
+    else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+    let hex = '';
+    for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
+    return 'bug_' + hex;
+  }
+
+  function readQueue() {
+    try {
+      const raw = root.localStorage ? root.localStorage.getItem(QUEUE_KEY) : null;
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list.filter(item => item && typeof item.reportId === 'string') : [];
+    } catch (error) { return []; }
+  }
+
+  function writeQueue(list) {
+    try { root.localStorage.setItem(QUEUE_KEY, JSON.stringify(list.slice(-QUEUE_MAX))); } catch (error) { /* место кончилось — жалоба уже отправлена или потеряна */ }
+  }
+
+  function queueAdd(payload) {
+    const list = readQueue().filter(item => item.reportId !== payload.reportId);
+    list.push(payload);
+    writeQueue(list);
+  }
+
+  function queueRemove(id) {
+    writeQueue(readQueue().filter(item => item.reportId !== id));
+  }
+
+  // ===================== отправка =====================
+
+  function isOfflineError(error) {
+    if (root.navigator && root.navigator.onLine === false) return true;
+    if (!error) return false;
+    if (error.code === 'network' || error.code === 'no-session' || error.code === 'no-api-base') return true;
+    return error.name === 'TypeError';
+  }
+
+  function reportError(error) {
+    const code = error && error.code;
+    if (code === 'bug-report-not-allowed') { fail('Вам не выдано право сообщать об ошибках'); return; }
+    if (code === 'bug-report-rate-limit') { fail('Слишком часто. Попробуйте позже'); return; }
+    if (code === 'invalid-bug-report') { fail('Жалоба не отправлена: проверьте текст'); return; }
+    fail('Жалоба не отправлена: ' + (error && error.message ? error.message : 'ошибка'));
+  }
+
+  function sentText(result) {
+    const number = result && Number(result.number) > 0 ? '№' + Number(result.number) : '';
+    if (!number) return 'Жалоба отправлена';
+    return 'Жалоба ' + number + ' отправлена' + (result.duplicate ? ' (такая уже есть)' : '');
+  }
+
+  function apiBase() {
+    const base = typeof nasApiBase === 'function' ? String(nasApiBase() || '') : '';
+    return base.replace(/\/+$/, '');
+  }
+
+  async function postReport(payload) {
+    const base = apiBase();
+    if (!base) throw Object.assign(Error('Не настроен адрес сервера'), { code: 'no-api-base' });
+    const user = typeof wtAuthUser === 'function' ? wtAuthUser() : null;
+    if (!user || typeof user.getIdToken !== 'function') throw Object.assign(Error('Нужен вход в приложение'), { code: 'no-session' });
+    const token = await user.getIdToken();
+    if (!token) throw Object.assign(Error('Нужен вход в приложение'), { code: 'no-session' });
+    let response;
+    try {
+      response = await fetch(base + '/api/v1/bugs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(payload),
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer'
+      });
+    } catch (error) {
+      throw Object.assign(Error('Нет связи с сервером'), { code: 'network' });
+    }
+    let data = null;
+    try { data = await response.json(); } catch (error) { data = null; }
+    if (!response.ok) {
+      const code = data && typeof data.error === 'string' ? data.error : 'http-' + response.status;
+      throw Object.assign(Error(code), { code: code, status: response.status });
+    }
+    return data || {};
+  }
+
+  // Тело не должно превышать 32 КБ: сначала режем журнал и запросы, потом
+  // ожидание. Текст жалобы и её номер не трогаем никогда.
+  function fitBody(payload) {
+    const body = {
+      reportId: payload.reportId,
+      kind: payload.kind === 'error' ? 'error' : 'complaint',
+      screen: payload.screen,
+      screenTitle: payload.screenTitle,
+      message: payload.message,
+      expected: payload.expected,
+      tech: payload.tech
+    };
+    const steps = [
+      () => { body.tech.console = body.tech.console.slice(-10); body.tech.net = body.tech.net.slice(-5); },
+      () => { body.tech.console = []; body.tech.net = []; },
+      () => { body.expected = String(body.expected || '').slice(0, 500); }
+    ];
+    for (const step of steps) {
+      if (JSON.stringify(body).length <= BODY_LIMIT) break;
+      try { step(); } catch (error) { /* режем дальше */ }
+    }
+    return body;
+  }
+
+  async function sendNow(payload) {
+    const body = fitBody(payload);
+    const result = await postReport(body);
+    toast(sentText(result));
+    return result;
+  }
+
+  async function flushQueue() {
+    if (flushing) return;
+    if (root.navigator && root.navigator.onLine === false) return;
+    if (!readQueue().length) return;
+    flushing = true;
+    try {
+      for (const item of readQueue()) {
+        if (root.navigator && root.navigator.onLine === false) break;
+        try {
+          await sendNow(item);
+          queueRemove(item.reportId);
+        } catch (error) {
+          if (isOfflineError(error)) break;   // связь пропала — ждём события online
+          queueRemove(item.reportId);         // постоянный отказ: очередь не копим
+          reportError(error);
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+  }
+
+  // ===================== окно =====================
+
+  function ensureDialog() {
+    if (dialog) return dialog;
+    dialog = document.createElement('dialog');
+    dialog.className = 'bug-report-dialog';
+    dialog.setAttribute('aria-label', 'Сообщить об ошибке');
+    dialog.innerHTML = DIALOG_HTML;
+    dialog.addEventListener('click', event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-bug-send]')) { void submit(); return; }
+      if (target.closest('[data-bug-cancel]')) { dialog.close(); return; }
+    });
+    // Esc закрывает окно сам (так работает <dialog>), но следующий показ должен
+    // получить новый номер жалобы.
+    dialog.addEventListener('close', () => { reportId = ''; });
+    document.body.append(dialog);
+    return dialog;
+  }
+
+  function field(selector) {
+    const node = dialog ? dialog.querySelector(selector) : null;
+    return node || null;
+  }
+
+  function openDialog() {
+    if (typeof canBugReport === 'function' && !canBugReport()) { fail('Вам не выдано право сообщать об ошибках'); return; }
+    ensureDialog();
+    reportId = newReportId();
+    const message = field('[data-bug-message]');
+    const expected = field('[data-bug-expected]');
+    const tech = field('[data-bug-tech]');
+    if (message) message.value = '';
+    if (expected) expected.value = '';
+    if (tech) tech.checked = true;
+    if (typeof dialog.showModal === 'function') { try { dialog.showModal(); } catch (error) { dialog.setAttribute('open', ''); } }
+    else dialog.setAttribute('open', '');
+    if (message && typeof message.focus === 'function') { try { message.focus(); } catch (error) { /* фокус не критичен */ } }
+  }
+
+  async function submit() {
+    if (sending) return;
+    const messageNode = field('[data-bug-message]');
+    const expectedNode = field('[data-bug-expected]');
+    const techNode = field('[data-bug-tech]');
+    const message = String(messageNode && messageNode.value || '').trim();
+    const expected = String(expectedNode && expectedNode.value || '').trim().slice(0, EXPECTED_MAX);
+    if (message.length < MESSAGE_MIN) { fail('Опишите, что не так (не короче 5 символов)'); return; }
+    if (message.length > MESSAGE_MAX) { fail('Слишком длинный текст жалобы'); return; }
+    const payload = {
+      reportId: reportId || newReportId(),
+      kind: 'complaint',
+      screen: screenNow(),
+      screenTitle: '',
+      message: message,
+      expected: expected,
+      tech: techNode && techNode.checked === false ? {} : collectTech()
+    };
+    payload.screenTitle = screenTitle(payload.screen);
+    sending = true;
+    const sendButton = field('[data-bug-send]');
+    if (sendButton) sendButton.disabled = true;
+    try {
+      await sendNow(payload);
+      if (dialog) dialog.close();
+    } catch (error) {
+      if (isOfflineError(error)) {
+        queueAdd(payload);
+        if (dialog) dialog.close();
+        toast('📴 Жалоба сохранена — уйдёт при связи', false);
+      } else {
+        reportError(error);
+      }
+    } finally {
+      sending = false;
+      if (sendButton) sendButton.disabled = false;
+    }
+  }
+
+  // «Отправить разработчику» из окна ошибки (договор п. 1.1). Только по
+  // нажатию, никакой автоматической отправки: та же жалоба, но kind='error',
+  // текст ошибки вместо описания и пустое ожидание. Повторы одной и той же
+  // ошибки сервер склеивает сам и возвращает номер прежней жалобы.
+  async function sendErrorReport(text) {
+    const message = String(text || '').trim().slice(0, MESSAGE_MAX);
+    if (message.length < MESSAGE_MIN) { fail('Текст ошибки пуст — сообщить нечего'); return; }
+    if (typeof canBugReport === 'function' && !canBugReport()) { fail('Вам не выдано право сообщать об ошибках'); return; }
+    if (sending) return;
+    const screen = screenNow();
+    const payload = {
+      reportId: newReportId(),
+      kind: 'error',
+      screen: screen,
+      screenTitle: screenTitle(screen),
+      message: message,
+      expected: '',
+      tech: collectTech()
+    };
+    sending = true;
+    try {
+      await sendNow(payload);
+    } catch (error) {
+      if (isOfflineError(error)) {
+        queueAdd(payload);
+        toast('📴 Жалоба сохранена — уйдёт при связи', false);
+      } else {
+        reportError(error);
+      }
+    } finally {
+      sending = false;
+    }
+  }
+
+  // ===================== кнопка =====================
+
+  function allowed() {
+    try { return typeof canBugReport === 'function' && canBugReport(); } catch (error) { return false; }
+  }
+
+  function ensureButton() {
+    if (button) return button;
+    button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'bugReportButton';
+    button.className = 'bug-report-fab';
+    button.textContent = '🐞';
+    button.title = 'Сообщить об ошибке';
+    button.setAttribute('aria-label', 'Сообщить об ошибке');
+    button.hidden = true;
+    button.addEventListener('click', openDialog);
+    document.body.append(button);
+    return button;
+  }
+
+  // Кнопка видна только вошедшему человеку с правом: до готовности прав и на
+  // экранах входа/ожидания её нет.
+  function syncButton() {
+    const node = ensureButton();
+    let ready = true;
+    try { ready = !document.body || document.body.getAttribute('data-perms-ready') === '1'; } catch (error) { ready = true; }
+    node.hidden = !(ready && allowed());
+    return node.hidden;
+  }
+
+  function start() {
+    if (typeof document === 'undefined') return;
+    ensureButton();
+    syncButton();
+    // Состояние входа меняет updateNavUI (02-permissions.js): подписываемся на
+    // него, чтобы кнопка появлялась сразу после входа без перезагрузки.
+    const previous = root.updateNavUI;
+    if (typeof previous === 'function' && !previous.__bugReportWrapped) {
+      const wrapped = function () {
+        const out = previous.apply(this, arguments);
+        try { syncButton(); } catch (error) { /* кнопка не критична */ }
+        return out;
+      };
+      wrapped.__bugReportWrapped = true;
+      root.updateNavUI = wrapped;
+    }
+    root.addEventListener('online', () => { void flushQueue(); syncButton(); });
+    root.addEventListener('offline', () => { /* очередь ждёт связи */ });
+    // Очередь прошлого запуска: отправляем сразу, если сеть есть.
+    void flushQueue();
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
+  }
+
+  root.SamosvalBugReport = Object.freeze({
+    newReportId: newReportId,
+    collectTech: collectTech,
+    parseNetLine: parseNetLine,
+    screenNow: screenNow,
+    flushQueue: flushQueue,
+    open: openDialog,
+    syncButton: syncButton,
+    sendErrorReport: sendErrorReport
+  });
+  // Окно ошибки (18-line-ui.js, кнопка «Отправить разработчику») зовёт эту
+  // функцию по имени: модуль грузится отдельным файлом и своей области не видит.
+  root.sendBugReportFromError = function (text) { return sendErrorReport(text); };
+})(typeof window !== 'undefined' ? window : globalThis);

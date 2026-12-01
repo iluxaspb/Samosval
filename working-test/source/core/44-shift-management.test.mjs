@@ -477,7 +477,7 @@ test('отмена закрытия объясняет отказ сервера
   const result = await busy.management.cancelClose({ shiftId: 'shift_a' });
   assert.equal(result.ok, false);
   assert.equal(result.code, 'close-cancel-blocked');
-  assert.match(busy.management.describe(result), /архив уже публикуется/);
+  assert.match(busy.management.describe(result), /архив готов/);
 
   const notClosing = setup({
     handlers: { cancelClose: () => ({ ok: false, error: { code: 'shift-not-closing' } }) }
@@ -492,7 +492,7 @@ test('коды закрытия и заявок объяснены точным 
     'shift-closing': 'Смена сейчас закрывается. Присоединиться к ней нельзя — попросите открыть новую смену или подождите, пока её закроют.',
     'join-blocked': 'В эту смену вход закрыт: заявку отклонили до конца смены.',
     'join-already-member': 'Вы уже участник этой смены.',
-    'close-cancel-blocked': 'Отменить закрытие нельзя: архив уже публикуется.',
+    'close-cancel-blocked': 'Отменить закрытие уже нельзя: архив готов. Завершите закрытие кнопкой «Закрыть смену» на линии.',
     'shift-not-closing': 'Смена не закрывается, отменять нечего.',
     'member-not-eligible': 'Эту учётную запись нельзя добавить в смену: она неактивна или удалена.'
   };
@@ -609,4 +609,31 @@ test('describe: ни один известный код не отправляе�
     assert.doesNotMatch(text, /сообщите администратору/i, 'код ' + code + ' ведёт к администратору: ' + text);
     assert.doesNotMatch(text, /^Не удалось выполнить действие \(код:/, 'код ' + code + ' остался неизвестным');
   }
+});
+
+test('права читаются на каждый вызов: передал смену — потерял управление', async () => {
+  // Решение владельца 01.12.2026: хозяин получает расширение по факту
+  // хозяйства. Статический снимок прав держал бы его весь сеанс, поэтому
+  // менеджер принимает функцию и спрашивает права в момент команды.
+  const spy = spyTransport();
+  let rights = { ...ALL_RIGHTS };
+  const management = managementApi.createShiftManagement({
+    transport: spy.transport,
+    store: makeStore({ contexts: contextWith('shift_a', { members: [{ uid: 'uid_2', revision: 3 }] }) }),
+    rights: () => rights,
+    currentUser: { uid: 'u_owner', role: 'foreman' },
+    now: () => 1764000000000,
+    newOperationId: () => 'op_owner_1'
+  });
+  assert.equal(management.canManageMembers(), true);
+  const added = await management.addMember({ shiftId: 'shift_a', uid: 'uid_2' });
+  assert.equal(added.ok, true);
+  assert.deepEqual(spy.calls.map(call => call.name), ['addMember']);
+
+  // Хозяйство передали: хозяин стал обычным участником, права — как у роли.
+  rights = { ...ALL_RIGHTS, manage_shift_members: false };
+  assert.equal(management.canManageMembers(), false);
+  const denied = await management.addMember({ shiftId: 'shift_a', uid: 'uid_2' });
+  assert.equal(denied.code, 'forbidden');
+  assert.deepEqual(spy.calls.map(call => call.name), ['addMember'], 'вторая команда на сервер не ушла');
 });

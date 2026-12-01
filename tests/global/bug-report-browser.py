@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Браузерная проверка жалоб об ошибке (кнопка 🐞, договор docs/bug-report-20261201.md).
+
+Проверяем собранную страницу канала (index-working-test.html) в Chromium
+393×852: кнопка видна администратору, окно открывается, жалоба уходит тем
+телом, которое ждёт сервер (экран, версия, сборка, журнал), без сети жалоба
+ложится в очередь телефона, в окне ошибки есть «Отправить разработчику», а
+раздел админки «🐞 Жалобы» показывает состояние службы, счётчики, вердикт и
+шаги проверки.
+
+Сеть подменена: настоящий сервер не нужен, все запросы к /api/v1/bugs
+перехватываются. Снимки — /tmp/opencode/shots/.
+"""
+import http.server
+import json
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+SHOTS = Path('/tmp/opencode/shots')
+
+SETUP = """() => {
+  hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
+  currentUserRole = 'admin'; currentUserStatus = 'active'; currentUid = 'debug_admin';
+  currentEmail = 'admin@example.test';
+  document.body.setAttribute('data-perms-ready', '1');
+  document.body.setAttribute('data-release-admin', '1');
+  const overlay = document.getElementById('authOverlay');
+  if (overlay) overlay.style.display = 'none';
+  // Страница приложения: без этого контейнер скрыт режимом просмотра сводки.
+  document.body.classList.remove('summary-viewer-on');
+  const container = document.querySelector('.container');
+  if (container) container.style.display = 'block';
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  const line = document.getElementById('tab-line');
+  if (line) line.classList.add('active');
+  // Сеанс: без него жалоба уходит в очередь как «нужен вход». Подпись
+  // проверяется настоящим сервером, здесь достаточно непустого токена.
+  wtSessionUser = null;
+  wtSession = {profile: {uid: 'debug_admin', email: 'admin@example.test', nickname: 'Админ', role: 'admin',
+                         status: 'active', revision: 1, bugReport: true},
+               accessToken: 'qa-token', refreshToken: '', expiresAt: Date.now() + 3600000};
+  // Кнопку показывает updateNavUI (02-permissions.js) — без него модуль
+  // жалоб не узнает, что права уже загружены.
+  if (typeof updateNavUI === 'function') updateNavUI();
+  return true;
+}"""
+
+REPORT = {
+    'report_id': 'bug_0123456789abcdef0123456789abcdef',
+    'number': 7,
+    'uid': 'debug_master',
+    'author_name': 'Иван Петров',
+    'author_role': 'master',
+    'referrer_uid': 'debug_admin',
+    'referrer_name': 'Пётр Админов',
+    'screen': 'line',
+    'screen_title': 'Линия',
+    'kind': 'complaint',
+    'message': 'Нажал «Погрузку» — пишет, что уже отмечено',
+    'expected': 'Погрузка проходит',
+    'tech': {'version': '1.17.11', 'build': '3ca9dec4d583a507', 'screen': 'line', 'role': 'master',
+             'console': [{'t': '22:41', 's': 'error', 'x': 'Ошибка загрузки: nas-shifts'}],
+             'net': [{'m': 'POST', 'p': '/api/v1/line/operations', 's': 409, 'ms': 420}]},
+    'status': 'checked', 'severity': 'high', 'value_score': 4, 'reward_coins': 0,
+    'diagnosis': {'verdict': 'confirmed', 'severity': 'high', 'value': 4,
+                  'cause': 'Погрузка уже отмечена другим оператором',
+                  'next_step': 'Проверить блокировку повторной погрузки'},
+    'steps': [{'stage': 'версия', 'detail': 'совпадает с version.json', 'ok': True},
+              {'stage': 'сборка', 'detail': 'каталог и SHA-256 совпали', 'ok': True},
+              {'stage': 'нейросеть', 'detail': 'вердикт «подтверждается»', 'ok': True}],
+    'created_at': 1796159000000, 'updated_at': 1796159100000
+}
+
+LIST = {
+    'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
+    'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
+    'counts': {'new': 2, 'checking': 1, 'checked': 3, 'fixed': 4, 'rejected': 1, 'duplicate': 0},
+    'reports': [REPORT],
+    'stats': {'total': 11, 'confirmed': 7, 'fixed': 4, 'coins': 60,
+              'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'fixed': 3, 'coins': 40}],
+              'fixers': [{'uid': 'debug_admin', 'name': 'Пётр Админов', 'fixed': 4, 'avgHours': 2.5}]}
+}
+
+
+def main():
+    # Раздаём собранную страницу и её файлы из корня репозитория: модули лежат
+    # в working-test/build/<сборка>/ и грузятся отдельными запросами.
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(ROOT), **kwargs)
+
+        def do_GET(self):
+            if self.path in ('/', '/index.html'):
+                self.path = '/index-working-test.html'
+            return super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    origin = f'http://127.0.0.1:{server.server_port}'
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    sent = []
+    # Перехват маршрутов отвечает даже при выключенной сети, поэтому «нет
+    # связи» изображаем сами: запрос к API рвём, как это делает браузер.
+    net = {'offline': False}
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, chromium_sandbox=False)
+        context = browser.new_context(viewport={'width': 393, 'height': 852}, is_mobile=True, has_touch=True)
+        page = context.new_page()
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+
+        def handle(route, request):
+            if request.url.startswith(origin):
+                return route.continue_()
+            if '/api/v1/bugs/operations' in request.url:
+                return route.fulfill(status=200, content_type='application/json', body=json.dumps({'outcome': 'confirmed'}))
+            if net['offline']:
+                return route.abort('internetdisconnected')
+            if '/api/v1/bugs' in request.url:
+                if request.method == 'GET':
+                    return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
+                sent.append(json.loads(request.post_data or '{}'))
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'reportId': json.loads(request.post_data or '{}').get('reportId'),
+                                                      'number': 12, 'status': 'new', 'duplicate': False}))
+            return route.abort()
+
+        page.route('**/*', handle)
+        page.goto(origin + '/', wait_until='load')
+        page.evaluate(SETUP)
+        page.wait_for_function("() => !document.getElementById('bugReportButton').hidden")
+
+        # 1. Кнопка 🐞 видна администратору и открывает окно.
+        page.click('#bugReportButton')
+        page.wait_for_selector('.bug-report-form')
+        assert page.locator('[data-bug-message]').is_visible(), 'поле «Что не так?» не видно'
+        assert page.locator('[data-bug-expected]').is_visible(), 'поле «Что вы ожидали?» не видно'
+        assert page.locator('[data-bug-tech]').is_checked(), 'галочка техданных не включена по умолчанию'
+        page.screenshot(path=str(SHOTS / 'bug-report-dialog.png'))
+        print('OK   кнопка 🐞 открывает окно с двумя полями и галочкой техданных')
+
+        # 2. Отправка: тело жалобы такое, какого ждёт сервер.
+        page.fill('[data-bug-message]', 'Не сохраняется погрузка на линии')
+        page.fill('[data-bug-expected]', 'Должна пройти')
+        page.click('[data-bug-send]')
+        # Ждём, пока окно закроется: отправка асинхронная, и без ожидания
+        # следующее открытие наткнулось бы на ещё идущую отправку.
+        page.wait_for_function("() => document.querySelector('.bug-report-dialog').open === false")
+        assert sent, 'жалоба не ушла'
+        body = sent[-1]
+        assert body['reportId'].startswith('bug_') and len(body['reportId']) == 36, body['reportId']
+        assert body['kind'] == 'complaint'
+        assert body['screen'] == 'line', body['screen']
+        assert body['message'] == 'Не сохраняется погрузка на линии'
+        assert body['expected'] == 'Должна пройти'
+        tech = body['tech']
+        assert tech['version'] == '1.17.11', tech.get('version')
+        assert tech['build'] and len(tech['build']) == 16, tech.get('build')
+        assert tech['channel'] == 'working-test'
+        assert isinstance(tech['console'], list) and isinstance(tech['net'], list)
+        print('OK   жалоба уходит с экраном, версией 1.17.11, сборкой и журналом')
+
+        # 3. Без сети жалоба ждёт в телефоне.
+        context.set_offline(True)
+        net['offline'] = True
+        page.wait_for_function("() => navigator.onLine === false")
+        before = len(sent)
+        page.click('#bugReportButton')
+        page.wait_for_function("() => document.querySelector('.bug-report-dialog').open === true")
+        page.fill('[data-bug-message]', 'Офлайн жалоба про линию')
+        page.click('[data-bug-send]')
+        page.wait_for_function("() => JSON.parse(localStorage.getItem('samsval.bugReports.queue.v1') || '[]').length === 1")
+        queue = page.evaluate("() => JSON.parse(localStorage.getItem('samsval.bugReports.queue.v1') || '[]')")
+        assert queue[0]['message'] == 'Офлайн жалоба про линию', queue
+        assert len(sent) == before, 'без сети жалоба не должна уходить'
+        assert queue[0]['reportId'].startswith('bug_'), 'у отложенной жалобы должен быть свой номер'
+        print('OK   без сети жалоба осталась в очереди телефона')
+        context.set_offline(False)
+        net['offline'] = False
+        page.evaluate("() => window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("() => JSON.parse(localStorage.getItem('samsval.bugReports.queue.v1') || '[]').length === 0")
+        assert sent[-1]['message'] == 'Офлайн жалоба про линию', sent[-1]
+        assert sent[-1]['reportId'] == queue[0]['reportId'], 'из очереди ушла не та жалоба'
+        print('OK   при восстановлении связи очередь ушла сама')
+
+        # 4. Кнопка в окне ошибки.
+        page.evaluate("() => showErrorPanel('Прибытие уже изменено другим оператором')")
+        page.wait_for_selector('#errorPanel')
+        assert page.locator('.error-panel-send').is_visible(), 'в окне ошибки нет «Отправить разработчику»'
+        page.screenshot(path=str(SHOTS / 'bug-report-error-panel.png'))
+        before = len(sent)
+        page.click('.error-panel-send')
+        page.wait_for_function(f"() => {before} + 1 === {before + 1} && true")
+        page.wait_for_timeout(500)
+        assert len(sent) == before + 1, 'отчёт об ошибке не ушёл'
+        assert sent[-1]['kind'] == 'error', sent[-1]['kind']
+        assert 'Прибытие уже изменено' in sent[-1]['message'], sent[-1]['message']
+        print('OK   «Отправить разработчику» отправляет сбой приложения (kind=error)')
+
+        # 5. Админский раздел «Жалобы».
+        # Вкладку «Админ» открываем напрямую: лобби в этом прогоне не начато, и
+        # switchTab('admin') честно отказывает. Проверяем сам раздел жалоб.
+        page.evaluate("""() => {
+          document.getElementById('authOverlay').style.display = 'none';
+          document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+          document.getElementById('tab-admin').classList.add('active');
+          switchAdminTab('bugs', document.querySelector('[onclick*=\"bugs\"]'));
+        }""")
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 1")
+        page.wait_for_timeout(300)
+        page.evaluate("() => document.querySelector('.bug-admin-item__head').click()")
+        text = page.locator('#bugAdminRoot').inner_text()
+        assert 'Проверка работает' in text, text[:300]
+        assert 'Иван Петров' in text and 'Пётр Админов' in text, 'нет автора и пригласившего'
+        assert 'Нажал «Погрузку»' in text, 'нет текста жалобы'
+        assert 'подтверждается' in text, 'нет вердикта'
+        page.wait_for_timeout(300)
+        details = page.locator('#bugAdminRoot').inner_text()
+        assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'
+        assert 'Проверить блокировку' in details, 'нет следующего шага'
+        page.screenshot(path=str(SHOTS / 'bug-report-admin.png'), full_page=True)
+        badge = page.evaluate("() => { const b = document.getElementById('navAdminBadge'); return b ? [b.style.display, b.textContent] : null; }")
+        assert badge and badge[0] == 'block' and int(badge[1]) >= 2, badge
+        print('OK   раздел «Жалобы»: служба, автор, вердикт, шаги, значок админа')
+
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'горизонтальная прокрутка'
+        assert not errors, errors
+        browser.close()
+    print('ИТОГ: OK — кнопка 🐞, окно ошибки и раздел «Жалобы» проверены в браузере')
+
+
+if __name__ == '__main__':
+    main()

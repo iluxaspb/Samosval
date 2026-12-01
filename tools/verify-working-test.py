@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.9'
+REQUIRED_VERSION = '1.17.11'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -130,10 +130,41 @@ ALLOWED_NEW_FILES = {
     'working-test/source/core/40-shift-needs-join.test.mjs',
     'working-test/source/core/16-shift-join-gate.test.mjs',
     'tests/global/admin-join-shift-browser.py',
+    # 1.17.10: люди в смене (добавить, убрать, передать) прямо в листе «Кто
+    # сейчас онлайн»; правило входа распространено на все правки линии; смена
+    # закрывается до конца даже после брошенного черновика старого закрытия
+    # (замечания владельца 01.12.2026) — новые тесты и браузерные проверки.
+    'working-test/source/core/51-online-people.test.mjs',
+    'working-test/source/core/55-close-target.js',
+    'working-test/source/core/55-close-target.test.mjs',
+    'tests/global/online-people-browser.py',
+    'tests/global/admin-join-line-browser.py',
+    # 1.17.10: серверный путь закрытия — брошенный черновик старого закрытия
+    # снимается отменой, а закрытие получает доказательство (state/closedByUid).
+    'server/src/shift-close-v2.mjs',
+    'server/src/shift-close.mjs',
+    'server/tests/v2-shift-close-db.test.mjs',
     # 1.17.9: сервер отдаёт в списке смен `isMember` (в том числе админу) —
     # без него клиент не отличил бы «смотрит» от «участвует».
     'server/src/shift-read-v2.mjs',
     'server/tests/v2-shift-join-db.test.mjs',
+    # 1.17.11: жалобы об ошибке (кнопка 🐞) — договор, миграция 039, правила и
+    # хранилище жалоб, служба автопроверки, админский раздел и браузерная
+    # проверка (решение владельца 01.12.2026).
+    'docs/bug-report-20261201.md',
+    'server/sql/039_bug_reports.sql',
+    'server/src/bug-rules.mjs',
+    'server/src/bug-store.mjs',
+    'server/tests/bug-rules.test.mjs',
+    'tools/bug-diagnose.mjs',
+    'tools/bug-diagnose.test.mjs',
+    'tools/systemd/samosval-bug-diagnose.service',
+    'tools/systemd/samosval-bug-diagnose.timer',
+    'working-test/source/features/bug-report.js',
+    'working-test/source/features/bug-report-admin.js',
+    'working-test/source/styles/bug-report.css',
+    'working-test/source/core/bug-report.test.mjs',
+    'tests/global/bug-report-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',
@@ -549,6 +580,9 @@ def check_modules(entry_text, model, manifest, build_id):
         # Отладочная смена аккаунта — только в тестовом канале, в рабочей
         # версии её нет и быть не должно.
         'debug-accounts',
+        # Жалобы об ошибке (кнопка 🐞) — решение владельца 01.12.2026: сначала
+        # только тестовый канал, в рабочую версию не входят.
+        'bug-report-style', 'bug-report', 'bug-report-admin',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

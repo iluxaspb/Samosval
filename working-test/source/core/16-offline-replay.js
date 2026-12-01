@@ -306,19 +306,28 @@
     // их cross-shift CAS нельзя подтвердить из очереди (design §9). Офлайн-
     // попытка остаётся read-only с причиной и ничего не пишет на устройство.
     if(offlineIsOnlineOnlyCommand(type)){showError(offlineReasonLabel('online-only-command'));return false;}
-    if(!currentUid||!intent||!intent.status||!state.shift||state.shift.id!==intent.shiftId)return false;
+    if(!currentUid||!intent||!intent.status)return false;
     // Админ в чужой смене сначала входит в неё (решение владельца 01.12.2026):
     // до входа он только смотрит, поэтому действие не ставится в очередь, а
     // окно спрашивает «Войти в смену?». После «Войти» то же действие
     // повторяется — человек не нажимает кнопку второй раз.
+    //
+    // Проверка идёт ДО сверки с выбранной сменой: при двух сменах старый снимок
+    // линии не совпадал с рейсом, и функция молча возвращала false — человек не
+    // видел ни окна, ни ошибки (замечание владельца 01.12.2026).
     if(typeof window.shiftJoinRequired==='function'&&window.shiftJoinRequired(intent.shiftId)){
       if(typeof window.ensureShiftJoined==='function'){
         Promise.resolve(window.ensureShiftJoined(intent.shiftId))
           .then(joined=>{if(joined)offlineQueueAction(type,id,intent);})
           .catch(()=>{});
+        return false;
       }
-      return false;
     }
+    // Смена действия сверяется с той, в которой человек работает сейчас. В
+    // многосменном режиме это выбранная смена полосы: старый снимок линии мог
+    // остаться от прежней смены, и тогда действие молча отменялось.
+    const activeShiftId=(typeof window.__wtActiveShiftId==='function'&&window.__wtActiveShiftId())||(state.shift&&state.shift.id)||'';
+    if(!activeShiftId||activeShiftId!==intent.shiftId)return false;
     if(type==='reset'&&!(typeof hasPermission==='function'&&hasPermission('line_timer_reset'))){showError('Нет права сбрасывать таймер ходки');return false;}
     const before=intent.status,now=Date.now(),gap=Math.max(MIN_CYCLE_MINUTES,settings.cycleMinutes||MIN_CYCLE_MINUTES)*60000;
     if(type==='no-return'&&before.noReturn===true){showToastEl('Вернуть машину — кнопкой «Приехал»',false);return false;}

@@ -597,9 +597,18 @@ export async function confirmShiftMaterial(pool, actor, input) {
 // даёт другой sha, так что UNIQUE(archive_id,payload_sha256) не мешает).
 //
 // Отменить можно только черновик. Если архив уже опубликован
-// (`latest_finalized_revision`), есть строка v1-архива, квитанция операции над
-// архивом или восстановленный контекст — это чужие данные, и отмена отвечает
+// (`latest_finalized_revision`), есть квитанция операции над архивом или
+// восстановленный контекст — это чужие данные, и отмена отвечает
 // `409 close-cancel-blocked`, ничего не меняя.
+//
+// Особый случай — брошенный черновик старого пути (дефект 01.12.2026: смена
+// «Тест777» висела в `closing`, и её нельзя было ни закрыть, ни отменить).
+// Старый `prepare` (`shift-close.mjs`) пишет строку `shift_archives` сразу, а
+// публикует её только `finish` вместе с закрытием смены. Значит, пока смена в
+// `closing`, строка v1-архива этой смены не может быть опубликованным архивом —
+// это черновик. Его и удаляем при отмене (иначе после нового закрытия на линии
+// осталась бы вторая, устаревшая версия архива). Доказательство принадлежности:
+// документ смены ссылается на этот же `closed_<shiftId>`.
 export async function cancelShiftClose(pool, actor, input) {
   const options = input ?? {};
   const workspaceId = requireWorkspace(options.workspaceId);
@@ -618,7 +627,11 @@ export async function cancelShiftClose(pool, actor, input) {
     requireShiftRevision(shift, expectedShiftRevision);
 
     const archiveId = `closed_${shiftId}`;
-    const draft = await requireCancellableDraft(client, workspaceId, shiftId, archiveId);
+    // Черновик закрытия ищем по документу смены: он доказывает, что найденный
+    // архив — именно черновик этой смены, а не чужие данные (см. функцию).
+    const draft = await requireCancellableDraft(
+      client, workspaceId, shiftId, archiveId, row.payload,
+    );
 
     // Подтверждение материала относится к брошенному черновику: запоминаем его
     // для аудита и снимаем, чтобы новая подготовка начиналась с чистого листа.
@@ -667,6 +680,9 @@ export async function cancelShiftClose(pool, actor, input) {
         archiveRevision,
         materialMarkerRevision: marker ? Number(marker.revision) : null,
         materialVolume: marker ? Number(marker.volume) : null,
+        // Черновик старого пути удалён вместе с отменой: в журнале видно, что
+        // именно было снято, а не только «смена вернулась в работу».
+        legacyDraftRemoved: draft ? draft.legacy_draft === true : false,
       },
       after: {
         state: 'active',
@@ -689,20 +705,15 @@ export async function cancelShiftClose(pool, actor, input) {
 // ещё не опубликовал. Возвращает `{archive_revision}` последней ревизии или null,
 // если серии нет. Публикация, строка v1-архива, квитанция операции над архивом
 // или восстановленный контекст означают «это уже не черновик»: 409 без записи.
-async function requireCancellableDraft(client, workspaceId, shiftId, archiveId) {
-  const v1 = (await client.query(
-    'SELECT 1 FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
-    [workspaceId, shiftId],
-  )).rowCount > 0;
-  if (v1) throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
-
+async function requireCancellableDraft(client, workspaceId, shiftId, archiveId, payload) {
+  // Признаки публикации проверяются первыми и одинаково для обоих путей: если
+  // архив уже кто-то опубликовал или перенёс, отменять нечего.
   const series = (await client.query(
     `SELECT latest_finalized_revision FROM shift_archive_series
       WHERE workspace_id=$1 AND archive_id=$2 FOR UPDATE`,
     [workspaceId, archiveId],
   )).rows[0] ?? null;
-  if (!series) return null;
-  if (series.latest_finalized_revision !== null) {
+  if (series && series.latest_finalized_revision !== null) {
     throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
   }
 
@@ -727,13 +738,38 @@ async function requireCancellableDraft(client, workspaceId, shiftId, archiveId) 
     throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
   }
 
+  // Строка v1-архива, пока смена в `closing`, — брошенный черновик старого пути
+  // (публикует её только `finish`, вместе с закрытием). Чужой её не считаем, но
+  // принадлежность доказываем документом смены, а не догадкой.
+  const v1 = (await client.query(
+    'SELECT archive_id FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2 FOR UPDATE',
+    [workspaceId, shiftId],
+  )).rows[0] ?? null;
+  let legacyDraft = false;
+  if (v1) {
+    const declared = payload && typeof payload === 'object' ? payload.closeArchiveId : null;
+    if (String(declared || '') !== archiveId) {
+      throw v2Error('close-cancel-blocked', 409, {shiftId, archiveId});
+    }
+    // DELETE разрешён: append-only объявлены `shift_archive_revisions` и
+    // `archive_audit`, а не строка v1-архива. Удаление попадает в change feed.
+    await client.query(
+      'DELETE FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
+      [workspaceId, shiftId],
+    );
+    legacyDraft = true;
+  }
+
   const revision = (await client.query(
     `SELECT archive_revision FROM shift_archive_revisions
       WHERE workspace_id=$1 AND archive_id=$2
       ORDER BY archive_revision DESC LIMIT 1`,
     [workspaceId, archiveId],
   )).rows[0];
-  return {archive_revision: revision ? Number(revision.archive_revision) : null};
+  return {
+    archive_revision: revision ? Number(revision.archive_revision) : null,
+    legacy_draft: legacyDraft,
+  };
 }
 
 // POST /api/v2/shifts/{shiftId}/close/finish

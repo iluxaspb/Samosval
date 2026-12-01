@@ -110,3 +110,21 @@ test('своя смена: окна входа нет, действие идёт
   assert.equal(h.joinCalls(), 0, 'свою смену без окна');
   assert.equal(h.journal().length, 1);
 });
+
+test('старый снимок линии не мешает: окно входа всё равно спрашивают', async () => {
+  // Дефект 01.12.2026: при двух сменах `state.shift` оставался от прежней, и
+  // сверка «смена действия = выбранная смена» отменяла действие ДО правила
+  // входа. Админ не видел ни окна, ни ошибки — правка просто не проходила,
+  // либо (в других путях) проходила без его участия. Теперь смена берётся из
+  // полосы, а правило входа спрашивается первым.
+  const h = harness({ needsJoin: true, joined: true });
+  h.c.state.shift = { id: 'shift_old', objectId: 'o-old', objectName: 'Прежняя смена' };
+  h.c.__wtActiveShiftId = () => 's1';
+  const queued = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(queued, false, 'первый вызов только спрашивает вход');
+  assert.equal(h.joinCalls(), 1, 'окно входа показано, а не молчание');
+  await tick();
+  const rows = h.journal();
+  assert.equal(rows.length, 1, 'после входа действие выполнено в выбранной смене');
+  assert.equal(rows[0].shiftId, 's1');
+});

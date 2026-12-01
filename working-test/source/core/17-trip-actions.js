@@ -2,9 +2,21 @@
   // Принудительный перевод и завершение detached trip — online-only (§9):
   // их cross-shift CAS нельзя подтвердить из очереди, поэтому офлайн-попытка
   // остаётся read-only с причиной и ничего не ставит в очередь.
+  //
+  // Смена сверяется с той, в которой человек работает сейчас (выбранная смена
+  // полосы), а не со старым снимком линии: при двух сменах снимок оставался от
+  // прежней, и действие молча отменялось ещё до правила входа — человек не
+  // видел ни окна, ни ошибки (дефект 01.12.2026).
+  function activeShiftIdForWrite(){
+    const fromStrip=(typeof window!=='undefined'&&typeof window.__wtActiveShiftId==='function')
+      ?window.__wtActiveShiftId():'';
+    return fromStrip||(state.shift&&state.shift.id)||'';
+  }
   function queueLineCommand(type,id,intent){
     if(offlineIsOnlineOnlyCommand(type)){showError(offlineReasonLabel('online-only-command'));return false;}
-    if(!state.shift||!intent||intent.shiftId!==state.shift.id)return false;
+    if(!intent)return false;
+    const active=activeShiftIdForWrite();
+    if(!active||intent.shiftId!==active)return false;
     return offlineQueueAction(type,id,intent);
   }
   async function performLoad(id,capturedIntent){
