@@ -99,6 +99,9 @@ ALLOWED_NEW_FILES = {
     # обновлены вместе с кодом — это видно в diff и не скрывает регрессию.
     'tests/global/header-compact-browser.py',
     'tests/tabel-v2/parallel-shifts-release.test.mjs',
+    # 1.17.0: правило проекта о скриншотах картинкой прямо в чат (решение
+    # владельца 01.12.2026) записано в AGENTS.md этого репозитория.
+    'AGENTS.md',
     'index-working-test.html',
     'manifest-working-test.webmanifest',
     'sw-working-test.js',

@@ -470,7 +470,15 @@
     }
   }
 
-  function updateUserBadge() { const badge = document.getElementById('userBadgeLabel'); if (!badge) return; const roleInfo = ROLES[currentUserRole] || ROLES.viewer; const chip = `<span class="role-chip ${roleInfo.color}">${roleInfo.icon} ${roleInfo.label}</span>`; badge.innerHTML = `👤 ${escapeHtml(getUserName())} ${chip}`; }
+  // В шапке имя сокращённое, роль короткая: «Илья И. 👑 АДМИН». Полное имя и
+  // полная роль видны в меню аккаунта по нажатию.
+  function updateUserBadge() {
+    const badge = document.getElementById('userBadgeLabel');
+    if (!badge) return;
+    const roleInfo = ROLES[currentUserRole] || ROLES.viewer;
+    const chip = `<span class="role-chip ${roleInfo.color}">${roleInfo.icon} ${roleInfo.short || roleInfo.label}</span>`;
+    badge.innerHTML = `👤 ${escapeHtml(shortUserName(getUserName()))} ${chip}`;
+  }
   function applyRoleUI() {
     startTabelBackground();
     const versionAllowed = permissionsLoaded && canAdmin();

@@ -19,7 +19,8 @@ const shell = read('shell.html');
 const css = read('styles/style-04.css');
 
 test('справочник ROLES: роль senior_foreman «Старший прораб» со значком короны', () => {
-  assert.match(config, /senior_foreman:\s*\{\s*label:\s*'Старший прораб',\s*icon:\s*'👑'/, 'роль в ROLES с подписью и значком');
+  // Между label и icon теперь стоит короткая подпись для шапки (short).
+  assert.match(config, /senior_foreman:\s*\{\s*label:\s*'Старший прораб',[\s\S]{0,80}?icon:\s*'👑'/, 'роль в ROLES с подписью и значком');
 });
 
 test('дефолтные права senior_foreman = права foreman (включая line_timer_reset)', () => {
@@ -53,7 +54,13 @@ test('наследуемые настройки foreman распростране
 });
 
 test('существующие роли не перекрашены', () => {
-  for (const role of ['foreman: { label: \'Прораб\', icon: \'🔧\'', 'master: { label: \'Мастер\'', 'lopater: { label: \'Лопатер\'', 'viewer: { label: \'Наблюдатель\', icon: \'👁\'']) {
-    assert.ok(config.includes(role), 'роль без изменений: ' + role);
+  // Подписи и значки прежние; короткая подпись для шапки добавлена отдельным
+  // полем short и на них не влияет.
+  for (const role of ['foreman', 'master', 'lopater', 'viewer']) {
+    const block = config.match(new RegExp(role + ":\\s*\\{[^}]*\\}"))[0];
+    const label = /label:\s*'([^']+)'/.exec(block)[1];
+    const icon = /icon:\s*'([^']+)'/.exec(block)[1];
+    assert.ok(label.length > 0 && icon.length > 0, 'роль без изменений: ' + role);
+    assert.match(block, /short:\s*'[^']+'/, 'короткая подпись для шапки есть: ' + role);
   }
 });

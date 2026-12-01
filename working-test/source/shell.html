@@ -75,16 +75,6 @@
      переехали в меню аккаунта (нажатие на имя). -->
 <header id="mainHeader">
   <div class="header-inner">
-    <!-- Нулевая строка: нажатие раскрывает подробности соединения. -->
-    <div class="hdr-status-row" id="hdrStatusRow" role="button" tabindex="0"
-         title="Подробности соединения" aria-label="Состояние связи, подробности"
-         onclick="showSyncDiagnostics()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showSyncDiagnostics();}">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.0</span>
-      <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
-           номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
-      <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>
-    </div>
-
     <div class="top-row">
       <!-- Связь и «Кто онлайн» в одном значке: обводка — состояние связи,
            внутри человечки и число людей онлайн. Нажатие открывает лист
@@ -117,6 +107,17 @@
         <span class="hdr-num" title="Объём материала">📦 <b class="green" id="totalVolume">0 м³</b></span>
         <span class="hdr-num" title="Рейсов">🧾 <b id="totalTrips">0</b></span>
       </div>
+    </div>
+    <!-- Строка состояния — в самом низу шапки (решение владельца 01.12.2026):
+         номер версии слева, состояние связи бегущей строкой. Нажатие
+         раскрывает подробности соединения. -->
+    <div class="hdr-status-row" id="hdrStatusRow" role="button" tabindex="0"
+         title="Подробности соединения" aria-label="Состояние связи, подробности"
+         onclick="showSyncDiagnostics()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showSyncDiagnostics();}">
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.0</span>
+      <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
+           номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
+      <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>
     </div>
   </div>
   <div id="statusTicker" class="status-ticker" style="display:none;"></div>

@@ -65,7 +65,7 @@ FILL = """() => {
   document.getElementById('activeLineCount').textContent = '3 маш.';
   document.getElementById('totalTrips').textContent = '12';
   document.getElementById('totalVolume').textContent = '86 м³';
-  document.getElementById('userBadgeLabel').textContent = '👤 Прораб Пётр Иванович';
+  document.getElementById('userBadgeLabel').innerHTML = '👤 Пётр И. <span class="role-chip admin">👑 АДМИН</span>';
 
   // Состояние связи и число людей онлайн — на объединённом значке.
   const conn = document.getElementById('hdrConnBtn');
@@ -115,9 +115,21 @@ MEASURE = """() => {
   return {
     header: box(document.getElementById('mainHeader')),
     statusRow: box(document.getElementById('hdrStatusRow')),
+    statusTop: Math.round(document.getElementById('hdrStatusRow').getBoundingClientRect().top),
+    lineBottom: Math.round(document.querySelector('.hdr-line-row').getBoundingClientRect().bottom),
     topRow: box(topRow),
     lineRow: box(document.querySelector('.hdr-line-row')),
     object: box(document.getElementById('headerObject')),
+    gear: box(document.querySelector('.tabel-object-gear')),
+    gearColor: (() => { const g = document.querySelector('.tabel-object-gear');
+      return g ? getComputedStyle(g).color : null; })(),
+    objectColor: (() => { const o = document.getElementById('headerObject');
+      return o ? getComputedStyle(o).color : null; })(),
+    connRadius: (() => { const c = document.getElementById('hdrConnBtn');
+      return c ? getComputedStyle(c).borderRadius : null; })(),
+    gapToGear: (() => { const o = document.getElementById('headerObject');
+      const g = document.querySelector('.tabel-object-gear');
+      return o && g ? Math.round(g.getBoundingClientRect().left - o.getBoundingClientRect().right) : null; })(),
     wallet: box(document.getElementById('game-wallet')),
     order: order,
     iconHeights: iconHeights,
@@ -182,7 +194,8 @@ def main():
                       f"({data['topRow']['scrollWidth']}/{data['topRow']['clientWidth']}); "
                       f"line {data['lineRow']['height']} px "
                       f"({data['lineRow']['scrollWidth']}/{data['lineRow']['clientWidth']}); "
-                      f"объект {data['object']['width']} px; монеты {data['wallet']['width']} px; "
+                      f"объект {data['object']['width']} px (зазор до ⚙ "
+                      f"{data['gapToGear']} px); монеты {data['wallet']['width']} px; "
                       f"порядок {data['order']}")
                 if header["height"] > MAX_HEIGHT:
                     failures.append(f"[{theme}] шапка {header['height']} px > {MAX_HEIGHT} px")
@@ -194,12 +207,31 @@ def main():
                         failures.append(f"[{theme}] {name} вылезает за 393 px: "
                                         f"scrollWidth {row['scrollWidth']} > "
                                         f"clientWidth {row['clientWidth']}")
+                # Строка состояния — последняя в шапке (решение владельца
+                # 01.12.2026): она ниже строки линии.
+                if data["statusTop"] < data["lineBottom"] - 1:
+                    failures.append(f"[{theme}] строка состояния выше строки линии: "
+                                    f"{data['statusTop']} < {data['lineBottom']}")
                 if abs(data["statusRow"]["height"] - 14) > 0.6:
                     failures.append(f"[{theme}] нулевая строка {data['statusRow']['height']} px вместо 14")
-                # Адрес объекта должен остаться узнаваемым, а не «Объ…».
-                if data["object"]["width"] < 150:
-                    failures.append(f"[{theme}] адрес объекта сжат до "
-                                    f"{data['object']['width']} px — не читается")
+                # Адрес объекта не обрезается: шестерёнка стоит вплотную к
+                # нему, а не растягивает адрес до края строки.
+                if data["object"]["overflow"] > 1:
+                    failures.append(f"[{theme}] адрес объекта обрезан: "
+                                    f"scrollWidth {data['object']['scrollWidth']} > "
+                                    f"clientWidth {data['object']['clientWidth']}")
+                # Шестерёнка настройки линии: того же цвета, что адрес, и
+                # вплотную к нему (решение владельца 01.12.2026).
+                if data["gearColor"] != data["objectColor"]:
+                    failures.append(f"[{theme}] шестерёнка {data['gearColor']} не того же "
+                                    f"цвета, что адрес {data['objectColor']}")
+                if data["gapToGear"] is None or data["gapToGear"] > 8:
+                    failures.append(f"[{theme}] шестерёнка далеко от адреса: "
+                                    f"{data['gapToGear']} px")
+                # Значок связи и онлайна — круг, а не квадрат.
+                if data["connRadius"] not in ("50%", "14px"):
+                    failures.append(f"[{theme}] значок связи не круглый: "
+                                    f"border-radius {data['connRadius']}")
                 # Порядок первой строки — решение владельца 01.12.2026:
                 # связь и онлайн, человек, дальше монеты, игры, настройки.
                 # «Всё что хочешь» — свободное место и история действий.

@@ -255,13 +255,15 @@ const firebaseConfig = {
   const FORCED_ADMIN_EMAIL = 'iluxaspb@gmail.com';
   const GAI_PDF_DELAY_MS = 60000;
 
+  // short — подпись для узкой шапки: полное слово там не помещается и
+  // выдавливает монеты и игры (решение владельца 01.12.2026).
   const ROLES = {
-    admin: { label: 'Администратор', icon: '👑', color: 'admin' },
-    senior_foreman: { label: 'Старший прораб', icon: '👑', color: 'senior_foreman' },
-    foreman: { label: 'Прораб', icon: '🔧', color: 'foreman' },
-    master: { label: 'Мастер', icon: '🛠', color: 'master' },
-    lopater: { label: 'Лопатер', icon: '🪏', color: 'lopater' },
-    viewer: { label: 'Наблюдатель', icon: '👁', color: 'viewer' }
+    admin: { label: 'Администратор', short: 'АДМИН', icon: '👑', color: 'admin' },
+    senior_foreman: { label: 'Старший прораб', short: 'СТ. ПРОРАБ', icon: '👑', color: 'senior_foreman' },
+    foreman: { label: 'Прораб', short: 'ПРОРАБ', icon: '🔧', color: 'foreman' },
+    master: { label: 'Мастер', short: 'МАСТЕР', icon: '🛠', color: 'master' },
+    lopater: { label: 'Лопатер', short: 'ЛОПАТЁР', icon: '🪏', color: 'lopater' },
+    viewer: { label: 'Наблюдатель', short: 'НАБЛЮД.', icon: '👁', color: 'viewer' }
   };
 
   const ALL_TABS = ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'backup', 'admin'];

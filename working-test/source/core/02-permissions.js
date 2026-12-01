@@ -41,6 +41,14 @@
   // === УТИЛИТЫ ===
   function sanitizeName(name) { if (!name) return ''; let s = String(name).trim(); let at = s.indexOf('@'); if (at > 0) s = s.substring(0, at); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
   function getUserName() { return currentUserNickname || sanitizeName(currentEmail) || '—'; }
+  // Короткое имя для шапки: «Илья Иванов» → «Илья И.». Полное имя остаётся в
+  // меню аккаунта, где места хватает. Одно слово оставляем как есть.
+  function shortUserName(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length < 2) return parts[0] || '—';
+    const initial = parts[parts.length - 1].charAt(0).toUpperCase();
+    return parts[0] + ' ' + initial + '.';
+  }
   function resolveUserDisplayName(email, fallbackNick) {
     const clean=value=>String(value||'').trim(),normal=value=>clean(value).toLowerCase();
     const identity=normal(email);

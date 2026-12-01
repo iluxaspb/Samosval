@@ -35,7 +35,7 @@ function rule(css, selector) {
   return match ? match[1] : '';
 }
 
-test('разметка шапки: нулевая строка, первая и строка линии', () => {
+test('разметка шапки: строка состояния внизу, первая строка и строка линии выше', () => {
   const header = headerBlock();
   assert.ok(header, 'шапка найдена');
   // Нулевая строка состояния: версия закреплена, сообщение едет бегущей строкой.
@@ -208,4 +208,46 @@ test('версия канала совпадает во всех шести ис
     'копия релиза в release-history.js');
   assert.equal(/\{version:'([^']+)',date:/.exec(history)[1], meta, 'первая запись истории');
   assert.equal(/REQUIRED_VERSION = '([^']+)'/.exec(verify)[1], meta, 'verify-working-test.py');
+});
+
+test('значок связи круглый 28×28, шестерёнка линии — часть адреса объекта', () => {
+  // Решение владельца 01.12.2026: значок связи и онлайна — круг, а не
+  // квадрат; шестерёнка настройки линии стоит вплотную к адресу и того же
+  // цвета, что адрес (наследует цвет, без своего фона и рамки-квадрата).
+  // rule() берёт первое совпадение, а выше стоит `.top-row > .hdr-conn { order }`,
+  // поэтому правило значка ищем по началу строки.
+  const conn = (/\n\s{4}\.hdr-conn\s*\{([^}]*)\}/.exec(style04) || [])[1] || '';
+  assert.match(conn, /border-radius:\s*50%/, 'значок связи круглый');
+  assert.match(conn, /width:\s*28px/);
+  assert.match(conn, /height:\s*28px/);
+  const gear = rule(style04, '#mainHeader .tabel-object-gear');
+  assert.match(gear, /color:\s*inherit/, 'шестерёнка того же цвета, что адрес');
+  assert.match(gear, /border-radius:\s*50%/, 'круглая кнопка настройки линии');
+  assert.match(gear, /background:\s*none/, 'без своей плашки');
+  assert.match(gear, /width:\s*18px/, 'маленькая шестерёнка');
+  // Адрес не растягивается: шестерёнка не уезжает к правому краю строки.
+  assert.match(rule(style04, '.object-banner-compact #headerObject'), /flex:\s*0 1 auto/);
+});
+
+test('в шапке короткие имя и роль: «Илья И. 👑 АДМИН»', () => {
+  const perms = readFileSync(here + '02-permissions.js', 'utf8');
+  const subs = readFileSync(here + '04-subscriptions.js', 'utf8');
+  const config = readFileSync(here + '00-config-state.js', 'utf8');
+  assert.match(perms, /function shortUserName\(/, 'короткое имя считается отдельно');
+  assert.match(perms, /parts\[0\] \+ ' ' \+ initial \+ '\.'/, 'фамилия сокращается до инициала');
+  assert.match(subs, /shortUserName\(getUserName\(\)\)/, 'в шапке короткое имя');
+  assert.match(subs, /roleInfo\.short \|\| roleInfo\.label/, 'в шапке короткая роль');
+  assert.match(config, /admin:\s*\{[^}]*short:\s*'АДМИН'/, 'короткая подпись администратора');
+});
+
+test('строка состояния стоит последней в шапке', () => {
+  // Решение владельца 01.12.2026: версию и состояние связи перенесли в самый
+  // низ шапки — сверху сразу идут рабочие значки.
+  const header = headerBlock();
+  const top = header.indexOf('class="top-row"');
+  const line = header.indexOf('class="hdr-line-row"');
+  const status = header.indexOf('id="hdrStatusRow"');
+  assert.ok(top > 0 && line > top && status > line,
+    'порядок: первая строка → строка линии → строка состояния');
+  assert.match(rule(style04, '.hdr-status-row'), /border-top:/, 'разделитель сверху, а не снизу');
 });
