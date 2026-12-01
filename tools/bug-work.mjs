@@ -476,6 +476,19 @@ export async function runOnce(pool, workspace) {
   await stopArchived(pool, workspace);
   await pollRunning(pool, workspace);
   await purgeArchive(pool, workspace);
+  // Одна сессия за раз: две сессии на одной копии проекта правят одни и те же
+  // файлы и мешают друг другу. Таймер идёт раз в минуту, поэтому вторая
+  // задача просто начнётся следующим проходом (живой случай 02.12.2026:
+  // две жалобы стартовали с разницей в 22 секунды).
+  const {rows: busyRows} = await pool.query(
+    `SELECT count(*)::int AS n FROM bug_reports
+      WHERE workspace_id=$1 AND work_state='running' AND work_session_id IS NOT NULL`,
+    [workspace],
+  );
+  if (busyRows[0].n > 0) {
+    await heartbeat(pool, workspace, 'идёт работа по другой жалобе');
+    return {started: null, busy: busyRows[0].n};
+  }
   // Одна задача за проход: две сессии на одной копии проекта мешали бы друг
   // другу (общие файлы сборки), а таймер идёт раз в минуту.
   const analysis = await pickReport(pool, workspace, ['analysis']);
