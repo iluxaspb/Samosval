@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.9'
+REQUIRED_VERSION = '1.17.10'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -130,6 +130,20 @@ ALLOWED_NEW_FILES = {
     'working-test/source/core/40-shift-needs-join.test.mjs',
     'working-test/source/core/16-shift-join-gate.test.mjs',
     'tests/global/admin-join-shift-browser.py',
+    # 1.17.10: люди в смене (добавить, убрать, передать) прямо в листе «Кто
+    # сейчас онлайн»; правило входа распространено на все правки линии; смена
+    # закрывается до конца даже после брошенного черновика старого закрытия
+    # (замечания владельца 01.12.2026) — новые тесты и браузерные проверки.
+    'working-test/source/core/51-online-people.test.mjs',
+    'working-test/source/core/55-close-target.js',
+    'working-test/source/core/55-close-target.test.mjs',
+    'tests/global/online-people-browser.py',
+    'tests/global/admin-join-line-browser.py',
+    # 1.17.10: серверный путь закрытия — брошенный черновик старого закрытия
+    # снимается отменой, а закрытие получает доказательство (state/closedByUid).
+    'server/src/shift-close-v2.mjs',
+    'server/src/shift-close.mjs',
+    'server/tests/v2-shift-close-db.test.mjs',
     # 1.17.9: сервер отдаёт в списке смен `isMember` (в том числе админу) —
     # без него клиент не отличил бы «смотрит» от «участвует».
     'server/src/shift-read-v2.mjs',

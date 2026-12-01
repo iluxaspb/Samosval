@@ -375,6 +375,156 @@
       });
     });
   };
+  // Единая точка «можно ли писать в эту смену». Ею пользуются все правки линии:
+  // рейс, погрузка, ТТН, состав самосвалов. Раньше правило входа стояло только
+  // в очереди рейсов, поэтому администратор в чужой смене спокойно управлял
+  // машинами (замечание владельца 01.12.2026: «не должен делать исподтишка»).
+  // Возвращает Promise<boolean>: false значит «не пишем», а окно уже объяснило
+  // причину. Проверка прав сервера не заменяется — она остаётся на сервере.
+  window.ensureShiftWriteAllowed = function (shiftId) {
+    const id = shiftId || (window.__wtActiveShiftId && window.__wtActiveShiftId()) || (state.shift && state.shift.id) || '';
+    if (!window.shiftJoinRequired(id)) return Promise.resolve(true);
+    if (typeof window.ensureShiftJoined !== 'function') return Promise.resolve(false);
+    return Promise.resolve(window.ensureShiftJoined(id)).catch(function () { return false; });
+  };
+  // Смена, в которой сейчас работает человек. В многосменном режиме это
+  // выбранная смена полосы, а не старый снимок линии: иначе правило входа
+  // сверялось бы не с той сменой (дефект 01.12.2026).
+  window.__wtActiveShiftId = function () {
+    const bridge = shiftBridge();
+    if (bridge && bridge.store && typeof bridge.store.activeShiftId === 'function') {
+      try {
+        const id = bridge.store.activeShiftId();
+        if (typeof id === 'string' && id) return id;
+      } catch (_) { /* ниже — старый снимок */ }
+    }
+    return (state.shift && state.shift.id) || '';
+  };
+  // Люди в смене (решение владельца 01.12.2026): хозяин своей смены и
+  // администратор добавляют и убирают участников и передают хозяйство прямо в
+  // листе «Кто сейчас онлайн». Здесь только подготовка — справочник людей,
+  // снимок смены для CAS и подтверждения. Сами команды и русские тексты
+  // ошибок живут в 44-shift-management.js, правила проверяет сервер.
+  function shiftPeopleCandidates() {
+    const users = Array.isArray(state.users) ? state.users : [];
+    const out = [];
+    for (const user of users) {
+      if (!user || user.status === 'pending' || user.status === 'deleted') continue;
+      // Наблюдатель входит по заявке, администратору членство не нужно — это
+      // те же правила, что на сервере (MEMBER_ROLES, viewer-request-only).
+      if (user.role === 'admin' || user.role === 'viewer') continue;
+      const uid = typeof user.id === 'string' && user.id ? user.id
+        : (typeof user.uid === 'string' ? user.uid : '');
+      if (!uid) continue;
+      const name = user.nickname || (typeof sanitizeName === 'function' ? sanitizeName(user.email) : '') || uid;
+      out.push({ uid: uid, name: String(name), role: String(user.role || '') });
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    return out;
+  }
+
+  // Командам состава нужна ревизия смены: без неё сервер не примет CAS.
+  // Снимок читается только в момент действия, а не на каждой перерисовке.
+  function ensureShiftSnapshot(shiftId) {
+    const bridge = shiftBridge();
+    if (!bridge || !bridge.store || typeof bridge.store.context !== 'function') return Promise.resolve(false);
+    let context = null;
+    try { context = bridge.store.context(shiftId); } catch (_) { context = null; }
+    const revisions = context && context.revisions ? context.revisions : null;
+    if (revisions && Number.isFinite(Number(revisions.shift))) return Promise.resolve(true);
+    if (!bridge.transport || typeof bridge.transport.readShiftSnapshot !== 'function') return Promise.resolve(false);
+    return Promise.resolve(bridge.transport.readShiftSnapshot({ shiftId: shiftId, requestKind: 'ui' }))
+      .then(function () {
+        let next = null;
+        try { next = bridge.store.context(shiftId); } catch (_) { next = null; }
+        const fresh = next && next.revisions ? next.revisions : null;
+        return !!(fresh && Number.isFinite(Number(fresh.shift)));
+      }, function () { return false; });
+  }
+
+  function shiftPeopleManager() {
+    const ui = ensureShiftUi();
+    const management = ui && ui.management;
+    return management && typeof management.addMember === 'function' ? management : null;
+  }
+
+  function askPeopleConfirm(title, message, confirmLabel, variant) {
+    if (typeof window.showConfirmModal !== 'function') return Promise.resolve(false);
+    const danger = variant === 'danger';
+    return window.showConfirmModal(title, message, {
+      confirmLabel: confirmLabel, cancelLabel: 'Отмена',
+      variant: danger ? 'danger' : 'primary', icon: danger ? '⚠️' : '❓',
+      focus: 'cancel', enterConfirms: false
+    });
+  }
+
+  // После любой правки состава обновляем то, что видно сразу: свои права в
+  // смене, полосу смен и линию. Список людей экран перечитает сам.
+  function afterShiftPeopleChange() {
+    try { refreshShiftMemberSelfRights(); } catch (_) { /* права обновятся опросом */ }
+    try { window.__wtRefreshShiftBadges(); } catch (_) { /* полосы нет */ }
+    try { renderAll(); } catch (_) { /* экран обновится тиком */ }
+  }
+
+  function peopleResult(management, result) {
+    if (result && result.ok === true) {
+      afterShiftPeopleChange();
+      return result;
+    }
+    const message = management && typeof management.describe === 'function'
+      ? management.describe(result) : '';
+    return { ok: false, code: (result && result.code) || 'failed', message: message };
+  }
+
+  function addShiftPerson(shiftId, uid) {
+    const management = shiftPeopleManager();
+    if (!management) return Promise.resolve({ ok: false, message: 'Смена ещё загружается. Подождите немного и повторите.' });
+    return ensureShiftSnapshot(shiftId).then(function (ready) {
+      if (!ready) return { ok: false, message: 'Не удалось прочитать смену. Проверьте связь и повторите.' };
+      return management.addMember({ shiftId: shiftId, uid: uid }).then(function (result) {
+        return peopleResult(management, result);
+      });
+    });
+  }
+
+  function removeShiftPerson(shiftId, uid, person) {
+    const management = shiftPeopleManager();
+    if (!management) return Promise.resolve({ ok: false, message: 'Смена ещё загружается. Подождите немного и повторите.' });
+    const name = (person && person.name) || 'этот человек';
+    return askPeopleConfirm(
+      'Убрать из смены?',
+      name + ' больше не будет видеть эту смену и не сможет в ней работать. Вернуть можно добавлением в смену.',
+      'Убрать', 'danger'
+    ).then(function (ok) {
+      if (!ok) return { ok: false, cancelled: true };
+      return ensureShiftSnapshot(shiftId).then(function (ready) {
+        if (!ready) return { ok: false, message: 'Не удалось прочитать смену. Проверьте связь и повторите.' };
+        return management.removeMember({ shiftId: shiftId, uid: uid }).then(function (result) {
+          return peopleResult(management, result);
+        });
+      });
+    });
+  }
+
+  function transferShiftToPerson(shiftId, uid, person) {
+    const management = shiftPeopleManager();
+    if (!management) return Promise.resolve({ ok: false, message: 'Смена ещё загружается. Подождите немного и повторите.' });
+    const name = (person && person.name) || 'этому человеку';
+    return askPeopleConfirm(
+      'Передать смену?',
+      'Хозяином смены станет ' + name + ' — вы останетесь участником, но управление составом и правами перейдёт к нему.',
+      'Передать', 'primary'
+    ).then(function (ok) {
+      if (!ok) return { ok: false, cancelled: true };
+      return ensureShiftSnapshot(shiftId).then(function (ready) {
+        if (!ready) return { ok: false, message: 'Не удалось прочитать смену. Проверьте связь и повторите.' };
+        return management.transferOwner({ shiftId: shiftId, uid: uid }).then(function (result) {
+          return peopleResult(management, result);
+        });
+      });
+    });
+  }
+
   function ensureShiftUi() {
     const bridge = shiftBridge();
     const mount = document.getElementById('shiftStrip');
@@ -445,7 +595,10 @@
         }
       });
       shiftManagement = WorkingTestShiftManagement.createShiftManagement({
-        transport: bridge.transport, store: bridge.store, rights: shiftRights(),
+        transport: bridge.transport, store: bridge.store,
+        // Права читаются на каждый вызов: хозяин смены получает расширение по
+        // факту хозяйства и теряет его после передачи (решение 01.12.2026).
+        rights: function () { return shiftRights(); },
         // Хозяин смены на клиенте определяется по uid: без него передача
         // смены была бы доступна только администратору.
         currentUser: function () {
@@ -712,6 +865,13 @@
               return result;
             });
           },
+          // Люди в смене (решение владельца 01.12.2026): добавить, убрать,
+          // передать хозяйство. Подтверждения и команды — снаружи, экран только
+          // показывает кнопки; окончательное право проверяет сервер.
+          candidates: shiftPeopleCandidates,
+          onAddMember: function (shiftId, uid) { return addShiftPerson(shiftId, uid); },
+          onRemoveMember: function (shiftId, uid, person) { return removeShiftPerson(shiftId, uid, person); },
+          onTransferOwner: function (shiftId, uid, person) { return transferShiftToPerson(shiftId, uid, person); },
           // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
           // подробностями соединения (решение владельца 01.12.2026).
           onDiagnostics: function () {
@@ -778,8 +938,17 @@
       };
       // Добавление самосвала на линию в режиме v2 идёт через v2-транспорт:
       // занятый самосвал получает предупреждение или крупный confirm перевода.
-      window.__wtAddTruckToShift = function (truckId) {        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
-        return shiftTransferUi.addTruckToShift({ truckId: truckId }).then(function (result) {
+      // Сначала — правило входа: администратор в чужой смене не добавляет
+      // машину молча, а получает окно «Войти в смену?» (решение владельца
+      // 01.12.2026), иначе его правка была бы скрытой от участников.
+      window.__wtAddTruckToShift = function (truckId) {
+        if (!shiftTransferUi) return Promise.resolve({ ok: false, code: 'transport-unavailable' });
+        const shiftId = (typeof window.__wtActiveShiftId === 'function' ? window.__wtActiveShiftId() : '')
+          || (state.shift && state.shift.id) || '';
+        return Promise.resolve(window.ensureShiftWriteAllowed(shiftId)).then(function (allowed) {
+          if (!allowed) return { ok: false, code: 'shift-join-required', cancelled: true };
+          return shiftTransferUi.addTruckToShift({ truckId: truckId });
+        }).then(function (result) {
           if (!result.ok && result.code !== 'truck-assigned-to-other-shift' && !result.cancelled) {
             if (typeof showError === 'function') showError(result.message);
           }
@@ -1195,6 +1364,18 @@
       cancelNote.className = 'shift-management-note';
       cancelNote.textContent = 'Смена закрывается: новые участники не принимаются, архив ещё не опубликован.';
       cancelBox.appendChild(cancelNote);
+      // Закрытие, начатое прежним способом, доводится той же кнопкой линии:
+      // второй реализации закрытия не появляется (дефект 01.12.2026 — смена
+      // висела в closing, и закрыть её было нечем).
+      const finishButton = document.createElement('button');
+      finishButton.className = 'btn btn-danger';
+      finishButton.textContent = 'Завершить закрытие';
+      finishButton.disabled = !management.canClose();
+      finishButton.addEventListener('click', function () {
+        closeShiftManagement();
+        if (typeof window.closeShift === 'function') window.closeShift();
+      });
+      cancelBox.appendChild(finishButton);
       const cancelButton = document.createElement('button');
       cancelButton.className = 'btn btn-secondary';
       cancelButton.textContent = 'Отменить закрытие';

@@ -228,7 +228,7 @@ test('ошибка сервера объясняется понятным тек
   });
   world.window.openShiftManagement();
   await byText(world.body, 'Отменить закрытие')[0].dispatch('click');
-  assert.match(world.body.textContent, /Отменить закрытие нельзя: архив уже публикуется/);
+  assert.match(world.body.textContent, /архив готов/);
 });
 
 test('обычная смена: отмены закрытия в листе нет, есть «Закрыть смену»', () => {

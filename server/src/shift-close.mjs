@@ -75,7 +75,7 @@ export async function closeShiftOperation(pool,uid,input) {
       // The archive and material marker are already durable. Delete this shift only.
       await client.query('DELETE FROM line_logs WHERE workspace_id=$1 AND shift_id=$2',[WS,op.shiftId]);
       await client.query('DELETE FROM line_truck_statuses WHERE workspace_id=$1 AND shift_id=$2',[WS,op.shiftId]);
-      shift={...shift,isActive:false,closing:false,closedAt:Date.now(),closedBy:profile.display_name};
+      shift={...shift,isActive:false,closing:false,state:'closed',closedAt:Date.now(),closedBy:profile.display_name,closedByUid:uid};
       if(materialImport)shift={...shift,materialImport};
       await client.query('UPDATE shifts SET is_active=false,payload=$3 WHERE workspace_id=$1 AND shift_id=$2',[WS,op.shiftId,shift]);
       result={outcome:'confirmed',phase:'closed',shift,archiveId:archive?archiveId:null};

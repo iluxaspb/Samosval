@@ -79,17 +79,40 @@
       }
     }
   }
+  // Смена, которую закрывает кнопка линии. В многосменном режиме старый снимок
+  // линии отвечает 409 multiple-active-shifts, `state.shift` остаётся от прежней
+  // смены, и закрытие уходило на уже закрытую смену (дефект 01.12.2026: сервер
+  // отвечал 409 shift-already-closed мастеру, хозяину и администратору).
+  // Поэтому при живом v2 цель берётся из полосы смен — см. 55-close-target.js.
+  function closeTarget(){
+    const v2=typeof nasV2ShiftsEnabled==='function'&&nasV2ShiftsEnabled();
+    let rows=[],activeId='';
+    if(v2&&typeof nasV2Shifts==='function'){
+      const store=nasV2Shifts()?.store;
+      if(store){
+        try{rows=store.visibleShifts()||[];}catch(e){rows=[];}
+        try{activeId=store.activeShiftId()||'';}catch(e){activeId='';}
+      }
+    }
+    const helper=typeof WorkingTestCloseTarget!=='undefined'?WorkingTestCloseTarget:null;
+    if(helper)return helper.pick({v2:!!v2,rows,activeId,legacyShift:state.shift});
+    // Без модуля выбора — прежнее поведение, чтобы закрытие не пропало совсем.
+    const id=state.shift&&state.shift.id;
+    if(!id||(!state.shift.isActive&&!state.shift.closing))return null;
+    return {shiftId:id,closing:!!state.shift.closing,source:'legacy'};
+  }
   let closeShiftInFlight=false;
   async function closeShift() {
     if (closeShiftInFlight || !requireEdit('close_shift')) return;
-    if (!state.shift || (!state.shift.isActive && !state.shift.closing)) { appNotice('Смена не начата'); return; }
+    const target=closeTarget();
+    if (!target) { appNotice('Смена не начата'); return; }
     if(offlinePendingCount()){showError('Сначала синхронизируйте действия перед закрытием смены');return;}
-    const shiftId=state.shift.id;
+    const shiftId=target.shiftId;
     closeShiftInFlight=true;
     const button=document.getElementById('closeShiftBtn'),oldLabel=button?.textContent;
     let phase='подтверждение';
     try {
-      if (!(await appConfirm(state.shift.closing?'Завершить закрытие смены?':'Закрыть смену?'))) return;
+      if (!(await appConfirm(target.closing?'Завершить закрытие смены?':'Закрыть смену?'))) return;
       if(button){button.disabled=true;button.textContent='⏳ Сохраняем и закрываем смену…';}
       if(isNasRuntime()){
         // Фаза нужна только для честного текста ошибки: без неё любой сбой
@@ -191,7 +214,13 @@
   let logServerRevision = 0;
   function captureLineIntent(id) {
     const status=state.truckStatus[id];
-    return status&&state.shift?{shiftId:state.shift.id,status:{...status},revision:truckServerRevisions[id]||0,logRevision:logServerRevision}:null;
+    // Смена действия — та, в которой человек работает сейчас: в многосменном
+    // режиме это выбранная смена полосы, а не старый снимок линии (иначе при
+    // двух сменах действие адресовалось бы прежней смене и молча отменялось —
+    // дефект 01.12.2026).
+    const shiftId=(typeof window.__wtActiveShiftId==='function'?window.__wtActiveShiftId():'')
+      ||(status&&status.shiftId)||(state.shift&&state.shift.id)||'';
+    return status&&shiftId?{shiftId,status:{...status},revision:truckServerRevisions[id]||0,logRevision:logServerRevision}:null;
   }
   function signalLineTransition(id,before,after) {
     if(!before||!after||!after.onLine||!state.shift||after.shiftId!==state.shift.id)return;

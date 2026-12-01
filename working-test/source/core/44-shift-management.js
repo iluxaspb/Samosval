@@ -39,7 +39,7 @@
     'duplicate-shift': 'Такая смена уже открыта: этот объект, дата и день/ночь уже есть в полосе смен.',
     'online-required': 'Для этой команды нужна сеть: перевод самосвала и завершение переведённого рейса офлайн не выполняются.',
     'protocol-upgrade-required': 'Сервер требует новую версию приложения. Обновите страницу и повторите действие.',
-    'forbidden': 'Вам недоступно управление участниками смены: добавляет участника прораб или старший прораб.',
+    'forbidden': 'Вам недоступно управление участниками смены: это делает хозяин смены или администратор.',
     'not-shift-owner': 'Передать смену может только её хозяин. Если хозяин другой — попросите его передать смену вам.',
     'owner-not-member': 'Передать смену можно только её участнику. Сначала добавьте человека в смену.',
     'invalid-owner-target': 'Выберите участника, кому передать смену.',
@@ -50,7 +50,7 @@
     'shift-closing': 'Смена сейчас закрывается. Присоединиться к ней нельзя — попросите открыть новую смену или подождите, пока её закроют.',
     'join-blocked': 'В эту смену вход закрыт: заявку отклонили до конца смены.',
     'join-already-member': 'Вы уже участник этой смены.',
-    'close-cancel-blocked': 'Отменить закрытие нельзя: архив уже публикуется.',
+    'close-cancel-blocked': 'Отменить закрытие уже нельзя: архив готов. Завершите закрытие кнопкой «Закрыть смену» на линии.',
     'shift-not-closing': 'Смена не закрывается, отменять нечего.',
     'invalid-command': 'Команда заполнена некорректно и не отправлена. Проверьте значения полей.',
     'invalid-shift-type': 'Тип смены должен быть «День» или «Ночь».',
@@ -165,7 +165,11 @@
     const config = options || {};
     const transport = config.transport;
     const store = config.store;
-    const rights = isRecord(config.rights) ? config.rights : {};
+    // Права читаются на каждый вызов, а не один раз при создании: хозяин
+    // смены получает расширение по факту хозяйства и может потерять его после
+    // передачи смены (решение владельца 01.12.2026). Статический снимок держал
+    // бы устаревшие права весь сеанс.
+    const rightsSource = config.rights;
     const now = typeof config.now === 'function' ? config.now : function () { return Date.now(); };
     if (!transport) throw new TypeError('shift-management-requires-transport');
     if (!store || typeof store.visibleShifts !== 'function') throw new TypeError('shift-management-requires-store');
@@ -195,6 +199,9 @@
     }
 
     function hasRight(name) {
+      const rights = typeof rightsSource === 'function'
+        ? (rightsSource() || {})
+        : (isRecord(rightsSource) ? rightsSource : {});
       return rights[name] === true;
     }
 

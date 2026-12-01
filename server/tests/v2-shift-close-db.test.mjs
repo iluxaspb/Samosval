@@ -1172,6 +1172,109 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
       assert.ok(stillClosing.close_token, 'a blocked cancel keeps the close token');
     });
 
+    await t.test('брошенный черновик старого пути отменяется, а чужой архив — нет', async () => {
+      // Дефект 01.12.2026: смена «Тест777» висела в `closing`. Старый `prepare`
+      // (`shift-close.mjs`) пишет строку v1-архива и closing-маркеры, а
+      // публикует её только `finish` — то есть после сбоя `finish` остаётся
+      // черновик, который новый путь не видел вовсе: `prepare` отвечал
+      // shift-closing, `cancel` — close-cancel-blocked. Смену нельзя было
+      // ни закрыть, ни вернуть в работу.
+      const objectId = `${prefix}_object_legacy_draft`;
+      const truckId = `${prefix}_truck_legacy_draft`;
+      await pool.query(
+        'INSERT INTO workspace_objects(workspace_id,object_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, objectId, {id: objectId, name: 'Object legacy close'}],
+      );
+      await pool.query(
+        'INSERT INTO line_trucks(workspace_id,truck_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, truckId, {id: truckId, brand: 'Камаз', number: '7070', defaultVol: 10, isGAI: false}],
+      );
+      const shiftL = await create(objectId);
+      await assign(shiftL, truckId);
+      await fullCycle(shiftL, truckId);
+
+      const legacy = await closeShiftOperation(pool, ids.senior, {
+        id: nextOperation('legacy_prepare'), type: 'prepare', shiftId: shiftL,
+      });
+      assert.equal(legacy.phase, 'awaiting-material');
+      const archiveId = `closed_${shiftL}`;
+      const v1Row = (await pool.query(
+        'SELECT archive_id,payload FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
+        [WORKSPACE, shiftL],
+      )).rows[0];
+      assert.ok(v1Row, 'старый prepare оставляет строку v1-архива');
+      assert.equal(await seriesRow(archiveId), undefined, 'серии v2 нет: это и есть черновик старого пути');
+      const closing = await shiftRow(shiftL);
+      assert.equal(closing.state, 'closing');
+      assert.equal(closing.payload.closeArchiveId, archiveId);
+
+      const cancelled = await cancel(shiftL, actors[ids.senior], {
+        expectedShiftRevision: Number(closing.revision),
+      });
+      assert.equal(cancelled.result.shift.state, 'active');
+      const after = await shiftRow(shiftL);
+      assert.equal(after.state, 'active');
+      assert.equal(after.payload.closeArchiveId, undefined, 'документ снова рабочий');
+      assert.equal((await pool.query(
+        'SELECT count(*)::int AS n FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
+        [WORKSPACE, shiftL],
+      )).rows[0].n, 0, 'черновик старого пути удалён: второго архива у смены не будет');
+
+      // Чужая строка v1-архива отмену не открывает: принадлежность доказывает
+      // документ смены (`closeArchiveId`), а не факт наличия строки.
+      await pool.query(
+        'INSERT INTO shift_archives(workspace_id,archive_id,shift_id,payload) VALUES($1,$2,$3,$4)',
+        [WORKSPACE, `${prefix}_closed_foreign`, shiftL, v1Row.payload],
+      );
+      await pool.query(
+        `UPDATE shifts
+            SET payload = payload || jsonb_build_object(
+              'closing', true, 'closingStartedAt', 1, 'closingBy', 'Fixture',
+              'closingByUid', $3::text, 'closeArchiveId', '${prefix}_closed_foreign')
+          WHERE workspace_id=$1 AND shift_id=$2`,
+        [WORKSPACE, shiftL, ids.senior],
+      );
+      const foreignClosing = await shiftRow(shiftL);
+      assert.equal(foreignClosing.state, 'closing');
+      const blocked = await expectError(cancel(shiftL, actors[ids.senior], {
+        expectedShiftRevision: Number(foreignClosing.revision),
+      }), 'close-cancel-blocked', 409);
+      assert.equal(blocked.details.archiveId, archiveId);
+      assert.equal((await pool.query(
+        'SELECT count(*)::int AS n FROM shift_archives WHERE workspace_id=$1 AND shift_id=$2',
+        [WORKSPACE, shiftL],
+      )).rows[0].n, 1, 'чужая строка осталась на месте');
+    });
+
+    await t.test('закрытие старым путём даёт closed, а не historical', async () => {
+      // Дефект 01.12.2026: правило §16 «опыта ошибок» («закрытая смена обязана
+      // иметь доказательство закрытия») было описано, но в коде старого пути не
+      // выполнялось — не хватало `closedByUid`, и триггер 025 честно уводил
+      // закрытую смену в `historical`. В рабочем канале такая смена выглядела
+      // незакрытой, а «Тест777» вообще нельзя было закрыть.
+      const objectId = `${prefix}_object_legacy_empty`;
+      await pool.query(
+        'INSERT INTO workspace_objects(workspace_id,object_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, objectId, {id: objectId, name: 'Object legacy empty'}],
+      );
+      const shiftEmpty = await create(objectId);
+      const emptyPrepared = await closeShiftOperation(pool, ids.senior, {
+        id: nextOperation('legacy_prepare_empty'), type: 'prepare', shiftId: shiftEmpty,
+      });
+      assert.equal(emptyPrepared.phase, 'awaiting-material');
+      assert.equal(emptyPrepared.archive, null, 'смена без рейсов архива не создаёт');
+      const emptyFinished = await closeShiftOperation(pool, ids.senior, {
+        id: nextOperation('legacy_finish_empty'), type: 'finish', shiftId: shiftEmpty,
+      });
+      assert.equal(emptyFinished.phase, 'closed');
+      const emptyRow = await shiftRow(shiftEmpty);
+      assert.equal(emptyRow.state, 'closed', 'закрытие старым путём даёт closed, а не historical');
+      assert.equal(emptyRow.closed_by_uid, ids.senior, 'доказательство закрытия — uid закрывшего');
+      assert.ok(emptyRow.closed_at, 'время закрытия записано');
+      assert.equal(emptyRow.payload.state, 'closed');
+      assert.equal(emptyRow.payload.closedByUid, ids.senior);
+    });
+
     await t.test('a historical row never enters close and a closed row is a stable 409', async () => {
       // The cutover classification is a historical state, not a synthetic close:
       // no closing/closed markers and no actor/time are invented.
@@ -1316,12 +1419,16 @@ test('v2 two-phase shift close and material marker', {skip: !process.env.TEST_DA
         [WORKSPACE, shiftId],
       )).rows[0];
       assert.equal(closed.is_active, false);
-      // The legacy writer proves only a display name, so the row is historical,
-      // never a forged `closed` with a guessed actor (lesson 22).
-      assert.equal(closed.state, 'historical');
-      assert.equal(closed.closed_at, null);
-      assert.equal(closed.closed_by_uid, null);
+      // Урок 22 запрещает выдумывать актора: закрытие «по одному имени» —
+      // это `historical`. Поэтому писатель обязан записать доказательство —
+      // uid того, кто закрыл (решение по дефекту 27.11.2026, «опыт ошибок»
+      // §16: без `closedByUid` триггер 025 честно уводил закрытую смену в
+      // `historical`, и в рабочем канале она выглядела незакрытой).
+      assert.equal(closed.state, 'closed', 'закрытие с доказанным актором даёт closed');
+      assert.ok(closed.closed_at, 'время закрытия записано');
+      assert.equal(closed.closed_by_uid, ids.admin, 'актор закрытия доказан uid, а не именем');
       assert.equal(closed.payload.closing, false);
+      assert.equal(closed.payload.closedByUid, ids.admin);
     });
   } finally {
     await pool.end();

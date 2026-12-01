@@ -47,6 +47,16 @@
   const UNKNOWN_PERSON = 'Без имени';
   const UNKNOWN_ROLE = 'Участник';
   const NEVER_SEEN = 'не заходил';
+  // Люди в смене (решение владельца 01.12.2026): хозяин добавляет и убирает
+  // участников и передаёт смену прямо в этом листе. Тексты короткие и без
+  // кодов сервера: человек читает, что произошло и что делать дальше.
+  const RIGHT_SAVE_ERROR = 'Не удалось сохранить права';
+  const PEOPLE_LOAD_ERROR = 'Не удалось загрузить список людей';
+  const PEOPLE_ADD_ERROR = 'Не удалось добавить человека в смену';
+  const PEOPLE_REMOVE_ERROR = 'Не удалось убрать человека из смены';
+  const PEOPLE_TRANSFER_ERROR = 'Не удалось передать смену';
+  const ADD_MEMBER_LABEL = '+ Добавить человека';
+  const HIDE_ADD_LABEL = 'Скрыть добавление';
 
   function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -221,6 +231,14 @@
     // выданное приходит с сервера, сохранение уходит его же командой.
     const me = typeof config.me === 'function' ? config.me : function () { return null; };
     const saveRights = typeof config.onSaveRights === 'function' ? config.onSaveRights : null;
+    // Люди в смене (решение владельца 01.12.2026): хозяин своей смены и
+    // администратор добавляют и убирают участников и передают смену прямо
+    // здесь. Экран ничего не решает сам: подтверждения и команды живут
+    // снаружи, а список кандидатов приходит из справочника людей.
+    const addMember = typeof config.onAddMember === 'function' ? config.onAddMember : null;
+    const removeMember = typeof config.onRemoveMember === 'function' ? config.onRemoveMember : null;
+    const transferOwner = typeof config.onTransferOwner === 'function' ? config.onTransferOwner : null;
+    const readCandidates = typeof config.candidates === 'function' ? config.candidates : null;
 
     const state = {
       open: false,
@@ -249,7 +267,16 @@
       rightsBusy: '',
       // Переключатель «хозяин может отбирать права» (по умолчанию да).
       // Если админ его снял, выключать права нельзя — сервер откажет.
-      rightsCanRevoke: true
+      rightsCanRevoke: true,
+      // Добавление человека: какой список открыт, кого уже загрузили и что
+      // сейчас выполняется (кнопки гаснут, чтобы не отправить дважды).
+      addOpen: '',
+      candidates: null,
+      candidatesShift: '',
+      candidatesLoading: false,
+      peopleBusy: '',
+      peopleError: '',
+      peopleErrorShift: ''
     };
 
     function onlineNow() {
@@ -289,14 +316,25 @@
       return row;
     }
 
-    // Кто может править сменные права: админ — везде, хозяин — только в своей
-    // смене. Роль берём из сеанса, хозяйство — из ответа сервера по смене.
-    function canManageGroup(group) {
-      if (!saveRights || group.kind !== 'shift' || !group.shiftId) return false;
+    // Кто хозяин этой смены или администратор: только они управляют людьми и
+    // сменными правами. Роль берём из сеанса, хозяйство — из ответа сервера.
+    function isOwnerOrAdmin(group) {
+      if (!group || group.kind !== 'shift' || !group.shiftId) return false;
       const user = me();
       if (!user || !isNonEmptyString(user.uid)) return false;
       if (user.role === 'admin') return true;
       return !!group.ownerUid && group.ownerUid === user.uid;
+    }
+
+    function canManageGroup(group) {
+      return !!saveRights && isOwnerOrAdmin(group);
+    }
+
+    // Состав смены: те же права, что у карточки прав. Три вещи хозяин делает
+    // только сам — добавляет, убирает людей и передаёт смену; сервер проверяет
+    // то же правило и откажет, если экран ошибётся.
+    function canManagePeople(group) {
+      return !!addMember && !!removeMember && !!transferOwner && isOwnerOrAdmin(group);
     }
 
     const RIGHT_LABELS = {
@@ -409,18 +447,212 @@
       render();
     }
 
+    // ---------- люди в смене: добавить, убрать, передать смену ----------
+    //
+    // Всё, что меняет состав смены, решается снаружи (подтверждение + команда
+    // v2). Экран только показывает кнопки и результат: ошибку — строкой под
+    // списком, успех — обновлением листа.
+
+    function candidateList(group) {
+      const list = Array.isArray(state.candidates) ? state.candidates : [];
+      const taken = new Set((group.people || []).map(person => person.uid).filter(Boolean));
+      return list.filter(person => person && isNonEmptyString(person.uid)
+        && !taken.has(person.uid)
+        // Наблюдатель входит по заявке, администратору членство не нужно — это
+        // правила сервера, здесь только не предлагаем их зря.
+        && person.role !== 'admin' && person.role !== 'viewer');
+    }
+
+    async function loadCandidates(group) {
+      if (!readCandidates) return;
+      if (state.candidatesShift === group.shiftId && Array.isArray(state.candidates)) return;
+      state.candidatesLoading = true;
+      state.candidatesShift = group.shiftId;
+      state.peopleError = '';
+      state.peopleErrorShift = '';
+      render();
+      let list = null;
+      try { list = await readCandidates(); } catch (_) { list = null; }
+      state.candidatesLoading = false;
+      if (!Array.isArray(list)) {
+        state.candidates = null;
+        state.candidatesShift = '';
+        state.peopleError = PEOPLE_LOAD_ERROR;
+        state.peopleErrorShift = group.shiftId;
+        render();
+        return;
+      }
+      state.candidates = list;
+      render();
+    }
+
+    function peopleErrorText(result, fallback) {
+      const message = result && typeof result.message === 'string' ? result.message.trim() : '';
+      return message || fallback;
+    }
+
+    async function addPerson(group, uid) {
+      if (!addMember || !isNonEmptyString(uid)) return;
+      state.peopleBusy = group.shiftId + '/add';
+      state.peopleError = '';
+      state.peopleErrorShift = '';
+      render();
+      let result = null;
+      try { result = await addMember(group.shiftId, uid); } catch (_) { result = null; }
+      state.peopleBusy = '';
+      if (!result || result.ok !== true) {
+        state.peopleError = peopleErrorText(result, PEOPLE_ADD_ERROR);
+        state.peopleErrorShift = group.shiftId;
+        render();
+        return;
+      }
+      state.addOpen = '';
+      state.candidates = null;
+      state.candidatesShift = '';
+      await refresh();
+    }
+
+    async function removePerson(group, person) {
+      if (!removeMember) return;
+      state.peopleBusy = group.shiftId + '/remove/' + person.uid;
+      state.peopleError = '';
+      state.peopleErrorShift = '';
+      render();
+      let result = null;
+      try { result = await removeMember(group.shiftId, person.uid, person); } catch (_) { result = null; }
+      state.peopleBusy = '';
+      // «Отмена» в окне подтверждения — это не ошибка: человек передумал,
+      // список остаётся как был, красной строки не появляется.
+      if (result && result.cancelled === true) { render(); return; }
+      if (!result || result.ok !== true) {
+        state.peopleError = peopleErrorText(result, PEOPLE_REMOVE_ERROR);
+        state.peopleErrorShift = group.shiftId;
+        render();
+        return;
+      }
+      state.rightsOpen = '';
+      await refresh();
+    }
+
+    async function transferTo(group, person) {
+      if (!transferOwner) return;
+      state.peopleBusy = group.shiftId + '/transfer/' + person.uid;
+      state.peopleError = '';
+      state.peopleErrorShift = '';
+      render();
+      let result = null;
+      try { result = await transferOwner(group.shiftId, person.uid, person); } catch (_) { result = null; }
+      state.peopleBusy = '';
+      if (result && result.cancelled === true) { render(); return; }
+      if (!result || result.ok !== true) {
+        state.peopleError = peopleErrorText(result, PEOPLE_TRANSFER_ERROR);
+        state.peopleErrorShift = group.shiftId;
+        render();
+        return;
+      }
+      state.rightsOpen = '';
+      await refresh();
+    }
+
+    // Панель добавления: выбор человека из справочника и одна кнопка.
+    // Наблюдателей и администраторов в списке нет: наблюдатель входит по
+    // заявке, администратору смена не нужна — это правила сервера.
+    function addPanel(group) {
+      const box = el('div', 'online-people-add');
+      if (state.candidatesLoading) {
+        box.appendChild(el('div', 'online-note', 'Загружаем список людей…'));
+        return box;
+      }
+      const free = candidateList(group);
+      if (!free.length) {
+        box.appendChild(el('div', 'online-note', 'Добавлять некого: все подходящие люди уже в смене.'));
+        return box;
+      }
+      const select = el('select', 'online-select');
+      select.dataset.role = 'add-member-select';
+      const placeholder = el('option', '', 'Выберите человека…');
+      placeholder.value = '';
+      select.appendChild(placeholder);
+      free.forEach(person => {
+        const option = el('option', '', person.name + (person.role ? ' · ' + roleLabel(person.role) : ''));
+        option.value = person.uid;
+        select.appendChild(option);
+      });
+      const confirm = el('button', 'online-btn online-btn-add-confirm', 'Добавить в смену');
+      confirm.type = 'button';
+      confirm.dataset.action = 'add-member-confirm';
+      confirm.disabled = state.peopleBusy === group.shiftId + '/add';
+      confirm.addEventListener('click', function () {
+        if (!select.value) {
+          state.peopleError = 'Выберите человека из списка.';
+          state.peopleErrorShift = group.shiftId;
+          render();
+          return;
+        }
+        void addPerson(group, select.value);
+      });
+      box.appendChild(select);
+      box.appendChild(confirm);
+      return box;
+    }
+
+    // Кнопки под карточкой человека. Себе и хозяину смену не передают и
+    // хозяина из смены не убирают: смена осталась бы без хозяина.
+    function peopleActions(group, person) {
+      const box = el('div', 'online-rights-people');
+      if (person.uid === group.ownerUid) return null;
+      const user = me();
+      if (transferOwner && !(user && person.uid === user.uid)) {
+        const transfer = el('button', 'online-btn online-btn-transfer', 'Передать смену');
+        transfer.type = 'button';
+        transfer.dataset.action = 'transfer-owner';
+        transfer.disabled = state.peopleBusy === group.shiftId + '/transfer/' + person.uid;
+        transfer.addEventListener('click', function () { void transferTo(group, person); });
+        box.appendChild(transfer);
+      }
+      if (removeMember) {
+        const remove = el('button', 'online-btn online-btn-danger', 'Убрать из смены');
+        remove.type = 'button';
+        remove.dataset.action = 'remove-member';
+        remove.disabled = state.peopleBusy === group.shiftId + '/remove/' + person.uid;
+        remove.addEventListener('click', function () { void removePerson(group, person); });
+        box.appendChild(remove);
+      }
+      return box.children.length ? box : null;
+    }
+
     function groupBlock(group) {
       const box = el('div', 'online-group');
       const head = el('div', 'online-group-head');
       head.appendChild(el('div', 'online-group-title', group.title));
       head.appendChild(el('span', 'online-chip', group.online + ' онлайн'));
       box.appendChild(head);
-      const manage = canManageGroup(group);
+      const manageRights = canManageGroup(group);
+      const managePeople = canManagePeople(group);
+      const manage = manageRights || managePeople;
       if (manage && group.ownerUid) {
         const user = me();
         const badge = el('div', 'online-owner', group.ownerUid === (user && user.uid)
           ? 'Хозяин смены · Вы' : 'Хозяин смены: ' + (group.ownerName || '—'));
         box.appendChild(badge);
+      }
+      if (managePeople) {
+        const open = state.addOpen === group.shiftId;
+        const add = el('button', 'online-btn online-btn-add', open ? HIDE_ADD_LABEL : ADD_MEMBER_LABEL);
+        add.type = 'button';
+        add.dataset.action = 'toggle-add';
+        add.addEventListener('click', function () {
+          state.addOpen = open ? '' : group.shiftId;
+          state.peopleError = '';
+          state.peopleErrorShift = '';
+          render();
+          if (!open) void loadCandidates(group);
+        });
+        box.appendChild(add);
+        if (open) box.appendChild(addPanel(group));
+      }
+      if (managePeople && state.peopleError && state.peopleErrorShift === group.shiftId) {
+        box.appendChild(el('div', 'online-error-text', state.peopleError));
       }
       if (!group.people.length) {
         box.appendChild(el('div', 'online-group-empty', 'В этой смене никого нет.'));
@@ -439,7 +671,11 @@
               render();
             });
             box.appendChild(row);
-            if (open) box.appendChild(rightsCard(group, person));
+            if (open) {
+              if (manageRights) box.appendChild(rightsCard(group, person));
+              const actions = managePeople ? peopleActions(group, person) : null;
+              if (actions) box.appendChild(actions);
+            }
             return;
           }
           box.appendChild(row);
@@ -852,7 +1088,11 @@
           groups: state.groups.slice(),
           readAt: state.readAt,
           requests: state.requests.slice(),
-          deciding: state.deciding
+          deciding: state.deciding,
+          addOpen: state.addOpen,
+          peopleBusy: state.peopleBusy,
+          peopleError: state.peopleError,
+          peopleErrorShift: state.peopleErrorShift
         };
       }
     };
