@@ -1,0 +1,168 @@
+// Юнит-тесты чистых функций службы проверки жалоб: без сети, базы и docker.
+// Запуск: node --test tools/bug-diagnose.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractKeywords, parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
+  formatStep, channelLabel, formatReport, buildMarkdown,
+} from './bug-diagnose.mjs';
+
+test('слова для поиска: длиннее 4 букв, без стоп-слов, без повторов, не больше 6', () => {
+  const text = 'Нажал кнопку «Погрузка», а пишет, что уже отмечено. Погрузка не прошла, ошибка ERROR';
+  const words = extractKeywords(text);
+  // Стоп-слова берутся ровно по списку договора; «кнопку» — другая форма и
+  // остаётся в поиске (это не мешает, слово реально встречается в коде).
+  assert.deepEqual(words, ['кнопку', 'погрузка', 'отмечено', 'прошла', 'ошибка', 'error']);
+  assert.equal(words.includes('нажал'), false, 'стоп-слово не должно попадать в поиск');
+  assert.equal(words.includes('пишет'), false);
+  // Ровно 6 слов: седьмое слово уже не берём, иначе git grep начнёт тормозить.
+  assert.equal(extractKeywords('одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать').length, 6);
+  // Четырёхбуквенные слова отбрасываются: ищем только значимые.
+  assert.deepEqual(extractKeywords('тест кода'), []);
+  assert.deepEqual(extractKeywords(''), []);
+  assert.deepEqual(extractKeywords(null), []);
+});
+
+test('ответ нейросети: чистый JSON, ```json-обёртка и текст вокруг разбираются', () => {
+  const expected = {verdict: 'confirmed', severity: 'high', value: 4, cause: 'Сломан выбор рейса', next_step: 'Проверить line-store'};
+  const plain = JSON.stringify(expected);
+  for (const raw of [
+    plain,
+    '```json\n' + plain + '\n```',
+    'Вот ответ:\n```json\n' + plain + '\n```\nГотово.',
+    'Пояснение до. ' + plain + ' пояснение после.',
+  ]) {
+    const answer = parseAiAnswer(raw);
+    assert.equal(answer.parsed, true, raw);
+    assert.equal(answer.verdict, 'confirmed');
+    assert.equal(answer.severity, 'high');
+    assert.equal(answer.value, 4);
+    assert.equal(answer.cause, 'Сломан выбор рейса');
+    assert.equal(answer.next_step, 'Проверить line-store');
+  }
+});
+
+test('ответ нейросети: мусор не попадает в базу, ценность зажата в 0..5', () => {
+  // Неизвестные значения заменяются безопасными по умолчанию.
+  const weird = parseAiAnswer('{"verdict":"banana","severity":"apocalypse","value":9,"cause":123}');
+  assert.equal(weird.parsed, true);
+  assert.equal(weird.verdict, 'unclear');
+  assert.equal(weird.severity, 'low');
+  assert.equal(weird.value, 5, 'ценность выше 5 зажимается');
+  assert.equal(weird.cause, '123');
+  assert.equal(parseAiAnswer('{"value":-3}').value, 0);
+  assert.equal(parseAiAnswer('{"value":2.6}').value, 3);
+
+  // Совсем не JSON — ответ считается неполученным, но не бросает исключение.
+  for (const raw of ['', 'нет ответа', '{"verdict":"confirmed"', '{"a":{"b":1}} хвост']) {
+    const answer = parseAiAnswer(raw);
+    assert.equal(answer.verdict, 'unclear', raw);
+    assert.equal(answer.value, 0);
+  }
+  assert.equal(parseAiAnswer('{"verdict":"confirmed"').parsed, false);
+  // Вложенный объект в строке не должен ломать поиск конца JSON.
+  assert.equal(parseAiAnswer('{"cause":"текст {со скобками}","value":1}').value, 1);
+});
+
+test('сборка: короткий номер жалобы совпадает с полным номером манифеста', () => {
+  assert.equal(buildMatches('de3f3c40', 'de3f3c40aaaa1111'), true);
+  assert.equal(buildMatches('DE3F3C40', 'de3f3c40aaaa1111'), true);
+  assert.equal(buildMatches('de3f3c40aaaa1111', 'de3f3c40'), true);
+  assert.equal(buildMatches('de3f3c40', 'de3f3c41'), false);
+  // Меньше 8 знаков — не сравнение, а угадывание.
+  assert.equal(buildMatches('de3f', 'de3f3c40'), false);
+  assert.equal(buildMatches('', 'de3f3c40'), false);
+  assert.equal(buildMatches(null, undefined), false);
+});
+
+test('окружение контейнера разбирается в объект, значения с «=» сохраняются', () => {
+  const env = parseDockerEnv(['PGHOST=samosval-postgres-ubuntu', 'POSTGRES_PASSWORD=a=b=c', 'PORT=8080', 'мусор', '=пусто']);
+  assert.equal(env.PGHOST, 'samosval-postgres-ubuntu');
+  assert.equal(env.POSTGRES_PASSWORD, 'a=b=c');
+  assert.equal(env.PORT, '8080');
+  assert.equal(env[''], undefined);
+  assert.deepEqual(parseDockerEnv(null), {});
+});
+
+test('время по Москве: перевод из UTC и полночь', () => {
+  assert.equal(moscowStamp('2026-12-01T17:15:00Z'), '01.12 20:15');
+  assert.equal(moscowStamp('2026-12-01T21:05:00Z'), '02.12 00:05');
+  assert.equal(moscowStamp('мусор'), '—');
+});
+
+test('строка шага: ✓ прошло, ✗ не прошло, · не проверялось', () => {
+  assert.equal(formatStep({stage: 'версия', ok: true, detail: 'совпадает'}), '✓ версия: совпадает');
+  assert.equal(formatStep({stage: 'тест', ok: false, detail: 'упал'}), '✗ тест: упал');
+  assert.equal(formatStep({stage: 'тест', ok: null, detail: 'тестов нет'}), '· тест: тестов нет');
+  assert.equal(formatStep({}), '· шаг: ');
+});
+
+test('заголовок выпуска: тест/прод, версия и первые 8 знаков сборки', () => {
+  assert.equal(channelLabel({version: '1.17.9', build: 'de3f3c40aaaa1111', channel: 'working-test'}), 'тест 1.17.9 (de3f3c40)');
+  assert.equal(channelLabel({tech: {version: '2.0.0', build: 'abcd1234', channel: 'production'}}), 'прод 2.0.0 (abcd1234)');
+  assert.equal(channelLabel({}), 'тест —');
+});
+
+const sample = (over = {}) => ({
+  number: 12, created_at: '2026-12-01T17:15:00Z', screen: 'line', screen_title: 'Линия',
+  version: '1.17.9', build: 'de3f3c40aaaa1111', channel: 'working-test',
+  author_name: 'Иван', author_role: 'master', referrer_name: 'Пётр', uid: 'u1',
+  message: 'Нажал «Погрузку» — пишет, что уже отмечено', expected: 'Рейс должен сохраниться',
+  status: 'checked', value_score: 4, reward_coins: 0,
+  steps: [{stage: 'версия', detail: 'версия совпадает', ok: true}, {stage: 'код', detail: 'в коде найдено: core/18-line-ui.js', ok: true}],
+  diagnosis: {verdict: 'confirmed', severity: 'high', value: 4, cause: 'Двойная отправка', next_step: 'Проверить очередь'},
+  ...over,
+});
+
+test('запись жалобы собрана по разделу 7 договора', () => {
+  const text = formatReport(sample());
+  const lines = text.split('\n');
+  assert.equal(lines[0], '## №12 · 01.12 20:15 · Линия · тест 1.17.9 (de3f3c40)');
+  assert.equal(lines[1], 'Автор: Иван (master) · привёл: Пётр · статус: проверено');
+  assert.equal(lines[2], '«Нажал «Погрузку» — пишет, что уже отмечено»');
+  assert.match(lines[3], /^Проверка: версия совпадает; в коде найдено/);
+  assert.equal(lines[4], 'Вердикт: подтверждается · важность высокая · ценность 4');
+  assert.equal(lines[5], 'Причина: Двойная отправка Следующий шаг: Проверить очередь');
+
+  // Пустые/битые поля не ломают запись.
+  const bare = formatReport({number: 1, created_at: '2026-12-01T17:15:00Z', message: 'x', status: 'new'});
+  assert.match(bare, /^## №1 · 01\.12 20:15 · экран · тест —$/m);
+  assert.match(bare, /статус: новая/);
+  assert.equal(bare.includes('Вердикт'), false);
+});
+
+test('файл жалоб: разделы по порядку, новые сверху, счётчики и топ авторов', () => {
+  const reports = [
+    sample({number: 3, created_at: '2026-12-01T18:00:00Z', status: 'new', diagnosis: null, value_score: null, steps: [], author_name: 'Пётр', uid: 'u2'}),
+    sample({number: 2, created_at: '2026-12-01T17:00:00Z', status: 'fixed', reward_coins: 10, fixer_name: 'Админ', fix_version: '1.17.10', uid: 'u1'}),
+    sample({number: 1, created_at: '2026-12-01T16:00:00Z', status: 'rejected', reward_coins: 0, uid: 'u3', author_name: 'Сидор'}),
+  ];
+  const md = buildMarkdown({reports, worker: {last_run_at: '2026-12-01T17:55:00Z'}, now: new Date('2026-12-01T18:00:00Z')});
+  const order = ['# Сводка', '# В работе', '# Проверено', '# Исправлено'].map((h) => md.indexOf(h));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'разделы идут по договору');
+  assert.ok(order.every((i) => i > 0));
+
+  assert.match(md, /новые: 1 · проверяются: 0 · проверено: 0 · исправлено: 1 · отклонено: 1 · дубль: 0/);
+  assert.match(md, /монет начислено: 10/);
+  assert.match(md, /служба проверки: работает/);
+  // Внутри раздела новые сверху: в «В работе» одна запись, в «Проверено» —
+  // отклонённая, в «Исправлено» — исправленная; порядок разделов задан выше.
+  assert.deepEqual([...md.matchAll(/^## №(\d+)/gm)].map((m) => Number(m[1])), [3, 1, 2]);
+  // Отклонённая жалоба не теряется — она в «Проверено» со своим статусом.
+  const checked = md.slice(order[2], order[3]);
+  assert.match(checked, /№1/);
+  assert.match(checked, /статус: отклонено/);
+  assert.equal(md.slice(order[3]).includes('№2'), true);
+  assert.match(md.slice(order[3]), /Исправил: Админ \(1\.17\.10\)/);
+  // Топ авторов: Пётр и Иван по одной жалобе, Сидор тоже — все три в строке.
+  assert.match(md, /кто находит: .*Пётр/);
+});
+
+test('файл жалоб: пустая база и молчащая служба', () => {
+  const md = buildMarkdown({reports: [], worker: null, now: new Date('2026-12-01T18:00:00Z')});
+  assert.match(md, /всего жалоб: 0/);
+  assert.match(md, /служба проверки ещё не запускалась/);
+  assert.equal((md.match(/_пока пусто_/g) || []).length, 3);
+  const stale = buildMarkdown({reports: [], worker: {last_run_at: '2026-12-01T17:00:00Z'}, now: new Date('2026-12-01T18:00:00Z')});
+  assert.match(stale, /служба проверки: молчит с 01\.12 20:00/);
+});

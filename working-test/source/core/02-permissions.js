@@ -2,6 +2,35 @@
   function canViewReleaseHistory() { return permissionsLoaded && currentUserStatus === 'active' && ['admin','foreman','senior_foreman'].includes(currentUserRole); }
   function canAdmin() { return currentUserStatus === 'active' && currentUserRole === 'admin'; }
 
+  // Профиль текущего человека. Сеанс (05-authentication) — самый свежий
+  // источник; пока его нет, годится строка из списка пользователей (она есть
+  // у администратора). Нужен для личных галочек вроде 🐞 «может сообщать об
+  // ошибках»: это право живёт в профиле, а не в роли.
+  function currentUserProfile() {
+    try {
+      if (typeof wtSession !== 'undefined' && wtSession && wtSession.profile) return wtSession.profile;
+    } catch (error) { /* сеанс ещё не загружен */ }
+    try {
+      const row = (state.users || []).find(user => user && user.id === currentUid);
+      if (row) return row;
+    } catch (error) { /* список пользователей доступен только администратору */ }
+    return null;
+  }
+
+  // Право сообщать об ошибках выдаётся лично, а не роли (решение владельца
+  // 01.12.2026): администратор всегда, остальным — галочка 🐞 в «Юзерах»
+  // (app_users.profile->>'bugReport' = true). В матрицу прав не входит.
+  function canBugReport() {
+    if (currentUserStatus !== 'active') return false;
+    if (currentUserRole === 'admin') return true;
+    const profile = currentUserProfile();
+    const flag = profile ? profile.bugReport : null;
+    return flag === true || flag === 'true';
+  }
+  // Отдельные модули (features/bug-report.js) живут в своей области видимости
+  // и обращаются к праву через window — так же, как к остальным функциям ядра.
+  if (typeof window !== 'undefined') window.canBugReport = canBugReport;
+
   // Хозяин ли человек той смены, которую сейчас смотрит. Хозяйство — это
   // `ownerUid` смены (после передачи) либо её автор до первой передачи. Права
   // хозяина действуют ТОЛЬКО в этой смене: в чужой смене набор не включается,

@@ -1,0 +1,14 @@
+[Unit]
+Description=Таймер проверки жалоб «Самосвал» (рабочий тестовый канал, раз в 2 минуты)
+
+[Timer]
+# Первый запуск через 2 минуты после загрузки сервера, дальше — раз в 2 минуты
+# после предыдущего запуска. Разнос по времени (AccuracySec) не нужен: служба
+# одна и работает быстро.
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=samosval-bug-diagnose.service
+
+[Install]
+WantedBy=timers.target

@@ -49,7 +49,7 @@ export function registrationDraft(identity,input={}){
 }
 export function normalizeIdentityOperation(input){
   if(!map(input)||typeof input.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(input.id)||input.id.startsWith('register_'))throw fail('invalid-identity-operation');
-  const types=['user.nickname','user.role','user.access','user.delete','user.restore','registration.approve','registration.reject','permissions.replace'];
+  const types=['user.nickname','user.role','user.access','user.bug_report','user.delete','user.restore','registration.approve','registration.reject','permissions.replace'];
   if(!types.includes(input.type))throw fail('invalid-identity-operation');
   const op={id:input.id,type:input.type};
   if(input.type==='permissions.replace'){
@@ -70,6 +70,11 @@ export function normalizeIdentityOperation(input){
   if(input.type==='user.access'){
     if(typeof input.enabled!=='boolean')throw fail('invalid-access');op.enabled=input.enabled;
   }
+  // Право на кнопку 🐞 выдаётся лично и живёт в профиле, а не в матрице прав
+  // ролей (договор §2). Проверка та же, что у доступа: строго true/false.
+  if(input.type==='user.bug_report'){
+    if(typeof input.enabled!=='boolean')throw fail('invalid-access');op.enabled=input.enabled;
+  }
   if(input.type==='user.nickname'){
     if(typeof input.nickname!=='string'||input.nickname.length>80)throw fail('invalid-nickname');op.nickname=input.nickname.trim();
   }
@@ -87,7 +92,10 @@ export function normalizeIdentityOperation(input){
 }
 export function profileView(row){
   if(!row)return null;
-  return {uid:row.uid,email:row.email,nickname:row.display_name,role:row.role,status:row.status,revision:Number(row.revision),protected:row.protected===true,deleted:row.profile?.deleted===true,rejectionReason:typeof row.profile?.rejectionReason==='string'?row.profile.rejectionReason:null};
+  return {uid:row.uid,email:row.email,nickname:row.display_name,role:row.role,status:row.status,revision:Number(row.revision),protected:row.protected===true,deleted:row.profile?.deleted===true,rejectionReason:typeof row.profile?.rejectionReason==='string'?row.profile.rejectionReason:null,
+    // Личное право на кнопку 🐞: клиент показывает её по этому полю, админка
+    // ставит галочку тоже по нему (решение владельца, договор §2).
+    bugReport:row.profile?.bugReport===true};
 }
 export function roleView(role,rows){
   if(role==='admin')return {tabs:[...TABS],actions:[...ACTIONS]};

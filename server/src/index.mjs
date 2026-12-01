@@ -26,6 +26,8 @@ import { startShiftOperation } from './shift-start.mjs';
 import { readCatalog, submitControl } from './control-store.mjs';
 import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
+import {submitBugReport,readBugReports,bugOperation} from './bug-store.mjs';
+import {checkBugBody} from './bug-rules.mjs';
 import {readGames,submitGame,loadGamesSnapshot,gamesText} from './game-store.mjs';
 import {readAuxiliary,submitAuxiliary,loadAuxiliarySnapshot,auxiliaryText} from './auxiliary-store.mjs';
 import {readActor} from './service-command.mjs';
@@ -381,6 +383,28 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitSettings(pool,uid,await readJson(req)));
     }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[settings-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Жалобы об ошибке (кнопка 🐞, договор docs/bug-report-20261201.md §5).
+  // POST идёт через общий шлюз записи выше, как остальные /api/v1/*: жалоба
+  // приходит с телефона и не должна обходить правило одного писателя.
+  if(path==='/api/v1/bugs'&&['GET','POST'].includes(req.method)){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(req.method==='GET')return send(res,200,await readBugReports(pool,uid,Object.fromEntries(requestUrl.searchParams)));
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      // Тело целиком не больше 32 КБ (договор §3), включая поля, которые
+      // сервер потом отбросит. readJson рвёт связь выше 40 КБ, поэтому предел
+      // договора проверяется отдельно и отвечает обычной ошибкой 413.
+      const body=checkBugBody(await readJson(req,40000));
+      return send(res,200,await submitBugReport(pool,uid,body));
+    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] submit failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':status===413?'invalid-bug-report':e.code||e.message});}
+  }
+  if(path==='/api/v1/bugs/operations'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      return send(res,200,await bugOperation(pool,uid,await readJson(req)));
+    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] operation failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/games'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});

@@ -1,0 +1,25 @@
+[Unit]
+Description=Проверка жалоб «Самосвал» (working-test): автопроверка одной новой жалобы и пересборка файла reports.md
+# Без docker не прочитать окружение контейнера с параметрами базы.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Служба работает от владельца: у него есть доступ к docker без sudo,
+# к рабочей копии репозитория и к конфигурации OpenCode с ключом шлюза.
+User=iluxa
+# Каталог — рабочая копия с веткой жалоб.
+# После слияния в основную копию путь меняется на /home/iluxa/Samosval-repo-main.
+WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/bug-reports
+ExecStart=/usr/bin/node tools/bug-diagnose.mjs --once
+# Один проход может включать прогон тестов (до 60 с на файл), поэтому запас по времени.
+TimeoutStartSec=300
+# Проход упал (нет базы, нет таблиц, ошибка сохранения) — повторить по таймеру
+# раньше обычного интервала не нужно, но неудачный запуск не должен выглядеть
+# «успешным»: Restart=on-failure оставляет след в journal.
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target

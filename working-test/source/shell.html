@@ -27,6 +27,8 @@
 
   <!-- TEST-MODULE:style-04 -->
   <!-- TEST-MODULE:style-05 -->
+  <!-- Кнопка 🐞, окно жалобы и админский раздел «Жалобы». -->
+  <!-- TEST-MODULE:bug-report-style -->
   <meta name="test-data-provider" content="firebase">
   <meta name="working-test-version" content="1.17.9">
   <meta name="working-test-build" content="0000000000000000">
@@ -283,6 +285,9 @@
     <div class="admin-tabs">
       <button class="admin-tab-btn" onclick="switchAdminTab('server', this)">🖥 Сервер</button>
       <button class="admin-tab-btn active" onclick="switchAdminTab('requests', this)">Заявки</button>
+      <!-- «Жалобы» — кнопка 🐞 на экранах приложения и разбор жалоб
+           (договор docs/bug-report-20261201.md, раздел 8). -->
+      <button class="admin-tab-btn" onclick="switchAdminTab('bugs', this)">🐞 Жалобы</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('users', this)">Юзеры</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('permissions', this)">Права</button>
       <button class="admin-tab-btn" onclick="switchAdminTab('lobby', this)">🏠 Лобби</button>
@@ -294,6 +299,10 @@
     
     <div id="admin-sub-server" class="admin-section"><div id="server-control-root"></div></div>
     <div id="admin-sub-requests" class="admin-section active"><div id="requestsListContainer"></div></div>
+
+    <!-- Жалобы пользователей: содержимое рисует features/bug-report-admin.js,
+         обновление включается при открытии этой вкладки. -->
+    <div id="admin-sub-bugs" class="admin-section"><div id="bugAdminRoot"></div></div>
     
     <div id="admin-sub-users" class="admin-section">
       <div class="form-card">
@@ -650,6 +659,11 @@
 <!-- TEST-MODULE:global-interface-haptics -->
 <!-- Test-only, stand-alone Timesheet module. The production HTML is not modified. -->
 <!-- TEST-MODULE:working-test-release -->
+<!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
+     окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
+     жалоб включаются только в тестовом канале. -->
+<!-- TEST-MODULE:bug-report -->
+<!-- TEST-MODULE:bug-report-admin -->
 <script id="test-pwa" src="./working-test/src/pwa.js"></script>
 <!-- TEST-MODULE:settings-hub -->
 <!-- Shared paper viewer is installed with Summary. -->

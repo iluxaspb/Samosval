@@ -368,16 +368,27 @@
     const active = state.users.filter(u => u.status !== 'pending');
     const container=document.getElementById('usersListContainer');
     const drafts=collectDraftFields(container);
-    container.innerHTML = active.map(u => { const isMe = u.id === currentUid; const isLocked = isNasRuntime()?u.protected===true:isForcedAdminEmail(u.email); const accessible=u.status!=='disabled'; return `<div class="user-row ${accessible?'':'user-access-limited'}"> <div class="user-row-top"><div class="user-email">${escapeHtml(u.email)}</div><div style="display:flex;gap:4px;align-items:center;"><input type="text" class="form-control" style="width:100px; padding:4px; font-size:12px;" data-nickname-uid="${escapeHtml(u.id)}" value="${escapeHtml(u.nickname||'')}" aria-label="Ник: ${escapeHtml(u.email)}"><span data-nickname-actions style="display:none;gap:4px;align-items:center;"><button type="button" class="btn btn-secondary btn-small" style="padding:4px 10px; font-size:12px; min-height:0;" data-nickname-cancel="${escapeHtml(u.id)}">Отмена</button><button type="button" class="btn btn-secondary btn-small" style="padding:4px 10px; font-size:12px; min-height:0;" data-nickname-save="${escapeHtml(u.id)}">Сохранить</button></span></div></div><div class="user-row-bottom"><select class="form-control" data-role-uid="${escapeHtml(u.id)}" onchange="changeUserRole('${u.id}', this.value)">${Object.keys(ROLES).map(r=>`<option value="${r}" ${r===u.role?'selected':''}>${ROLES[r].label}</option>`).join('')}</select>${!isMe&&!isLocked?`<button class="btn-del" onclick="deleteUser('${u.id}')">Удалить</button>`:''}</div><div class="user-access-row"><span>${accessible?'Доступ разрешён':'Доступ ограничен'}${isMe?'<small>Ваша учётная запись</small>':isLocked?'<small>Владелец приложения</small>':''}</span><label class="toggle-switch" title="${isMe?'Нельзя ограничить собственный доступ':isLocked?'Доступ владельца защищён':'Временно разрешить или ограничить доступ'}"><input type="checkbox" role="switch" data-user-access="${escapeHtml(u.id)}" aria-label="Доступ: ${escapeHtml(u.nickname||u.email)}" ${accessible?'checked':''} ${isMe||isLocked||userAccessWrites.has(u.id)?'disabled':''}><span class="toggle-slider"></span></label></div></div>`; }).join('');
+    container.innerHTML = active.map(u => { const isMe = u.id === currentUid; const isLocked = isNasRuntime()?u.protected===true:isForcedAdminEmail(u.email); const accessible=u.status!=='disabled'; return `<div class="user-row ${accessible?'':'user-access-limited'}"> <div class="user-row-top"><div class="user-email">${escapeHtml(u.email)}</div><div style="display:flex;gap:4px;align-items:center;"><input type="text" class="form-control" style="width:100px; padding:4px; font-size:12px;" data-nickname-uid="${escapeHtml(u.id)}" value="${escapeHtml(u.nickname||'')}" aria-label="Ник: ${escapeHtml(u.email)}"><span data-nickname-actions style="display:none;gap:4px;align-items:center;"><button type="button" class="btn btn-secondary btn-small" style="padding:4px 10px; font-size:12px; min-height:0;" data-nickname-cancel="${escapeHtml(u.id)}">Отмена</button><button type="button" class="btn btn-secondary btn-small" style="padding:4px 10px; font-size:12px; min-height:0;" data-nickname-save="${escapeHtml(u.id)}">Сохранить</button></span></div></div><div class="user-row-bottom"><select class="form-control" data-role-uid="${escapeHtml(u.id)}" onchange="changeUserRole('${u.id}', this.value)">${Object.keys(ROLES).map(r=>`<option value="${r}" ${r===u.role?'selected':''}>${ROLES[r].label}</option>`).join('')}</select>${!isMe&&!isLocked?`<button class="btn-del" onclick="deleteUser('${u.id}')">Удалить</button>`:''}</div><div class="user-access-row"><span>${accessible?'Доступ разрешён':'Доступ ограничен'}${isMe?'<small>Ваша учётная запись</small>':isLocked?'<small>Владелец приложения</small>':''}</span><label class="toggle-switch" title="${isMe?'Нельзя ограничить собственный доступ':isLocked?'Доступ владельца защищён':'Временно разрешить или ограничить доступ'}"><input type="checkbox" role="switch" data-user-access="${escapeHtml(u.id)}" aria-label="Доступ: ${escapeHtml(u.nickname||u.email)}" ${accessible?'checked':''} ${isMe||isLocked||userAccessWrites.has(u.id)?'disabled':''}><span class="toggle-slider"></span></label><label class="user-bug-report" title="Может сообщать об ошибках: кнопка 🐞 на экранах приложения"><input type="checkbox" data-user-bug-report="${escapeHtml(u.id)}" aria-label="Может сообщать об ошибках: ${escapeHtml(u.nickname||u.email)}" ${u.bugReport===true?'checked':''} ${userAccessWrites.has(u.id)?'disabled':''}> 🐞</label></div></div>`; }).join('');
     restoreDraftFields(container,drafts);
     container.querySelectorAll('[data-nickname-uid]').forEach(f=>f.oninput=onNicknameInput);
     setNicknameActionsVisible(container);
     container.querySelectorAll('[data-nickname-save]').forEach(b=>b.onclick=()=>saveUserNicknameDraft(b.dataset.nicknameSave));
     container.querySelectorAll('[data-nickname-cancel]').forEach(b=>b.onclick=()=>cancelUserNicknameDraft(b.dataset.nicknameCancel));
     document.querySelectorAll('[data-user-access]').forEach(input=>input.onchange=()=>setUserAccess(input.dataset.userAccess,input.checked));
+    container.querySelectorAll('[data-user-bug-report]').forEach(input=>input.onchange=()=>setUserBugReport(input.dataset.userBugReport,input.checked));
   }
   async function setUserAccess(uid, enabled) {
     return saveLineEvent(()=>runNasAdminAction('user.access',{uid,enabled}));
+  }
+  // Личная галочка 🐞 «может сообщать об ошибках» (решение владельца
+  // 01.12.2026): право не ролевое, поэтому живёт в профиле пользователя и
+  // сохраняется обычной операцией доступа. Пока запрос идёт, галочка заперта,
+  // чтобы двойное нажатие не отправило два изменения.
+  async function setUserBugReport(uid, enabled) {
+    if (!canAdmin() || userAccessWrites.has(uid)) return;
+    userAccessWrites.add(uid);
+    try { return await saveLineEvent(()=>runNasAdminAction('user.bug_report',{uid,enabled})); }
+    finally { userAccessWrites.delete(uid); }
   }
   async function saveUserNicknameDraft(uid) {
     if (!canAdmin()) return;
@@ -500,6 +511,9 @@
   // «человек прочитал». Раньше отказ вроде «прибытие уже отметил другой
   // оператор» висел в шапке, пока не зайдёшь в «Онлайн» → «Диагностика» и не
   // пролистаешь вниз; теперь достаточно прочитать окно и нажать любую кнопку.
+  // Кнопка «Отправить разработчику» в окне ошибки (договор
+  // docs/bug-report-20261201.md, п. 1.1): отправка только по нажатию. Жалобу
+  // уводит модуль features/bug-report.js — тем же путём, что и кнопка 🐞.
   function showErrorPanel(html, options) {
     const opts = options || {};
     let panel = document.getElementById('errorPanel');
@@ -512,6 +526,10 @@
         + '<div class="error-panel-details" hidden></div>'
         + '<div class="error-panel-actions">'
         + '<button type="button" class="btn btn-secondary error-panel-more" hidden>Подробнее</button>'
+        // «Отправить разработчику» — только по кнопке, без автоматической
+        // отправки (решение владельца 01.12.2026, договор п. 1.1). Кнопку
+        // показывает features/bug-report.js, когда у человека есть право 🐞.
+        + '<button type="button" class="btn btn-secondary error-panel-send" hidden>Отправить разработчику</button>'
         + '<button type="button" class="btn btn-secondary error-panel-close">Понятно</button>'
         + '</div>';
       // Слушатели ставятся один раз на всю жизнь панели: она переиспользуется.
@@ -522,6 +540,9 @@
         panel.__wtOnRead = null;
         if (typeof callback === 'function') { try { callback(); } catch (_) { /* не критично */ } }
       };
+      // «Отправить разработчику» — тоже действие по ошибке: строка в шапке
+      // должна погаснуть, как после «Понятно».
+      panel.__wtReadOnce = readOnce;
       panel.querySelector('.error-panel-close').addEventListener('click', () => {
         readOnce();
         panel.classList.remove('open');
@@ -533,6 +554,17 @@
         const box = panel.querySelector('.error-panel-details');
         if (box) box.hidden = !box.hidden;
       });
+      // Кнопка «Отправить разработчику» (договор docs/bug-report-20261201.md,
+      // п. 1.1). Отправка только по нажатию: сама жалоба уходит модулем
+      // features/bug-report.js тем же путём, что и кнопка 🐞. Слушатель —
+      // свойством onclick, чтобы у панели осталось ровно два слушателя.
+      const send = panel.querySelector('.error-panel-send');
+      if (send) send.onclick = () => {
+        readOnce();
+        const textNode = panel.querySelector('.error-panel-text');
+        const text = String(textNode ? textNode.textContent || textNode.innerHTML : '').replace(/^⚠️\s*/, '').trim();
+        if (typeof window.sendBugReportFromError === 'function') window.sendBugReportFromError(text);
+      };
       document.body.appendChild(panel);
     }
     panel.querySelector('.error-panel-text').innerHTML = html;
@@ -544,6 +576,13 @@
       details.hidden = true;
     }
     if (more) more.hidden = !hasDetails;
+    // Право 🐞 личное: без него кнопки отправки в окне ошибки нет.
+    const sendBtn = panel.querySelector('.error-panel-send');
+    if (sendBtn) {
+      let allowed = false;
+      try { allowed = typeof canBugReport === 'function' && canBugReport(); } catch (_) { allowed = false; }
+      sendBtn.hidden = !allowed;
+    }
     panel.dataset.read = '0';
     panel.__wtOnRead = typeof opts.onRead === 'function' ? opts.onRead : null;
     panel.classList.add('open');

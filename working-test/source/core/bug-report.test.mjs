@@ -1,0 +1,254 @@
+// Тест кнопки 🐞 и админского раздела «Жалобы».
+//
+// Договор: docs/bug-report-20261201.md. Проверяем то, что нельзя увидеть
+// глазами в юнит-прогоне: формат номера жалобы, разбор строки журнала запросов,
+// состав технических данных, очередь без сети, личное право 🐞 и связку
+// «вкладка админа → модуль разбора жалоб». Настоящее окно и сеть проверяет
+// браузерный прогон, здесь — только логика и договорённости о полях.
+//
+// Запуск: node --test working-test/source/core/bug-report.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = (...parts) => readFileSync(join(here, ...parts), 'utf8');
+
+const reportSource = read('..', 'features', 'bug-report.js');
+const adminSource = read('..', 'features', 'bug-report-admin.js');
+const permissionsSource = read('02-permissions.js');
+const lineUi = read('18-line-ui.js');
+const auth = read('05-authentication.js');
+const shell = read('..', 'shell.html');
+const css = read('..', 'styles', 'bug-report.css');
+const modules = JSON.parse(read('..', '..', 'modules.json'));
+
+// ---------- загрузка модулей в песочницу без DOM ----------
+//
+// Модули рассчитаны на браузер: без `document` они только объявляют функции и
+// ничего не рисуют. Именно это и нужно — проверить чистые помощники.
+
+function loadModule(source, extra) {
+  const sandbox = Object.assign({ console }, extra || {});
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: 'module.js' });
+  return sandbox;
+}
+
+let randomCalls = 0;
+const report = loadModule(reportSource, {
+  crypto: {
+    getRandomValues: bytes => {
+      // Счётчик вместо случайности: номер должен меняться от вызова к вызову,
+      // а сам генератор проверяется отдельно — на «нет crypto» ниже.
+      randomCalls += 1;
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (randomCalls * 31 + i) % 256;
+      return bytes;
+    }
+  }
+});
+const admin = loadModule(adminSource);
+
+// ---------- отправка жалобы ----------
+
+test('номер жалобы — bug_ и 32 шестнадцатеричных знака (договор п. 5)', () => {
+  const id = report.SamosvalBugReport.newReportId();
+  assert.match(id, /^bug_[0-9a-f]{32}$/, 'формат reportId: bug_ + 32 hex');
+  assert.notEqual(id, report.SamosvalBugReport.newReportId(), 'номер не повторяется');
+});
+
+test('без crypto.getRandomValues номер тоже создаётся и держит формат', () => {
+  const bare = loadModule(reportSource);
+  assert.match(bare.SamosvalBugReport.newReportId(), /^bug_[0-9a-f]{32}$/);
+});
+
+test('строка журнала запросов разбирается в метод, путь, код и время', () => {
+  const parsed = report.SamosvalBugReport.parseNetLine('POST /api/v1/line/operations → 409 · 420 мс');
+  // Объект приходит из песочницы vm: сравниваем поля, а не прототипы.
+  assert.equal(parsed.m, 'POST');
+  assert.equal(parsed.p, '/api/v1/line/operations');
+  assert.equal(parsed.s, 409);
+  assert.equal(parsed.ms, 420);
+  assert.equal(report.SamosvalBugReport.parseNetLine('что-то другое'), null, 'чужая строка не разбирается');
+});
+
+test('жалоба уходит на POST /api/v1/bugs с Bearer-токеном и полем kind', () => {
+  assert.match(reportSource, /'\/api\/v1\/bugs'/, 'адрес отправки');
+  assert.match(reportSource, /Authorization: 'Bearer ' \+ token/, 'обычный вход по Bearer-токену');
+  assert.match(reportSource, /kind: payload\.kind === 'error' \? 'error' : 'complaint'/,
+    'kind = complaint | error (договор п. 5)');
+  // Обязательные поля тела запроса.
+  for (const field of ['reportId', 'screen', 'screenTitle', 'message', 'expected', 'tech']) {
+    assert.match(reportSource, new RegExp('\\b' + field + ':'), 'поле тела ' + field);
+  }
+});
+
+test('технические данные собираются по договору п. 3', () => {
+  for (const field of ['version', 'build', 'channel', 'screen', 'route', 'role', 'online', 'ua', 'viewport', 'console', 'net', 'context']) {
+    assert.match(reportSource, new RegExp('\\b' + field + ':'), 'поле tech.' + field);
+  }
+  assert.match(reportSource, /CONSOLE_KEEP = 40/, 'до 40 записей журнала');
+  assert.match(reportSource, /NET_KEEP = 20/, 'до 20 запросов');
+  assert.match(reportSource, /BODY_LIMIT = 32 \* 1024/, 'тело не больше 32 КБ');
+  assert.match(reportSource, /working-test-version/, 'версия из meta-тега сборки');
+});
+
+test('без сети жалоба ждёт в телефоне и уходит при связи', () => {
+  assert.match(reportSource, /QUEUE_KEY = 'samsval\.bugReports\.queue\.v1'/, 'ключ очереди');
+  assert.match(reportSource, /localStorage\.setItem\(QUEUE_KEY/, 'очередь пишется на телефон');
+  assert.match(reportSource, /addEventListener\('online'/, 'по событию online очередь отправляется');
+  assert.match(reportSource, /queueAdd\(payload\)/, 'при обрыве связи жалоба остаётся в очереди');
+  assert.match(reportSource, /Жалоба сохранена/, 'человеку сказано, что жалоба сохранена');
+});
+
+test('отказы сервера объясняются по-русски (403, 429, 400)', () => {
+  assert.match(reportSource, /bug-report-not-allowed[\s\S]{0,80}Вам не выдано право сообщать об ошибках/,
+    '403 — нет права');
+  assert.match(reportSource, /bug-report-rate-limit[\s\S]{0,80}Слишком часто/, '429 — ограничение частоты');
+  assert.match(reportSource, /invalid-bug-report[\s\S]{0,80}проверьте текст/, '400 — неверная жалоба');
+});
+
+test('текст жалобы ограничен 5–4000 символами, ожидание — 2000', () => {
+  assert.match(reportSource, /MESSAGE_MIN = 5/);
+  assert.match(reportSource, /MESSAGE_MAX = 4000/);
+  assert.match(reportSource, /EXPECTED_MAX = 2000/);
+});
+
+test('повтор жалобы помечается «такая уже есть»', () => {
+  assert.match(reportSource, /result\.duplicate \? ' \(такая уже есть\)'/, 'дубль виден человеку');
+  assert.match(reportSource, /'Жалоба ' \+ number \+ ' отправлена'/, 'подтверждение с номером');
+});
+
+test('окно ошибки шлёт ту же жалобу с kind=error и без ожидания', () => {
+  assert.match(reportSource, /kind: 'error'/, 'сбой приложения помечается kind=error');
+  assert.match(reportSource, /expected: '',/, 'у сбоя пустое ожидание');
+  assert.match(reportSource, /root\.sendBugReportFromError = /, 'окно ошибки зовёт отправку по имени');
+  assert.match(lineUi, /error-panel-send/, 'в окне ошибки есть кнопка «Отправить разработчику»');
+  assert.match(lineUi, /Отправить разработчику/);
+  assert.match(lineUi, /window\.sendBugReportFromError\(text\)/, 'нажатие зовёт модуль жалоб');
+  assert.match(lineUi, /sendBtn\.hidden = !allowed/, 'без права 🐞 кнопки нет');
+});
+
+// ---------- личное право ----------
+
+function permissionSandbox(overrides) {
+  const sandbox = Object.assign({
+    state: { users: [] },
+    currentUid: 'u1',
+    currentUserRole: 'master',
+    currentUserStatus: 'active',
+    permissionsLoaded: true,
+    wtSession: null
+  }, overrides || {});
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(permissionsSource, sandbox, { filename: '02-permissions.js' });
+  return sandbox;
+}
+
+test('право 🐞: администратор всегда, остальным — по личной галочке', () => {
+  const adminOk = permissionSandbox({ currentUserRole: 'admin' });
+  assert.equal(adminOk.canBugReport(), true, 'администратору кнопка видна всегда');
+
+  const off = permissionSandbox();
+  assert.equal(off.canBugReport(), false, 'без галочки права нет');
+
+  const on = permissionSandbox({ wtSession: { profile: { uid: 'u1', bugReport: true } } });
+  assert.equal(on.canBugReport(), true, 'галочка в профиле включает право');
+
+  const asString = permissionSandbox({ wtSession: { profile: { uid: 'u1', bugReport: 'true' } } });
+  assert.equal(asString.canBugReport(), true, 'строковый флаг из базы тоже считается');
+
+  const disabled = permissionSandbox({ currentUserStatus: 'disabled', wtSession: { profile: { uid: 'u1', bugReport: true } } });
+  assert.equal(disabled.canBugReport(), false, 'ограниченный доступ отменяет право');
+});
+
+test('право 🐞 не входит в матрицу ролей и отдаётся модулям через window', () => {
+  assert.doesNotMatch(permissionsSource, /'bug_report'|\bbug_report\b(?!')/, 'в матрице прав ролей его нет');
+  assert.match(permissionsSource, /window\.canBugReport = canBugReport/, 'доступно отдельным модулям');
+  assert.match(lineUi, /data-user-bug-report=/, 'галочка есть в строке пользователя');
+  assert.match(lineUi, /runNasAdminAction\('user\.bug_report',\{uid,enabled\}\)/, 'сохраняется операцией доступа');
+  assert.match(lineUi, /u\.bugReport===true\?'checked'/, 'состояние галочки берётся из профиля');
+});
+
+// ---------- админский раздел ----------
+
+test('раздел «Жалобы» читает список и шлёт операции (договор п. 5)', () => {
+  assert.match(adminSource, /'\/api\/v1\/bugs\?status='/, 'GET списка с фильтром по статусу');
+  assert.match(adminSource, /'\/api\/v1\/bugs\/operations'/, 'POST действий администратора');
+  for (const type of ['bug.fix', 'bug.reject', 'bug.duplicate', 'bug.rescore']) {
+    assert.ok(adminSource.includes("'" + type + "'"), 'действие ' + type);
+  }
+  assert.match(adminSource, /newOperationId\(\)/, 'id операции на каждое нажатие');
+});
+
+test('id операции — bugop_ и UUID без дефисов', () => {
+  assert.match(adminSource, /'bugop_' \+ cryptoApi\.randomUUID\(\)\.replace\(\/-\/g, ''\)/);
+  const id = admin.SamosvalBugAdmin.newOperationId();
+  assert.match(id, /^bugop_[0-9a-f]{32}$/, 'формат id операции');
+});
+
+test('ценность и монеты совпадают с договором: 0→0, 1→2, 2→5, 3→10, 4→20, 5→50', () => {
+  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 5, 3: 10, 4: 20, 5: 50 \}/, 'таблица монет');
+  assert.match(adminSource, /\[0, 1, 2, 3, 4, 5\]/, 'выбор ценности 0..5');
+});
+
+test('раздел обновляется раз в 15 секунд и только пока открыт', () => {
+  assert.match(adminSource, /REFRESH_MS = 15000/, 'шаг обновления');
+  assert.match(adminSource, /function sectionOpen\(\)/, 'проверка «вкладка открыта»');
+  assert.match(adminSource, /admin-sub-bugs/, 'раздел ищется по id');
+  assert.match(adminSource, /if \(!sectionOpen\(\)\) \{ stop\(\); return; \}/, 'закрыли вкладку — опрос остановлен');
+});
+
+test('в разделе есть состояние службы, счётчики, шаги, вердикт и оба рейтинга', () => {
+  assert.match(adminSource, /Проверка работает · последний запуск/, 'строка состояния службы');
+  assert.match(adminSource, /Проверка остановлена/, 'красная строка, если служба стоит');
+  assert.match(adminSource, /data-bug-filter=/, 'фильтр по статусам');
+  assert.match(adminSource, /bug-admin-steps/, 'шаги проверки');
+  assert.match(adminSource, /Вердикт: /, 'вердикт проверки');
+  assert.match(adminSource, /Кто нашёл/, 'первый рейтинг');
+  assert.match(adminSource, /Кто исправил/, 'второй рейтинг');
+  assert.match(adminSource, /Монет начислено/, 'блок статистики');
+  assert.match(adminSource, /navAdminBadge/, 'красная точка на кнопке «Админ»');
+  assert.match(adminSource, /kind === 'error'/, 'сбой приложения помечен отдельно');
+});
+
+test('вкладка «🐞 Жалобы» есть в админке и включает модуль разбора', () => {
+  assert.match(shell, /switchAdminTab\('bugs', this\)/, 'кнопка вкладки');
+  assert.match(shell, /🐞 Жалобы/, 'подпись вкладки');
+  assert.match(shell, /id="admin-sub-bugs"/, 'раздел вкладки');
+  assert.match(shell, /id="bugAdminRoot"/, 'место для списка жалоб');
+  assert.match(auth, /tab === 'bugs' && typeof window\.renderBugAdmin === 'function'/, 'переключение вкладки грузит жалобы');
+  assert.match(adminSource, /root\.renderBugAdmin = function/, 'модуль отдаёт renderBugAdmin');
+});
+
+// ---------- сборка ----------
+
+test('модули зарегистрированы в modules.json и порядок совпадает с оболочкой', () => {
+  const names = modules.modules.map(module => module.name);
+  for (const name of ['bug-report-style', 'bug-report', 'bug-report-admin']) {
+    assert.ok(names.includes(name), 'модуль ' + name + ' зарегистрирован');
+  }
+  const byName = Object.fromEntries(modules.modules.map(module => [module.name, module]));
+  assert.equal(byName['bug-report-style'].kind, 'style');
+  assert.deepEqual(byName['bug-report-style'].sources, ['styles/bug-report.css']);
+  assert.equal(byName['bug-report'].kind, 'script');
+  assert.deepEqual(byName['bug-report'].sources, ['features/bug-report.js']);
+  assert.deepEqual(byName['bug-report-admin'].sources, ['features/bug-report-admin.js']);
+
+  const markers = [...shell.matchAll(/<!--\s*[A-Z-]*MODULE:([a-z0-9-]+)\s*-->/g)].map(match => match[1]);
+  assert.deepEqual(markers, names, 'маркеры оболочки идут в том же порядке, что modules.json');
+});
+
+test('стили жалоб используют переменные темы, а не жёсткие цвета', () => {
+  assert.match(css, /\.bug-report-fab/, 'кнопка 🐞');
+  assert.match(css, /\.bug-report-dialog/, 'окно жалобы');
+  assert.match(css, /\.bug-admin/, 'админский раздел');
+  assert.match(css, /var\(--card\)/, 'цвета берутся из темы');
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{6}/, 'жёстких цветов нет — иначе светлая тема ломается');
+});

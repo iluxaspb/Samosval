@@ -20,6 +20,14 @@
       ]
     },
     {
+      "name": "bug-report-style",
+      "kind": "style",
+      "attributes": " id=\"bug-report-style\"",
+      "sources": [
+        "styles/bug-report.css"
+      ]
+    },
+    {
       "name": "core",
       "kind": "script",
       "attributes": "",
@@ -391,6 +399,22 @@
       "sha256": "9c79003890b1835d56bd96862ae13d9edb33404e7f30d4fe303c3ef5fe036c9b",
       "sources": [
         "features/working-test-release.js"
+      ]
+    },
+    {
+      "name": "bug-report",
+      "kind": "script",
+      "attributes": " id=\"test-bug-report\"",
+      "sources": [
+        "features/bug-report.js"
+      ]
+    },
+    {
+      "name": "bug-report-admin",
+      "kind": "script",
+      "attributes": " id=\"test-bug-report-admin\"",
+      "sources": [
+        "features/bug-report-admin.js"
       ]
     },
     {

@@ -19,6 +19,11 @@ const definitions = {
   '012_notifications.sql': ['12903ef44ff385fbb7180c05c8867c2745019bac683b428e78f596cb9d276a36', SAMOSVAL_TEST_COMPACT],
   '013_server_control.sql': ['a327c4625bf54721368ee753d565c2bf98b5b27b073d17dea771ae16d578af29', SAMOSVAL_TEST_COMPACT],
   '018_auth_credentials.sql': ['d08aaab0ad8d011d1f832cdb45daa902279eb6bf4dcf68facc453940893de5c3', RESERVE_COMPACT],
+  // 039 разрешает две тестовые базы: резервную `samosval_test` и базу тестового
+  // канала `samosval_test_clean`. Замена подставляет имя временной базы вместо
+  // последнего литерала — `samosval_test` остаётся, и прогон на временной базе
+  // проходит.
+  '039_bug_reports.sql': ['4544d4ff71126de3608fbdb4b787c02ec66b571c96efd907444f6d84e5aae90c', "current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

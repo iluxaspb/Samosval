@@ -1,0 +1,835 @@
+#!/usr/bin/env node
+// Служба автопроверки жалоб «Самосвал» (тестовый канал working-test).
+//
+// Зачем: пользователь нажимает 🐞 и пишет жалобу, а разбирать её должен не
+// человек, а служба — она сверяет версию/сборку/сервер, ищет слова из жалобы
+// в коде, гоняет один тест рядом с найденным файлом и просит нейросеть дать
+// вердикт. Результат ложится в базу и в общий файл /home/iluxa/samosval-bugs/reports.md.
+//
+// Режимы:
+//   (без флагов) / --once — один проход: взять одну жалобу 'new', проверить, записать;
+//   --watch               — то же в цикле каждые 120 с (для ручного запуска);
+//   --report              — только пересобрать reports.md, без проверки жалоб.
+//
+// Важно: служба НИЧЕГО не меняет в коде и не запускает агентов. Нейросеть —
+// только оценка. Пароль базы берётся из окружения контейнера и никогда не
+// печатается и не пишется в файлы.
+//
+// Договор: docs/bug-report-20261201.md (разделы 4–7).
+
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createHash} from 'node:crypto';
+import {readFile, writeFile, rename, mkdir, readdir} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import path from 'node:path';
+import os from 'node:os';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+const run = promisify(execFile);
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Корень рабочей копии: tools/bug-diagnose.mjs → на уровень выше.
+const REPO = path.resolve(HERE, '..');
+
+// Канал проверки — тестовый (рабочая версия и рабочая база не трогаются).
+const CHANNEL = 'working-test';
+const VERSION_URL = 'https://iluxaspb.github.io/samosval-working-test/version.json';
+const HEALTH_URL = 'https://samosval-test.iluxa.pro/health/ready';
+const REPORTS_DIR = '/home/iluxa/samosval-bugs';
+const REPORTS_FILE = path.join(REPORTS_DIR, 'reports.md');
+
+const API_CONTAINER = 'samosval-api-working-test';
+const PG_CONTAINER = 'samosval-postgres-ubuntu';
+const DEFAULT_WORKSPACE = 'main_workspace';
+
+const GATEWAY_URL = 'http://172.17.0.1:8651/m/it-admin/v1/chat/completions';
+const OPENCODE_CONFIG = path.join(os.homedir(), '.config', 'opencode', 'opencode.json');
+
+const WATCH_INTERVAL_MS = 120000;
+// Зависшая в 'checking' жалоба старше этого срока считается брошенной упавшим
+// процессом и возвращается в 'new' — иначе она застряла бы навсегда.
+const STALE_CHECKING = '15 minutes';
+
+// Стоп-слова: частые слова жалоб, которые не помогают искать код.
+const STOP_WORDS = new Set(['нажал', 'пишет', 'кнопка', 'страница', 'приложение', 'вместо', 'теперь', 'когда', 'очень', 'чтобы', 'этого']);
+
+export const STATUS_LABELS = {new: 'новая', checking: 'проверяется', checked: 'проверено', fixed: 'исправлено', rejected: 'отклонено', duplicate: 'дубль'};
+export const VERDICT_LABELS = {confirmed: 'подтверждается', likely: 'скорее подтверждается', unclear: 'неясно', not_reproduced: 'не воспроизводится'};
+export const SEVERITY_LABELS = {low: 'низкая', medium: 'средняя', high: 'высокая'};
+const SCREEN_LABELS = {line: 'Линия', tabel: 'Таблица', lobby: 'Смена', admin: 'Админ', users: 'Юзеры', settings: 'Настройки', reports: 'Сводка'};
+
+// ───────────────────────── чистые функции (их покрывают тесты) ─────────────────────────
+
+// Слова для поиска в коде: только буквы, длиннее 4 букв (то есть от 5), без
+// стоп-слов, без повторов, не больше limit. Порядок — как в тексте жалобы:
+// человек обычно пишет главное слово первым.
+export function extractKeywords(text, limit = 6) {
+  const words = String(text || '').toLowerCase().match(/[a-zа-яё]{5,}/giu) || [];
+  const out = [];
+  for (const word of words) {
+    if (STOP_WORDS.has(word) || out.includes(word)) continue;
+    out.push(word);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// Ответ нейросети приходит «как получится»: иногда в ```json-обёртке, иногда с
+// пояснением до/после JSON. Поэтому снимаем обёртку, находим первый целый
+// {...} с учётом кавычек и только потом разбираем. Любое поле проверяем:
+// мусор от модели не должен попасть в базу и в вознаграждение.
+export function parseAiAnswer(raw) {
+  const text = String(raw ?? '');
+  const bare = text.replace(/```[a-zA-Z]*\s*/g, '').replace(/```/g, '');
+  const start = bare.indexOf('{');
+  let data = null;
+  if (start >= 0) {
+    const end = findJsonEnd(bare, start);
+    if (end > start) {
+      try { data = JSON.parse(bare.slice(start, end + 1)); } catch { data = null; }
+    }
+  }
+  const pick = (list, value, fallback) => (list.includes(value) ? value : fallback);
+  const verdict = pick(['confirmed', 'likely', 'unclear', 'not_reproduced'], data?.verdict, 'unclear');
+  const severity = pick(['low', 'medium', 'high'], data?.severity, 'low');
+  const rawValue = Number(data?.value);
+  const value = Number.isFinite(rawValue) ? Math.min(5, Math.max(0, Math.round(rawValue))) : 0;
+  const cause = shortText(data?.cause, 600);
+  const nextStep = shortText(data?.next_step ?? data?.nextStep, 600);
+  return {verdict, severity, value, cause, next_step: nextStep, parsed: Boolean(data)};
+}
+
+// Конец JSON-объекта: считаем фигурные скобки, но не внутри строк.
+function findJsonEnd(text, start) {
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function shortText(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+// Номер сборки в жалобе может быть коротким (8 знаков), а в манифесте —
+// полным (16). Сравниваем по общему началу, но не меньше 8 знаков: иначе
+// «совпадением» станет случайный префикс из двух символов.
+export function buildMatches(reported, live) {
+  const a = String(reported || '').trim().toLowerCase();
+  const b = String(live || '').trim().toLowerCase();
+  if (!a || !b) return false;
+  const n = Math.min(a.length, b.length);
+  return n >= 8 && a.slice(0, n) === b.slice(0, n);
+}
+
+// Окружение контейнера приходит как массив строк KEY=VALUE; нужен объект.
+// Значения не логируются — в них есть пароль базы.
+export function parseDockerEnv(lines) {
+  const out = {};
+  for (const line of Array.isArray(lines) ? lines : []) {
+    const text = String(line ?? '');
+    const eq = text.indexOf('=');
+    if (eq <= 0) continue;
+    out[text.slice(0, eq)] = text.slice(eq + 1);
+  }
+  return out;
+}
+
+// hourCycle h23 — чтобы полночь была «00:05», а не «24:05» в некоторых сборках ICU.
+const MSK = new Intl.DateTimeFormat('ru-RU', {timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+
+// Время по Москве в виде «01.12 20:15» — так жалобы читает владелец.
+export function moscowStamp(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const parts = Object.fromEntries(MSK.formatToParts(date).map((p) => [p.type, p.value]));
+  return `${parts.day}.${parts.month} ${parts.hour}:${parts.minute}`;
+}
+
+// Строка шага для консоли и журнала: ✓ прошло, ✗ не прошло, · не проверялось.
+export function formatStep(step) {
+  const mark = step?.ok === true ? '✓' : step?.ok === false ? '✗' : '·';
+  return `${mark} ${step?.stage || 'шаг'}: ${step?.detail || ''}`;
+}
+
+// Заголовок выпуска в записи жалобы: «тест 1.17.9 (41d43733)».
+export function channelLabel(report) {
+  const tech = report?.tech && typeof report.tech === 'object' ? report.tech : {};
+  const version = report?.version || tech.version || '—';
+  const build = String(report?.build || tech.build || '');
+  const channel = report?.channel || tech.channel || CHANNEL;
+  const kind = channel === 'production' ? 'прод' : 'тест';
+  return `${kind} ${version}${build ? ` (${build.slice(0, 8)})` : ''}`;
+}
+
+// Одна запись жалобы по разделу 7 договора.
+export function formatReport(report) {
+  const tech = report?.tech && typeof report.tech === 'object' ? report.tech : {};
+  const screen = report?.screen_title || SCREEN_LABELS[report?.screen] || report?.screen || 'экран';
+  const lines = [];
+  lines.push(`## №${report?.number ?? '?'} · ${moscowStamp(report?.created_at)} · ${screen} · ${channelLabel(report)}`);
+  const referrer = report?.referrer_name ? ` · привёл: ${report.referrer_name}` : '';
+  lines.push(`Автор: ${report?.author_name || '—'} (${report?.author_role || tech.role || '—'})${referrer} · статус: ${STATUS_LABELS[report?.status] || report?.status || '—'}`);
+  lines.push(`«${shortText(report?.message, 500)}»`);
+  const steps = Array.isArray(report?.steps) ? report.steps : [];
+  // Вердикт нейросети показывается отдельной строкой ниже, поэтому в «Проверке»
+  // оставляем только фактические проверки — иначе строка распухает.
+  const facts = steps.filter((step) => step?.stage !== 'нейросеть');
+  if (facts.length) lines.push(`Проверка: ${shortText(facts.map((s) => s.detail).join('; '), 700)}`);
+  const diagnosis = report?.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : null;
+  if (diagnosis?.verdict) {
+    const value = report?.value_score ?? diagnosis.value ?? 0;
+    lines.push(`Вердикт: ${VERDICT_LABELS[diagnosis.verdict] || diagnosis.verdict} · важность ${SEVERITY_LABELS[diagnosis.severity] || diagnosis.severity || '—'} · ценность ${value}`);
+  }
+  if (diagnosis && (diagnosis.cause || diagnosis.next_step)) {
+    lines.push(`Причина: ${shortText(diagnosis.cause, 400) || '—'} Следующий шаг: ${shortText(diagnosis.next_step, 400) || '—'}`);
+  }
+  if (report?.fixer_name || report?.fix_version) {
+    lines.push(`Исправил: ${report.fixer_name || '—'}${report.fix_version ? ` (${report.fix_version})` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+// Файл reports.md целиком. Разделы «Сводка», «В работе», «Проверено»,
+// «Исправлено» — по договору; записи новые сверху. Отклонённые и дубли
+// показываются в «Проверено» со своим статусом: отдельного раздела договор
+// не предусматривает, а прятать их нельзя.
+export function buildMarkdown({reports = [], worker = null, now = new Date()} = {}) {
+  const rows = [...reports].sort((a, b) => time(b?.created_at) - time(a?.created_at));
+  const counts = {new: 0, checking: 0, checked: 0, fixed: 0, rejected: 0, duplicate: 0};
+  let coins = 0;
+  const authors = new Map();
+  for (const row of rows) {
+    counts[row?.status] = (counts[row?.status] || 0) + 1;
+    const reward = Number(row?.reward_coins || 0);
+    coins += reward;
+    const key = row?.uid || '—';
+    const author = authors.get(key) || {name: row?.author_name || '—', reports: 0, confirmed: 0, fixed: 0, coins: 0};
+    author.reports += 1;
+    if (['checked', 'fixed'].includes(row?.status)) author.confirmed += 1;
+    if (row?.status === 'fixed') author.fixed += 1;
+    author.coins += reward;
+    if (author.name === '—' && row?.author_name) author.name = row.author_name;
+    authors.set(key, author);
+  }
+  const top = [...authors.values()].sort((a, b) => b.reports - a.reports || b.coins - a.coins).slice(0, 5);
+
+  const out = [];
+  out.push('# Жалобы «Самосвал»', '');
+  out.push(`Обновлено: ${moscowStamp(now)} (МСК) · всего жалоб: ${rows.length}${workerNote(worker, now)}`, '');
+  out.push('# Сводка', '');
+  out.push(`- новые: ${counts.new} · проверяются: ${counts.checking} · проверено: ${counts.checked} · исправлено: ${counts.fixed} · отклонено: ${counts.rejected} · дубль: ${counts.duplicate}`);
+  out.push(`- монет начислено: ${coins}`);
+  if (top.length) out.push(`- кто находит: ${top.map((a) => `${a.name} — ${a.reports} (исправлено ${a.fixed}, монет ${a.coins})`).join(' · ')}`);
+  else out.push('- кто находит: пока никто');
+
+  const groups = [
+    ['В работе', rows.filter((r) => ['new', 'checking'].includes(r?.status))],
+    ['Проверено', rows.filter((r) => ['checked', 'rejected', 'duplicate'].includes(r?.status))],
+    ['Исправлено', rows.filter((r) => r?.status === 'fixed')],
+  ];
+  for (const [title, list] of groups) {
+    out.push('', `# ${title}`, '');
+    out.push(list.length ? list.map((r) => formatReport(r)).join('\n\n') : '_пока пусто_');
+  }
+  return `${out.join('\n')}\n`;
+}
+
+function workerNote(worker, now) {
+  const at = worker?.last_run_at;
+  if (!at) return ' · служба проверки ещё не запускалась';
+  const age = time(now) - time(at);
+  const stamp = moscowStamp(at);
+  // 10 минут — вдвое больше интервала таймера: пропуск двух запусков подряд
+  // означает, что служба не работает, и это видно прямо в файле.
+  return age <= 10 * 60 * 1000 ? ` · служба проверки: работает (последний запуск ${stamp})` : ` · служба проверки: молчит с ${stamp}`;
+}
+
+function time(value) {
+  const date = value instanceof Date ? value : new Date(value ?? 0);
+  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+}
+
+// ───────────────────────── окружение: docker и база ─────────────────────────
+
+// Окружение контейнера читаем через docker inspect: пароль не дублируется в
+// файлах и не попадает в вывод. Ошибка docker — понятная и без секретов.
+async function readContainerEnv(name) {
+  try {
+    const {stdout} = await run('docker', ['inspect', '-f', '{{json .Config.Env}}', name], {timeout: 15000, maxBuffer: 1 << 20});
+    return parseDockerEnv(JSON.parse(stdout));
+  } catch (error) {
+    throw new Error(`не удалось прочитать окружение контейнера ${name} (docker inspect): ${firstLine(error)}`);
+  }
+}
+
+// Адрес базы: PGHOST в контейнере — имя контейнера, с хоста оно не резолвится,
+// поэтому берём IP из docker inspect.
+async function readPgHost() {
+  try {
+    const {stdout} = await run('docker', ['inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}', PG_CONTAINER], {timeout: 15000, maxBuffer: 1 << 20});
+    const ip = String(stdout).trim().split(/\s+/).find(Boolean);
+    if (!ip) throw new Error('у контейнера нет IP (не запущен?)');
+    return ip;
+  } catch (error) {
+    throw new Error(`не удалось найти контейнер базы ${PG_CONTAINER}: ${firstLine(error)}`);
+  }
+}
+
+async function readConnection() {
+  const env = await readContainerEnv(API_CONTAINER);
+  for (const key of ['POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD']) {
+    if (!env[key]) throw new Error(`в контейнере ${API_CONTAINER} нет переменной ${key}`);
+  }
+  return {
+    host: await readPgHost(),
+    port: Number(env.PGPORT || 5432),
+    // SAMOSVAL_BUG_DB — только для ручной проверки самой службы на отдельной
+    // временной базе: боевой проход всегда берёт базу из окружения контейнера.
+    database: process.env.SAMOSVAL_BUG_DB || env.POSTGRES_DB,
+    user: env.POSTGRES_USER,
+    password: env.POSTGRES_PASSWORD,
+    workspace: env.WORKSPACE_ID || DEFAULT_WORKSPACE,
+  };
+}
+
+// pg берём из server/node_modules — новых зависимостей не ставим.
+async function loadPg() {
+  try {
+    const require = createRequire(path.join(REPO, 'server', 'package.json'));
+    const pgPath = require.resolve('pg');
+    const mod = await import(pathToFileURL(pgPath).href);
+    return mod.default || mod;
+  } catch (error) {
+    throw new Error(`модуль pg не найден в server/node_modules: ${firstLine(error)}`);
+  }
+}
+
+function firstLine(error) {
+  const text = String(error?.stderr || error?.message || error || '').trim();
+  return text.split('\n')[0].slice(0, 300);
+}
+
+// ───────────────────────── шаги проверки ─────────────────────────
+
+async function stepVersion(report) {
+  const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
+  const wantVersion = String(report.version || tech.version || '').trim();
+  const wantBuild = String(report.build || tech.build || '').trim();
+  if (!wantVersion && !wantBuild) return {stage: 'версия', ok: false, detail: 'в жалобе нет версии и сборки'};
+  const live = await fetchJson(`${VERSION_URL}?cb=${Date.now()}`, 10000);
+  const liveVersion = String(live?.version || '');
+  const liveBuild = String(live?.build || '');
+  const versionOk = Boolean(wantVersion) && wantVersion === liveVersion;
+  const buildOk = Boolean(wantBuild) && buildMatches(wantBuild, liveBuild);
+  const parts = [];
+  parts.push(versionOk ? `версия совпадает (${liveVersion})` : `версия в жалобе ${wantVersion || '—'}, на сайте ${liveVersion || '—'}`);
+  parts.push(buildOk ? 'сборка совпадает' : `сборка в жалобе ${wantBuild || '—'}, на сайте ${liveBuild || '—'}`);
+  return {stage: 'версия', ok: versionOk && buildOk, detail: parts.join('; ')};
+}
+
+async function stepBuild(report) {
+  const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
+  const build = String(report.build || tech.build || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{8,64}$/.test(build)) return {stage: 'сборка', ok: false, detail: 'в жалобе нет корректного номера сборки'};
+  const buildRoot = path.join(REPO, 'working-test', 'build');
+  const dirs = await readdir(buildRoot).catch(() => []);
+  const dir = dirs.find((name) => name.toLowerCase().startsWith(build)) || null;
+  if (!dir) return {stage: 'сборка', ok: false, detail: `каталога working-test/build/${build} нет — сборка не сохранилась`};
+
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(path.join(REPO, 'working-test', 'build-manifest.json'), 'utf8'));
+  } catch (error) {
+    return {stage: 'сборка', ok: false, detail: `build-manifest.json не читается: ${firstLine(error)}`};
+  }
+  // Манифест описывает текущий выпуск канала; жалоба со старой сборки получит
+  // честное «не найдена в манифесте», а не ложное совпадение.
+  if (!buildMatches(build, manifest.version)) {
+    return {stage: 'сборка', ok: false, detail: `каталог ${dir} есть, но в build-manifest.json другая сборка (${manifest.version || '—'})`};
+  }
+
+  // Сверяем SHA-256 не больше чем у двух файлов: этого достаточно, чтобы
+  // заметить подмену, и не тормозит проход на больших сборках.
+  const assets = (Array.isArray(manifest.assets) ? manifest.assets : []).slice(0, 2);
+  let checked = 0, matched = 0, broken = 0;
+  for (const asset of assets) {
+    const rel = String(asset?.url || '').replace(/^\.\//, '');
+    if (!rel || !asset.sha256) continue;
+    try {
+      const data = await readFile(path.join(REPO, rel));
+      const sha = createHash('sha256').update(data).digest('hex');
+      checked += 1;
+      if (sha === String(asset.sha256).toLowerCase()) matched += 1; else broken += 1;
+    } catch {
+      broken += 1;
+    }
+  }
+  if (!checked) return {stage: 'сборка', ok: false, detail: `сборка ${dir} в манифесте, но файлы для сверки не найдены`};
+  const ok = broken === 0 && matched > 0;
+  return {stage: 'сборка', ok, detail: `сборка ${dir} найдена, sha256 совпал у ${matched} из ${checked} файлов${broken ? `, не совпал у ${broken}` : ''}`};
+}
+
+async function stepServer() {
+  try {
+    const response = await fetch(HEALTH_URL, {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+    const ok = response.status === 200;
+    return {stage: 'сервер', ok, detail: ok ? 'health/ready отвечает 200' : `health/ready вернул ${response.status}`};
+  } catch (error) {
+    return {stage: 'сервер', ok: false, detail: `health/ready не ответил за 10 с: ${firstLine(error)}`};
+  }
+}
+
+async function stepCode(report) {
+  const words = extractKeywords(`${report.message || ''} ${report.expected || ''}`);
+  if (!words.length) return {step: {stage: 'код', ok: false, detail: 'в тексте жалобы нет слов для поиска'}, files: []};
+  const args = ['grep', '-n', '-i', '-F', ...words.flatMap((word) => ['-e', word]), '--', 'working-test/source', 'server/src', 'tools'];
+  let stdout = '';
+  try {
+    ({stdout} = await run('git', args, {cwd: REPO, timeout: 25000, maxBuffer: 8 << 20}));
+  } catch (error) {
+    // git grep возвращает 1, когда совпадений нет — это не сбой.
+    if (error?.code === 1) stdout = '';
+    else return {step: {stage: 'код', ok: false, detail: `git grep не выполнился: ${firstLine(error)}`}, files: []};
+  }
+  const hits = new Map();
+  for (const line of String(stdout).split('\n')) {
+    if (!line) continue;
+    const file = line.slice(0, line.indexOf(':'));
+    if (!file) continue;
+    hits.set(file, (hits.get(file) || 0) + 1);
+  }
+  if (!hits.size) return {step: {stage: 'код', ok: false, detail: `в коде не найдено: ${words.join(', ')}`}, files: []};
+
+  const top = [...hits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([file]) => file);
+  const described = [];
+  for (const file of top) {
+    let date = '';
+    try {
+      const res = await run('git', ['log', '-1', '--format=%ad', '--date=short', '--', file], {cwd: REPO, timeout: 15000, maxBuffer: 1 << 20});
+      date = String(res.stdout).trim();
+    } catch { date = ''; }
+    described.push(`${file}${date ? ` (последняя правка ${date.slice(8, 10)}.${date.slice(5, 7)})` : ''}`);
+  }
+  return {step: {stage: 'код', ok: true, detail: `в коде найдено: ${described.join(', ')}`}, files: top};
+}
+
+async function stepTest(files) {
+  const tests = new Set();
+  for (const file of files.slice(0, 2)) {
+    const dir = path.dirname(file);
+    const list = await readdir(path.join(REPO, dir)).catch(() => []);
+    for (const name of list) if (name.endsWith('.test.mjs')) tests.add(path.join(dir, name));
+  }
+  if (!tests.size) return {stage: 'тест', ok: null, detail: 'рядом с найденными файлами тестов нет'};
+  const results = [];
+  let allOk = true;
+  for (const test of [...tests].slice(0, 2)) {
+    try {
+      await run(process.execPath, ['--test', test], {cwd: REPO, timeout: 60000, maxBuffer: 4 << 20});
+      results.push(`${test}: прошёл`);
+    } catch (error) {
+      allOk = false;
+      const reason = error?.killed ? 'таймаут 60 с' : `упал (код ${error?.code ?? '?'})`;
+      results.push(`${test}: ${reason}`);
+    }
+  }
+  return {stage: 'тест', ok: allOk, detail: results.join('; ')};
+}
+
+async function stepAi(report, steps) {
+  const key = await readGatewayKey();
+  const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
+  const consoleTail = (Array.isArray(tech.console) ? tech.console : []).slice(-8)
+    .map((row) => `${row?.s || 'log'}: ${shortText(row?.x, 200)}`);
+  const netTail = (Array.isArray(tech.net) ? tech.net : []).slice(-8)
+    .map((row) => `${row?.m || '?'} ${row?.p || '?'} → ${row?.s ?? '?'} (${row?.ms ?? '?'} мс)`);
+  const user = [
+    'Жалоба пользователя приложения «Самосвал» (учёт рейсов самосвалов на стройке).',
+    `Что не так: ${shortText(report.message, 1500)}`,
+    report.expected ? `Что ожидал: ${shortText(report.expected, 800)}` : '',
+    `Экран: ${report.screen_title || report.screen || '—'}, роль: ${report.author_role || tech.role || '—'}, версия: ${report.version || tech.version || '—'}, сборка: ${report.build || tech.build || '—'}`,
+    `Результаты автопроверки: ${steps.map((s) => `${s.stage} — ${s.ok === true ? 'да' : s.ok === false ? 'нет' : 'не проверялось'} (${s.detail})`).join('; ') || 'нет'}`,
+    consoleTail.length ? `Последние ошибки приложения:\n${consoleTail.join('\n')}` : '',
+    netTail.length ? `Последние запросы к серверу:\n${netTail.join('\n')}` : '',
+    'Оцени жалобу и ответь одним JSON-объектом без пояснений:',
+    '{"verdict":"confirmed|likely|unclear|not_reproduced","severity":"low|medium|high","value":0,"cause":"одна-две фразы по-русски","next_step":"что проверить или исправить"}',
+    'value — ценность жалобы для вознаграждения от 0 до 5: 0 — не баг, 5 — серьёзная ошибка, мешающая работе.',
+  ].filter(Boolean).join('\n');
+
+  let content = '';
+  try {
+    const response = await fetch(GATEWAY_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${key}`},
+      body: JSON.stringify({
+        model: 'oc-general',
+        max_tokens: 1200,
+        temperature: 0.2,
+        messages: [
+          {role: 'system', content: 'Ты помощник по разбору жалоб на приложение «Самосвал». Отвечай строго одним JSON-объектом по заданной схеме, без markdown и пояснений.'},
+          {role: 'user', content: user},
+        ],
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) return {step: {stage: 'нейросеть', ok: false, detail: `шлюз ответил ${response.status}`}, answer: null};
+    const body = await response.json();
+    content = body?.choices?.[0]?.message?.content || '';
+  } catch (error) {
+    return {step: {stage: 'нейросеть', ok: false, detail: `запрос к шлюзу не удался: ${firstLine(error)}`}, answer: null};
+  }
+  const answer = parseAiAnswer(content);
+  if (!answer.parsed) return {step: {stage: 'нейросеть', ok: false, detail: 'ответ не разобрался как JSON'}, answer: null};
+  return {step: {stage: 'нейросеть', ok: true, detail: `вердикт «${VERDICT_LABELS[answer.verdict]}», важность ${SEVERITY_LABELS[answer.severity]}, ценность ${answer.value}`}, answer};
+}
+
+// Ключ шлюза лежит в конфигурации OpenCode. В лог и в файлы он не попадает —
+// только в заголовок запроса.
+async function readGatewayKey() {
+  let config;
+  try {
+    config = JSON.parse(await readFile(OPENCODE_CONFIG, 'utf8'));
+  } catch (error) {
+    throw new Error(`не читается ${OPENCODE_CONFIG}: ${firstLine(error)}`);
+  }
+  const key = config?.provider?.['hermes-proxy']?.options?.apiKey;
+  if (!key) throw new Error('в конфигурации OpenCode нет ключа провайдера hermes-proxy');
+  return key;
+}
+
+async function fetchJson(url, timeoutMs) {
+  const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(timeoutMs)});
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+// Один проход: все шаги идут по порядку, сбой шага не роняет проход —
+// он превращается в шаг с ok=false, потому что проверка обязана закончиться.
+async function runChecks(report) {
+  const steps = [];
+  const push = (step) => { steps.push(step); log(formatStep(step)); return step; };
+
+  try { push(await stepVersion(report)); } catch (error) { push({stage: 'версия', ok: false, detail: `не удалось сверить версию: ${firstLine(error)}`}); }
+  try { push(await stepBuild(report)); } catch (error) { push({stage: 'сборка', ok: false, detail: `не удалось проверить сборку: ${firstLine(error)}`}); }
+  try { push(await stepServer()); } catch (error) { push({stage: 'сервер', ok: false, detail: `не удалось проверить сервер: ${firstLine(error)}`}); }
+
+  let files = [];
+  try {
+    const code = await stepCode(report);
+    files = code.files;
+    push(code.step);
+  } catch (error) { push({stage: 'код', ok: false, detail: `поиск в коде не удался: ${firstLine(error)}`}); }
+
+  try { push(await stepTest(files)); } catch (error) { push({stage: 'тест', ok: false, detail: `тест не запустился: ${firstLine(error)}`}); }
+
+  let answer = null;
+  try {
+    const ai = await stepAi(report, steps);
+    answer = ai.answer;
+    push(ai.step);
+  } catch (error) { push({stage: 'нейросеть', ok: false, detail: `нейросеть недоступна: ${firstLine(error)}`}); }
+
+  const diagnosis = {
+    verdict: answer?.verdict || 'unclear',
+    severity: answer?.severity || 'low',
+    value: answer?.value ?? 0,
+    cause: answer?.cause || 'нейросеть не дала ответа',
+    next_step: answer?.next_step || 'разобрать жалобу вручную',
+    steps: steps.map(({stage, detail, ok}) => ({stage, detail, ok})),
+    checkedAt: new Date().toISOString(),
+    source: 'bug-diagnose',
+  };
+  return {steps, diagnosis};
+}
+
+// ───────────────────────── база ─────────────────────────
+//
+// Почему здесь свой SQL, а не server/src/bug-store.mjs: служба — отдельный
+// процесс вне контейнера и должна переживать правки серверных модулей (её
+// нельзя сломать переименованием функции в API-слое). Общий договор — миграция
+// server/sql/039_bug_reports.sql: имена таблиц, колонок и статусов берутся
+// оттуда, а не из кода сервера. Запись результата идёт одной транзакцией, чтобы
+// шаги, вердикт, важность и ценность не разъехались при сбое.
+
+async function ensureTables(pool, workspace) {
+  const {rows} = await pool.query(
+    `SELECT to_regclass('public.bug_reports') IS NOT NULL AS reports,
+            to_regclass('public.bug_report_steps') IS NOT NULL AS steps,
+            to_regclass('public.bug_worker_state') IS NOT NULL AS worker`,
+  );
+  const row = rows[0] || {};
+  if (!row.reports || !row.steps || !row.worker) {
+    throw new Error('таблиц жалоб в базе нет (миграция 039 не выполнена) — проверять нечего');
+  }
+  await pool.query('SELECT 1 FROM bug_reports WHERE workspace_id=$1 LIMIT 1', [workspace]);
+}
+
+// Брошенные проверки возвращаем в очередь: процесс мог упасть между
+// 'checking' и записью результата.
+async function requeueStale(pool, workspace) {
+  const {rowCount} = await pool.query(
+    `UPDATE bug_reports SET status='new', updated_at=now()
+     WHERE workspace_id=$1 AND status='checking' AND updated_at < now() - interval '${STALE_CHECKING}'`,
+    [workspace],
+  );
+  if (rowCount) log(`вернул в очередь зависших проверок: ${rowCount}`);
+}
+
+// Берём ровно одну жалобу и сразу помечаем 'checking' в той же транзакции:
+// SKIP LOCKED не даёт двум проходам схватить одну и ту же запись.
+async function claimReport(pool, workspace) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows} = await client.query(
+      `SELECT report_id, uid, author_name, author_role, referrer_name, screen, screen_title,
+              message, expected, tech, version, build, channel, status, created_at
+       FROM bug_reports
+       WHERE workspace_id=$1 AND status='new'
+       ORDER BY created_at ASC, report_id ASC
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED`,
+      [workspace],
+    );
+    const report = rows[0];
+    if (!report) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    await client.query(
+      `UPDATE bug_reports SET status='checking', updated_at=now() WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id],
+    );
+    // Номер для человека («Жалоба №12») считаем на стороне базы: JS-Date
+    // теряет микросекунды timestamptz, и сравнение дат из приложения могло бы
+    // посчитать номер на единицу меньше.
+    const ordinal = await client.query(
+      `SELECT (SELECT count(*)::int FROM bug_reports x
+               WHERE x.workspace_id=$1 AND (x.created_at, x.report_id) <= (y.created_at, y.report_id)) AS number
+       FROM bug_reports y WHERE y.workspace_id=$1 AND y.report_id=$2`,
+      [workspace, report.report_id],
+    );
+    report.number = ordinal.rows[0]?.number || 1;
+    await client.query('COMMIT');
+    return report;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Живость службы: последний запуск виден в админке и в файле жалоб.
+async function heartbeat(pool, workspace, note, reportId = null) {
+  await pool.query(
+    `INSERT INTO bug_worker_state(workspace_id, last_run_at, last_report_id, note)
+     VALUES ($1, now(), $2, $3)
+     ON CONFLICT(workspace_id) DO UPDATE
+       SET last_run_at=now(),
+           last_report_id=COALESCE(EXCLUDED.last_report_id, bug_worker_state.last_report_id),
+           note=EXCLUDED.note`,
+    [workspace, reportId, note],
+  );
+}
+
+async function saveResult(pool, workspace, report, steps, diagnosis) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM bug_report_steps WHERE workspace_id=$1 AND report_id=$2', [workspace, report.report_id]);
+    for (let i = 0; i < steps.length; i += 1) {
+      await client.query(
+        'INSERT INTO bug_report_steps(workspace_id, report_id, step_no, stage, detail, ok) VALUES ($1,$2,$3,$4,$5,$6)',
+        [workspace, report.report_id, i + 1, steps[i].stage, steps[i].detail, steps[i].ok],
+      );
+    }
+    await client.query(
+      `UPDATE bug_reports
+       SET status='checked', severity=$3, value_score=$4, diagnosis=$5, updated_at=now()
+       WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, diagnosis.severity, diagnosis.value, JSON.stringify(diagnosis)],
+    );
+    await heartbeat(client, workspace, `проверена жалоба №${report.number}`, report.report_id);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Откат захвата: если сохранить результат не удалось, жалоба должна вернуться
+// в очередь, а не остаться в 'checking' до утра.
+// Отдельно про потерю связи с базой: если подключение упало ДО захвата, жалоба
+// осталась 'new' — трогать нечего. Если упало ПОСЛЕ захвата (проверка шла, а
+// сохранить не успели), эта функция возвращает её в 'new'. Если же процесс
+// убили посреди прохода и откатить не успели, жалобу подберёт requeueStale
+// через 15 минут — поэтому брошенных проверок не остаётся.
+async function releaseReport(pool, workspace, reportId) {
+  await pool.query(
+    `UPDATE bug_reports SET status='new', updated_at=now() WHERE workspace_id=$1 AND report_id=$2 AND status='checking'`,
+    [workspace, reportId],
+  );
+}
+
+async function loadReports(pool, workspace) {
+  // 500 последних жалоб — файл не должен расти бесконечно; старые записи
+  // остаются в базе и видны в админке.
+  const {rows} = await pool.query(
+    `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
+            r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.severity,
+            r.value_score, r.reward_coins, r.fixer_name, r.fix_version, r.diagnosis, r.created_at, r.updated_at,
+            (SELECT count(*)::int FROM bug_reports x WHERE x.workspace_id=r.workspace_id AND x.created_at <= r.created_at) AS number
+     FROM bug_reports r
+     WHERE r.workspace_id=$1
+     ORDER BY r.created_at DESC
+     LIMIT 500`,
+    [workspace],
+  );
+  const steps = await pool.query(
+    `SELECT s.report_id, s.stage, s.detail, s.ok, s.at
+     FROM bug_report_steps s
+     JOIN bug_reports r ON r.workspace_id=s.workspace_id AND r.report_id=s.report_id
+     WHERE s.workspace_id=$1
+     ORDER BY s.report_id, s.step_no`,
+    [workspace],
+  );
+  const byReport = new Map();
+  for (const row of steps.rows) {
+    if (!byReport.has(row.report_id)) byReport.set(row.report_id, []);
+    byReport.get(row.report_id).push({stage: row.stage, detail: row.detail, ok: row.ok, at: row.at});
+  }
+  return rows.map((row) => ({...row, steps: byReport.get(row.report_id) || []}));
+}
+
+async function readWorker(pool, workspace) {
+  const {rows} = await pool.query('SELECT last_run_at, last_report_id, note FROM bug_worker_state WHERE workspace_id=$1', [workspace]);
+  return rows[0] || null;
+}
+
+// Файл жалоб пересобирается целиком: так не бывает расхождений между базой и
+// файлом. Пишем через временный файл и rename — читатель не увидит половину.
+async function rebuildReport(pool, workspace) {
+  const [reports, worker] = await Promise.all([loadReports(pool, workspace), readWorker(pool, workspace)]);
+  const markdown = buildMarkdown({reports, worker, now: new Date()});
+  await mkdir(REPORTS_DIR, {recursive: true});
+  const tmp = `${REPORTS_FILE}.tmp`;
+  await writeFile(tmp, markdown, 'utf8');
+  await rename(tmp, REPORTS_FILE);
+  log(`файл жалоб обновлён: ${reports.length} записей`);
+  return reports.length;
+}
+
+// ───────────────────────── проход и режимы ─────────────────────────
+
+async function runOnce({reportOnly = false} = {}) {
+  const conn = await readConnection();
+  const {Pool} = await loadPg();
+  const pool = new Pool({
+    host: conn.host,
+    port: conn.port,
+    database: conn.database,
+    user: conn.user,
+    password: conn.password,
+    max: 2,
+    connectionTimeoutMillis: 8000,
+    statement_timeout: 20000,
+  });
+  try {
+    await ensureTables(pool, conn.workspace);
+    if (reportOnly) {
+      await rebuildReport(pool, conn.workspace);
+      return {ok: true, checked: 0};
+    }
+    await requeueStale(pool, conn.workspace);
+    const report = await claimReport(pool, conn.workspace);
+    if (!report) {
+      await heartbeat(pool, conn.workspace, 'новых жалоб нет');
+      log('новых жалоб нет');
+      return {ok: true, checked: 0};
+    }
+    log(`проверяю жалобу №${report.number} (экран ${report.screen || '—'}, роль ${report.author_role || '—'})`);
+    const {steps, diagnosis} = await runChecks(report);
+    try {
+      await saveResult(pool, conn.workspace, report, steps, diagnosis);
+    } catch (error) {
+      await releaseReport(pool, conn.workspace, report.report_id).catch(() => {});
+      throw new Error(`не удалось сохранить результат проверки: ${firstLine(error)}`);
+    }
+    log(`жалоба №${report.number}: ${diagnosis.verdict}, ценность ${diagnosis.value}`);
+
+    // Пересборка файла не должна считаться частью проверки: жалоба уже сохранена.
+    try {
+      await rebuildReport(pool, conn.workspace);
+    } catch (error) {
+      log(`файл жалоб не пересобрался: ${firstLine(error)}`);
+    }
+    return {ok: true, checked: 1};
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
+function log(message) {
+  const stamp = new Date().toLocaleTimeString('ru-RU', {timeZone: 'Europe/Moscow', hour12: false});
+  console.log(`[${stamp}] ${message}`);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const args = process.argv.slice(2);
+  const watch = args.includes('--watch');
+  const reportOnly = args.includes('--report');
+
+  if (!watch) {
+    try {
+      await runOnce({reportOnly});
+      process.exitCode = 0;
+    } catch (error) {
+      log(`ошибка: ${firstLine(error)}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  // Цикл для ручного запуска: ошибка прохода не останавливает службу —
+  // следующая попытка через интервал.
+  let stopping = false;
+  const stop = () => { stopping = true; };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  while (!stopping) {
+    try {
+      await runOnce({reportOnly});
+    } catch (error) {
+      log(`ошибка прохода: ${firstLine(error)}`);
+    }
+    if (stopping) break;
+    await sleep(WATCH_INTERVAL_MS);
+  }
+  log('остановлено');
+}
+
+// Запуск только когда файл вызван напрямую: тесты импортируют чистые функции
+// и не должны трогать docker, базу и сеть.
+const invokedDirectly = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+if (invokedDirectly) main();

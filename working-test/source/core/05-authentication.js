@@ -717,6 +717,9 @@
     if (tab === 'lobby' && typeof window.renderLobbySectionsAdmin === 'function') window.renderLobbySectionsAdmin();
     // Ссылки и QR-коды «Поделиться приложением» (54-share-app.js).
     if (tab === 'share' && typeof window.renderShareAppAdmin === 'function') window.renderShareAppAdmin();
+    // Жалобы пользователей (features/bug-report-admin.js): список грузим сразу
+    // при открытии вкладки, дальше модуль сам обновляет его, пока раздел открыт.
+    if (tab === 'bugs' && typeof window.renderBugAdmin === 'function') window.renderBugAdmin();
   }
 
   // Регистрация обработчика откладывается до конца загрузки документа:

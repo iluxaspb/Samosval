@@ -233,8 +233,10 @@ export async function readMembers(pool,uid){
     // Отладочные учётки ролей (profile.debugAccount) существуют только на
     // тестовой линии и не должны попадать в общий список пользователей: их
     // видит лишь администратор в панели доступа (readAdministration).
-    const rows=(await client.query("SELECT uid,email,display_name,role,status FROM app_users WHERE status IN ('active','disabled') AND profile->>'deleted' IS DISTINCT FROM 'true' AND COALESCE(profile->>'debugAccount','false')<>'true' ORDER BY uid")).rows;
-    await client.query('COMMIT');return {format:'samosval-members',version:1,source:'ubuntu',members:rows.map(r=>({uid:r.uid,email:r.email,nickname:r.display_name,role:r.role,status:r.status}))};
+    const rows=(await client.query("SELECT uid,email,display_name,role,status,profile FROM app_users WHERE status IN ('active','disabled') AND profile->>'deleted' IS DISTINCT FROM 'true' AND COALESCE(profile->>'debugAccount','false')<>'true' ORDER BY uid")).rows;
+    await client.query('COMMIT');return {format:'samosval-members',version:1,source:'ubuntu',members:rows.map(r=>({uid:r.uid,email:r.email,nickname:r.display_name,role:r.role,status:r.status,
+      // Галочка 🐞 в строке пользователя читается из этого поля (договор §2).
+      bugReport:r.profile?.bugReport===true}))};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 export async function readAdministration(pool,uid){
@@ -295,7 +297,7 @@ export async function identityOperation(pool,uid,input){
       }else if(op.type==='user.nickname'){
         changed.display_name=op.nickname||defaultNickname(target.email);
       }else{
-        if((target.protected||target.uid===state.owner_uid)&&(op.type==='user.delete'||op.type==='user.role'&&op.role!=='admin'||op.type==='user.access'&&!op.enabled))throw fail('protected-owner',409);
+        if((target.protected||target.uid===state.owner_uid)&&(op.type==='user.delete'||op.type==='user.role'&&op.role!=='admin'||op.type==='user.access'&&!op.enabled||op.type==='user.bug_report'&&!op.enabled))throw fail('protected-owner',409);
         if(op.uid===uid&&(op.type==='user.delete'||op.type==='user.role'&&op.role!=='admin'||op.type==='user.access'&&!op.enabled))throw fail('self-access-change',409);
         if(target.profile.deleted&&op.type!=='user.restore')throw fail('account-deleted',409);
         if(op.type==='user.role')changed.role=op.role;
@@ -303,6 +305,9 @@ export async function identityOperation(pool,uid,input){
           if(target.status==='pending')throw fail('pending-requires-decision',409);
           changed.status=op.enabled?'active':'disabled';if(op.enabled)changed.profile.rejectionReason=null;
         }
+        // Кнопка 🐞: право личное, роль и доступ не меняются. Снять с себя
+        // можно (это не доступ), защита владельца — как у user.access.
+        if(op.type==='user.bug_report')changed.profile.bugReport=op.enabled;
         if(op.type==='user.delete'){
           changed.status='disabled';changed.profile.deleted=true;
           if(op.hard!==false)changed.profile.hardDeleted=true;
