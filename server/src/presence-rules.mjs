@@ -129,6 +129,10 @@ export function buildPresenceOverview({ actorRole, now = Date.now(), shifts = []
       shiftKind: row.shiftKind === 'night' ? 'night' : 'day',
       workDate: typeof row.workDate === 'string' ? row.workDate : null,
       ownerName: typeof row.ownerName === 'string' ? row.ownerName : null,
+      // Хозяин смены нужен клиенту, чтобы показать «Хозяин · Вы» и открыть
+      // управление сменными правами только тем, кому это можно (решение
+      // владельца 01.12.2026).
+      ownerUid: typeof row.ownerUid === 'string' && row.ownerUid ? row.ownerUid : null,
       online: 0,
       members: [],
     });

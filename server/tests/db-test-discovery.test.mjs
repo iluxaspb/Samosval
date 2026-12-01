@@ -50,9 +50,13 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // presence db root (migration 036, «кто сейчас онлайн», этап 2).
   // 119 = 117 + the lobby-sections rules unit root and its db root
   // (migration 037, настройка приветственного экрана по ролям, этап 3).
-  assert.equal(discovery.roots.length, 119);
+  // 121 = 119 + the shift-owner rights unit root (GAI masking) and its db root
+  // (migration 038, права «Хозяин смены», этап 2, решения владельца 01.12.2026).
+  assert.equal(discovery.roots.length, 121);
   assert.ok(discovery.roots.some(item => item.file === 'tests/lobby-sections-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/v2-lobby-sections-db.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/archive-gai-mask.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/v2-shift-member-rights-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/presence-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/game-visibility.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/v2-presence-db.test.mjs'));

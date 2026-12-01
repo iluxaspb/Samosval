@@ -265,6 +265,7 @@ export async function readPresenceOverview(pool, actor, options = {}) {
         shiftKind: row.shift_type,
         workDate: row.work_date,
         ownerName: row.owner_name,
+        ownerUid: row.owner_uid,
       })),
       members: memberRows.map(row => ({
         shiftId: row.shift_id,

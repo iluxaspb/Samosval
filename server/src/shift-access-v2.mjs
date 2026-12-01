@@ -1,5 +1,6 @@
 import { v2Error } from './v2-errors.mjs';
-import { ROLES } from './identity-rules.mjs';
+import { ROLES, OWNER_KEY } from './identity-rules.mjs';
+import { hasShiftOwnerColumns } from './shift-owner-columns.mjs';
 
 // Parallel shift authorization (design §6, plan Task 17).
 //
@@ -136,6 +137,110 @@ export async function hasAnyRight(client, role, rights, {share = true} = {}) {
   return rows.some(row => row.allowed === true);
 }
 
+// Хозяин смены (решение владельца 01.12.2026): до первой передачи хозяйства им
+// считается автор смены, поэтому читаем ровно то же выражение, что и presence.
+// `owner_uid` появился в миграции 035. На базе без неё (более старый стенд,
+// промежуточный прогон) хозяином остаётся автор смены — `opened_by_uid`, — и
+// расширение `shift_owner` не включается ни у кого, пока колонки нет.
+export async function shiftOwnerUid(client, workspaceId, shiftId) {
+  const expression = (await hasShiftOwnerColumns(client))
+    ? 'COALESCE(owner_uid, opened_by_uid)'
+    : 'opened_by_uid';
+  const row = (await client.query(
+    `SELECT ${expression} AS owner_uid
+       FROM shifts WHERE workspace_id=$1 AND shift_id=$2`,
+    [workspaceId, shiftId],
+  )).rows[0];
+  return row && typeof row.owner_uid === 'string' && row.owner_uid ? row.owner_uid : null;
+}
+
+// Таблица личных прав появилась в миграции 038. Пока её нет, набор хозяина
+// работает, а личных прав нет: запрос к несуществующей таблице уронил бы
+// старые стенды, где 038 ещё не применена.
+const memberRightsTables = new WeakMap();
+async function hasMemberRightsTable(client) {
+  const known = memberRightsTables.get(client);
+  if (known !== undefined) return known;
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM information_schema.tables
+      WHERE table_schema='public' AND table_name='shift_member_rights'`,
+  );
+  const present = rowCount > 0;
+  memberRightsTables.set(client, present);
+  return present;
+}
+
+// Действующие права человека В ЭТОЙ смене.
+//
+//   роль (role_permissions)                      — база, как раньше;
+//   + shift_owner, если он хозяин этой смены     — «стал хозяином, права шире»;
+//   + личные права пары «хозяин + человек»       — выданное хозяином;
+//   − личный запрет                              — отобранное хозяином.
+//
+// Ключевое ограничение из слова владельца: расширение живёт ТОЛЬКО в границах
+// своей смены. Поэтому набор `shift_owner` подмешивается здесь, по конкретному
+// `shiftId`, и никогда не попадает в профиль или в роль пользователя. Хозяин
+// чужой смены получит обычные права своей роли.
+//
+// Личные права ограничены набором хозяина: выдать больше, чем хозяин имеет сам,
+// нельзя — иначе мастер в поле раздал бы себе через другого админские права.
+export async function effectiveRights(client, options) {
+  const input = options ?? {};
+  const workspaceId = requireId(input.workspaceId, 'workspaceId');
+  const shiftId = requireId(input.shiftId, 'shiftId');
+  const uid = requireId(input.uid, 'uid');
+  const role = input.role;
+  if (!ROLES.includes(role)) throw v2Error('invalid-command', 400, { field: 'role' });
+  if (role === 'admin') return { all: true, actions: null, owner: false, ownerUid: null };
+
+  const base = (await client.query(
+    'SELECT action,allowed FROM role_permissions WHERE role=$1',
+    [role],
+  )).rows;
+  const actions = new Set(base.filter(row => row.allowed === true).map(row => row.action));
+
+  const ownerUid = await shiftOwnerUid(client, workspaceId, shiftId);
+  const isOwner = !!ownerUid && ownerUid === uid;
+  if (isOwner) {
+    const ownerRows = (await client.query(
+      'SELECT action,allowed FROM role_permissions WHERE role=$1',
+      [OWNER_KEY],
+    )).rows;
+    for (const row of ownerRows) if (row.allowed === true) actions.add(row.action);
+    return { all: false, actions, owner: true, ownerUid };
+  }
+  if (ownerUid && await hasMemberRightsTable(client)) {
+    const overrides = (await client.query(
+      `SELECT action,allowed FROM shift_member_rights
+        WHERE workspace_id=$1 AND owner_uid=$2 AND member_uid=$3`,
+      [workspaceId, ownerUid, uid],
+    )).rows;
+    if (overrides.length) {
+      const cap = new Set((await client.query(
+        'SELECT action FROM role_permissions WHERE role=$1 AND allowed=true',
+        [OWNER_KEY],
+      )).rows.map(row => row.action));
+      for (const row of overrides) {
+        if (row.allowed === true) { if (cap.has(row.action)) actions.add(row.action); }
+        else actions.delete(row.action);
+      }
+    }
+  }
+  return { all: false, actions, owner: false, ownerUid };
+}
+
+// Один и тот же ответ на «есть ли право» для всех веток authorizeShift.
+function granted(rights, right) {
+  if (!rights) return false;
+  if (rights.all) return true;
+  return rights.actions instanceof Set && rights.actions.has(right);
+}
+function anyGranted(rights, list) {
+  if (!rights) return false;
+  if (rights.all) return true;
+  return list.some(right => granted(rights, right));
+}
+
 // Lifecycle gate: active accepts everything, closing accepts only the actions
 // marked allowed, and a closed/historical shift answers 410 for every command
 // except the close actions, whose domain owns the terminal answer.
@@ -191,8 +296,9 @@ export async function authorizeShift(client, actor, options) {
     if (!admin && !FORCE_TRANSFER_ROLES.includes(who.role)) {
       throw v2Error('forbidden', 403, { reason: 'force-transfer-role' });
     }
-    if (!admin && !(await hasAnyRight(client, who.role, spec.rights))) {
-      throw v2Error('forbidden', 403, { reason: 'missing-right' });
+    if (!admin) {
+      const rights = await effectiveRights(client, { workspaceId, shiftId, uid: who.uid, role: who.role });
+      if (!anyGranted(rights, spec.rights)) throw v2Error('forbidden', 403, { reason: 'missing-right' });
     }
     // Senior needs the destination membership; the source is reachable through
     // this cross-shift right alone.
@@ -222,9 +328,8 @@ export async function authorizeShift(client, actor, options) {
       membership = sourceMembership ?? await loadMembership(client, workspaceId, destinationShift.shiftId, who.uid);
       if (!membership) throw v2Error('not-shift-member', 403, { shiftId });
       via = sourceMembership ? 'source' : 'destination';
-      if (!(await hasAnyRight(client, who.role, [right]))) {
-        throw v2Error('forbidden', 403, { reason: 'missing-right' });
-      }
+      const rights = await effectiveRights(client, { workspaceId, shiftId, uid: who.uid, role: who.role });
+      if (!granted(rights, right)) throw v2Error('forbidden', 403, { reason: 'missing-right' });
     }
     requireOpenLifecycle(shift, input.action, spec.closing, spec.terminal);
     requireOpenLifecycle(destinationShift, input.action, spec.closing, spec.terminal);
@@ -240,9 +345,8 @@ export async function authorizeShift(client, actor, options) {
       if (input.action === 'shift.read') throw v2Error('shift-not-visible', 404, { shiftId });
       throw v2Error('not-shift-member', 403, { shiftId });
     }
-    if (!(await hasAnyRight(client, who.role, spec.rights))) {
-      throw v2Error('forbidden', 403, { reason: 'missing-right' });
-    }
+    const rights = await effectiveRights(client, { workspaceId, shiftId, uid: who.uid, role: who.role });
+    if (!anyGranted(rights, spec.rights)) throw v2Error('forbidden', 403, { reason: 'missing-right' });
   }
   requireOpenLifecycle(shift, input.action, spec.closing, spec.terminal);
   return { shift, membership, via: admin ? 'admin' : 'shift' };

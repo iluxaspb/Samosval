@@ -172,8 +172,40 @@
     const kindNode = document.getElementById('shiftKind');
     if (kindNode) { const kind = shiftHeaderKind(); kindNode.textContent = kind; kindNode.hidden = !kind; kindNode.title = kind === '🌙' ? 'Ночная смена' : kind === '☀️' ? 'Дневная смена' : 'Тип смены'; }
     document.getElementById('headerObject').textContent = 'Объект: ' + o;
+    renderShiftMyRights();
     document.getElementById('activeLineCount').textContent = act + ' маш.'; document.getElementById('totalTrips').textContent = stdLogs.length; document.getElementById('totalVolume').textContent = v + ' м³';
     const tabelCounts=document.getElementById('tabelV2Counts');if(tabelCounts&&permissionsLoaded&&hasTabAccess('timesheet'))import(new URL('./working-test/tabel-v2/summary.mjs',document.baseURI).href).then(m=>m.updateHeader(isNasRuntime()?nasTabelHost():{session:()=>({projectId:firebaseConfig.projectId,workspaceId:WORKSPACE_ID,uid:currentUid,role:currentUserRole,active:currentUserStatus==='active',view:hasTabAccess('timesheet')}),snapshot:()=>({shift:state.shift,trucks:state.trucks,statuses:state.truckStatus,logs:state.logs,audit:state.audit,lineAudit:state.lineAudit,archive:state.archive})},tabelCounts)).catch(()=>{tabelCounts.hidden=true;});else if(tabelCounts)tabelCounts.hidden=true;
+  }
+
+  // Личные права в этой смене (решение владельца 01.12.2026): «Ваши права:
+  // Погрузка, ТТН». Строка нужна, чтобы человек понимал, почему у него есть
+  // кнопка, которой нет у коллег. Пусто — строки нет: обычная роль ничего не
+  // показывает, чтобы шапка не пухла.
+  const SHIFT_RIGHT_LABELS = {
+    action_arrive: 'приезд', action_load: 'погрузка', action_ttn: 'ТТН',
+    action_no_return: 'без возврата', line_timer_reset: 'сброс таймера',
+    edit_line: 'правка линии', close_shift: 'закрытие смены',
+    start_shift: 'открытие смены', undo_action: 'отмена действия',
+    edit_logs: 'правка рейсов', manage_trucks: 'техника', manage_objects: 'объекты',
+    view_gai_report: 'листочки ГАИ', view_card_stats: 'статистика карточки',
+    view_truck_phone: 'телефоны самосвалов', timesheet_edit: 'правка табеля'
+  };
+  function renderShiftMyRights() {
+    const node = document.getElementById('shiftMyRights');
+    if (!node) return;
+    const own = typeof shiftMemberSelfRights === 'object' && shiftMemberSelfRights ? shiftMemberSelfRights : {granted: [], denied: []};
+    const granted = Array.isArray(own.granted) ? own.granted : [];
+    const denied = Array.isArray(own.denied) ? own.denied : [];
+    const label = action => SHIFT_RIGHT_LABELS[action] || String(action).replace(/^action_/, '').replace(/_/g, ' ');
+    if (!granted.length && !denied.length) { node.hidden = true; node.textContent = ''; node.removeAttribute('title'); return; }
+    const plus = granted.map(label);
+    const minus = denied.map(label);
+    const parts = [];
+    if (plus.length) parts.push('выдано: ' + plus.join(', '));
+    if (minus.length) parts.push('отобрано: ' + minus.join(', '));
+    node.textContent = 'Права: ' + (plus.length ? plus.join(', ') : minus.length ? 'как у роли, кроме ' + minus.join(', ') : '');
+    node.title = 'Ваши права в этой смене — ' + parts.join('; ');
+    node.hidden = false;
   }
 
   function tickTimers() {
@@ -393,9 +425,13 @@
   }
   function renderPermissionsMatrix(){
     const role=document.getElementById('permRoleSelect').value,config=permissionsConfig[role]||{tabs:[],actions:[]},cont=document.getElementById('permissionsMatrixContainer');
-    const groups=[['Смена и линия',['start_shift','close_shift','edit_line']],['Работа самосвалов',['action_arrive','action_load','action_ttn','action_no_return','line_timer_reset']],['Последнее действие в статусе',['undo_action','undo_any']],['Журнал отмены и восстановления',['history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any']],['Данные и архив',['edit_logs','manage_trucks','manage_objects','archive_edit','archive_delete','import_backup']],['Отображение',['view_card_stats','view_header','view_gai_report','view_reis_in_ticker']]];
+    // «Хозяин смены» — не роль пользователя, а набор прав, который включается
+    // только в смене, которой человек ведёт (решение владельца 01.12.2026).
+    // Поэтому он живёт отдельной группой в списке и с отдельной подписью.
+    const isOwnerRole=role==='shift_owner';
+    const groups=[['Смена и линия',['start_shift','close_shift','edit_line','manage_shift_members']],['Работа самосвалов',['action_arrive','action_load','action_ttn','action_no_return','line_timer_reset']],['Последнее действие в статусе',['undo_action','undo_any']],['Журнал отмены и восстановления',['history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any']],['Данные и архив',['edit_logs','manage_trucks','manage_objects','archive_edit','archive_delete','import_backup']],['Отображение',['view_card_stats','view_header','view_gai_report','view_reis_in_ticker']]];
     const known=new Set(groups.flatMap(g=>g[1])),extra=[...new Set([...ALL_ACTIONS,...(config.actions||[])])].filter(x=>!known.has(x)&&!x.startsWith('tabel_tab_'));if(extra.length)groups.push(['Другие возможности',extra]);
-    cont.innerHTML='<input id="permissionSearch" class="form-control" type="search" placeholder="Найти право…" aria-label="Поиск прав" style="margin-bottom:12px"><p style="color:var(--muted);font-size:12px">Администратор имеет полный доступ. Новые права журнала у остальных ролей выключены, пока вы их не включите. Изменения применяются кнопкой сохранения.</p>';
+    cont.innerHTML='<input id="permissionSearch" class="form-control" type="search" placeholder="Найти право…" aria-label="Поиск прав" style="margin-bottom:12px"><p style="color:var(--muted);font-size:12px">'+(isOwnerRole?'Права хозяина смены. Он может делать это сам и выдавать участникам — но не больше. Действуют только в смене, которой он ведёт; вне смены и в чужих сменах прав нет.':'Администратор имеет полный доступ. Новые права журнала у остальных ролей выключены, пока вы их не включите. Изменения применяются кнопкой сохранения.')+'</p>';
     function section(title,ids,type,labels,selected){const block=document.createElement('section');block.className='perm-group';const h=document.createElement('div');h.className='perm-group-header';h.textContent=title;block.append(h);const list=document.createElement('div');list.className='perm-list';for(const id of ids){const label=document.createElement('label');label.className='perm-item';label.dataset.search=(title+' '+(labels[id]||id)).toLowerCase();const input=document.createElement('input');input.type='checkbox';input.dataset.type=type;input.value=id;input.checked=selected.includes(id);label.append(input,document.createTextNode(' '+(labels[id]||id)));list.append(label);}block.append(list);cont.append(block);}
     section('Доступные вкладки',ALL_TABS.filter(t=>t!=='admin'),'tab',TAB_LABELS,config.tabs||[]);for(const [title,ids] of groups)section(title,ids,'action',ACTION_LABELS,config.actions||[]);
     // Табель: гранулярные вкладки. Пока роли не выдано ни одного права tabel_tab_*,
@@ -419,6 +455,25 @@
         list.append(label);
       }
       block.append(list);cont.append(block);
+    }
+    if(isOwnerRole){
+      // Три права хозяина не делегируются: добавлять/убирать людей он может
+      // сам, но выдать это участнику нельзя. В матрице они под замком, чтобы
+      // администратор не искал, почему галочка «не сохраняется».
+      const lock=cont.querySelector('input[data-type="action"][value="manage_shift_members"]');
+      if(lock){
+        lock.checked=true;lock.disabled=true;
+        const mark=document.createElement('span');mark.textContent=' 🔒 только хозяин';mark.style='color:var(--muted);font-size:12px';
+        lock.parentElement.append(mark);
+      }
+      const block=document.createElement('section');block.className='perm-group';
+      const h=document.createElement('div');h.className='perm-group-header';h.textContent='Управление сменой';block.append(h);
+      const list=document.createElement('div');list.className='perm-list';
+      const label=document.createElement('label');label.className='perm-item';label.dataset.search='хозяин отбирать права отобрать';
+      const input=document.createElement('input');input.type='checkbox';input.dataset.type='action';input.value='shift_owner_revoke';
+      input.checked=(config.switches||[]).includes('shift_owner_revoke');
+      label.append(input,document.createTextNode(' Хозяин может отбирать права (не только выдавать)'));
+      list.append(label);block.append(list);cont.append(block);
     }
     document.getElementById('permissionSearch').oninput=e=>{const q=e.target.value.trim().toLowerCase();cont.querySelectorAll('.perm-item').forEach(x=>x.hidden=!x.dataset.search.includes(q));cont.querySelectorAll('.perm-group').forEach(x=>x.hidden=![...x.querySelectorAll('.perm-item')].some(l=>!l.hidden));};
   }
@@ -681,6 +736,10 @@
   function toggleSetting(k,v) { settings[k]=v; localStorage.setItem('working-test-settings', JSON.stringify(settings)); }
 
   function renderAll() {
+    // Сменные права (решение владельца 01.12.2026): при смене смены набор
+    // «кто я в этой смене» читается заново. Сама функция решает, нужен ли
+    // запрос: повторяется он не чаще раза в минуту на смену.
+    window.__wtRefreshShiftMemberSelfRights?.();
     renderHeaderStats();
     // П4: перерисовка линии идёт через расписание, чтобы уважать удержания.
     if (hasTabAccess('line')) scheduleRenderLine();

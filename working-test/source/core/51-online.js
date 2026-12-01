@@ -168,6 +168,11 @@
         kind: 'shift',
         title: shiftTitle(shift),
         online: onlineCountOf(shift, membersOf(shift)),
+        // Хозяин смены и её id нужны управлению сменными правами (решение
+        // владельца 01.12.2026): карточка прав открывается только в своей смене.
+        shiftId: isNonEmptyString(shift.shiftId) ? shift.shiftId : '',
+        ownerUid: isNonEmptyString(shift.ownerUid) ? shift.ownerUid : '',
+        ownerName: isNonEmptyString(shift.ownerName) ? shift.ownerName : '',
         people: people
       });
     }
@@ -211,6 +216,11 @@
     const readRequests = typeof config.requests === 'function' ? config.requests : function () { return []; };
     const decideRequest = typeof config.onDecide === 'function' ? config.onDecide : null;
     const refreshMs = Number.isSafeInteger(config.refreshMs) && config.refreshMs >= 1000 ? config.refreshMs : REFRESH_MS;
+    // Сменные права (решение владельца 01.12.2026): хозяин смены раздаёт их
+    // участникам прямо здесь. Экран ничего не решает: список доступных прав и
+    // выданное приходит с сервера, сохранение уходит его же командой.
+    const me = typeof config.me === 'function' ? config.me : function () { return null; };
+    const saveRights = typeof config.onSaveRights === 'function' ? config.onSaveRights : null;
 
     const state = {
       open: false,
@@ -228,7 +238,18 @@
       // Ожидающие заявки и ключ той, по которой сейчас идёт решение: во время
       // запроса её кнопки гаснут, чтобы не отправить команду дважды.
       requests: [],
-      deciding: ''
+      deciding: '',
+      // Сменные права: какие действия вообще бывают в смене, кто их выдал и
+      // какая карточка человека сейчас раскрыта.
+      rightsActions: [],
+      rights: {},
+      rightsOwner: {},
+      rightsShift: '',
+      rightsOpen: '',
+      rightsBusy: '',
+      // Переключатель «хозяин может отбирать права» (по умолчанию да).
+      // Если админ его снял, выключать права нельзя — сервер откажет.
+      rightsCanRevoke: true
     };
 
     function onlineNow() {
@@ -268,16 +289,161 @@
       return row;
     }
 
+    // Кто может править сменные права: админ — везде, хозяин — только в своей
+    // смене. Роль берём из сеанса, хозяйство — из ответа сервера по смене.
+    function canManageGroup(group) {
+      if (!saveRights || group.kind !== 'shift' || !group.shiftId) return false;
+      const user = me();
+      if (!user || !isNonEmptyString(user.uid)) return false;
+      if (user.role === 'admin') return true;
+      return !!group.ownerUid && group.ownerUid === user.uid;
+    }
+
+    const RIGHT_LABELS = {
+      action_arrive: 'Приехал',
+      action_load: 'Погрузка',
+      action_ttn: 'ТТН',
+      action_no_return: 'Без возврата',
+      line_timer_reset: 'Сброс таймера',
+      edit_line: 'Правка линии',
+      close_shift: 'Закрыть смену',
+      start_shift: 'Открыть смену',
+      undo_action: 'Отмена действия',
+      edit_logs: 'Правка рейсов',
+      manage_trucks: 'Техника',
+      manage_objects: 'Объекты',
+      view_gai_report: 'Листочки ГАИ',
+      view_card_stats: 'Статистика карточки',
+      view_truck_phone: 'Телефоны самосвалов',
+      timesheet_edit: 'Табель: правка',
+      history_view: 'История'
+    };
+    function rightLabel(action) {
+      return RIGHT_LABELS[action] || String(action).replace(/^action_/, '').replace(/_/g, ' ');
+    }
+
+    // Карточка прав участника: раскрывается прямо под его строкой, без нового
+    // окна. Каждое действие — переключатель: включено — выдано хозяином,
+    // выключено — как у роли.
+    function rightsCard(group, person) {
+      const key = group.shiftId + '/' + person.uid;
+      const card = el('div', 'online-rights');
+      const granted = (state.rights[key] && state.rights[key].granted) || [];
+      const denied = (state.rights[key] && state.rights[key].denied) || [];
+      const note = el('div', 'online-rights-note',
+        state.rightsCanRevoke
+          ? 'Права в этой смене. Выключенное — как у роли, включённое — выдано хозяином.'
+          : 'Права в этой смене. Отбирать права запрещено настройкой — можно только выдавать.');
+      card.appendChild(note);
+      const list = el('div', 'online-rights-list');
+      (state.rightsActions.length ? state.rightsActions : Object.keys(RIGHT_LABELS)).forEach(action => {
+        const on = granted.includes(action);
+        const off = denied.includes(action);
+        const chip = el('button', 'online-right online-right-' + (on ? 'on' : off ? 'off' : 'role'), rightLabel(action));
+        chip.type = 'button';
+        chip.dataset.action = 'toggle-right';
+        chip.dataset.right = action;
+        chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (state.rightsBusy === key + '/' + action) chip.disabled = true;
+        chip.addEventListener('click', function () {
+          // Запрет отбора: включённое право снять нельзя, выключенное — можно
+          // выдать. Так кнопка не делает вид, что сработала.
+          if (on && !state.rightsCanRevoke) return;
+          void toggleRight(group, person, action, !on);
+        });
+        list.appendChild(chip);
+      });
+      card.appendChild(list);
+      const reset = el('button', 'online-btn online-btn-reset', 'Как у роли');
+      reset.type = 'button';
+      reset.dataset.action = 'reset-rights';
+      reset.addEventListener('click', function () { void saveMemberRights(group, person, { grant: [], deny: [] }); });
+      card.appendChild(reset);
+      const stamp = state.rightsOwner[key];
+      if (stamp) card.appendChild(el('div', 'online-rights-stamp', stamp));
+      return card;
+    }
+
+    function rightsStamp(entry) {
+      if (!entry || !entry.updatedAt) return '';
+      const at = new Date(entry.updatedAt);
+      if (Number.isNaN(at.getTime())) return '';
+      const who = entry.updatedByName || entry.updatedByUid || '';
+      return 'Выдал: ' + (who || 'хозяин смены') + ' · ' +
+        pad2(at.getDate()) + '.' + pad2(at.getMonth() + 1) + ' ' +
+        pad2(at.getHours()) + ':' + pad2(at.getMinutes());
+    }
+
+    async function toggleRight(group, person, action, wanted) {
+      const key = group.shiftId + '/' + person.uid;
+      const current = state.rights[key] || { granted: [], denied: [] };
+      const granted = current.granted.filter(item => item !== action);
+      const denied = current.denied.filter(item => item !== action);
+      if (wanted) granted.push(action); else denied.push(action);
+      await saveMemberRights(group, person, { grant: granted, deny: denied }, key + '/' + action);
+    }
+
+    async function saveMemberRights(group, person, sets, busyKey) {
+      if (!saveRights) return;
+      const key = group.shiftId + '/' + person.uid;
+      state.rightsBusy = busyKey || key;
+      render();
+      let result = null;
+      try {
+        result = await saveRights(group.shiftId, person.uid, sets);
+      } catch (_) { result = null; }
+      state.rightsBusy = '';
+      if (!result || result.ok !== true) {
+        state.error = RIGHT_SAVE_ERROR;
+        render();
+        return;
+      }
+      state.rights[key] = {
+        granted: (result.member && result.member.granted) || [],
+        denied: (result.member && result.member.denied) || []
+      };
+      state.rightsOwner[key] = rightsStamp({
+        updatedAt: Date.now(),
+        updatedByName: (me() && me().name) || ''
+      });
+      render();
+    }
+
     function groupBlock(group) {
       const box = el('div', 'online-group');
       const head = el('div', 'online-group-head');
       head.appendChild(el('div', 'online-group-title', group.title));
       head.appendChild(el('span', 'online-chip', group.online + ' онлайн'));
       box.appendChild(head);
+      const manage = canManageGroup(group);
+      if (manage && group.ownerUid) {
+        const user = me();
+        const badge = el('div', 'online-owner', group.ownerUid === (user && user.uid)
+          ? 'Хозяин смены · Вы' : 'Хозяин смены: ' + (group.ownerName || '—'));
+        box.appendChild(badge);
+      }
       if (!group.people.length) {
         box.appendChild(el('div', 'online-group-empty', 'В этой смене никого нет.'));
       } else {
-        group.people.forEach(person => box.appendChild(personRow(person)));
+        group.people.forEach(person => {
+          const row = personRow(person);
+          if (manage && person.uid) {
+            const key = group.shiftId + '/' + person.uid;
+            const open = state.rightsOpen === key;
+            row.classList.add('is-manageable');
+            row.dataset.action = 'open-rights';
+            row.setAttribute('role', 'button');
+            row.setAttribute('aria-expanded', open ? 'true' : 'false');
+            row.addEventListener('click', function () {
+              state.rightsOpen = open ? '' : key;
+              render();
+            });
+            box.appendChild(row);
+            if (open) box.appendChild(rightsCard(group, person));
+            return;
+          }
+          box.appendChild(row);
+        });
       }
       return box;
     }
@@ -483,8 +649,34 @@
         render();
         return { ok: false, code: 'overview-failed' };
       }
+      await loadRights();
       render();
       return { ok: true, groups: state.groups.slice() };
+    }
+
+    // Права в смене читаем только там, где ими можно управлять: лишний запрос
+    // на каждую чужую смену не нужен.
+    async function loadRights() {
+      if (!transport || typeof transport.readShiftMemberRights !== 'function') return;
+      const groups = state.groups.filter(canManageGroup);
+      for (const group of groups) {
+        if (state.rightsShift === group.shiftId) continue;
+        let result = null;
+        try { result = await transport.readShiftMemberRights({ shiftId: group.shiftId }); } catch (_) { result = null; }
+        if (!result || result.ok !== true) continue;
+        state.rightsShift = group.shiftId;
+        state.rightsActions = Array.isArray(result.actions) ? result.actions.slice() : [];
+        state.rightsCanRevoke = result.canRevoke !== false;
+        (Array.isArray(result.members) ? result.members : []).forEach(entry => {
+          if (!entry || !isNonEmptyString(entry.uid)) return;
+          const key = group.shiftId + '/' + entry.uid;
+          state.rights[key] = {
+            granted: Array.isArray(entry.granted) ? entry.granted.slice() : [],
+            denied: Array.isArray(entry.denied) ? entry.denied.slice() : []
+          };
+          state.rightsOwner[key] = rightsStamp(entry);
+        });
+      }
     }
 
     function onVisibility() {

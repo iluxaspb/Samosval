@@ -260,6 +260,22 @@
         badgesEl.className = 'shift-tab-badges';
         tab.appendChild(labelEl);
         tab.appendChild(badgesEl);
+        // Шестерёнка на своём чипе (решение владельца 01.12.2026): у хозяина
+        // смены и админа один тап ведёт в управление людьми и правами этой
+        // смены. Отдельного экрана нет — открывается тот же лист «Кто онлайн».
+        if (typeof config.canManage === 'function' && config.canManage(row.shiftId) === true) {
+          const gear = doc.createElement('span');
+          gear.className = 'shift-tab-gear';
+          gear.textContent = '⚙';
+          gear.setAttribute('role', 'button');
+          gear.setAttribute('aria-label', 'Управление сменой');
+          gear.setAttribute('title', 'Управление сменой');
+          gear.addEventListener('click', function (event) {
+            if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+            if (typeof config.onManage === 'function') config.onManage(row.shiftId);
+          });
+          tab.appendChild(gear);
+        }
         tab.addEventListener('click', function () {
           if (typeof config.select === 'function') config.select(row.shiftId);
           else switchTo(row.shiftId);

@@ -540,6 +540,55 @@
       });
     }
 
+    // Сменные права участника (решение владельца 01.12.2026): чтение отдаёт
+    // состав, потолок прав хозяина и личные наборы, запись — полный набор
+    // «выдано / отобрано». Правила (кто может, что можно) — на сервере.
+    async function readShiftMemberRights(input) {
+      const settings = input || {};
+      if (!isNonEmptyString(settings.shiftId)) return failure('invalid-shift-id');
+      const response = await call(
+        '/api/v2/shifts/' + segment(settings.shiftId) + '/member-rights',
+        { method: 'GET' }
+      );
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data) || !Array.isArray(data.members)) {
+        return failure('invalid-api-response', { reason: 'member-rights' }, { retried: !!response.retried });
+      }
+      return {
+        ok: true,
+        shiftId: settings.shiftId,
+        ownerUid: isNonEmptyString(data.ownerUid) ? data.ownerUid : null,
+        ownerName: isNonEmptyString(data.ownerName) ? data.ownerName : null,
+        canManage: data.canManage === true,
+        actions: Array.isArray(data.actions) ? data.actions.slice() : [],
+        members: data.members.slice(),
+        retried: !!response.retried
+      };
+    }
+
+    async function saveShiftMemberRights(input) {
+      const settings = input || {};
+      const missing = requireFields(settings, ['shiftId', 'uid']);
+      if (missing) return Promise.resolve(failure('invalid-argument', { field: missing }));
+      const response = await call(
+        '/api/v2/shifts/' + segment(settings.shiftId) + '/member-rights/' + segment(settings.uid),
+        {
+          method: 'PUT',
+          body: {
+            grant: Array.isArray(settings.grant) ? settings.grant : [],
+            deny: Array.isArray(settings.deny) ? settings.deny : []
+          }
+        }
+      );
+      if (!response.ok) return response;
+      const data = response.data;
+      if (!isRecord(data) || !isRecord(data.member)) {
+        return failure('invalid-api-response', { reason: 'member-rights-save' }, { retried: !!response.retried });
+      }
+      return { ok: true, shiftId: settings.shiftId, member: data.member, retried: !!response.retried };
+    }
+
     function removeMember(input) {
       const settings = input || {};
       const missing = requireFields(settings, ['operationId', 'shiftId', 'uid']);
@@ -984,6 +1033,8 @@
       addMember,
       removeMember,
       transferOwner,
+      readShiftMemberRights,
+      saveShiftMemberRights,
       addTruck,
       removeTruck,
       forceTransferTruck,

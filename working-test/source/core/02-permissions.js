@@ -2,17 +2,62 @@
   function canViewReleaseHistory() { return permissionsLoaded && currentUserStatus === 'active' && ['admin','foreman','senior_foreman'].includes(currentUserRole); }
   function canAdmin() { return currentUserStatus === 'active' && currentUserRole === 'admin'; }
 
+  // Хозяин ли человек той смены, которую сейчас смотрит. Хозяйство — это
+  // `ownerUid` смены (после передачи) либо её автор до первой передачи. Права
+  // хозяина действуют ТОЛЬКО в этой смене: в чужой смене набор не включается,
+  // иначе бывший хозяин навсегда сохранил бы себе ГАИ и архив (слово владельца
+  // 01.12.2026).
+  function currentShiftOwnerUid(){
+    const shift = state && state.shift ? state.shift : null;
+    if(!shift) return shiftOwnerUid || '';
+    const owner = shift.ownerUid || shift.startedByUid || shift.openedByUid || '';
+    return owner || shiftOwnerUid || '';
+  }
+  function isShiftOwnerNow(){
+    const owner = currentShiftOwnerUid();
+    return !!owner && !!currentUid && owner === currentUid;
+  }
+  // Действующее право хозяина: только когда он хозяин этой смены и только из
+  // набора `shift_owner`, который настраивает администратор.
+  function ownerGrants(kind, name){
+    if(!isShiftOwnerNow()) return false;
+    const list = shiftOwnerRights && Array.isArray(shiftOwnerRights[kind]) ? shiftOwnerRights[kind] : [];
+    return list.includes(name);
+  }
+  // Личные права участника: сервер отдаёт два списка — `granted` (выдано
+  // хозяином) и `denied` (отобрано). Вкладки сюда не входят: личные права —
+  // про действия в смене, поэтому проверяются только действия.
+  function memberSelfGrants(name){
+    const list = shiftMemberSelfRights && Array.isArray(shiftMemberSelfRights.granted) ? shiftMemberSelfRights.granted : [];
+    return list.includes(name);
+  }
+  function memberSelfDenies(name){
+    const list = shiftMemberSelfRights && Array.isArray(shiftMemberSelfRights.denied) ? shiftMemberSelfRights.denied : [];
+    return list.includes(name);
+  }
+
   // === SECURITY: пока permissionsLoaded === false, разрешаем только 'line' (и админа) ===
   function hasTabAccess(tabName) {
     if(currentUserStatus!=='active')return false;
     if (currentUserRole === 'admin') return true;
     if (!permissionsLoaded) return tabName === 'line';
     if(tabName==='timesheet'&&(currentUserRole==='foreman'||currentUserRole==='senior_foreman'))return true;
-    if (!permissionsConfig[currentUserRole]) return false;
-    return Array.isArray(permissionsConfig[currentUserRole].tabs) && permissionsConfig[currentUserRole].tabs.includes(tabName);
+    const own = permissionsConfig[currentUserRole];
+    const byRole = !!own && Array.isArray(own.tabs) && own.tabs.includes(tabName);
+    if(byRole) return true;
+    return ownerGrants('tabs', tabName);
   }
 
-  function hasPermission(action) { if(currentUserStatus!=='active')return false; if (currentUserRole === 'admin') return true; if (!permissionsLoaded) return false; const actions = permissionsConfig[currentUserRole]?.actions; return Array.isArray(actions) && actions.includes(action); }
+  function hasPermission(action) {
+    if(currentUserStatus!=='active')return false;
+    if (currentUserRole === 'admin') return true;
+    if (!permissionsLoaded) return false;
+    if(memberSelfDenies(action))return false;
+    const actions = permissionsConfig[currentUserRole]?.actions;
+    if(Array.isArray(actions) && actions.includes(action)) return true;
+    if(ownerGrants('actions', action)) return true;
+    return memberSelfGrants(action);
+  }
 
   // Вкладки табеля, доступные текущему пользователю. Пока роли не выдано ни одного
   // granular-права tabel_tab_*, возвращаем null: табель показывает все вкладки как

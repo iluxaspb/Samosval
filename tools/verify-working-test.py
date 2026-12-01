@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.6'
+REQUIRED_VERSION = '1.17.7'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -83,7 +83,7 @@ OLD_STORAGE_KEYS = (
 # владельцем в переписке; это НЕ результаты текущей задачи и они не должны
 # попадать в git add/commit.
 BASELINE_CHANGES = {
-    'M': {'AGENTS.md', 'server/src/index.mjs', 'server/src/identity-store.mjs', 'index.html'},
+    'M': {'AGENTS.md', 'server/src/index.mjs', 'index.html'},
     '??': {
         'PROJECT_STATE.md',
         'dino',
@@ -116,6 +116,9 @@ ALLOWED_NEW_FILES = {
     # снимает ошибку сразу (замечание владельца 01.12.2026 о трёх экранах на
     # одну ошибку). Браузерная проверка собранной страницы.
     'tests/global/rejection-window-browser.py',
+    # 1.17.7: хозяин смены — матрица «Хозяин смены» у админа и шестерёнка на
+    # своём чипе (решения владельца 01.12.2026). Проверка собранной страницы.
+    'tests/global/shift-owner-rights-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',
@@ -227,6 +230,29 @@ ALLOWED_NEW_FILES = {
     'server/tests/v2-presence-db.test.mjs',
     'server/tests/lobby-sections-rules.test.mjs',
     'server/tests/v2-lobby-sections-db.test.mjs',
+    # 1.17.7: права хозяина смены (решения владельца 01.12.2026) — набор
+    # `shift_owner` только в своей смене, личные права участника, передача
+    # хозяйства и пустой листочек ГАИ для чужой смены.
+    'server/sql/038_shift_owner_rights.sql',
+    'server/src/shift-member-rights-v2.mjs',
+    'server/src/archive-gai-mask.mjs',
+    'server/tests/v2-shift-member-rights-db.test.mjs',
+    'server/tests/archive-gai-mask.test.mjs',
+    # 1.17.7: изменённые серверные файлы этой задачи — сессия отдаёт набор
+    # хозяина, архив маскирует чужие ГАИ, чтение линии/присутствия знает
+    # хозяина, права считаются по смене, новый отказ `member-not-found`.
+    'server/src/identity-store.mjs',
+    'server/src/identity-rules.mjs',
+    'server/src/shift-access-v2.mjs',
+    'server/src/archive-read.mjs',
+    'server/src/archive-store.mjs',
+    'server/src/line-read.mjs',
+    'server/src/presence-rules.mjs',
+    'server/src/presence-v2.mjs',
+    'server/src/v2-errors.mjs',
+    'server/src/v2-router.mjs',
+    'server/tests/db-test-manifest.mjs',
+    'server/tests/db-test-discovery.test.mjs',
     # 1.12.0: лобби — первый экран, экран «Кто сейчас онлайн», единый вид окон.
     'working-test/source/core/51-online.js',
     'working-test/source/core/51-online.test.mjs',

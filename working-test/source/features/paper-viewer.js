@@ -200,7 +200,13 @@
   // Archive uses only its own logs/TTN. Directory labels are copied synchronously
   // on date-open; no later GAI toggle, zoom or PNG reads a live directory/status.
   function captureArchive(record, materialName) {
-    const logs = (record.logs || []).map(log => ({...log, author:resolveUserDisplayName(log.createdByEmail,log.createdBy)}));
+    // Чужая смена (решение владельца 01.12.2026, пункт 8): сервер уже вырезал
+    // ГАИ-рейсы и отметил запись `gaiMasked`. Листочек ГАИ должен быть пустым,
+    // поэтому ни одна машина здесь не считается ГАИ-машиной — иначе на пустом
+    // бланке осталась бы строка с нулём рейсов.
+    const gaiMasked = record.gaiMasked === true;
+    const logs = (record.logs || []).filter(log => !(gaiMasked && log.isGAI))
+      .map(log => ({...log, author:resolveUserDisplayName(log.createdByEmail,log.createdBy)}));
     const activeIds = [...(record.activeLineIds || [])], ttn = {...(record.ttnStatus || {})};
     const trucks = new Map();
     new Set([...activeIds,...logs.map(log=>log.truckId)]).forEach(id => {
@@ -210,8 +216,8 @@
       // Closed records contain a saved truck label, not a live directory link.
       // Split only the recognizable Russian plate suffix; never invent a plate.
       const plate=savedName.match(/^(.*?)\s+([а-яёa-z]\s*\d{3}\s*[а-яёa-z]{2}\s*\d{2,3})$/iu);
-      trucks.set(id, savedName ? {id,brand:plate?plate[1]:savedName,number:plate?plate[2]:'',isGAI:!!ref.isGAI}
-        : truck ? {...truck} : {id,brand:'Машина',number:'',isGAI:!!ref?.isGAI});
+      trucks.set(id, savedName ? {id,brand:plate?plate[1]:savedName,number:plate?plate[2]:'',isGAI:!gaiMasked&&!!ref.isGAI}
+        : truck ? {...truck,isGAI:!gaiMasked&&!!truck.isGAI} : {id,brand:'Машина',number:'',isGAI:!gaiMasked&&!!ref?.isGAI});
     });
     const snapshot = {id:record.id,objectId:record.objectId||'',objectName:record.objectName||'—',date:record.date||'',logs,activeIds,ttn,trucks,
       // Provenance закрытой смены (кто открыл, тип смены, кто восстановил) —

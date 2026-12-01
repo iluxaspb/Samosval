@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {fail,map} from './tabel-access.mjs';
-import {ROLES,roleView,profileView,registrationDraft,normalizeIdentityOperation,defaultNickname,credentialDraft,normalizePassword} from './identity-rules.mjs';
+import {ROLES,OWNER_KEY,roleView,profileView,registrationDraft,normalizeIdentityOperation,defaultNickname,credentialDraft,normalizePassword} from './identity-rules.mjs';
 import {hashPassword,verifyPassword,signSession,generateToken,hashToken,TOKEN_TTL} from './auth-local.mjs';
 import {loadSessionSecret} from './auth-config.mjs';
 const profile=async(client,uid,lock='')=>(await client.query('SELECT uid,email,display_name,role,status,revision,protected,profile FROM app_users WHERE uid=$1 '+lock,[uid])).rows[0];
@@ -58,10 +58,15 @@ export async function readSession(pool,uid){
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const row=await profile(client,uid);
     const rows=active(row)?(await client.query('SELECT action,allowed FROM role_permissions WHERE role=$1 AND allowed=true',[row.role])).rows:[];
+    // Набор «хозяин смены» отдаётся всегда и отдельным полем: клиент включает
+    // его сам, только пока человек — хозяин открытой смены (решение владельца
+    // 01.12.2026). В `permissions` его класть нельзя: там права роли, и они не
+    // должны меняться от того, какую смену человек сейчас смотрит.
+    const ownerRows=active(row)?(await client.query('SELECT action,allowed FROM role_permissions WHERE role=$1 AND allowed=true',['shift_owner'])).rows:[];
     const ready=(await client.query('SELECT initialized FROM identity_state WHERE id=1')).rows[0]?.initialized===true;
     const auth=(await client.query('SELECT provider,generation,updated_at FROM server_authority WHERE workspace_id=$1',[process.env.WORKSPACE_ID||'main_workspace'])).rows[0];
     await client.query('COMMIT');
-    return {format:'samosval-session',version:1,source:'ubuntu',workspaceId:process.env.WORKSPACE_ID||'main_workspace',identityReady:ready,profile:profileView(row),permissions:active(row)?roleView(row.role,rows):{tabs:[],actions:[]},authority:auth?{provider:auth.provider,generation:Number(auth.generation),updatedAt:auth.updated_at?new Date(auth.updated_at).getTime():null}:null};
+    return {format:'samosval-session',version:1,source:'ubuntu',workspaceId:process.env.WORKSPACE_ID||'main_workspace',identityReady:ready,profile:profileView(row),permissions:active(row)?roleView(row.role,rows):{tabs:[],actions:[]},ownerRights:active(row)?roleView('shift_owner',ownerRows):{tabs:[],actions:[]},authority:auth?{provider:auth.provider,generation:Number(auth.generation),updatedAt:auth.updated_at?new Date(auth.updated_at).getTime():null}:null};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 // Все изменения пароля/сессий одного пользователя берут блокировку профиля
@@ -243,7 +248,9 @@ export async function readAdministration(pool,uid){
     for(const user of users.filter(u=>u.status==='pending'&&!u.deleted))if(!requests.some(r=>r.uid===user.uid))requests.push({uid:user.uid,email:user.email,nickname:user.nickname,status:'pending',revision:0});
     const all=(await client.query('SELECT role,action,allowed FROM role_permissions')).rows;
     const versions=(await client.query('SELECT role,revision FROM role_permission_versions')).rows;
-    const permissions=Object.fromEntries(ROLES.filter(r=>r!=='admin').map(role=>[role,{...roleView(role,all.filter(r=>r.role===role)),revision:Number(versions.find(r=>r.role===role)?.revision||0)}]));
+    // «Хозяин смены» — не роль пользователя, но настраивается в той же матрице,
+    // поэтому отдаётся рядом с ролями (решение владельца 01.12.2026).
+    const permissions=Object.fromEntries([...ROLES.filter(r=>r!=='admin'),OWNER_KEY].map(role=>[role,{...roleView(role,all.filter(r=>r.role===role)),revision:Number(versions.find(r=>r.role===role)?.revision||0)}]));
     await client.query('COMMIT');return {format:'samosval-admin-access',version:1,source:'ubuntu',users:users.filter(u=>!u.deleted),deletedUsers:users.filter(u=>u.deleted),requests,permissions};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }

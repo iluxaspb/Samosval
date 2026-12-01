@@ -144,6 +144,10 @@
     currentUserRole=profile?.role||null;currentUserStatus=active?'active':profile?.status==='disabled'||profile?.deleted?'disabled':'pending';
     currentUserNickname=profile?.nickname||sanitizeName(currentEmail);
     permissionsConfig=active?{...(currentUserRole==='admin'?permissionsConfig:{}),[currentUserRole]:session.permissions}:{};permissionsLoaded=!!active;
+    // Набор «хозяин смены» приходит отдельным полем и включается клиентом
+    // только пока человек — хозяин открытой смены (решение владельца 01.12.2026).
+    shiftOwnerRights=active&&session.ownerRights?{tabs:Array.isArray(session.ownerRights.tabs)?session.ownerRights.tabs:[],actions:Array.isArray(session.ownerRights.actions)?session.ownerRights.actions:[]}:{tabs:[],actions:[]};
+    if(!active)shiftMemberSelfRights={granted:[],denied:[]};
     if((!active||!hasPermission('view_truck_phone'))&&typeof resetTruckPhones==='function')resetTruckPhones();
     // The NAS session arrives over authenticated HTTPS from the server, so it
     // is the server confirmation for profile and permissions. Without this the

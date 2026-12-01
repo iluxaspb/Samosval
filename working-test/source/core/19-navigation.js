@@ -104,6 +104,50 @@
     try { onlineScreen.refreshRequests(); } catch (_) { /* лист обновится сам */ }
   }
 
+  // Свои права в текущей смене (решение владельца 01.12.2026).
+  //
+  // Хозяин смены видит свои права по набору `shift_owner`, участник — то, что
+  // ему лично выдал хозяин. Приходят они отдельным запросом: профиль сеанса
+  // отвечает «кто я», а не «что мне дали в этой смене». Читается один раз на
+  // смену и после каждой выдачи; без сети тихо остаётся как было.
+  let memberSelfRightsShift = '';
+  let memberSelfRightsAt = 0;
+  // Повтор при неудаче — не чаще раза в минуту: без сети renderAll зовётся
+  // часто, и запрос на каждую перерисовку был бы штормом.
+  const MEMBER_RIGHTS_RETRY_MS = 60000;
+  function currentShiftId() {
+    const shift = typeof state === 'object' && state ? state.shift : null;
+    const id = shift && (shift.id || shift.shiftId);
+    return typeof id === 'string' ? id : '';
+  }
+  function refreshShiftMemberSelfRights() {
+    const shiftId = currentShiftId();
+    if (!shiftId) return Promise.resolve(null);
+    const nowMs = Date.now();
+    if (shiftId === memberSelfRightsShift && nowMs - memberSelfRightsAt < MEMBER_RIGHTS_RETRY_MS) {
+      return Promise.resolve(null);
+    }
+    const bridge = shiftBridge();
+    if (!bridge || !bridge.transport || typeof bridge.transport.readShiftMemberRights !== 'function') {
+      return Promise.resolve(null);
+    }
+    memberSelfRightsShift = shiftId;
+    memberSelfRightsAt = nowMs;
+    return bridge.transport.readShiftMemberRights({ shiftId: shiftId }).then(function (result) {
+      if (!result || result.ok !== true) return null;
+      const mine = (Array.isArray(result.members) ? result.members : [])
+        .find(function (entry) { return entry && entry.uid === currentUid; });
+      shiftOwnerUid = result.ownerUid || '';
+      shiftMemberSelfRights = {
+        granted: mine && Array.isArray(mine.granted) ? mine.granted.slice() : [],
+        denied: mine && Array.isArray(mine.denied) ? mine.denied.slice() : []
+      };
+      try { renderAll(); } catch (_) { /* экран обновится тиком */ }
+      return result;
+    }).catch(function () { return null; });
+  }
+  window.__wtRefreshShiftMemberSelfRights = refreshShiftMemberSelfRights;
+
   function openLobbyRoute(id) {
     const routes = ensureLobbyRoutes();
     if (!routes) return { ok: false, id: id, code: 'unavailable' };
@@ -300,7 +344,25 @@
         lastActionAt: shiftActionAt,
         seenAt: shiftSeenAt,
         markSeen: markShiftSeen,
-        offline: function () { return typeof navigator !== 'undefined' && navigator.onLine === false; }
+        offline: function () { return typeof navigator !== 'undefined' && navigator.onLine === false; },
+        // Шестерёнка на своём чипе смены: админ — везде, остальные — только в
+        // смене, которой ведут (решение владельца 01.12.2026). Смена может
+        // быть закрыта — тогда управления нет, шестерёнки тоже.
+        canManage: function (shiftId) {
+          if (!currentUid) return false;
+          if (currentUserRole === 'admin') return true;
+          let rows = [];
+          try { rows = bridge.store.visibleShifts(); } catch (_) { rows = []; }
+          const row = (Array.isArray(rows) ? rows : []).find(item => item && item.shiftId === shiftId);
+          if (!row) return false;
+          const owner = row.ownerUid || row.startedByUid || row.openedByUid || '';
+          const closing = row.closing === true || row.state === 'closing';
+          return !!owner && owner === currentUid && !closing;
+        },
+        onManage: function (shiftId) {
+          if (typeof window.shiftStripSelect === 'function') window.shiftStripSelect(shiftId);
+          openLobbyRoute('online');
+        }
       });
       shiftManagement = WorkingTestShiftManagement.createShiftManagement({
         transport: bridge.transport, store: bridge.store, rights: shiftRights(),
@@ -500,6 +562,10 @@
         lobby.start();
         lobby.refresh();
       }
+      // Права в текущей смене (решение владельца 01.12.2026): кто хозяин и что
+      // он лично выдал мне. Читается один раз на смену и после каждой выдачи,
+      // чтобы переключатели в листе онлайна и права в приложении не расходились.
+      refreshShiftMemberSelfRights();
       // Экран «Кто сейчас онлайн» и heartbeat: данные только с сервера,
       // никаких собственных правил видимости. Heartbeat работает, пока
       // приложение открыто, а не только на этом экране.
@@ -513,6 +579,18 @@
           presenceHeartbeat: function () {
             return typeof bridge.transport.presenceHeartbeat === 'function'
               ? bridge.transport.presenceHeartbeat()
+              : Promise.resolve({ ok: false, code: 'transport-unavailable' });
+          },
+          // Сменные права участников (решение владельца 01.12.2026): читает и
+          // сохраняет только сервер, экран лишь показывает переключатели.
+          readShiftMemberRights: function (input) {
+            return typeof bridge.transport.readShiftMemberRights === 'function'
+              ? bridge.transport.readShiftMemberRights(input)
+              : Promise.resolve({ ok: false, code: 'transport-unavailable' });
+          },
+          saveShiftMemberRights: function (input) {
+            return typeof bridge.transport.saveShiftMemberRights === 'function'
+              ? bridge.transport.saveShiftMemberRights(input)
               : Promise.resolve({ ok: false, code: 'transport-unavailable' });
           }
         };
@@ -539,6 +617,21 @@
           },
           // Число людей онлайн показывается прямо в значке связи в шапке.
           onCount: function (total) { setHeaderOnlineCount(total); },
+          // Кто я сейчас: по этим данным экран решает, показывать ли хозяину
+          // смены управление правами. Само право всё равно проверяет сервер.
+          me: function () {
+            return { uid: currentUid, role: currentUserRole, name: getUserName() };
+          },
+          onSaveRights: function (shiftId, uid, sets) {
+            return presenceTransport.saveShiftMemberRights({
+              shiftId: shiftId, uid: uid,
+              grant: (sets && sets.grant) || [], deny: (sets && sets.deny) || []
+            }).then(function (result) {
+              // Свои права могли измениться и у меня самого — пересчитываем.
+              if (result && result.ok === true) refreshShiftMemberSelfRights();
+              return result;
+            });
+          },
           // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
           // подробностями соединения (решение владельца 01.12.2026).
           onDiagnostics: function () {

@@ -1,3 +1,5 @@
+import { hasShiftOwnerColumns } from './shift-owner-columns.mjs';
+
 // A full, consistent snapshot for the TEST line. Never use client-supplied roles.
 export async function readLineSnapshot(pool, uid, workspaceId = process.env.WORKSPACE_ID || 'main_workspace') {
   const client = await pool.connect();
@@ -51,11 +53,25 @@ export async function readLineSnapshot(pool, uid, workspaceId = process.env.WORK
     }
     const workspace = (await client.query('SELECT cycle_minutes FROM workspaces WHERE id=$1', [workspaceId])).rows[0];
     if (!workspace) throw Object.assign(new Error('workspace-not-ready'), { status: 409 });
+    // Хозяин смены (решение владельца 01.12.2026). Колонки появились в 035,
+    // поэтому спрашиваем схему: на старой базе остаётся автор смены из payload.
+    // Без этого клиент не смог бы отличить своего хозяина от чужого и включил бы
+    // расширенные права не в той смене.
+    let owner = null;
+    if (shift && await hasShiftOwnerColumns(client)) {
+      const row = (await client.query(
+        'SELECT owner_uid, owner_name_snapshot FROM shifts WHERE workspace_id=$1 AND shift_id=$2',
+        [workspaceId, shift.shift_id],
+      )).rows[0];
+      if (row && typeof row.owner_uid === 'string' && row.owner_uid) {
+        owner = { ownerUid: row.owner_uid, ownerName: row.owner_name_snapshot || null };
+      }
+    }
     await client.query('COMMIT');
     return {
       format: 'samosval-line-snapshot', version: 1, workspaceId,
       source: 'ubuntu',
-      shift: shift ? { ...shift.payload, id: shift.shift_id, isActive: shift.is_active } : null,
+      shift: shift ? { ...shift.payload, id: shift.shift_id, isActive: shift.is_active, ...(owner || {}) } : null,
       restoredShifts, trucks, statuses, logs, cycleMinutes: workspace.cycle_minutes
     };
   } catch (error) {

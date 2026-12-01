@@ -3,6 +3,7 @@ import {fail,map} from './tabel-access.mjs';
 import {serviceActor,serviceCommand,validId} from './service-command.mjs';
 import {readArchiveEntries} from './archive-read.mjs';
 import {hasRevisionChain} from './archive-latest.mjs';
+import {stripGai} from './archive-gai-mask.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 // Серия/ревизии — доменный признак, а не форма ответа чтения. На baseline S24
 // (до 025) таблиц нет, и legacy-поведение сохраняется как есть.
@@ -58,18 +59,12 @@ export function restoredLine(archive,op,actor,now){
   return {shift:{id:shiftId,objectId:archive.objectId,objectName:archive.objectName||'',startDate:archive.date,startedAt:now,startedBy:actor.display_name,startedByUid:actor.uid,isActive:true,restoredFrom:op.recordId},logs,statuses};
 }
 export function gaiDeletedPayload(archive,actor,now){
-  const logs=Array.isArray(archive?.logs)?archive.logs:[];
-  const kept=logs.filter(log=>!log.isGAI),removed=logs.length-kept.length;
+  // Само удаление — общая операция `stripGai`: тем же кодом пользуется чтение
+  // архива чужим хозяином смены (`archive-read.mjs`). Здесь только отметка
+  // «кто и когда удалил» и отказ, если ГАИ-рейсов не было.
+  const {payload,removed}=stripGai(archive);
   if(!removed)throw fail('archive-has-no-gai-trips',409);
-  // Лист ГАИ должен остаться пустым листом: самосвалы, которые были только на
-  // нём, уходят и из списка техники архива. Машины с обычными рейсами остаются.
-  const keptTruckIds=new Set(kept.map(log=>log.truckId));
-  const gaiTruckIds=new Set(logs.filter(log=>log.isGAI).map(log=>log.truckId));
-  const activeLineIds=(Array.isArray(archive.activeLineIds)?archive.activeLineIds:[])
-    .filter(id=>!(gaiTruckIds.has(id)&&!keptTruckIds.has(id)));
-  const ttnStatus={...(archive.ttnStatus||{})};
-  for(const id of gaiTruckIds)if(!keptTruckIds.has(id))delete ttnStatus[id];
-  return {payload:{...archive,logs:kept,activeLineIds,ttnStatus,totalVolume:kept.reduce((total,log)=>total+Number(log.volume||0),0),totalTrips:kept.length,gaiDeletedAt:now,gaiDeletedBy:actor.display_name},removed};
+  return {payload:{...payload,gaiDeletedAt:now,gaiDeletedBy:actor.display_name},removed};
 }
 export function submitArchive(pool,uid,input,ws=WS){
   const op=normalizeArchive(input),permission=op.type==='archive.restore'?'archive_edit':'archive_delete';

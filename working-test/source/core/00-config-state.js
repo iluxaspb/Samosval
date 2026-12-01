@@ -377,6 +377,14 @@ const firebaseConfig = {
   let currentUid = '';
   let currentUserRole = null;
   let currentUserStatus = null;
+  // Права хозяина смены (решение владельца 01.12.2026). Это НЕ роль: набор
+  // включается только пока человек — хозяин открытой смены, и только в ней.
+  // `shiftOwnerRights` приходит из сеанса вместе с правами роли, а
+  // `shiftMemberSelfRights` — личные права, которые выдал хозяин: `granted`
+  // добавляет, `denied` отбирает даже то, что даёт роль.
+  let shiftOwnerRights = { tabs: [], actions: [] };
+  let shiftMemberSelfRights = { granted: [], denied: [] };
+  let shiftOwnerUid = '';
   let activeProfileKey = '';
   let permissionsLoaded = false; // === SECURITY: флаг готовности прав ===
   let currentUserNickname = '';

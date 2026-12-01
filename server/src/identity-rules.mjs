@@ -1,5 +1,14 @@
 import {fail,map} from './tabel-access.mjs';
 export const ROLES=Object.freeze(['admin','senior_foreman','foreman','master','lopater','viewer']);
+// «Хозяин смены» — не роль пользователя, а отдельный ключ матрицы прав
+// (решение владельца 01.12.2026). Роль человека в `app_users` не меняется:
+// набор `shift_owner` включается только пока он хозяин открытой смены, поэтому
+// в ROLES его нет — иначе он попал бы в список ролей для выдачи пользователю.
+export const OWNER_KEY='shift_owner';
+// Переключатель «хозяин может отбирать права» живёт в той же матрице, но это
+// не действие линии: клиенту он отдаётся отдельно и в ACTIONS не входит.
+export const OWNER_SWITCHES=Object.freeze(['shift_owner_revoke']);
+export const isPermissionTarget=value=>ROLES.includes(value)||value===OWNER_KEY;
 export const TABS=Object.freeze(['line','timesheet','report','archive','trucks','analytics','backup','admin']);
 export const ACTIONS=Object.freeze(['view_truck_phone','call_truck_phone','add_truck_phone','timesheet_edit','timesheet_manage','timesheet_export','start_shift','close_shift','edit_line','action_arrive','action_load','action_ttn','action_no_return','line_timer_reset','undo_action','edit_logs','manage_trucks','manage_objects','archive_edit','archive_delete','import_backup','view_card_stats','view_header','undo_any','view_gai_report','view_reis_in_ticker','history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any','tabel_tab_shift','tabel_tab_table','tabel_tab_request','tabel_tab_catalog','tabel_tab_history','resolve_legacy_shift','manage_shift_members','force_transfer_truck']);
 const uid=value=>typeof value==='string'&&value.length>0&&value.length<=128;
@@ -44,9 +53,9 @@ export function normalizeIdentityOperation(input){
   if(!types.includes(input.type))throw fail('invalid-identity-operation');
   const op={id:input.id,type:input.type};
   if(input.type==='permissions.replace'){
-    if(!ROLES.includes(input.role)||input.role==='admin'||!revision(input.expectedRevision)||!map(input.permissions))throw fail('invalid-permissions');
+    if(!isPermissionTarget(input.role)||input.role==='admin'||!revision(input.expectedRevision)||!map(input.permissions))throw fail('invalid-permissions');
     const {tabs,actions}=input.permissions;
-    if(!Array.isArray(tabs)||!Array.isArray(actions)||tabs.some(x=>!TABS.includes(x)||x==='admin')||actions.some(x=>!ACTIONS.includes(x)))throw fail('invalid-permissions');
+    if(!Array.isArray(tabs)||!Array.isArray(actions)||tabs.some(x=>!TABS.includes(x)||x==='admin')||actions.some(x=>!ACTIONS.includes(x)&&!OWNER_SWITCHES.includes(x)))throw fail('invalid-permissions');
     return {...op,role:input.role,expectedRevision:input.expectedRevision,permissions:{tabs:[...new Set(tabs)].sort(),actions:[...new Set(actions)].sort()}};
   }
   if(!uid(input.uid)||!revision(input.expectedRevision,input.type.startsWith('registration.')))throw fail('invalid-profile-revision');
@@ -83,5 +92,9 @@ export function profileView(row){
 export function roleView(role,rows){
   if(role==='admin')return {tabs:[...TABS],actions:[...ACTIONS]};
   const allowed=new Set(rows.filter(r=>r.allowed!==false).map(r=>r.action));
-  return {tabs:TABS.filter(tab=>tab!=='admin'&&(allowed.has('tab_'+tab)||['foreman','senior_foreman'].includes(role)&&tab==='timesheet')),actions:ACTIONS.filter(action=>allowed.has(action))};
+  const view={tabs:TABS.filter(tab=>tab!=='admin'&&(allowed.has('tab_'+tab)||['foreman','senior_foreman'].includes(role)&&tab==='timesheet')),actions:ACTIONS.filter(action=>allowed.has(action))};
+  // Переключатели хозяина смены (не действия линии) отдаются отдельным полем,
+  // чтобы клиент не показывал их в списке прав и не считал правами линии.
+  if(role===OWNER_KEY)view.switches=OWNER_SWITCHES.filter(name=>allowed.has(name));
+  return view;
 }
