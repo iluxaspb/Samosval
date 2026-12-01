@@ -65,6 +65,10 @@
   </div>
 </div>
 
+<!-- Шапка в две плотные строки (решение владельца 01.12.2026: прежняя
+     занимала 203 px — почти четверть экрана). Строка 1 — кто работает и где:
+     связь, возврат в лобби, объект, человек, настройки. Строка 2 — цифры линии
+     и действия по смене. Все зоны нажатия ≥44 px по высоте строки. -->
 <header id="mainHeader">
   <div class="header-inner">
     <div class="top-row">
@@ -72,35 +76,31 @@
         <span id="syncDot" class="sync-dot init" aria-hidden="true">…</span>
         <span id="syncBadge" class="sync-badge"></span>
       </button>
-      <div class="user-stack">
-        <span class="version-text" title="История изменений">Версия: 1.14.0</span>
-        <div class="user-badge" id="userBadgeLabel" title="Нажмите, чтобы выйти" onclick="handleUserBadgeClick()">👤 Не в сети</div>
+      <!-- «←» — возврат на приветственный экран из раздела, когда активной
+           смены нет (видимостью управляет 50-lobby.js). -->
+      <button id="lobbyReturnBtn" class="hdr-icon hdr-back" type="button" hidden
+              onclick="returnToLobby()" title="Вернуться на приветственный экран"
+              aria-label="Вернуться на приветственный экран">←</button>
+      <div class="object-banner-compact">
+        <span id="headerObject">Объект: Не выбран</span>
+        <button class="tabel-object-gear" onclick="openTabelV2(true)" title="Настройки объекта нового табеля">⚙</button>
+        <button class="btn btn-secondary btn-small btn-change-object" id="changeObjBtn" style="display:none;" onclick="openChangeObjectModal()">Изменить</button>
       </div>
-      <button class="gear-btn" onclick="openSettingsModal()" title="Настройки">⚙️</button>
+      <div class="user-badge" id="userBadgeLabel" title="Нажмите, чтобы выйти" onclick="handleUserBadgeClick()">👤 Не в сети</div>
+      <button class="gear-btn" onclick="openSettingsModal()" title="Настройки" aria-label="Настройки">⚙️</button>
     </div>
-    <!-- «← Лобби»: возврат на приветственный экран из раздела, когда активной
-         смены нет (50-lobby.js управляет видимостью). Кнопка стоит в потоке
-         шапки под верхней строкой: так она не перекрывает ни одну кнопку
-         шапки и остаётся на месте в сжатой админке. -->
-    <button id="lobbyReturnBtn" class="lobby-return-btn" type="button" hidden
-            onclick="returnToLobby()">← Лобби</button>
 
     <div id="headerExtraContent">
-      <div class="header-main-row header-main-row-top">
-        <div class="object-banner-compact">
-          <span id="headerObject">Объект: Не выбран</span>
-          <button class="tabel-object-gear" onclick="openTabelV2(true)" title="Настройки объекта нового табеля">⚙</button>
-          <button class="btn btn-secondary btn-small btn-change-object" id="changeObjBtn" style="display:none;" onclick="openChangeObjectModal()">Изменить</button>
-        </div>
-        <div class="shift-title-compact" id="shiftDate">Смена не начата</div>
-      </div>
-      <!-- Индикатор смены и «Сменить смену» на приветственном экране
-           (50-lobby.js). Пока смена не выбрана, блок пуст. -->
-      <div id="shiftHeaderLobby" class="lobby-header-lobby" hidden></div>
-      <div class="stats-bar-compact">
-        <div class="stat-item">На линии: <b id="activeLineCount">0 маш.</b></div>
-        <div class="stat-item">Рейсов: <b id="totalTrips">0</b></div>
-        <div class="stat-item">Объем: <b class="green" id="totalVolume">0 м³</b></div>
+      <div class="hdr-stats-row">
+        <span class="shift-title-compact" id="shiftDate">Смена не начата</span>
+        <span class="hdr-num">На линии <b id="activeLineCount">0 маш.</b></span>
+        <span class="hdr-num">Рейсов <b id="totalTrips">0</b></span>
+        <span class="hdr-num">Объём <b class="green" id="totalVolume">0 м³</b></span>
+        <span class="hdr-grow"></span>
+        <!-- «Сменить смену» и «Кто онлайн» на приветственном экране
+             (50-lobby.js). Пока смена не выбрана, блок пуст. -->
+        <div id="shiftHeaderLobby" class="lobby-header-lobby" hidden></div>
+        <span class="version-text" title="История изменений">Версия: 1.14.0</span>
       </div>
     </div>
   </div>

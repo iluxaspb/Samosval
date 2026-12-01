@@ -617,30 +617,25 @@
       return box;
     }
 
+    // Кнопка-значок шапки: длинных подписей нет, смысл держат title и
+    // aria-label — иначе две кнопки не влезают во вторую строку 393 px
+    // (решение владельца 01.12.2026).
+    function headerIcon(className, glyph, label, action) {
+      const button = el('button', className, glyph);
+      button.type = 'button';
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      if (action) button.dataset.action = action;
+      return button;
+    }
+
     function renderHeader() {
       if (!headerMount) return null;
       clear(headerMount);
       const shift = activeShift();
-      const indicator = el('div', 'lobby-header-indicator',
-        shift ? objectNameOf(shift) + ' · ' + (SHIFT_TYPE_LABELS[shiftTypeOf(shift)] || UNKNOWN_TYPE)
-          : 'Смена не выбрана');
-      headerMount.appendChild(indicator);
-
-      const pending = pendingIncoming();
-      if (pending.length) {
-        const badge = el('button', 'lobby-header-badge', String(pending.length));
-        badge.type = 'button';
-        badge.title = 'Заявки в мои смены';
-        badge.addEventListener('click', function () {
-          show();
-          render();
-        });
-        headerMount.appendChild(badge);
-      }
-
+      // «Сменить смену» — значок: экран лобби открывается поверх рабочего.
       if (shift) {
-        const change = el('button', 'lobby-btn lobby-btn-ghost lobby-header-change', 'Сменить смену');
-        change.type = 'button';
+        const change = headerIcon('hdr-icon lobby-header-change', '🔄', 'Сменить смену', 'change');
         change.addEventListener('click', function () {
           show();
           render();
@@ -650,12 +645,34 @@
       // «Кто онлайн» стоит рядом со «Сменить смену»: экран открывается поверх
       // текущего, поэтому человек не теряет ни смену, ни рабочий экран.
       // Видимость кнопки — из набора разделов сервера (этап 3).
+      const pending = pendingIncoming();
+      let online = null;
       if (onlineAllowed()) {
-        const online = el('button', 'lobby-btn lobby-btn-ghost lobby-header-online', 'Кто онлайн');
-        online.type = 'button';
-        online.dataset.action = 'online';
+        online = headerIcon('hdr-icon lobby-header-online', '👥', 'Кто онлайн', 'online');
         online.addEventListener('click', function () { return openOnline(); });
         headerMount.appendChild(online);
+      }
+      // Заявки в мои смены — маленький красный кружок с числом. Ноль не
+      // показываем: в строке 28 px нет места для пустого бейджа. Кружок лежит
+      // поверх значка «Кто онлайн» (нажатие всё равно открывает экран), а если
+      // значка нет — стоит отдельным элементом строки.
+      if (pending.length) {
+        const badge = el('span', 'lobby-header-badge', String(pending.length));
+        badge.title = 'Заявки в мои смены';
+        badge.setAttribute('aria-label', 'Заявок: ' + pending.length);
+        if (online) {
+          online.appendChild(badge);
+        } else {
+          const standalone = el('button', 'lobby-header-badge lobby-header-badge-solo', String(pending.length));
+          standalone.type = 'button';
+          standalone.title = 'Заявки в мои смены';
+          standalone.setAttribute('aria-label', 'Заявок: ' + pending.length);
+          standalone.addEventListener('click', function () {
+            show();
+            render();
+          });
+          headerMount.appendChild(standalone);
+        }
       }
       headerMount.hidden = false;
       renderReturnButton();
@@ -1402,6 +1419,7 @@
       isBlocked: accountBlocked,
       actions: actionsForRole,
       returnButton: renderReturnButton,
+      renderReturnButton: renderReturnButton,
       notifyRequest: notifyRequest,
       logout: logout,
       closePopup: closePopup,

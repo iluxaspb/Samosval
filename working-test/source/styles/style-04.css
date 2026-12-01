@@ -16,9 +16,13 @@
     .tab-content.perm-blocked { display: none !important; }
     .nav-btn.perm-blocked { display: none !important; }
 
+    /* Шапка в две плотные строки (решение владельца 01.12.2026: прежняя
+       занимала 203 px — почти четверть экрана 393×852). Строка 1 — 46 px:
+       связь, возврат в лобби, объект, человек, настройки. Строка 2 — 28 px:
+       цифры линии, действия по смене и версия. Всего ≤ 80 px с рамкой. */
     header { background: var(--card); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 30; }
-    .header-inner { padding: 6px 12px; border-bottom: 1px solid var(--border); }
-    .top-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px; }
+    .header-inner { padding: 0; border-bottom: 1px solid var(--border); }
+    .top-row { height: 46px; display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; padding: 0 7px; margin: 0; min-width: 0; }
 
     .user-stack { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; line-height: 1; }
     .user-stack .version-text { display: inline-flex; align-items: center; max-width: 100%; }
@@ -27,7 +31,7 @@
       font-size:9px; font-weight:900; color:#f59e0b; text-shadow:0 1px 2px #000;
       pointer-events:none;
     }
-    .version-text { opacity: 1; color: #22c55e; font-weight: 800; font-size: 11px; line-height: 1; letter-spacing: 0.2px; white-space: nowrap; overflow: visible; text-overflow: clip; text-decoration: underline; text-underline-offset: 3px; margin: 0; padding: 1px 0; min-height: 18px; }
+    .version-text { opacity: 1; color: #22c55e; font-weight: 800; font-size: 10px; line-height: 1; letter-spacing: 0.2px; white-space: nowrap; overflow: visible; text-overflow: clip; text-decoration: underline; text-underline-offset: 2px; margin: 0; padding: 0; min-height: 0; flex: 0 0 auto; cursor: pointer; }
     /* Номер сборки виден всем; подробности сборки и история доступны администратору. */
     body:not([data-release-admin="1"]) .release-diagnostics { display: none !important; }
 
@@ -60,7 +64,12 @@
     }
     .sync-badge.show { transform: scale(1); opacity: 1; }
 
-    .user-badge { font-size: 10px; background: rgba(59, 130, 246, 0.15); color: #60a5fa; padding: 2px 6px; border-radius: 4px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .user-badge {
+      max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11px; padding: 5px 8px; flex: 0 1 auto; min-width: 0;
+      background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-radius: 6px;
+      font-weight: 600; cursor: pointer; line-height: 1.2;
+    }
     /* Отладочная смена аккаунта: список ролей сеткой, чтобы все пять кнопок
        помещались на телефоне без прокрутки окна. */
     .debug-accounts-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
@@ -74,20 +83,58 @@
     .role-chip.lopater { background: rgba(16, 185, 129, 0.25); color: #6ee7b7; }
     .role-chip.viewer { background: rgba(148, 163, 184, 0.25); color: #cbd5e1; }
 
-    .gear-btn {
-      background: transparent; border: 1px solid var(--border); color: var(--muted);
-      font-size: 13px; width: 26px; height: 26px; border-radius: 6px; cursor: pointer;
+    /* Кнопка-значок шапки: 40×40 в строке 46 px — палец попадает без промаха,
+       но шапка не растёт. Значок без длинной подписи: смысл в title/aria-label. */
+    .gear-btn, .hdr-icon {
+      background: var(--bg); border: 1px solid var(--border); color: var(--text);
+      font-size: 15px; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+      border-radius: 9px; cursor: pointer; flex: 0 0 auto;
       display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1;
     }
+    .gear-btn:active, .hdr-icon:active { transform: scale(0.96); }
+    .hdr-back { width: 40px; min-width: 40px; }
 
-    .header-main-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 3px; }
-    .shift-title-compact { color: var(--muted); font-size: 11px; }
-    .object-banner-compact { font-weight: 700; color: var(--warning); font-size: 12px; display: flex; align-items: center; gap: 4px; }
+    .object-banner-compact {
+      flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px;
+      font-size: 13px; font-weight: 800; color: var(--warning);
+      white-space: nowrap; overflow: hidden;
+    }
+    .object-banner-compact #headerObject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-    .stats-bar-compact { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); background: var(--bg); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); width: 100%; justify-content: space-between; }
-    .stat-item { display: flex; align-items: baseline; gap: 3px; }
-    .stat-item b { color: var(--primary); font-size: 14px; font-weight: 900; letter-spacing: 0.2px; transition: color 0.3s ease; }
-    .stat-item b.green { color: var(--success); }
+    /* Вторая строка шапки: цифры линии и действия по смене, 28 px. */
+    .hdr-stats-row {
+      height: 28px; display: flex; align-items: center; gap: 5px; padding: 0 7px 5px;
+      font-size: 10.5px; color: var(--muted); overflow: hidden; white-space: nowrap; min-width: 0;
+    }
+    .shift-title-compact { font-size: 10.5px; color: var(--text); font-weight: 700; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .hdr-num { flex: 0 0 auto; }
+    .hdr-num b { color: var(--primary); font-size: 12px; font-weight: 900; }
+    .hdr-num b.green { color: var(--success); }
+    .hdr-grow { flex: 1 1 auto; min-width: 0; }
+
+    /* Телефон 393×852 (решение владельца 01.12.2026): во второй строке рядом
+       стоят дата смены, три цифры, два значка, кружок заявок и версия. При
+       базовых размерах дата сжимается до «0…», поэтому на узком экране строка
+       чуть плотнее: дата «01.12.2026 · День» видна целиком, цифры и версия
+       остаются читаемыми. */
+    @media (max-width: 480px) {
+      .hdr-stats-row { gap: 3px; padding: 0 3px 5px; }
+      .hdr-num { font-size: 9px; letter-spacing: -0.1px; }
+      .hdr-num b { font-size: 11px; }
+      .version-text { font-size: 9px; }
+      .shift-title-compact { font-size: 9px; }
+      /* Дата важнее пустой распорки: без этого она сжималась до «01.12.20…». */
+      .hdr-grow { display: none; }
+    }
+    /* Совсем узкие телефоны (320–380 px, iPhone SE и подобные): ещё плотнее,
+       иначе дата обрезается до «01.12.2…». */
+    @media (max-width: 380px) {
+      .hdr-stats-row { gap: 1px; padding: 0 2px 5px; }
+      .hdr-num { font-size: 8.5px; }
+      .hdr-num b { font-size: 10.5px; }
+      .version-text { font-size: 8px; }
+      .shift-title-compact { font-size: 8.5px; }
+    }
 
     .status-ticker {
       width: 100%; background: var(--emerald); color: #ffffff; padding: 6px 12px; font-size: 12px;
@@ -570,7 +617,6 @@
     .status-note { font-size:14px;color:var(--muted);margin-bottom:24px;line-height:1.5; }
     .pending-card-danger { border-color:var(--danger); }
     .pending-icon-static { animation:none; }
-    .header-main-row-top { margin-top:4px; }
     .btn-change-object { padding:2px 6px;font-size:10px;min-height:22px; }
     .start-shift-intro { text-align:center;padding:40px 20px; }
     .start-shift-title { font-size:18px;font-weight:700;margin-bottom:16px;color:var(--text); }

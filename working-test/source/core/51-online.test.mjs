@@ -438,12 +438,16 @@ test('кнопка «Кто онлайн» есть в лобби и в шапк
   assert.equal(inLobby.length, 1);
   assert.match(inLobby[0].textContent, /Кто онлайн/);
   assert.equal(inHeader.length, 1);
-  assert.equal(inHeader[0].textContent, 'Кто онлайн');
+  // В шапке — компактный значок: длинная подпись не влезает в строку 28 px
+  // (решение владельца 01.12.2026), смысл держит aria-label.
+  assert.equal(inHeader[0].textContent, '👥');
+  assert.equal(inHeader[0].getAttribute('aria-label'), 'Кто онлайн');
   await inLobby[0].dispatch('click');
   await inHeader[0].dispatch('click');
   assert.equal(h.opened.join('|'), 'online|online');
   // «Сменить смену» остаётся рядом: экран не отнимает вход в другую смену.
-  assert.equal(findAll(h.headerMount, node => node.textContent === 'Сменить смену').length, 1);
+  assert.equal(findAll(h.headerMount,
+    node => node.getAttribute('aria-label') === 'Сменить смену').length, 1);
 });
 
 // ---------- транспорт v2 ----------

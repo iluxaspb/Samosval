@@ -1510,3 +1510,17 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Неочевидно — `tests/` защищён от новых файлов:** `ALLOWED_NEW_PREFIXES` в `verify-working-test.py` содержит только `working-test/` и `docs/superpowers/`. Новый `tests/global/share-app-browser.py` не попадёт в проверку, только если закоммичен: `check_git()` читает `git status`, а не историю.
 
 **Как проверять:** `node --test working-test/source/core/54-share-app.test.mjs` — 7 pass; `python3 tests/global/share-app-browser.py` — «ИТОГ: OK» (3 карточки, 3 ссылки, кнопки, canvas 185–205 px, нет прокрутки, pageerror 0, снимки `/tmp/opencode/shots/share-dark.png` и `share-light.png`).
+
+## 113. 01.12.2026: шапка в две плотные строки (203 → 76 px)
+
+**Что сделано:** `#mainHeader` стала двумя строками: `.top-row` 46 px (связь, «←», объект, человек, настройки) и `.hdr-stats-row` 28 px (дата смены, три цифры линии, значки «Сменить смену»/«Кто онлайн», кружок заявок, версия). Итоговая высота на телефоне 393×852 — **76 px** вместо 203. Старые растягивающие блоки (`.header-main-row`, `.stats-bar-compact`, `.stat-item`, широкая «← Лобби») удалены; возврат в лобби стал значком 40×40 внутри первой строки, видимостью по-прежнему управляет `renderReturnButton()`.
+
+**Главная ловушка — вторая строка физически не вмещает всё:** при размерах из макета (дата 10.5 px, цифры 10.5/12 px, версия 10 px, gap 5, поля 7) сумма детей — около 440 px при доступных 393. Flex не переполняет строку, а сжимает дату: она превращалась в «0…» (1–15 px). `scrollWidth == clientWidth` при этом честно выполнялось, поэтому проверка «нет прокрутки» ничего не ловила. Вывод: для такой строки обязательно проверять не только переполнение, но и **фактическую ширину даты** (в тесте — не меньше 40 px).
+
+**Что помогло:** (1) шапка снимает приставку «Смена от » и показывает «01.12.2026 · День» — длинную форму ставит `renderHeaderStats()` из `18-line-ui.js`, поэтому в `19-navigation.js` стоит `MutationObserver` на `#shiftDate`, иначе следующая перерисовка сводки возвращала длинный текст; (2) на узком экране включаются медиазапросы: `≤480 px` — цифры 9/11 px, версия 9 px, gap 3; `≤380 px` — 8.5/10.5 px, gap 1, значки 22 px; (3) `.hdr-grow` (пустая распорка) на телефоне скрыт — иначе он забирал место у даты; (4) кружок заявок наложен на значок «Кто онлайн» (`position:absolute`, 15 px) и не занимает место в строке.
+
+**Неочевидно — узел шапки может появиться позже модуля:** `19-navigation.js` грузится до готовности документа, `document.getElementById('shiftDate')` на старте пуст, и наблюдатель не ставился. Теперь `watchHeaderDate()` вызывается сразу и повторно на `DOMContentLoaded`; в браузере проверять `!!node.__wtCompactDate`.
+
+**Неочевидно — проверка «на глаз» обманывает:** в headless Chromium на сервере нет Roboto/Segoe UI, подставляется DejaVu, и дата получается на 10–20 px шире, чем на телефоне. Мерить надо в настоящем Chromium с подменой разметки шапки на свежую из `shell.html` (собранная страница отстаёт от исходников) — так делает `tests/global/header-compact-browser.py`; он же снимает `header-new-dark.png` и `header-new-light.png` (393×260).
+
+**Как проверять:** `node --test working-test/source/core/*.test.mjs` — 704 pass (новые `header-layout.test.mjs` 6 и `50-lobby-header-compact.test.mjs` 4); `python3 tests/global/header-compact-browser.py index-working-test.html` — «ИТОГ: OK» (шапка 76 px, обе строки 393/393, дата 77 px, версия 66 px, pageerror 0); `python3 tests/global/button-no-select-browser.py index-working-test.html` — «ИТОГ: OK».

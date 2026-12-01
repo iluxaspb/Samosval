@@ -445,14 +445,24 @@ test('отзыв заявки тоже требует подтверждения
 
 // ---------- шапка и всплывающее окно ----------
 
-test('в шапке видны объект · тип, счётчик заявок и «Сменить смену»', () => {
+test('в шапке видны компактные значки смены и онлайн, счётчик заявок числом', () => {
   const h = makeHarness({ activeShiftId: 'shift_a', user: { uid: 'u_owner', displayName: 'Пётр', role: 'foreman' } });
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
   h.lobby.setIncoming([{ uid: 'u2', displayName: 'Иван', targetRole: 'foreman', shiftId: 'shift_a', shift: DAY, canDecide: true }]);
   h.lobby.renderHeader();
-  assert.equal(byClass(h.headerMount, 'lobby-header-indicator')[0].textContent, 'Сетевая ул. · День');
+  assert.equal(byClass(h.headerMount, 'lobby-header-indicator').length, 0, 'длинный текстовый индикатор не рисуется');
   assert.equal(byClass(h.headerMount, 'lobby-header-badge')[0].textContent, '1');
-  assert.equal(byClass(h.headerMount, 'lobby-header-change')[0].textContent, 'Сменить смену');
+  const change = byClass(h.headerMount, 'lobby-header-change')[0];
+  assert.equal(change.textContent, '🔄');
+  assert.equal(change.getAttribute('aria-label'), 'Сменить смену');
+  assert.equal(change.dataset.action, 'change');
+  const online = byClass(h.headerMount, 'lobby-header-online')[0];
+  assert.equal(online.getAttribute('aria-label'), 'Кто онлайн');
+  assert.equal(online.dataset.action, 'online');
+  // Кружок заявок лежит поверх значка и не занимает место в строке.
+  const badge = byClass(online, 'lobby-header-badge')[0];
+  assert.equal(badge.textContent, '1');
+  assert.equal(badge.getAttribute('aria-label'), 'Заявок: 1');
 });
 
 test('хозяину всплывает «Иван просится в смену» с тремя кнопками', () => {

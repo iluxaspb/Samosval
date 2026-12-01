@@ -1,3 +1,40 @@
+  // Шапка в две плотные строки (решение владельца 01.12.2026). Во второй
+  // строке 28 px рядом стоят дата смены, три цифры линии, значки смены и
+  // онлайн, счётчик заявок и версия — на 393 px это влезает только если
+  // дата записана коротко: «Смена от 01.12.2026 · День» → «01.12.2026 · День».
+  // Длинную форму ставит renderHeaderStats() (18-line-ui.js), поэтому
+  // сокращаем ровно то, что попало в шапку, и не трогаем сам источник данных.
+  const HEADER_DATE_PREFIX = /^\s*Смена\s+от\s+/i;
+  function compactHeaderDate(node) {
+    if (!node) return false;
+    const text = String(node.textContent || '');
+    if (!HEADER_DATE_PREFIX.test(text)) return false;
+    const short = text.replace(HEADER_DATE_PREFIX, '');
+    if (short === text || !short) return false;
+    node.textContent = short;
+    return true;
+  }
+  // Текст даты переписывает чужой модуль при каждой перерисовке сводки, поэтому
+  // следим за самим узлом: так сокращение не зависит от порядка вызовов.
+  function watchHeaderDate() {
+    const node = document.getElementById('shiftDate');
+    if (!node) return false;
+    compactHeaderDate(node);
+    if (typeof MutationObserver !== 'function') return true;
+    if (node.__wtCompactDate) return true;
+    const observer = new MutationObserver(function () { compactHeaderDate(node); });
+    observer.observe(node, { childList: true, characterData: true, subtree: true });
+    node.__wtCompactDate = observer;
+    return true;
+  }
+  // Модуль грузится до готовности документа, поэтому узел шапки появляется не
+  // сразу: пробуем на старте, затем на DOMContentLoaded (если он ещё впереди).
+  if (!watchHeaderDate() && typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', watchHeaderDate, { once: true });
+    }
+  }
+
   // UI задачи 25 создаётся только при наличии включённого v2-моста. Если
   // флаг канала выключен, не подменяем операции v2 командами старого клиента.
   let shiftSelector = null;
@@ -982,6 +1019,14 @@
     return typeof closeArchiveRevisionView === 'function' ? closeArchiveRevisionView() : false;
   };
   window.addEventListener('samosval-working-test-shifts', function () {
+    // Шапка показывает «Сменить смену»/«Кто онлайн» и счётчик заявок только
+    // при активной смене: после входа в смену и после выхода из неё её нужно
+    // перерисовать, иначе значки остаются от прежнего состояния. Делаем это
+    // до проверки полосы смен: она может быть ещё не готова, а шапка есть.
+    const screen = currentLobby();
+    if (screen && typeof screen.renderHeader === 'function') {
+      try { screen.renderHeader(); } catch (_) { /* шапка обновится тиком */ }
+    }
     const ui = ensureShiftUi();
     if (!ui) return;
     ui.selector.render();
