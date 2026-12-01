@@ -364,8 +364,10 @@ test('describe покрывает стабильные коды v2 и не па�
   assert.match(management.describe('protocol-upgrade-required'), /обновите|версия/i);
   assert.match(management.describe('duplicate-shift'), /уже/i);
   assert.match(management.describe({ code: 'unknown-future-code' }), /не удалось|ошибк/i, 'неизвестный код даёт общий текст');
-  assert.equal(management.describe(undefined), management.describe('unknown'), 'undefined не роняет describe');
-  assert.equal(management.describe({}), management.describe('unknown'), 'пустой объект не роняет describe');
+  // Без кода вовсе — прежний общий текст (код показывать нечего).
+  assert.equal(management.describe(undefined), management.describe({}), 'undefined не роняет describe');
+  assert.equal(management.describe({}), management.describe({ ok: false }), 'пустой объект не роняет describe');
+  assert.match(management.describe(undefined), /Не удалось выполнить действие/);
 });
 
 test('участники: отказ по роли и отказ без права названы по-человечески', () => {
@@ -512,4 +514,99 @@ test('describe читает код и из ответа транспорта (er
   assert.match(management.describe({ ok: false, error: { code: 'join-already-member' } }), /уже участник/);
   assert.match(management.describe({ ok: false, code: 'join-blocked' }), /вход закрыт/i,
     'settled-результат тоже читается');
+});
+
+// ---------- коды связи, входа и заявок (жалоба владельца 01.12.2026) ----------
+//
+// Лопатёр жал «Присоединиться», а получал общее «сообщите администратору»:
+// сервер и транспорт отдают много разных кодов, а русского текста для них не
+// было. Здесь каждый такой код закреплён своим текстом.
+
+test('describe: коды связи, входа и заявок дают свой текст, а не общий', () => {
+  const { management } = setup({});
+  const expected = {
+    'api-timeout': 'Сервер не ответил вовремя. Проверьте связь и повторите.',
+    'api-unreachable': 'Нет связи с сервером. Проверьте интернет и повторите.',
+    'api-aborted': 'Запрос прерван. Повторите действие.',
+    'v2-transport-failure': 'Не удалось получить ответ сервера. Повторите действие.',
+    'authentication-required': 'Вход не подтверждён. Войдите заново.',
+    'authentication-unavailable': 'Не удалось подтвердить вход: нет связи. Повторите.',
+    'shift-not-visible': 'Эта смена вам сейчас не видна. Обновите экран.',
+    'join-request-not-allowed': 'В эту смену сейчас нельзя попроситься: она закрыта или вход уже решён.',
+    'join-request-not-pending': 'Заявка уже рассмотрена. Обновите экран.',
+    'join-request-changed': 'Заявку изменили с другого устройства. Обновите экран.',
+    'join-request-not-found': 'Заявка не найдена. Обновите экран.',
+    'operation-id-reused': 'Действие уже отправлялось. Обновите экран, чтобы увидеть результат.',
+    'maintenance': 'Сейчас технические работы. Попробуйте позже.',
+    'not-found': 'Такого действия на сервере нет. Обновите страницу.',
+    'method-not-allowed': 'Сервер не поддерживает это действие. Обновите страницу.',
+    'archive-changed': 'Архив изменился, пока шло действие. Обновите экран.'
+  };
+  for (const code of Object.keys(expected)) {
+    assert.equal(management.describe({ code }), expected[code], code);
+    assert.equal(management.describe(code), expected[code], 'строка-код тоже читается: ' + code);
+  }
+  const texts = new Set(Object.values(expected));
+  assert.equal(texts.size, Object.keys(expected).length, 'у каждого кода свой текст, без склеек');
+});
+
+test('describe: HTTP-статусы разбираются шаблоном', () => {
+  const { management } = setup({});
+  assert.equal(management.describe('api-http-401'), 'Нужно войти заново.');
+  assert.equal(management.describe('api-http-403'), 'Вам это недоступно.');
+  assert.equal(management.describe('api-http-404'), 'Не найдено. Обновите экран.');
+  assert.equal(management.describe('api-http-409'), 'Данные уже изменились. Обновите экран.');
+  assert.equal(management.describe('api-http-429'), 'Слишком много запросов. Подождите немного.');
+  assert.equal(management.describe('api-http-500'), 'Ошибка на сервере. Повторите позже.');
+  assert.equal(management.describe('api-http-503'), 'Ошибка на сервере. Повторите позже.',
+    '503 — тоже ошибка сервера');
+  assert.equal(management.describe('api-http-502'), management.describe('api-http-599'),
+    'любой 5xx даёт один и тот же текст');
+});
+
+test('describe: неизвестный код показывается человеку, а не прячется', () => {
+  const { management } = setup({});
+  const text = management.describe({ code: 'weird-code' });
+  assert.match(text, /weird-code/, 'код виден в тексте: ' + text);
+  assert.match(text, /Обновите экран и повторите/);
+  assert.notEqual(text, management.describe(undefined), 'неизвестный код не выдаётся за отсутствие кода');
+  // Без кода вовсе — прежний общий текст.
+  assert.equal(management.describe(undefined),
+    'Не удалось выполнить действие. Обновите экран и повторите; если ошибка повторяется — сообщите администратору.');
+});
+
+test('describe: error.code и code дают одинаковый текст', () => {
+  const { management } = setup({});
+  const fromError = management.describe({ ok: false, error: { code: 'api-timeout' } });
+  const fromSettled = management.describe({ ok: false, code: 'api-timeout' });
+  assert.equal(fromError, fromSettled);
+  assert.equal(fromError, 'Сервер не ответил вовремя. Проверьте связь и повторите.');
+});
+
+test('describe: ни один известный код не отправляет к администратору', () => {
+  const { management } = setup({});
+  // `invalid-api-response` сознательно оставлен прежним: это настоящий
+  // неожиданный ответ сервера, и там совет «сообщите администратору» уместен.
+  const codes = [
+    'shift-closed', 'not-shift-member', 'revision-conflict', 'shift-changed', 'truck-not-on-shift',
+    'pending-operations', 'detached-trip-open', 'duplicate-shift', 'online-required',
+    'protocol-upgrade-required', 'forbidden', 'not-shift-owner', 'owner-not-member',
+    'invalid-owner-target', 'member-not-eligible', 'shift-closing', 'join-blocked',
+    'join-already-member', 'close-cancel-blocked', 'shift-not-closing', 'invalid-command',
+    'invalid-shift-type', 'invalid-work-date', 'invalid-object-id', 'invalid-object-name',
+    'object-create-failed', 'invalid-shift-id', 'invalid-uid', 'invalid-operation-id',
+    'revision-unknown', 'material-required', 'transport-failed',
+    'api-timeout', 'api-unreachable', 'api-aborted', 'v2-transport-failure',
+    'authentication-required', 'authentication-unavailable', 'unauthenticated',
+    'shift-not-visible', 'join-request-not-allowed', 'join-request-not-pending',
+    'join-request-changed', 'join-request-not-found', 'operation-id-reused',
+    'archive-changed', 'maintenance', 'not-found', 'method-not-allowed', 'internal',
+    'api-http-401', 'api-http-403', 'api-http-404', 'api-http-409', 'api-http-429',
+    'api-http-500', 'api-http-503', 'api-http-599'
+  ];
+  for (const code of codes) {
+    const text = management.describe(code);
+    assert.doesNotMatch(text, /сообщите администратору/i, 'код ' + code + ' ведёт к администратору: ' + text);
+    assert.doesNotMatch(text, /^Не удалось выполнить действие \(код:/, 'код ' + code + ' остался неизвестным');
+  }
 });
