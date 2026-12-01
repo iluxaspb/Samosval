@@ -431,23 +431,16 @@ function makeLobby() {
   return { lobby, mount, headerMount, opened };
 }
 
-test('кнопка «Кто онлайн» есть в лобби и в шапке смены и открывает экран', async () => {
+test('«Кто онлайн» открывается из лобби, а в шапке — значок связи', async () => {
   const h = makeLobby();
   const inLobby = byAction(h.mount, 'lobby-online');
-  const inHeader = byAction(h.headerMount, 'online');
   assert.equal(inLobby.length, 1);
   assert.match(inLobby[0].textContent, /Кто онлайн/);
-  assert.equal(inHeader.length, 1);
-  // В шапке — компактный значок: длинная подпись не влезает в строку 28 px
-  // (решение владельца 01.12.2026), смысл держит aria-label.
-  assert.equal(inHeader[0].textContent, '👥');
-  assert.equal(inHeader[0].getAttribute('aria-label'), 'Кто онлайн');
+  // Решение владельца 01.12.2026: отдельного значка 👥 в шапке нет — лист
+  // «Кто онлайн» открывает объединённый значок связи (19-navigation.js).
+  assert.equal(byAction(h.headerMount, 'online').length, 0);
   await inLobby[0].dispatch('click');
-  await inHeader[0].dispatch('click');
-  assert.equal(h.opened.join('|'), 'online|online');
-  // «Сменить смену» остаётся рядом: экран не отнимает вход в другую смену.
-  assert.equal(findAll(h.headerMount,
-    node => node.getAttribute('aria-label') === 'Сменить смену').length, 1);
+  assert.equal(h.opened.join('|'), 'online');
 });
 
 // ---------- транспорт v2 ----------

@@ -352,14 +352,286 @@
     // вернётся в прежнюю сессию.
     location.reload();
   }
-  // Бейдж пользователя в шапке: администратору открывается окно аккаунта
-  // (выход и отладочная смена аккаунта), остальным — прежний выход.
-  function handleUserBadgeClick() {
-    if (typeof window.openDebugAccounts === 'function' && typeof canAdmin === 'function' && canAdmin()) {
-      window.openDebugAccounts();
+  // Меню аккаунта в шапке (решение владельца 01.12.2026): нажатие на имя
+  // открывает одно окно с действиями вместо прямого выхода. «Выйти с линии»
+  // снимает участие в текущей смене (смена остаётся открытой), «Выйти из
+  // аккаунта» завершает сессию, «История версий» открывает журнал изменений,
+  // администратору доступна отладочная смена аккаунта.
+  const WT_ROLE_NAMES = {
+    admin: 'Администратор', senior_foreman: 'Старший прораб', foreman: 'Прораб',
+    master: 'Мастер', lopater: 'Лопатёр', viewer: 'Наблюдатель'
+  };
+
+  function wtAccountLobby() {
+    const lobby = window.__wtLobby;
+    return lobby && typeof lobby === 'object' ? lobby : null;
+  }
+
+  function wtCloseAccountMenu() {
+    const node = document.getElementById('wtAccountMenu');
+    if (node && node.parentNode) node.parentNode.removeChild(node);
+  }
+
+  function wtShowAccountError(text) {
+    if (typeof showToastEl === 'function') showToastEl('⚠️ ' + text, true);
+  }
+
+  async function wtLeaveShiftFromMenu() {
+    const lobby = wtAccountLobby();
+    const shift = lobby && typeof lobby.activeShift === 'function' ? lobby.activeShift() : null;
+    if (!shift) { wtShowAccountError('Активная смена не найдена. Обновите экран.'); return; }
+    const name = typeof shift.name === 'string' && shift.name ? shift.name : 'текущая';
+    const question = 'Выйти с линии? Смена «' + name + '» останется открытой, вы сможете вернуться в неё по заявке.';
+    const ok = typeof appConfirm === 'function' ? await appConfirm(question) : window.confirm(question);
+    if (!ok) return;
+    const result = await lobby.leaveActiveShift(shift);
+    if (result && result.ok === true) {
+      wtCloseAccountMenu();
+      try { lobby.refresh(); } catch (_) { /* список обновится тиком */ }
+      try { lobby.show(); lobby.render(); } catch (_) { /* экран уже показан */ }
       return;
     }
-    handleLogout();
+    const code = result && result.code;
+    if (code === 'last-shift-member') {
+      wtShowAccountError('Вы единственный участник смены. Чтобы выйти, сначала закройте смену.');
+    } else if (code === 'forbidden') {
+      wtShowAccountError('Выйти из смены может хозяин смены, старший прораб или администратор.');
+    } else if (code === 'not-shift-member') {
+      wtShowAccountError('Вы уже не участник этой смены.');
+    } else {
+      wtShowAccountError('Не удалось выйти из смены. Обновите экран и повторите.');
+    }
+  }
+
+  // Игровые данные для меню: монеты, ранг, прогресс и место в таблице смены.
+  // Модуль игр может быть выключен — тогда блок просто не показывается.
+  function wtAccountCoins() {
+    try {
+      const snapshot = window.__gameEconomy && typeof window.__gameEconomy.snapshot === 'function'
+        ? window.__gameEconomy.snapshot() : null;
+      const core = window.__gameCoinsCore;
+      if (!snapshot || snapshot.enabled !== true || !core) return null;
+      const coins = Number(snapshot.earned) || 0;
+      const level = typeof core.rank === 'function' ? core.rank(coins) : null;
+      const levels = Array.isArray(core.levels) ? core.levels : [];
+      const next = levels.find(x => x.at > coins) || null;
+      // Место в таблице текущей смены: та же таблица, что открывает кошелёк.
+      let place = null;
+      let total = 0;
+      try {
+        const shiftId = typeof state === 'object' && state && state.shift
+          ? (state.shift.id || state.shift.shiftId) : null;
+        const filter = shiftId ? { shiftId } : {};
+        const rows = typeof core.calculate === 'function' ? core.calculate(snapshot.records, filter) : [];
+        total = Array.isArray(rows) ? rows.length : 0;
+        const me = String(typeof currentEmail === 'string' ? currentEmail : '').trim().toLowerCase();
+        const index = total ? rows.findIndex(row => String(row.user) === me) : -1;
+        place = index >= 0 ? index + 1 : null;
+      } catch (_) { place = null; }
+      return { coins, level, next, place, total, ready: snapshot.ready === true };
+    } catch (_) { return null; }
+  }
+
+  // Время на линии: от открытия смены до сейчас, простыми словами.
+  function wtTimeOnLine(shift) {
+    const opened = shift && Number.isFinite(Number(shift.openedAt)) ? Number(shift.openedAt) : 0;
+    const startedAt = opened || (shift && typeof shift.openedAt === 'string' ? Date.parse(shift.openedAt) : NaN);
+    if (!Number.isFinite(startedAt) || startedAt <= 0) return '';
+    const minutes = Math.max(0, Math.floor((Date.now() - startedAt) / 60000));
+    if (minutes < 60) return 'на линии ' + minutes + ' мин';
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return 'на линии ' + hours + ' ч' + (rest ? ' ' + rest + ' мин' : '');
+  }
+
+  function wtOpenAccountMenu() {
+    wtCloseAccountMenu();
+    const lobby = wtAccountLobby();
+    const shift = lobby && typeof lobby.activeShift === 'function' ? lobby.activeShift() : null;
+    const canLeave = !!(shift && lobby && typeof lobby.canLeaveShift === 'function' && lobby.canLeaveShift());
+    const role = typeof currentUserRole === 'string' ? currentUserRole : '';
+    const name = typeof getUserName === 'function' ? getUserName() : 'Аккаунт';
+
+    const overlay = document.createElement('div');
+    overlay.id = 'wtAccountMenu';
+    overlay.className = 'wt-acct-overlay';
+    const sheet = document.createElement('div');
+    sheet.className = 'wt-acct-sheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', 'Аккаунт');
+
+    const head = document.createElement('div');
+    head.className = 'wt-acct-head';
+    const headText = document.createElement('div');
+    headText.className = 'wt-acct-head-text';
+    const nameNode = document.createElement('div');
+    nameNode.className = 'wt-acct-name';
+    nameNode.textContent = name;
+    const roleNode = document.createElement('div');
+    roleNode.className = 'wt-acct-role';
+    // Роль, объект и время на линии — одной строкой под именем.
+    const roleBits = [WT_ROLE_NAMES[role] || 'Участник'];
+    if (shift) {
+      roleBits.push(shift.objectName || 'смена идёт');
+      const onLine = wtTimeOnLine(shift);
+      if (onLine) roleBits.push(onLine);
+    } else {
+      roleBits.push('не на линии');
+    }
+    roleNode.textContent = roleBits.join(' · ');
+    headText.appendChild(nameNode);
+    headText.appendChild(roleNode);
+    head.appendChild(headText);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'wt-acct-close';
+    close.setAttribute('aria-label', 'Закрыть');
+    close.textContent = '✕';
+    close.addEventListener('click', wtCloseAccountMenu);
+    head.appendChild(close);
+    sheet.appendChild(head);
+
+    // Статус и рейтинг — красиво и коротко: монеты, ранг, полоса до
+    // следующего ранга. Показываются только когда игровой режим включён.
+    const coins = wtAccountCoins();
+    if (coins) {
+      const profile = document.createElement('div');
+      profile.className = 'wt-acct-profile';
+      const walletLine = document.createElement('div');
+      walletLine.className = 'wt-acct-wallet';
+      const walletValue = document.createElement('strong');
+      walletValue.textContent = '🪙 ' + coins.coins.toLocaleString('ru-RU');
+      walletLine.appendChild(walletValue);
+      const rankValue = document.createElement('span');
+      rankValue.className = 'wt-acct-rank';
+      rankValue.textContent = coins.level && coins.level.name ? coins.level.name : '';
+      walletLine.appendChild(rankValue);
+      profile.appendChild(walletLine);
+      // Место в таблице смены — рядом с монетами, чтобы не открывать её зря.
+      if (coins.place) {
+        const placeLine = document.createElement('div');
+        placeLine.className = 'wt-acct-place';
+        placeLine.textContent = '🏅 ' + coins.place + ' место из ' + coins.total
+          + (coins.place === 1 ? ' — вы первый на линии' : ' в таблице смены');
+        profile.appendChild(placeLine);
+      }
+      if (coins.next) {
+        const bar = document.createElement('div');
+        bar.className = 'wt-acct-bar';
+        const fill = document.createElement('span');
+        const from = coins.level ? coins.level.at : 0;
+        const width = Math.max(0, Math.min(100, ((coins.coins - from) / (coins.next.at - from)) * 100));
+        fill.style.width = width + '%';
+        bar.appendChild(fill);
+        profile.appendChild(bar);
+        const hint = document.createElement('div');
+        hint.className = 'wt-acct-hint';
+        hint.textContent = 'Ещё ' + (coins.next.at - coins.coins).toLocaleString('ru-RU')
+          + ' 🪙 до ранга «' + coins.next.name + '»';
+        profile.appendChild(hint);
+      } else if (coins.level) {
+        const hint = document.createElement('div');
+        hint.className = 'wt-acct-hint';
+        hint.textContent = 'Высший ранг — вы легенда команды';
+        profile.appendChild(hint);
+      }
+      sheet.appendChild(profile);
+    }
+
+    const item = (action, glyph, label, note) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'wt-acct-item' + (action === 'logout' ? ' wt-acct-danger' : '');
+      button.dataset.accountAction = action;
+      const icon = document.createElement('span');
+      icon.className = 'wt-acct-icon';
+      icon.textContent = glyph;
+      button.appendChild(icon);
+      const text = document.createElement('span');
+      text.className = 'wt-acct-text';
+      text.textContent = label;
+      if (note) {
+        const small = document.createElement('small');
+        small.textContent = note;
+        text.appendChild(small);
+      }
+      button.appendChild(text);
+      return button;
+    };
+
+    // Игровые экраны: тот же рейтинг команды, что открывает кошелёк.
+    const openGame = function (view) {
+      wtCloseAccountMenu();
+      if (typeof window.__gameCoinsOpen === 'function' && window.__gameCoinsOpen(view)) return;
+      const wallet = document.getElementById('game-wallet');
+      if (wallet && typeof wallet.click === 'function') wallet.click();
+    };
+    if (coins) {
+      const rating = item('rating', '📊', 'Мой рейтинг и таблица команды', 'Кто сколько заработал на линии');
+      rating.addEventListener('click', function () { openGame('rating'); });
+      sheet.appendChild(rating);
+      if (window.RoadShop && typeof window.RoadShop.open === 'function') {
+        const shop = item('shop', '🛍', 'Лавка дорожника', 'Темы оформления за монеты');
+        shop.addEventListener('click', function () {
+          wtCloseAccountMenu();
+          try { window.RoadShop.open(); } catch (_) { wtShowAccountError('Лавка сейчас недоступна.'); }
+        });
+        sheet.appendChild(shop);
+      }
+      const ledger = item('ledger', '🏆', 'Достижения и движение монет', 'Начисления, штрафы и ранги');
+      ledger.addEventListener('click', function () { openGame('ledger'); });
+      sheet.appendChild(ledger);
+    }
+
+    // Смена и лобби.
+    if (shift) {
+      const change = item('change-shift', '🔄', 'Сменить смену', 'Выбрать другую смену');
+      change.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        if (!lobby) { wtShowAccountError('Список смен недоступен. Обновите экран.'); return; }
+        try { lobby.show(); lobby.render(); } catch (_) { wtShowAccountError('Не удалось открыть список смен.'); }
+      });
+      sheet.appendChild(change);
+    } else if (lobby) {
+      const toLobby = item('open-lobby', '←', 'Выйти в лобби', 'Приветственный экран');
+      toLobby.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        try { lobby.show(); lobby.render(); } catch (_) { wtShowAccountError('Не удалось открыть лобби.'); }
+      });
+      sheet.appendChild(toLobby);
+    }
+    if (canLeave) {
+      const leave = item('leave-shift', '↩️', 'Выйти с линии', 'Смена останется открытой');
+      leave.addEventListener('click', function () { return wtLeaveShiftFromMenu(); });
+      sheet.appendChild(leave);
+    }
+
+    const logoutButton = item('logout', '🚪', 'Выйти из аккаунта');
+    logoutButton.addEventListener('click', function () {
+      wtCloseAccountMenu();
+      return handleLogout();
+    });
+    sheet.appendChild(logoutButton);
+
+    if (typeof canAdmin === 'function' && canAdmin() && typeof window.openDebugAccounts === 'function') {
+      const switchAccount = item('switch-account', '🔁', 'Сменить аккаунт', 'Отладочные учётные записи');
+      switchAccount.addEventListener('click', function () {
+        wtCloseAccountMenu();
+        window.openDebugAccounts();
+      });
+      sheet.appendChild(switchAccount);
+    }
+
+    overlay.appendChild(sheet);
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) wtCloseAccountMenu();
+    });
+    document.body.appendChild(overlay);
+  }
+
+  function handleUserBadgeClick() {
+    wtOpenAccountMenu();
   }
   // === ВОССТАНОВЛЕНИЕ ПАРОЛЯ ===
   // Экран входа не переписывается: блок восстановления создаётся рядом с полями

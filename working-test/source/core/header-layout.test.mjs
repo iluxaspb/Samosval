@@ -1,10 +1,12 @@
-// Шапка приложения: две плотные строки 46 + 28 px (решение владельца
-// 01.12.2026, прежняя занимала 203 px и съедала полстраницы 393×852).
+// Шапка приложения: три плотные строки по 28 px (решение владельца
+// 01.12.2026): настройки и монеты слева, связь и человек справа; дата и
+// действия по смене; адрес объекта и цифры линии. Прежняя шапка занимала
+// 203 px и съедала полстраницы 393×852.
 //
 // Здесь проверяется связка разметки, стилей и модулей, а не отрисовка
 // отдельных элементов (её держит 50-lobby-header-compact.test.mjs):
-//   * в shell.html есть ровно две строки шапки и нужные идентификаторы;
-//   * стили задают высоты и плотность и не тянут старые растягивающие правила;
+//   * в shell.html три строки шапки и нужные идентификаторы;
+//   * стили задают высоты 28 px и не тянут старые растягивающие правила;
 //   * 19-navigation.js передаёт headerMount/returnMount в createLobby и
 //     перерисовывает шапку, когда список смен меняется (вход/выход из смены).
 //
@@ -33,79 +35,137 @@ function rule(css, selector) {
   return match ? match[1] : '';
 }
 
-test('разметка шапки: две строки и все элементы на месте', () => {
+test('разметка шапки: нулевая строка, первая и строка линии', () => {
   const header = headerBlock();
   assert.ok(header, 'шапка найдена');
+  // Нулевая строка состояния: версия закреплена, сообщение едет бегущей строкой.
+  assert.match(header, /class="hdr-status-row" id="hdrStatusRow"/);
+  assert.match(header, /id="hdrStatusRow"[\s\S]*?id="hdrVersionLabel"/);
+  assert.match(header, /id="hdrStatusRow"[\s\S]*?id="hdrStatusText"/);
+  // Текст едет внутри обрезки: он не наезжает на номер версии.
+  assert.match(header, /class="hdr-status-track"/);
+  assert.match(header, /class="hdr-status-move" id="hdrStatusMove"/);
+  assert.doesNotMatch(header, /sessionSyncNotice/, 'прежней жёлтой полосы нет');
   assert.match(header, /class="top-row"/);
-  assert.match(header, /class="hdr-stats-row"/);
+  assert.doesNotMatch(header, /class="hdr-actions-row"/, 'прежней второй строки нет');
+  assert.match(header, /class="hdr-line-row"/);
   assert.match(header, /id="headerObject"/);
   assert.match(header, /id="userBadgeLabel"/);
   assert.match(header, /id="shiftDate"/);
+  assert.match(header, /id="shiftKind"/);
   assert.match(header, /id="activeLineCount"/);
   assert.match(header, /id="totalTrips"/);
   assert.match(header, /id="totalVolume"/);
-  assert.match(header, /id="shiftHeaderLobby"/);
-  assert.match(header, /class="version-text"/);
-  assert.match(header, /id="lobbyReturnBtn"[^>]*class="hdr-icon hdr-back"/);
+  // Номер версии в шапке — нулевая строка, а не скрытый слот.
+  assert.doesNotMatch(header, /id="hdrVersionSlot"/, 'скрытого слота версии больше нет');
+  // Связь и «Кто онлайн» — один значок: обводка состояния и число людей.
+  assert.match(header, /id="hdrConnBtn"/);
+  assert.match(header, /id="hdrConnBtn"[\s\S]*?id="syncDot"/);
+  assert.match(header, /id="hdrConnBtn"[\s\S]*?id="hdrOnlineCount"/);
+  assert.match(header, /id="hdrConnBtn"[\s\S]*?id="syncBadge"/);
+  // Первая строка в порядке владельца: связь, человек, дальше монеты и игры
+  // (их ставят игровые модули), последняя — настройки.
+  assert.match(header, /class="top-row">[\s\S]{0,400}?class="hdr-conn"/);
+  assert.match(header, /class="top-row">[\s\S]*?id="userBadgeLabel"[\s\S]*?class="gear-btn"/);
+  // Шестерёнка настройки линии стоит сразу после адреса объекта.
+  assert.match(header, /id="headerObject"[\s\S]*?class="tabel-object-gear"/);
   // Прежних растягивающих строк в разметке нет.
   assert.doesNotMatch(header, /class="stats-bar-compact"/);
   assert.doesNotMatch(header, /class="header-main-row/);
+  assert.doesNotMatch(header, /class="hdr-stats-row"/);
 });
 
-test('стили: первая строка 46 px, вторая 28 px, шапка укладывается в 80 px', () => {
+test('нулевая строка: бегущая строка обрезана дорожкой и не наезжает на версию', () => {
+  const formatting = readFileSync(here + '03-formatting.js', 'utf8');
+  const body = formatting.slice(formatting.indexOf('function updateSyncUI()'));
+  // Две копии текста едут на 50% дорожки: стык незаметен, текст обрезан.
+  assert.match(body, /hdrStatusMove/, 'вторая копия ставится в дорожку');
+  assert.match(body, /classList\.toggle\('is-marquee'/, 'бегущая строка включается классом строки');
+  assert.match(body, /dataset\.text !== text/, 'текст сравнивается без лишних перерисовок');
+  assert.match(rule(style04, '.hdr-status-track'), /overflow:\s*hidden/, 'дорожка обрезает текст');
+  assert.match(rule(style04, '.hdr-status-row.is-marquee .hdr-status-move'), /animation:/);
+  assert.match(rule(style04, '.hdr-status-row .version-text'), /color:\s*var\(--muted\)\s*!important/,
+    'номер версии серый, а не красный');
+});
+
+test('стили: нулевая строка 14 px и две строки по 28 px, шапка укладывается в 72 px', () => {
+  const status = rule(style04, '.hdr-status-row');
+  assert.match(status, /height:\s*14px/, 'нулевая строка 14 px');
+  assert.match(status, /display:\s*flex/);
+  assert.match(status, /overflow:\s*hidden/);
+  for (const selector of ['.top-row', '.hdr-line-row']) {
+    const row = rule(style04, selector);
+    assert.match(row, /height:\s*28px/, selector + ' должен быть 28 px');
+    assert.match(row, /display:\s*flex/, selector + ' — flex-строка');
+    assert.match(row, /align-items:\s*center/);
+    assert.match(row, /min-width:\s*0/);
+  }
+  assert.equal(rule(style04, '.hdr-actions-row'), '', 'прежней второй строки нет');
   const top = rule(style04, '.top-row');
-  assert.match(top, /height:\s*46px/);
-  assert.match(top, /display:\s*flex/);
-  assert.match(top, /align-items:\s*center/);
-  assert.match(top, /gap:\s*5px/);
+  assert.match(top, /gap:\s*4px/);
   assert.match(top, /flex-wrap:\s*nowrap/);
-  assert.match(top, /padding:\s*0 7px/);
+  assert.match(top, /padding:\s*0 6px/);
   assert.match(top, /margin:\s*0/);
 
-  const stats = rule(style04, '.hdr-stats-row');
-  assert.match(stats, /height:\s*28px/);
-  assert.match(stats, /gap:\s*5px/);
-  assert.match(stats, /padding:\s*0 7px 5px/);
-  assert.match(stats, /font-size:\s*10\.5px/);
-  assert.match(stats, /overflow:\s*hidden/);
-  assert.match(stats, /white-space:\s*nowrap/);
+  const line = rule(style04, '.hdr-line-row');
+  assert.match(line, /overflow:\s*hidden/);
+  assert.match(line, /white-space:\s*nowrap/);
 
-  // 46 + 28 = 74 px содержимого; рамки дают 76 px — с запасом до 80.
-  assert.equal(46 + 28 <= 80, true);
-
+  // 14 + 28 + 28 = 70 px содержимого; рамки дают 72 px.
+  assert.equal(14 + 28 * 2 <= 72, true);
   assert.match(rule(style04, '.header-inner'), /padding:\s*0/);
 });
 
-test('стили: значки шапки 40×40, вторая строка без длинных кнопок', () => {
+test('стили: порядок первой строки задан явно', () => {
+  // Решение владельца 01.12.2026: связь и онлайн, имя пользователя, дальше
+  // монеты, игры и настройки. Модули вставляют свои значки в разное время,
+  // поэтому место в строке задаёт CSS (order), а не очерёдность вставки.
+  const expected = [
+    ['.top-row > .hdr-conn', '1'],
+    ['.top-row > .user-badge', '2'],
+    ['.top-row > .hdr-grow', '3'],
+    ['.top-row > #undoRedoGroup', '4'],
+    ['.top-row > #game-wallet', '5'],
+    ['.top-row > #arcade-entry', '6'],
+    ['.top-row > .gear-btn', '7']
+  ];
+  for (const [selector, order] of expected) {
+    assert.match(rule(style04, selector), new RegExp('order:\\s*' + order + '\\b'),
+      selector + ' должен стоять на месте ' + order);
+  }
+});
+
+test('стили: значки шапки 28×28, одинаковые во всех строках', () => {
   const icon = rule(style04, '.gear-btn, .hdr-icon');
-  assert.match(icon, /width:\s*40px/);
-  assert.match(icon, /height:\s*40px/);
-  assert.match(icon, /border-radius:\s*9px/);
-  assert.match(icon, /font-size:\s*15px/);
+  assert.match(icon, /width:\s*28px/);
+  assert.match(icon, /height:\s*28px/);
+  assert.match(icon, /border-radius:\s*7px/);
+  assert.match(icon, /font-size:\s*13px/);
   assert.match(icon, /border:\s*1px solid var\(--border\)/);
   assert.match(icon, /background:\s*var\(--bg\)/);
   assert.match(icon, /color:\s*var\(--text\)/);
 
   const back = rule(style05, '.lobby-return-btn');
-  assert.match(back, /width:\s*40px/);
-  assert.match(back, /height:\s*40px/);
+  assert.match(back, /width:\s*28px/);
+  assert.match(back, /height:\s*28px/);
   assert.doesNotMatch(back, /margin:\s*2px 0 4px/, 'прежний отступ растягивал шапку');
 
   const lobby = rule(style05, '.lobby-header-lobby');
   assert.match(lobby, /display:\s*inline-flex/);
   assert.match(lobby, /flex-wrap:\s*nowrap/);
 
-  for (const selector of ['.lobby-header-change, .lobby-header-online']) {
-    const button = rule(style05, selector);
-    assert.match(button, /width:\s*26px/);
-    assert.match(button, /height:\s*26px/);
-    assert.doesNotMatch(button, /min-height:\s*44px/, 'кнопка-значок не растягивает строку 28 px');
-  }
+  // Прежние значки смены и онлайна в шапке убраны (решение владельца
+  // 01.12.2026): их стилей больше нет.
+  assert.equal(rule(style05, '.lobby-header-change, .lobby-header-online'), '');
+  // Кружок заявок живёт на объединённом значке связи.
+  const badge = rule(style05, '.lobby-header-badge');
+  assert.match(badge, /position:\s*absolute/);
+  assert.match(badge, /border-radius:\s*999px/);
 });
 
 test('стили: старые растягивающие правила убраны', () => {
   for (const selector of ['.stats-bar-compact', '.stat-item', '.header-main-row', '.header-main-row-top',
-    '.lobby-header-indicator']) {
+    '.lobby-header-indicator', '.hdr-stats-row']) {
     assert.equal(rule(style04, selector), '', 'в style-04.css осталось ' + selector);
     assert.equal(rule(style05, selector), '', 'в style-05.css осталось ' + selector);
   }
@@ -123,24 +183,29 @@ test('навигация: шапка и «←» передаются в лобб
     'после входа/выхода из смены шапка перерисовывается');
 });
 
-test('дата в шапке сокращается до «01.12 · День» и переживает перерисовку', () => {
-  // Полная форма renderHeaderStats() («Смена от 01.12.2026 · День») в строке
-  // 28 px не помещается: замер на 393 px даёт 76 px текста при 63 свободных.
-  // Поэтому шапка снимает приставку «Смена от » и год, а за узлом следит
-  // MutationObserver — дату переписывает 18-line-ui.js при каждой сводке.
-  const line = /const HEADER_DATE_PREFIX = (\/[^\n]+?\/[a-z]*);/.exec(navigation);
-  assert.ok(line, 'в 19-navigation.js нет HEADER_DATE_PREFIX');
-  const yearLine = /const HEADER_DATE_YEAR = (\/[^\n]+?\/[a-z]*);/.exec(navigation);
-  assert.ok(yearLine, 'в 19-navigation.js нет HEADER_DATE_YEAR');
-  const prefix = vm.runInNewContext(line[1]);
-  const year = vm.runInNewContext(yearLine[1]);
-  const strip = (text) => String(text).replace(prefix, '').replace(year, '$1.$2');
-  assert.equal(strip('Смена от 01.12.2026 · День'), '01.12 · День');
-  assert.equal(strip('Смена от 01.12.2026'), '01.12');
-  assert.equal(strip('01.12 · День'), '01.12 · День', 'повторное сокращение ничего не портит');
-  assert.equal(strip('Смена не начата'), 'Смена не начата', 'до входа смены текст не трогаем');
-  assert.match(navigation, /new MutationObserver\(/,
-    'дату переписывает 18-line-ui.js, поэтому нужен наблюдатель за узлом');
-  assert.match(navigation, /addEventListener\('DOMContentLoaded', watchHeaderDate/,
-    'узел шапки может появиться после загрузки модуля');
+test('дата в шапке короткая, тип смены — значок ☀️/🌙', () => {
+  const line = readFileSync(here + '18-line-ui.js', 'utf8');
+  assert.match(line, /const SHIFT_TYPE_ICON = \{ day: '☀️', night: '🌙' \}/,
+    'день и ночь — значки, а не слова');
+  assert.match(line, /function shiftHeaderDate\(\)/, 'дата шапки собирается отдельно');
+  assert.match(line, /iso\[3\] \+ '\.' \+ iso\[2\]/, 'дата без года: «01.12»');
+  assert.match(line, /id="shiftKind"|getElementById\('shiftKind'\)/, 'значок типа смены ставится в узел');
+  assert.doesNotMatch(navigation, /HEADER_DATE_PREFIX/, 'отдельного сокращателя текста больше нет');
+});
+
+test('версия канала совпадает во всех шести источниках', () => {
+  // Пять мест из правил проекта плюс копия объявления релиза в начале
+  // release-history.js: тест истории читает версию именно оттуда, и при
+  // рассинхроне выпуск молча уезжал с прошлым номером (выпуск 1.17.0).
+  const history = readFileSync(here + '../features/release-history.js', 'utf8');
+  const release = readFileSync(here + '../features/working-test-release.js', 'utf8');
+  const verify = readFileSync(new URL('../../../tools/verify-working-test.py', import.meta.url), 'utf8');
+  const meta = /<meta name="working-test-version" content="([^"]+)"/.exec(shell)[1];
+  assert.equal(/id="authVersionText">Версия: ([0-9.]+)</.exec(shell)[1], meta, 'экран входа');
+  assert.equal(/id="hdrVersionLabel"[^>]*>([0-9.]+)</.exec(shell)[1], meta, 'шапка');
+  assert.equal(/version:'([^']+)'/.exec(release)[1], meta, 'модуль релиза');
+  assert.equal(/window\.WORKING_TEST_RELEASE=\{version:'([^']+)'/.exec(history)[1], meta,
+    'копия релиза в release-history.js');
+  assert.equal(/\{version:'([^']+)',date:/.exec(history)[1], meta, 'первая запись истории');
+  assert.equal(/REQUIRED_VERSION = '([^']+)'/.exec(verify)[1], meta, 'verify-working-test.py');
 });

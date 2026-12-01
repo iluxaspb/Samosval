@@ -99,12 +99,12 @@
     for(const e of penalties){if(!matches(e.scope))continue;result.movements.push({id:'penalty:'+e.id,user:key(e.targetEmail),name:e.targetName||e.targetEmail,amount:-3,at:e.timestamp||0,description:e.description||'Штраф за отмену действия',scope:e.scope});}
     return result;
   }
-  window.__gameCoinsCore={calculate,rank,scopeFor,scopedRecords,rewardsAt,rewardSnapshot,recordedRewards,rewardSchedule,rewardDefaults,rewardLimit};
+  window.__gameCoinsCore={calculate,rank,levels,scopeFor,scopedRecords,rewardsAt,rewardSnapshot,recordedRewards,rewardSchedule,rewardDefaults,rewardLimit};
 
   let records=[],unsubscribe=null,unsubscribeAdjustments=null,adjustmentListenerKey='',coinAdjustmentRows=[],owner='',ready=false,error='',board=[],configReady=false,lastView='',rankingScope='shift',rankingObject='',rankGuideOpen=false,visualBalance=null,visualOwner='',ledgerOpen=false,ledgerUser='all',ledgerLimit=50,grantTargets=[],grantTargetsLoaded=false,grantTargetsLoading=false,grantBusy=false,grantMessage='',grantAmount='',grantReason='',grantOperationId='',grantTarget='';
   let gameModeOverride;
   const enabled=()=>configReady&&permissionsLoaded&&currentUserStatus==='active'&&!!currentUid&&(recentGameSettings.has('game_mode')?recentGameSettings.get('game_mode'):gameModeOverride!==undefined?gameModeOverride:appConfig?.testReviewFlags?.game_mode!==false);
-  const wallet=document.createElement('button');wallet.id='game-wallet';wallet.hidden=true;wallet.type='button';wallet.setAttribute('aria-label','Монеты и рейтинг пользователей');document.querySelector('#mainHeader .top-row')?.insertBefore(wallet,document.querySelector('#mainHeader .gear-btn'));
+  const wallet=document.createElement('button');wallet.id='game-wallet';wallet.hidden=true;wallet.type='button';wallet.setAttribute('aria-label','Монеты и рейтинг пользователей');const topRow=document.querySelector('#mainHeader .top-row');const arcadeEntry=document.getElementById('arcade-entry');const gearBtn=document.querySelector('#mainHeader .top-row .gear-btn');if(topRow){if(arcadeEntry&&arcadeEntry.parentNode===topRow)topRow.insertBefore(wallet,arcadeEntry);else if(gearBtn&&gearBtn.parentNode===topRow)topRow.insertBefore(wallet,gearBtn);else topRow.appendChild(wallet);}
   const modal=document.createElement('dialog');modal.id='game-ranking';modal.setAttribute('aria-labelledby','game-title');document.body.append(modal);
   const existingAdmin=document.getElementById('game-admin');
   if(existingAdmin) existingAdmin.remove();
@@ -268,6 +268,15 @@
     const objectSelect=modal.querySelector('#game-object');if(objectSelect)objectSelect.onchange=()=>{rankingObject=objectSelect.value;paint();};
   }
   wallet.onclick=()=>{rankingScope='shift';rankGuideOpen=false;modal.showModal();paint();};
+  // Меню аккаунта открывает те же экраны, что и кошелёк: рейтинг команды и
+  // движение монет. Отдельного «второго» экрана не появляется.
+  window.__gameCoinsOpen=function(view){
+    if(wallet.hidden)return false;
+    rankingScope='shift';rankGuideOpen=false;ledgerOpen=view==='ledger';ledgerLimit=50;
+    modal.showModal();paint();
+    if(view==='ledger'&&canAdmin())loadGrantTargets();
+    return true;
+  };
   modal.addEventListener('click',e=>{if(e.target===modal){const r=modal.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)modal.close();}});
   function decorateButtons(){
     document.querySelectorAll('.truck-card[data-truck-id]').forEach(card=>{

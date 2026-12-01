@@ -630,69 +630,42 @@
     }
 
     function renderHeader() {
-      if (!headerMount) return null;
-      clear(headerMount);
-      const shift = activeShift();
-      // «Сменить смену» — значок: экран лобби открывается поверх рабочего.
-      if (shift) {
-        const change = headerIcon('hdr-icon lobby-header-change', '🔄', 'Сменить смену', 'change');
-        change.addEventListener('click', function () {
-          show();
-          render();
-        });
-        headerMount.appendChild(change);
-      }
-      // «Кто онлайн» стоит рядом со «Сменить смену»: экран открывается поверх
-      // текущего, поэтому человек не теряет ни смену, ни рабочий экран.
-      // Видимость кнопки — из набора разделов сервера (этап 3).
+      // Решение владельца 01.12.2026: «Сменить смену» и «Выйти в лобби»
+      // переехали в меню аккаунта, «Кто онлайн» слилось со значком связи.
+      // В шапке лобби больше ничего не рисуем — только кружок заявок поверх
+      // объединённого значка связи.
+      if (headerMount) { clear(headerMount); headerMount.hidden = true; }
       const pending = pendingIncoming();
-      let online = null;
-      if (onlineAllowed()) {
-        online = headerIcon('hdr-icon lobby-header-online', '👥', 'Кто онлайн', 'online');
-        online.addEventListener('click', function () { return openOnline(); });
-        headerMount.appendChild(online);
-      }
-      // Заявки в мои смены — маленький красный кружок с числом. Ноль не
-      // показываем: в строке 28 px нет места для пустого бейджа. Кружок лежит
-      // поверх значка «Кто онлайн» (нажатие всё равно открывает экран), а если
-      // значка нет — стоит отдельным элементом строки.
-      if (pending.length) {
+      // Документ в проверках бывает урезанным: значок связи ищем только если
+      // у него есть getElementById.
+      const conn = doc && typeof doc.getElementById === 'function' ? doc.getElementById('hdrConnBtn') : null;
+      const oldBadge = conn ? conn.querySelector('.lobby-header-badge') : null;
+      if (oldBadge && oldBadge.parentNode) oldBadge.parentNode.removeChild(oldBadge);
+      if (conn && pending.length) {
         const badge = el('span', 'lobby-header-badge', String(pending.length));
         badge.title = 'Заявки в мои смены';
         badge.setAttribute('aria-label', 'Заявок: ' + pending.length);
-        if (online) {
-          online.appendChild(badge);
-        } else {
-          const standalone = el('button', 'lobby-header-badge lobby-header-badge-solo', String(pending.length));
-          standalone.type = 'button';
-          standalone.title = 'Заявки в мои смены';
-          standalone.setAttribute('aria-label', 'Заявок: ' + pending.length);
-          standalone.addEventListener('click', function () {
-            show();
-            render();
-          });
-          headerMount.appendChild(standalone);
-        }
+        conn.appendChild(badge);
+        if (conn.dataset) conn.dataset.pending = String(pending.length);
+      } else if (conn && conn.dataset) {
+        delete conn.dataset.pending;
       }
-      headerMount.hidden = false;
       renderReturnButton();
       return headerMount;
     }
 
-    // «← Лобби» в шапке: видна, когда лобби скрыто и активной смены нет —
-    // то есть человек ушёл в раздел (игры, табель, настройки) без смены и
-    // хочет вернуться. В смену она не лезет: там вход — «Сменить смену».
+    // Возврат в лобби живёт в меню аккаунта: отдельной кнопки в шапке нет.
+    // Функция остаётся ради высоты шапки, по которой табель начинает рисоваться
+    // под ней (style-05.css, body.lobby-back-open).
     function renderReturnButton() {
-      if (!returnMount) return null;
+      // Кнопки возврата в шапке больше нет (решение владельца 01.12.2026):
+      // возврат в лобби — пункт меню аккаунта. Узел всегда скрыт, чтобы старая
+      // разметка не всплыла.
+      if (returnMount) returnMount.hidden = true;
       const visible = state.visible !== true && !isNonEmptyString(activeShiftIdOf());
-      returnMount.hidden = !visible;
-      // Табель — отдельный полноэкранный слой и закрыл бы шапку с кнопкой.
-      // Пока кнопка нужна, сообщаем приложению высоту шапки: табель начнётся
-      // под ней (style-05.css, body.lobby-back-open). Без кнопки класс снят и
-      // табель снова занимает весь экран.
       if (doc.body && doc.body.classList) {
         doc.body.classList.toggle('lobby-back-open', visible);
-        if (visible) {
+        if (visible && typeof doc.getElementById === 'function') {
           const header = doc.getElementById('mainHeader');
           const height = header && typeof header.offsetHeight === 'number'
             ? header.offsetHeight : 0;
@@ -760,18 +733,35 @@
       const me = currentUser();
 
       const hello = el('div', 'lobby-hello');
+      // Нажатие на свою карточку в лобби открывает то же меню аккаунта, что и
+      // в шапке (решение владельца 01.12.2026).
+      hello.setAttribute('role', 'button');
+      hello.setAttribute('tabindex', '0');
+      hello.title = 'Меню аккаунта';
+      hello.dataset.action = 'account-menu';
+      const openAccount = function () {
+        if (typeof handleUserBadgeClick === 'function') handleUserBadgeClick();
+      };
+      hello.addEventListener('click', openAccount);
+      hello.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openAccount(); }
+      });
       const helloText = el('div', 'lobby-hello-text');
       helloText.appendChild(el('div', 'lobby-hello-title',
         'Здравствуйте' + (isNonEmptyString(me.displayName) ? ', ' + me.displayName : '')));
       helloText.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
       hello.appendChild(helloText);
       // Выход из аккаунта: вопрос здесь, действие — handleLogout() приложения.
-      // Кнопка компактная (зона нажатия 44 px), текст не выделяется.
+      // Кнопка компактная (зона нажатия 44 px), текст не выделяется. Нажатие
+      // не должно открывать меню аккаунта — гасим всплывание.
       const logoutButton = el('button', 'lobby-btn lobby-btn-ghost lobby-logout', 'Выйти');
       logoutButton.type = 'button';
       logoutButton.dataset.action = 'logout';
       logoutButton.title = LOGOUT_TITLE;
-      logoutButton.addEventListener('click', function () { return logout(); });
+      logoutButton.addEventListener('click', function (event) {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        return logout();
+      });
       hello.appendChild(logoutButton);
       screen.appendChild(hello);
 
@@ -1234,11 +1224,12 @@
       dismiss();
     }
 
-    // Лобби — первый экран после входа (дефект 1.11.0, решение 01.12.2026):
-    // показываем его всем ролям и при любом участии. Дальше видимость меняют
-    // только явные действия: вход в смену, «Сменить смену», переход в раздел
-    // и кнопка «← Лобби». Когда смена закрылась, приветственный экран
-    // возвращается сам — как и обещает окно закрытия смены.
+    // Лобби — приветственный экран, но не «первый любой ценой»: участник
+    // открытой смены после обновления страницы остаётся на рабочем экране
+    // (решение владельца 01.12.2026). Видимость меняют только явные действия:
+    // вход в смену, «Сменить смену», переход в раздел и кнопка «← Лобби».
+    // Когда смена закрылась, приветственный экран возвращается сам — как и
+    // обещает окно закрытия смены.
     function applyVisibility() {
       if (config.autoShow === false) return;
       // До входа в аккаунт лобби не показываем: поверх ещё не загруженного
@@ -1260,9 +1251,17 @@
       }
       if (state.visible === true) return;
       if (state.browsing === true) return;
-      // Человек уже вошёл в смену и работает: приветственный экран не лезет
-      // поверх рабочего. Но при первом входе лобби показываем всегда.
-      if (state.autoShown === true && isNonEmptyString(activeShiftIdOf())) return;
+      // Участник открытой смены (в том числе хозяин своей) после обновления
+      // страницы возвращается на рабочий экран, а не в приветственный список
+      // (решение владельца 01.12.2026). Лобби открывают только явные
+      // действия: «Сменить смену» и «← Лобби».
+      if (isNonEmptyString(activeShiftIdOf())) return;
+      const member = memberShift();
+      if (member) {
+        state.autoShown = true;
+        onOpenShift(member);
+        return;
+      }
       state.autoShown = true;
       show();
     }
@@ -1424,6 +1423,21 @@
       logout: logout,
       closePopup: closePopup,
       switchTo: switchTo,
+      // Меню аккаунта в шапке (05-authentication.js): «Выйти с линии» должно
+      // видеть текущую смену и пользоваться тем же путём выхода, что и
+      // «Сменить смену», — второго способа не появляется.
+      activeShift: activeShift,
+      leaveActiveShift: leaveActiveShift,
+      // Выйти из смены сервер разрешает хозяину, старшему прорабу и
+      // администратору (canCloseShift). Меню аккаунта спрашивает это здесь,
+      // чтобы не показывать обычному участнику пункт, который сервер отклонит.
+      canLeaveShift: function () {
+        const shift = activeShift();
+        if (!shift) return false;
+        const me = currentUser();
+        if (me.role === 'admin' || me.role === 'senior_foreman') return true;
+        return isNonEmptyString(me.uid) && ownerUidOf(shift) === me.uid;
+      },
       joinShift: joinShift,
       requestJoin: requestJoin,
       withdraw: withdrawRequest,

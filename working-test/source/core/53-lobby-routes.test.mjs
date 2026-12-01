@@ -218,11 +218,14 @@ for (const role of ROLES) {
       assert.equal(routesApi.opensWorkTab(id), false);
     }
 
-    // Возврат из раздела: лобби скрылось по переходу и вернулось кнопкой.
+    // Возврат из раздела: лобби скрылось по переходу, а возвращает его пункт
+    // меню аккаунта «Выйти в лобби» (решение владельца 01.12.2026). Отдельной
+    // «← Лобби» в шапке больше нет.
     lobby.lobby.browseAway();
     assert.equal(lobby.mount.hidden, true);
-    assert.equal(lobby.returnMount.hidden, false, 'кнопка «← Лобби» видна');
-    await lobby.returnMount.dispatch('click', {});
+    assert.equal(lobby.returnMount.hidden, true, 'кнопки «← Лобби» в шапке нет');
+    lobby.lobby.show();
+    lobby.lobby.render();
     assert.equal(lobby.lobby.state().visible, true);
     assert.equal(lobby.mount.hidden, false, 'лобби вернулось');
   });

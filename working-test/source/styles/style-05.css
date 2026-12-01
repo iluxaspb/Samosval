@@ -144,7 +144,12 @@ a[role="button"], summary, .tab-btn, .admin-tab-btn,
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   padding: 8px 10px;
+  /* Нажатие на карточку открывает меню аккаунта (решение владельца
+     01.12.2026): та же зона, что и бейдж пользователя в шапке. */
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
+.lobby-hello:active { background: rgba(148, 163, 184, 0.14); }
+.lobby-hello:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .lobby-hello-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .lobby-hello-title { font-size: 16px; font-weight: 800; line-height: 1.2; }
 .lobby-hello-role {
@@ -255,11 +260,11 @@ a[role="button"], summary, .tab-btn, .admin-tab-btn,
    растягивала шапку на лишнюю строку (решение владельца 01.12.2026). */
 .lobby-return-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+  width: 28px; height: 28px; min-width: 28px; min-height: 28px;
   padding: 0; margin: 0; flex: 0 0 auto;
-  border-radius: 9px; border: 1px solid var(--border);
+  border-radius: 7px; border: 1px solid var(--border);
   background: var(--bg); color: var(--text);
-  font-size: 15px; font-weight: 800; cursor: pointer; line-height: 1;
+  font-size: 14px; font-weight: 800; cursor: pointer; line-height: 1;
   -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
 }
 .lobby-return-btn[hidden] { display: none; }
@@ -276,19 +281,11 @@ body.lobby-back-open .tn-app {
    причину и не уводит с приветственного экрана. */
 .nav-btn.is-lobby-locked { color: var(--muted); opacity: 0.55; }
 .nav-btn.is-lobby-locked:active { transform: none; }
-/* Действия по смене во второй строке шапки (50-lobby.js): компактные значки
-   26×26 в строке 28 px. Длинных подписей нет — смысл держат aria-label/title,
-   иначе строка не влезает в 393 px (решение владельца 01.12.2026). */
-.lobby-header-lobby { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto; align-self: flex-start; margin-right: 3px; }
+/* Строка действий по смене в шапке лобби: «Сменить смену» и «Выйти в лобби»
+   переехали в меню аккаунта, «Кто онлайн» слилось со значком связи (решение
+   владельца 01.12.2026). Узел остался в разметке пустым и скрытым. */
+.lobby-header-lobby { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: 0 0 auto; }
 .lobby-header-lobby[hidden] { display: none !important; }
-.lobby-header-change, .lobby-header-online {
-  width: 26px; height: 26px; min-width: 26px; min-height: 26px; padding: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 7px; border: 1px solid var(--border); background: var(--bg);
-  color: var(--text); font-size: 13px; line-height: 1; cursor: pointer; flex: 0 0 auto;
-}
-.lobby-header-online { position: relative; }
-.lobby-header-change:active, .lobby-header-online:active { transform: scale(0.94); }
 /* Кружок заявок лежит поверх значка «Кто онлайн» и не занимает место в строке:
    иначе вторая строка не влезает в 393 px (решение владельца 01.12.2026).
    Верх кружка держим внутри строки: у неё overflow:hidden и высота 28 px. */
@@ -300,15 +297,8 @@ body.lobby-back-open .tn-app {
   color: #fff; font-size: 9px; font-weight: 800; line-height: 1;
   pointer-events: none;
 }
-/* Если значка «Кто онлайн» нет, кружок стоит в строке сам — уже кнопкой. */
-.lobby-header-badge-solo { position: static; width: 18px; height: 18px; min-width: 18px; min-height: 18px; font-size: 10px; pointer-events: auto; cursor: pointer; }
-/* Телефон 393×852: значки чуть меньше, чтобы дата смены в строке 28 px
-   оставалась читаемой (решение владельца 01.12.2026). */
-@media (max-width: 480px) {
-  .lobby-header-change, .lobby-header-online { width: 24px; min-width: 24px; height: 24px; min-height: 24px; }
-}
+/* Телефон 393×852: строка действий в шапке лобби остаётся плотной. */
 @media (max-width: 380px) {
-  .lobby-header-change, .lobby-header-online { width: 22px; min-width: 22px; height: 22px; min-height: 22px; }
   .lobby-header-lobby { gap: 3px; }
 }
 .lobby-popup {
@@ -320,6 +310,53 @@ body.lobby-back-open .tn-app {
 .lobby-popup-note { font-size: 12px; color: var(--muted); }
 .lobby-popup-actions { display: flex; gap: 8px; }
 .lobby-popup-actions .lobby-btn { flex: 1; min-height: 42px; font-size: 13px; }
+
+/* Меню аккаунта в шапке (05-authentication.js): лист снизу с действиями
+   «Выйти с линии», «Выйти из аккаунта», «История версий» и отладочной сменой
+   аккаунта. Все строки одинаковой высоты, крупная зона нажатия. */
+.wt-acct-overlay { position: fixed; inset: 0; z-index: 10085; display: flex; align-items: flex-end; justify-content: center; background: rgba(2, 6, 23, 0.62); }
+.wt-acct-sheet {
+  width: 100%; max-width: 560px; display: grid; gap: 6px;
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--border); border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  padding: 10px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.45);
+}
+.wt-acct-head { display: flex; align-items: center; gap: 10px; padding: 2px 4px 8px; border-bottom: 1px solid var(--border); }
+.wt-acct-head-text { flex: 1 1 auto; min-width: 0; }
+.wt-acct-name { font-size: 15px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-acct-role { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.wt-acct-close {
+  width: 36px; height: 36px; min-width: 36px; padding: 0; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9px; border: 1px solid var(--border); background: var(--bg);
+  color: var(--text); font-size: 15px; font-weight: 800; cursor: pointer; line-height: 1;
+}
+.wt-acct-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg); color: var(--text); font-size: 14px; font-weight: 700;
+  text-align: left; cursor: pointer; line-height: 1.2;
+}
+.wt-acct-item:active { transform: scale(0.99); }
+.wt-acct-icon { font-size: 18px; width: 24px; text-align: center; flex: 0 0 auto; }
+.wt-acct-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wt-acct-text small { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.wt-acct-danger { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
+/* Статус и рейтинг в меню аккаунта: монеты, ранг и полоса до следующего. */
+.wt-acct-profile {
+  display: grid; gap: 5px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.12), rgba(15, 23, 42, 0));
+}
+.wt-acct-wallet { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.wt-acct-wallet strong { font-size: 16px; font-weight: 900; letter-spacing: 0.2px; }
+.wt-acct-rank { font-size: 11.5px; font-weight: 800; color: var(--warning); text-align: right; }
+.wt-acct-bar { height: 5px; border-radius: 999px; background: rgba(148, 163, 184, 0.28); overflow: hidden; }
+.wt-acct-bar span { display: block; height: 100%; border-radius: 999px; background: var(--primary); }
+.wt-acct-hint { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.wt-acct-place { font-size: 11px; font-weight: 800; color: var(--primary); }
 
 /* Экран «Кто сейчас онлайн» (51-online.js). Лист поверх текущего экрана:
    лобби и шапка остаются под ним, закрытие возвращает обратно. Плотные

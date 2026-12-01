@@ -123,6 +123,7 @@ function makeHarness(overrides) {
     onRequests: () => { calls.requests += 1; },
     onOnline: () => { calls.online += 1; },
     canChat: typeof opts.canChat === 'function' ? opts.canChat : undefined,
+    onOpenShift: typeof opts.onOpenShift === 'function' ? opts.onOpenShift : undefined,
     onSection: id => calls.section.push(id)
   });
   return { lobby, mount, headerMount, returnMount, calls, rights };
@@ -141,13 +142,38 @@ for (const role of ROLES) {
   });
 }
 
-test('участник смены тоже получает лобби при входе', () => {
-  const h = makeHarness({ user: { uid: 'u_me', displayName: 'Иван', role: 'master', status: 'active' } });
+test('участник смены после обновления страницы остаётся на рабочем экране', () => {
+  const opened = [];
+  const h = makeHarness({
+    user: { uid: 'u_me', displayName: 'Иван', role: 'master', status: 'active' },
+    onOpenShift: row => opened.push(row.shiftId)
+  });
   h.lobby.start();
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
-  h.lobby.setActiveShift('shift_a');
+  assert.equal(h.lobby.state().visible, false, 'лобби не всплывает поверх рабочей смены');
+  assert.equal(h.mount.hidden, true);
+  assert.deepEqual(opened, ['shift_a'], 'открывается смена, в которой человек состоит');
+});
+
+test('хозяин своей смены после обновления страницы тоже остаётся на рабочем экране', () => {
+  const opened = [];
+  const h = makeHarness({
+    user: { uid: 'u_owner', displayName: 'Пётр', role: 'master', status: 'active' },
+    onOpenShift: row => opened.push(row.shiftId)
+  });
+  h.lobby.start();
+  h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member', ownerUid: 'u_owner' })]);
+  assert.equal(h.lobby.state().visible, false);
+  assert.deepEqual(opened, ['shift_a']);
+});
+
+test('человек без смены видит приветственный экран и после обновления', () => {
+  const h = makeHarness({
+    user: { uid: 'u_me', displayName: 'Иван', role: 'foreman', status: 'active' }
+  });
+  h.lobby.start();
+  h.lobby.setShifts([DAY]);
   assert.equal(h.lobby.state().visible, true);
-  assert.equal(h.mount.hidden, false);
 });
 
 test('вход в смену скрывает лобби, следующий опрос не возвращает его', () => {
@@ -376,26 +402,25 @@ test('активный пользователь без права на чат: �
   assert.equal(byAction(h.mount, 'lobby-chat').length, 0);
 });
 
-// ---------- «← Лобби» ----------
+// ---------- Возврат в лобби ----------
+// Решение владельца 01.12.2026: отдельной «← Лобби» в шапке больше нет —
+// возврат в лобби живёт пунктом меню аккаунта. Узел шапки остался в разметке,
+// но всегда скрыт и высоту шапки для табеля всё равно сообщает.
 
-test('«← Лобби» скрыта на самом лобби и возвращает из раздела', async () => {
+test('«← Лобби» больше не кнопка шапки: узел всегда скрыт', () => {
   const h = makeHarness({
     user: { uid: 'u_me', displayName: 'Иван', role: 'foreman', status: 'active' },
     activeShiftId: () => null
   });
   h.lobby.start();
   h.lobby.setShifts([DAY]);
-  assert.equal(h.returnMount.hidden, true, 'на лобби кнопка не нужна');
-
-  // Человек ушёл в раздел без смены.
   h.lobby.hide();
-  assert.equal(h.returnMount.hidden, false, 'в разделе без смены кнопка видна');
-  await h.returnMount.dispatch('click');
-  assert.equal(h.mount.hidden, false);
-  assert.equal(h.returnMount.hidden, true);
+  assert.equal(h.returnMount.hidden, true, 'в разделе без смены кнопки шапки нет');
+  // Высота шапки по-прежнему сообщается табелю (--lobby-back-top).
+  assert.equal(h.lobby.renderReturnButton(), h.returnMount);
 });
 
-test('в активной смене «← Лобби» не показывается: там вход — «Сменить смену»', () => {
+test('в активной смене «← Лобби» тоже скрыта: возврат — в меню аккаунта', () => {
   const h = makeHarness({
     user: { uid: 'u_me', displayName: 'Иван', role: 'foreman', status: 'active' },
     activeShiftId: () => 'shift_a'
@@ -405,3 +430,4 @@ test('в активной смене «← Лобби» не показывае�
   h.lobby.hide();
   assert.equal(h.returnMount.hidden, true);
 });
+

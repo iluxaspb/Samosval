@@ -208,9 +208,12 @@ test('баннер: смесь первичной и фоновой ошибки
   assert.equal(st.state, 'error', 'хотя бы один не читавшийся источник — это проблема первичной загрузки');
 });
 
-test('updateSyncUI скрывает жёлтый баннер для degraded и красит точку без пульсации', () => {
+test('updateSyncUI не рисует жёлтый баннер для degraded и красит точку без пульсации', () => {
   const body = functionBody(formattingSrc, 'updateSyncUI');
-  assert.match(body, /st\.state === 'degraded'/, 'degraded входит в условие скрытия баннера');
+  // Решение владельца 01.12.2026: жёлтой полосы под шапкой больше нет, состояние
+  // связи живёт в нулевой строке. Фоновый сбой (degraded) строку не занимает.
+  assert.match(body, /st\.state === 'degraded'/, 'degraded входит в условие тишины строки');
+  assert.doesNotMatch(body, /sessionSyncNotice/, 'прежней жёлтой полосы больше нет');
   assert.match(cssSrc, /\.sync-dot\.degraded/, 'у точки есть отдельный жёлтый класс без анимации');
   assert.doesNotMatch(cssSrc.slice(cssSrc.indexOf('.sync-dot.degraded'), cssSrc.indexOf('.sync-dot.degraded') + 200), /animation/, 'точка degraded не пульсирует');
 });

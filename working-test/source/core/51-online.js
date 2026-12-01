@@ -319,6 +319,13 @@
       state.groups = buildGroups(overview, now());
       state.readAt = overview.readAt || Number(now()) || null;
       state.error = '';
+      // Наружу — только общее число людей онлайн: его показывает значок связи
+      // в шапке (решение владельца 01.12.2026).
+      if (typeof config.onCount === 'function') {
+        let total = 0;
+        state.groups.forEach(group => { total += Number(group.online) || 0; });
+        try { config.onCount(total); } catch (_) { /* значок не критичен */ }
+      }
       return true;
     }
 

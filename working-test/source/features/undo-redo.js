@@ -16,7 +16,7 @@
     #undoRedoGroup.visible { display: flex !important; }
     .undo-redo-btn {
       position: relative;
-      width: 28px; height: 26px;
+      width: 28px; height: 28px;
       padding: 0; border: 1px solid var(--border); border-radius: 6px;
       background: transparent; color: var(--text);
       font-size: 14px; font-weight: 900;

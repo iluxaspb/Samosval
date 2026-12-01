@@ -348,7 +348,9 @@ test('лобби рисует разделы из ответа сервера, �
   const actions = byClass(screen, 'lobby-action').map(node => node.dataset.action);
   assert.ok(actions.includes('lobby-online'), 'кто онлайн разрешён сервером');
   assert.ok(actions.includes('lobby-chat'), 'чат разрешён сервером');
-  assert.equal(byClass(h.headerMount, 'lobby-header-online').length, 1);
+  // Отдельного значка 👥 в шапке больше нет: лист открывает значок связи
+  // (решение владельца 01.12.2026).
+  assert.equal(byClass(h.headerMount, 'lobby-header-online').length, 0);
 });
 
 test('лобби скрывает «Кто онлайн» и чат, если сервер их не дал', async () => {

@@ -28,7 +28,9 @@ function versionOf(text, pattern) {
 
 const metaVersion = versionOf(shell, /<meta name="working-test-version" content="([^"]+)"/);
 const authVersion = versionOf(shell, /id="authVersionText">Версия: ([0-9.]+)</);
-const headerVersion = versionOf(shell, /<span class="version-text" title="История изменений">Версия: ([0-9.]+)</);
+// В шапке номер версии стоит без слова «Версия» (нулевая строка, решение
+// владельца 01.12.2026): подпись осталась только на экране входа.
+const headerVersion = versionOf(shell, /<span class="version-text"[^>]*title="История изменений">(?:Версия: )?([0-9.]+)</);
 const moduleVersion = versionOf(release, /version:'([^']+)'/);
 const firstHistoryVersion = versionOf(history, /\{version:'([^']+)'/);
 

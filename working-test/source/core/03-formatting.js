@@ -165,12 +165,39 @@
     const st = getSyncStatus();
     const backend = getTestBackendIndicator(st);
     renderTestBackendControls(st);
-    let notice = document.getElementById('sessionSyncNotice');
-    if (!notice) { notice = document.createElement('div'); notice.id = 'sessionSyncNotice'; notice.style.cssText = 'padding:8px 12px;font-size:12px;background:#332611;color:#fcd34d;line-height:1.4'; document.getElementById('mainHeader')?.append(notice); }
-    // degraded — фоновая ошибка источника при уже загруженных данных: баннер
-    // на весь экран не показываем, сбой виден только цветом точки и подсказкой.
-    notice.hidden = !currentUid || st.state === 'ok' || st.state === 'syncing' || st.state === 'degraded';
-    notice.textContent = st.text + (st.state === 'error' ? ' · Нажмите точку синхронизации для подробностей.' : '');
+    // Состояние связи живёт в нулевой строке шапки: номер версии закреплён
+    // слева, сообщение едет бегущей строкой и ничего не сдвигает. Прежнюю
+    // жёлтую полосу под шапкой убрали — она отнимала место на экране.
+    const statusRow = document.getElementById('hdrStatusRow');
+    const statusText = document.getElementById('hdrStatusText');
+    if (statusText) {
+      // «Всё на сервере» и фоновые сбои (degraded) не показываем: строка пустая,
+      // когда данные читаются. Тревожные состояния (ошибка загрузки, работа
+      // локально) едут бегущей строкой.
+      const quiet = st.state === 'ok' || st.state === 'degraded' || !currentUid;
+      const text = quiet ? '' : (st.state === 'error' ? st.text + ' · нажмите для подробностей' : st.text);
+      if (statusText.dataset.text !== text) {
+        statusText.dataset.text = text;
+        statusText.textContent = text;
+        // Вторая копия нужна бегущей строке: две одинаковые надписи едут на
+        // половину дорожки, стык незаметен. Пустой текст — копий нет.
+        const move = document.getElementById('hdrStatusMove');
+        if (move) {
+          while (move.children.length > 1) move.removeChild(move.lastChild);
+          if (text) {
+            const twin = statusText.cloneNode(true);
+            twin.removeAttribute('id');
+            twin.setAttribute('aria-hidden', 'true');
+            move.appendChild(twin);
+          }
+        }
+        // Бегущая строка — только длинным сообщениям: короткие стоят на месте.
+        if (statusRow) statusRow.classList.toggle('is-marquee', text.length > 42);
+      }
+    }
+    if (statusRow) statusRow.dataset.state = currentUid ? st.state : 'init';
+    const conn = document.getElementById('hdrConnBtn');
+    if (conn) conn.dataset.state = currentUid ? st.state : 'init';
     dot.className = 'sync-dot ' + st.state;
     dot.textContent = backend.letter;
     dot.dataset.provider = backend.provider;

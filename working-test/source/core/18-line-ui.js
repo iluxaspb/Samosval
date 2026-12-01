@@ -139,6 +139,19 @@
   // (design §10.1). v1 хранит дату в startDate, v2 — в workDate (ГГГГ-ММ-ДД);
   // тип приходит только от смены, а не выводится из времени.
   const SHIFT_TYPE_HEADER = { day: 'День', night: 'Ночь' };
+  // В шапке тип смены — значок, а не слово: солнце днём, луна ночью. Слово
+  // осталось в подсказке и в других местах (решение владельца 01.12.2026).
+  const SHIFT_TYPE_ICON = { day: '☀️', night: '🌙' };
+  function shiftHeaderDate() {
+    if (!state.shift) return '';
+    const raw = String(state.shift.workDate || state.shift.startDate || '');
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    return iso ? iso[3] + '.' + iso[2] : raw;
+  }
+  function shiftHeaderKind() {
+    if (!state.shift) return '';
+    return SHIFT_TYPE_ICON[state.shift.shiftType || state.shift.workShift || state.shift.type] || '';
+  }
   function shiftHeaderText() {
     if (!state.shift) return 'Смена не начата';
     const raw = String(state.shift.workDate || state.shift.startDate || '');
@@ -152,10 +165,13 @@
   }
   function renderHeaderStats() {
     window.dispatchEvent(new Event('line-equipment-change'));
-    let d = shiftHeaderText(); let o = state.shift ? objectTitle(state.shift.objectId,state.shift.objectName) : 'Не выбран';
+    let d = shiftHeaderDate() || 'Смена не начата'; let o = state.shift ? objectTitle(state.shift.objectId,state.shift.objectName) : 'Не выбран';
     let act = state.shift ? getActiveLineIds().filter(id => { let t = findTruck(id); if (!t || t.isGAI) return false; return !state.truckStatus[id] || state.truckStatus[id].ttnStatus !== true; }).length : 0;
     let logs = getLogs(); let stdLogs = logs.filter(l => !l.isGAI); let v = stdLogs.reduce((s,l)=>s+l.volume,0);
-    document.getElementById('shiftDate').textContent = d; document.getElementById('headerObject').textContent = 'Объект: ' + o;
+    const dateNode = document.getElementById('shiftDate'); if (dateNode) { dateNode.textContent = d; dateNode.title = shiftHeaderText(); }
+    const kindNode = document.getElementById('shiftKind');
+    if (kindNode) { const kind = shiftHeaderKind(); kindNode.textContent = kind; kindNode.hidden = !kind; kindNode.title = kind === '🌙' ? 'Ночная смена' : kind === '☀️' ? 'Дневная смена' : 'Тип смены'; }
+    document.getElementById('headerObject').textContent = 'Объект: ' + o;
     document.getElementById('activeLineCount').textContent = act + ' маш.'; document.getElementById('totalTrips').textContent = stdLogs.length; document.getElementById('totalVolume').textContent = v + ' м³';
     const tabelCounts=document.getElementById('tabelV2Counts');if(tabelCounts&&permissionsLoaded&&hasTabAccess('timesheet'))import(new URL('./working-test/tabel-v2/summary.mjs',document.baseURI).href).then(m=>m.updateHeader(isNasRuntime()?nasTabelHost():{session:()=>({projectId:firebaseConfig.projectId,workspaceId:WORKSPACE_ID,uid:currentUid,role:currentUserRole,active:currentUserStatus==='active',view:hasTabAccess('timesheet')}),snapshot:()=>({shift:state.shift,trucks:state.trucks,statuses:state.truckStatus,logs:state.logs,audit:state.audit,lineAudit:state.lineAudit,archive:state.archive})},tabelCounts)).catch(()=>{tabelCounts.hidden=true;});else if(tabelCounts)tabelCounts.hidden=true;
   }

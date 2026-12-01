@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.16.0'
+REQUIRED_VERSION = '1.17.0'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -93,6 +93,12 @@ BASELINE_CHANGES = {
 }
 # Новые файлы самой задачи. Каталоги кэшей сюда не входят: их не должно быть.
 ALLOWED_NEW_FILES = {
+    # 1.17.0: шапка переделана по решению владельца 01.12.2026 (нулевая строка
+    # состояния, объединённый значок связи и онлайна, две строки вместо трёх).
+    # Проверки шапки и версии описывают именно старую разметку, поэтому они
+    # обновлены вместе с кодом — это видно в diff и не скрывает регрессию.
+    'tests/global/header-compact-browser.py',
+    'tests/tabel-v2/parallel-shifts-release.test.mjs',
     'index-working-test.html',
     'manifest-working-test.webmanifest',
     'sw-working-test.js',

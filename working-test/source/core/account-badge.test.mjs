@@ -23,14 +23,57 @@ test('бейдж в шапке вызывает обработчик, а не в
   assert.equal((shell.match(/onclick="handleLogout\(\)"/g) || []).length >= 1, true, 'обычный выход остался на экранах доступа');
 });
 
-test('администратор получает окно аккаунта, остальные — прежний выход', () => {
+test('бейдж открывает меню аккаунта, а не выходит сразу', () => {
   const start = auth.indexOf('function handleUserBadgeClick()');
   assert.ok(start >= 0, 'обработчик бейджа объявлен');
   const body = auth.slice(start, auth.indexOf('\n  }', start));
-  assert.match(body, /typeof window\.openDebugAccounts === 'function'/, 'окно открывается только если модуль загружен');
-  assert.match(body, /canAdmin\(\)/, 'окно открывается только администратору');
-  assert.match(body, /handleLogout\(\)/, 'иначе выполняется обычный выход');
-  assert.ok(body.indexOf('canAdmin()') < body.indexOf('handleLogout()'), 'проверка администратора идёт до выхода');
+  assert.match(body, /wtOpenAccountMenu\(\)/, 'нажатие открывает окно аккаунта');
+  assert.doesNotMatch(body, /handleLogout\(\)/, 'прямого выхода из бейджа больше нет');
+});
+
+test('меню аккаунта содержит нужные действия и условия', () => {
+  const start = auth.indexOf('function wtOpenAccountMenu()');
+  assert.ok(start >= 0, 'окно аккаунта объявлено');
+  const menu = auth.slice(start);
+  assert.match(menu, /'Выйти с линии'/, 'выход с линии есть');
+  assert.match(menu, /'Выйти из аккаунта'/, 'выход из аккаунта есть');
+  // Решение владельца 01.12.2026: история версий переехала в номер версии
+  // нулевой строки, в меню её нет.
+  assert.doesNotMatch(menu, /'История версий'/, 'истории версий в меню нет');
+  assert.match(menu, /'Мой рейтинг и таблица команды'/, 'свой рейтинг и таблица команды');
+  assert.match(menu, /'Лавка дорожника'/, 'магазин тем');
+  assert.match(menu, /'Достижения и движение монет'/, 'достижения и движение монет');
+  assert.match(menu, /'Сменить смену'/, 'смена смены переехала в меню');
+  assert.match(menu, /'Выйти в лобби'/, 'выход в лобби переехал в меню');
+  assert.match(menu, /canLeaveShift\(\)/, 'пункт «Выйти с линии» показывается по правам');
+  assert.match(menu, /canAdmin\(\)/, 'смена аккаунта — только администратору');
+  assert.match(menu, /openDebugAccounts\(\)/, 'отладочная смена аккаунта осталась');
+  assert.match(auth, /last-shift-member/, 'отказ единственного участника объясняется словами');
+});
+
+test('меню аккаунта показывает профиль: имя, роль, монеты, ранг и прогресс', () => {
+  const start = auth.indexOf('function wtOpenAccountMenu()');
+  const menu = auth.slice(start);
+  assert.match(menu, /wtAccountCoins\(\)/, 'игровые данные читаются из экономики');
+  assert.match(menu, /WT_ROLE_NAMES\[role\]/, 'роль подписана по-русски');
+  assert.match(menu, /wt-acct-bar/, 'полоса прогресса до следующего ранга');
+  assert.match(menu, /wt-acct-wallet/, 'монеты в профиле');
+  assert.match(menu, /wt-acct-place/, 'место в таблице смены');
+  assert.match(auth, /function wtTimeOnLine\(/, 'время на линии считается отдельно');
+  assert.match(menu, /wtTimeOnLine\(shift\)/, 'время на линии стоит в подписи роли');
+});
+
+test('меню аккаунта открывается из лобби по нажатию на свою карточку', () => {
+  const lobby = readFileSync(here + '50-lobby.js', 'utf8');
+  assert.match(lobby, /hello\.addEventListener\('click', openAccount\)/, 'карточка приветствия открывает меню');
+  assert.match(lobby, /handleUserBadgeClick\(\)/, 'используется то же меню, что и в шапке');
+});
+
+test('«Выйти с линии» использует тот же путь выхода из смены', () => {
+  assert.match(auth, /lobby\.leaveActiveShift\(shift\)/, 'выход идёт через экран лобби');
+  const lobby = readFileSync(here + '50-lobby.js', 'utf8');
+  assert.match(lobby, /leaveActiveShift: leaveActiveShift,/, 'лобби отдаёт выход наружу');
+  assert.match(lobby, /canLeaveShift: function/, 'лобби решает, кому выход разрешён');
 });
 
 test('выход и отладочная смена используют одно завершение сессии', () => {

@@ -1,42 +1,8 @@
-  // Шапка в две плотные строки (решение владельца 01.12.2026). Во второй
-  // строке 28 px рядом стоят дата смены, три цифры линии, значки смены и
-  // онлайн, счётчик заявок и версия. Замер на 393 px: «Смена от 01.12.2026 ·
-  // День» требует 76 px, а свободно 63 — дата обрезалась до «01.12.2026, …».
-  // Поэтому в шапке дата записана без года: «01.12 · День» (55 px). Год
-  // смены виден в архиве и табеле, в шапке он не нужен.
-  // Длинную форму ставит renderHeaderStats() (18-line-ui.js), поэтому
-  // сокращаем ровно то, что попало в шапку, и не трогаем сам источник данных.
-  const HEADER_DATE_PREFIX = /^\s*Смена\s+от\s+/i;
-  const HEADER_DATE_YEAR = /^(\d{2})\.(\d{2})\.\d{4}/;
-  function compactHeaderDate(node) {
-    if (!node) return false;
-    const text = String(node.textContent || '');
-    if (!HEADER_DATE_PREFIX.test(text)) return false;
-    const short = text.replace(HEADER_DATE_PREFIX, '').replace(HEADER_DATE_YEAR, '$1.$2');
-    if (short === text || !short) return false;
-    node.textContent = short;
-    return true;
-  }
-  // Текст даты переписывает чужой модуль при каждой перерисовке сводки, поэтому
-  // следим за самим узлом: так сокращение не зависит от порядка вызовов.
-  function watchHeaderDate() {
-    const node = document.getElementById('shiftDate');
-    if (!node) return false;
-    compactHeaderDate(node);
-    if (typeof MutationObserver !== 'function') return true;
-    if (node.__wtCompactDate) return true;
-    const observer = new MutationObserver(function () { compactHeaderDate(node); });
-    observer.observe(node, { childList: true, characterData: true, subtree: true });
-    node.__wtCompactDate = observer;
-    return true;
-  }
-  // Модуль грузится до готовности документа, поэтому узел шапки появляется не
-  // сразу: пробуем на старте, затем на DOMContentLoaded (если он ещё впереди).
-  if (!watchHeaderDate() && typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', watchHeaderDate, { once: true });
-    }
-  }
+  // Шапка (решение владельца 01.12.2026): нулевая строка состояния, первая
+  // строка значков и вторая строка линии. Дата в шапке короткая («01.12»),
+  // тип смены — значок ☀️/🌙, полная дата в подсказке. Это пишет
+  // renderHeaderStats() (18-line-ui.js) сам: отдельного «сокращателя» текста
+  // больше нет.
 
   // UI задачи 25 создаётся только при наличии включённого v2-моста. Если
   // флаг канала выключен, не подменяем операции v2 командами старого клиента.
@@ -134,6 +100,34 @@
     const routes = ensureLobbyRoutes();
     if (!routes) return { ok: false, id: id, code: 'unavailable' };
     return routes.open(id);
+  }
+
+  // Число людей онлайн в значке связи. Источник — ответ присутствия
+  // (51-online.js), своего счёта приложение не ведёт.
+  function setHeaderOnlineCount(total) {
+    const node = document.getElementById('hdrOnlineCount');
+    if (!node) return;
+    const value = Number(total);
+    if (!Number.isFinite(value) || value < 0) { node.hidden = true; return; }
+    node.textContent = value > 99 ? '99+' : String(value);
+    node.hidden = value === 0;
+    const conn = document.getElementById('hdrConnBtn');
+    if (conn) conn.setAttribute('aria-label', 'Кто онлайн: ' + value + '. Связь и присутствие');
+  }
+  window.__wtSetHeaderOnlineCount = setHeaderOnlineCount;
+
+  // Объединённый значок связи: нажатие открывает лист «Кто онлайн», а при
+  // недоступном разделе — диагностику соединения.
+  function wireHeaderConnection() {
+    const conn = document.getElementById('hdrConnBtn');
+    if (!conn || conn.dataset.wired === '1') return;
+    conn.dataset.wired = '1';
+    conn.addEventListener('click', function () {
+      const result = openLobbyRoute('online');
+      if (!result || result.ok !== true) {
+        if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics();
+      }
+    });
   }
 
   // «← Лобби» — одна кнопка на всё приложение (она вне шапки, поэтому видна и
@@ -501,6 +495,8 @@
           mount: document.getElementById('onlineSheet'),
           transport: presenceTransport,
           now: function () { return Date.now(); },
+          // Число людей онлайн показывается прямо в значке связи в шапке.
+          onCount: function (total) { setHeaderOnlineCount(total); },
           online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; }
         });
         presenceBeacon = WorkingTestOnline.createPresenceBeacon({
@@ -509,6 +505,10 @@
         });
         presenceBeacon.start();
       }
+      // Значок связи и «Кто онлайн» — одна кнопка в шапке. Нажатие открывает
+      // лист «Кто сейчас онлайн»; если раздел недоступен, показываем
+      // диагностику соединения.
+      wireHeaderConnection();
       window.__wtRenderShiftStrip = function () { shiftSelector?.render(); };
       window.__wtRenderDetachedTrips = function () {
         if (shiftTransferUi) shiftTransferUi.render();

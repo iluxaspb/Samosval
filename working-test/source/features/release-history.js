@@ -1,7 +1,14 @@
-window.WORKING_TEST_RELEASE={version:'1.16.0',label:'Рабочая тестовая версия 1.16.0',channel:'working-test'};
+window.WORKING_TEST_RELEASE={version:'1.17.0',label:'Рабочая тестовая версия 1.17.0',channel:'working-test'};
 
 (function(){
   const releases=[
+{version:'1.17.0',date:'2026-12-01',title:'Шапка в три строки и полноценное меню аккаунта',items:[
+    'Сверху появилась тонкая строка состояния: слева закреплён номер версии (нажатие открывает историю изменений), правее бегущей строкой едет состояние связи. Раньше сообщение об ошибке растягивало шапку и сдвигало экран — теперь высота шапки не меняется никогда. Тревожные сообщения красные, загрузка и синхронизация оранжевые, при обычной работе строка пустая.',
+    'Значок связи и «Кто онлайн» объединились в один: обводка показывает состояние связи, внутри человечки и число людей онлайн, красный кружок — заявки в мои смены. Нажатие открывает «Кто сейчас онлайн», а если раздел недоступен — подробности соединения.',
+    'Вторая строка шапки убрана: «Сменить смену» и «Выйти в лобби» переехали в меню аккаунта. В нижней строке теперь дата, солнце или луна вместо слова «День»/«Ночь», адрес объекта с маленькой шестерёнкой настройки линии, самосвалы, объём и рейсы. Шапка стала ниже на 14 точек.',
+    'Меню аккаунта стало полноценным: имя, роль, объект и время на линии, монеты, ранг и полоса до следующего ранга, место в таблице команды. Внутри — «Мой рейтинг и таблица команды», «Лавка дорожника» с темами, «Достижения и движение монет», «Сменить смену», «Выйти с линии», «Выйти из аккаунта» и смена аккаунта для администратора. Пункт «История версий» убран: история открывается нажатием на номер версии.',
+    'То же меню открывается в приветственном экране по нажатию на свою карточку с именем — раньше там была только кнопка «Выйти».',
+  ]},
 {version:'1.16.0',date:'2026-12-01',title:'Вход в смену по заявке снова работает: «Присоединиться» у лопатёра, мастера и прораба',items:[
     'Исправлена главная причина отказа при входе в смену: экран отправлял заявку, но связь с сервером смен не отдавала ему нужную команду, и приложение отвечало «Не удалось выполнить действие (код: transport-unavailable)». Теперь заявка действительно уходит на сервер, и кнопка «Присоединиться» работает у всех ролей.',
     'То же исправление вернуло хозяину смены одобрение и отклонение заявок, а человеку — отзыв своей заявки.',
@@ -607,7 +614,11 @@ window.WORKING_TEST_RELEASE={version:'1.16.0',label:'Рабочая тестов
     const note=document.createElement('p');note.className='release-note';note.textContent='Указаны версии и изменения, подтверждённые сохранённым кодом. История более ранних обновлений неполная.';body.append(note);dialog.append(body);document.body.append(dialog);dialog.addEventListener('close',()=>{dialog.remove();button.focus();},{once:true});dialog.showModal();close.focus();
   };
   for(const label of labels){
-    const button=document.createElement('button');button.type='button';button.className='version-text';button.textContent='Версия: '+metaVersion;button.setAttribute('aria-haspopup','dialog');button.title=canViewReleaseHistory()?'История изменений':'Номер сборки';button.disabled=!canViewReleaseHistory();label.replaceWith(button);
-    button.addEventListener('click',()=>openHistory(button));
+    // В шапке номер стоит без слова «Версия» — так он занимает 9 px нулевой
+    // строки и не отнимает места у сообщений связи (решение владельца
+    // 01.12.2026). На экране входа подпись остаётся полной.
+    const inHeader=typeof label.closest==='function'&&!!label.closest('#mainHeader');
+    const button=document.createElement('button');button.type='button';button.className='version-text';if(inHeader)button.id='hdrVersionLabel';button.textContent=(inHeader?'':'Версия: ')+metaVersion;button.setAttribute('aria-haspopup','dialog');button.title=canViewReleaseHistory()?'История изменений':'Номер сборки';button.disabled=!canViewReleaseHistory();label.replaceWith(button);
+    button.addEventListener('click',(event)=>{ if(event&&typeof event.stopPropagation==='function')event.stopPropagation(); openHistory(button); });
   }
 })();

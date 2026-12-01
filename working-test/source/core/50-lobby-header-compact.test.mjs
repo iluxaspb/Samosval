@@ -57,10 +57,29 @@ class FakeElement {
   }
   addEventListener(type, handler) { (this.listeners[type] || (this.listeners[type] = [])).push(handler); }
   dispatch(type, event) { return Promise.all((this.listeners[type] || []).map(handler => handler(event))); }
+  // Мини-поиск по классу: лобби ищет старый бейдж заявок у значка связи.
+  querySelector(selector) {
+    const name = String(selector || '').replace(/^\./, '');
+    let found = null;
+    walk(this, node => {
+      if (found || node === this) return;
+      if (hasClass(node, name)) found = node;
+    });
+    return found;
+  }
 }
 
 function makeDoc() {
-  return { createElement: tag => new FakeElement(tag) };
+  // Урезанный документ: лобби ищет только значок связи, остальное ему не
+  // нужно. Так проверка не зависит от настоящего shell.html.
+  const nodes = { hdrConnBtn: new FakeElement('button') };
+  return {
+    createElement: tag => new FakeElement(tag),
+    getElementById: id => nodes[id] || null,
+    body: { classList: { toggle() {} } },
+    documentElement: { style: { setProperty() {} } },
+    nodes
+  };
 }
 
 function walk(node, visit) {
@@ -93,8 +112,9 @@ function makeHarness(overrides) {
   const mount = new FakeElement('div');
   const headerMount = new FakeElement('div');
   const returnMount = new FakeElement('button');
+  const doc = makeDoc();
   const lobby = lobbyApi.createLobby({
-    doc: makeDoc(),
+    doc,
     mount,
     headerMount,
     returnMount,
@@ -107,30 +127,21 @@ function makeHarness(overrides) {
     currentUser: () => opts.user || { uid: 'u_owner', displayName: 'Пётр', role: 'foreman' },
     activeShiftId: opts.activeShiftId === undefined ? undefined : () => opts.activeShiftId
   });
-  return { lobby, mount, headerMount, returnMount };
+  return { lobby, mount, headerMount, returnMount, doc };
 }
 
-test('шапка рисует ровно два значка с aria-label, без длинных подписей', () => {
+test('шапка больше не рисует значки смены и онлайна', () => {
+  // Решение владельца 01.12.2026: «Сменить смену» и «Выйти в лобби» ушли в
+  // меню аккаунта, «Кто онлайн» слилось со значком связи в первой строке.
   const h = makeHarness({ activeShiftId: 'shift_a' });
   h.lobby.setShifts([DAY]);
   h.lobby.renderHeader();
-  const icons = byClass(h.headerMount, 'hdr-icon');
-  assert.equal(icons.length, 2, 'две кнопки-значка: смена и онлайн');
-  assert.deepEqual(
-    icons.map(node => node.getAttribute('aria-label')),
-    ['Сменить смену', 'Кто онлайн']
-  );
-  assert.deepEqual(
-    icons.map(node => node.title),
-    ['Сменить смену', 'Кто онлайн'],
-    'title нужен для подсказки на телефоне'
-  );
-  assert.deepEqual(icons.map(node => node.textContent), ['🔄', '👥']);
-  const text = h.headerMount.textContent;
-  assert.equal(/Сменить смену|Кто онлайн/.test(text), false, 'длинных подписей в шапке нет');
-  assert.equal(byClass(h.headerMount, 'lobby-header-indicator').length, 0,
-    'объект и дата уже в первой строке — отдельный индикатор не нужен');
-});test('счётчик заявок — число в бейдже и скрыт при нуле', () => {
+  assert.equal(byClass(h.headerMount, 'hdr-icon').length, 0, 'значков смены и онлайна в шапке нет');
+  assert.equal(h.headerMount.children.length, 0);
+  assert.equal(h.headerMount.hidden, true, 'прежняя полоса шапки скрыта');
+});
+
+test('счётчик заявок ставится на объединённый значок связи', () => {
   const h = makeHarness({ activeShiftId: 'shift_a' });
   h.lobby.setShifts([DAY]);
   h.lobby.setIncoming([
@@ -138,35 +149,58 @@ test('шапка рисует ровно два значка с aria-label, бе
     { uid: 'u3', displayName: 'Сергей', targetRole: 'foreman', shiftId: 'shift_a', shift: DAY, canDecide: true }
   ]);
   h.lobby.renderHeader();
-  const badge = byClass(h.headerMount, 'lobby-header-badge');
+  const conn = h.doc.nodes.hdrConnBtn;
+  const badge = byClass(conn, 'lobby-header-badge');
   assert.equal(badge.length, 1);
   assert.equal(badge[0].textContent, '2');
   assert.equal(badge[0].getAttribute('aria-label'), 'Заявок: 2');
 
   h.lobby.setIncoming([]);
   h.lobby.renderHeader();
-  assert.equal(byClass(h.headerMount, 'lobby-header-badge').length, 0, 'при нуле бейджа нет');
+  assert.equal(byClass(conn, 'lobby-header-badge').length, 0, 'при нуле бейджа нет');
 });
 
-test('«←» в шапке скрыт при активной смене и виден без неё', () => {
-  const h = makeHarness({ activeShiftId: 'shift_a' });
+test('«← Лобби» больше нет кнопкой в шапке', () => {
+  // Возврат в лобби живёт в меню аккаунта. Узел шапки не трогаем: он остался
+  // в разметке ради совместимости, но всегда скрыт.
+  const h = makeHarness({ activeShiftId: null });
   h.lobby.setShifts([DAY]);
   h.lobby.browseAway();
   h.lobby.renderReturnButton();
-  assert.equal(h.returnMount.hidden, true, 'в смене возврат в лобби не нужен');
-
-  const free = makeHarness({ activeShiftId: null });
-  free.lobby.setShifts([DAY]);
-  // Человек ушёл в раздел без смены — приветственный экран скрыт, «←» нужна.
-  free.lobby.browseAway();
-  free.lobby.renderReturnButton();
-  assert.equal(free.returnMount.hidden, false, 'без смены возврат в лобби виден');
+  assert.equal(h.returnMount.hidden, true, 'узел всегда скрыт');
 });
 
-test('в исходниках стилей шапка ровно в две строки 46 + 28 px', () => {
+test('в исходниках стилей нулевая строка 14 px и две по 28 px', () => {
   const css = readFileSync(here + '../styles/style-04.css', 'utf8');
-  assert.match(css, /\.top-row\s*\{[^}]*height:\s*46px/);
-  assert.match(css, /\.hdr-stats-row\s*\{[^}]*height:\s*28px/);
+  assert.match(css, /\.hdr-status-row\s*\{[^}]*height:\s*14px/, 'нулевая строка 14 px');
+  assert.match(css, /\.top-row\s*\{[^}]*height:\s*28px/);
+  assert.match(css, /\.hdr-line-row\s*\{[^}]*height:\s*28px/);
+  assert.equal(/\.hdr-actions-row\s*\{/.test(css), false, 'прежней второй строки нет');
   assert.equal(/\.stats-bar-compact\s*\{/.test(css), false, 'старая растягивающая полоса убрана');
   assert.equal(/\.header-main-row\s*\{/.test(css), false, 'старая строка шапки убрана');
+  assert.equal(/\.hdr-stats-row\s*\{/.test(css), false, 'прежняя вторая строка убрана');
+});
+
+test('«Выйти с линии» доступен хозяину смены, старшему прорабу и админу', () => {
+  const owner = makeHarness({ activeShiftId: 'shift_a' });
+  owner.lobby.setShifts([DAY]);
+  assert.equal(owner.lobby.canLeaveShift(), true, 'хозяин смены выходит сам');
+
+  const other = makeHarness({
+    activeShiftId: 'shift_a',
+    user: { uid: 'u_other', displayName: 'Иван', role: 'master' }
+  });
+  other.lobby.setShifts([DAY]);
+  assert.equal(other.lobby.canLeaveShift(), false, 'обычный участник выйти не может');
+
+  const senior = makeHarness({
+    activeShiftId: 'shift_a',
+    user: { uid: 'u_sr', displayName: 'Сергей', role: 'senior_foreman' }
+  });
+  senior.lobby.setShifts([DAY]);
+  assert.equal(senior.lobby.canLeaveShift(), true);
+
+  const none = makeHarness({ activeShiftId: null });
+  none.lobby.setShifts([DAY]);
+  assert.equal(none.lobby.canLeaveShift(), false, 'без активной смены выходить неоткуда');
 });

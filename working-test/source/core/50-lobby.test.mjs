@@ -58,10 +58,21 @@ class FakeElement {
   }
   addEventListener(type, handler) { (this.listeners[type] || (this.listeners[type] = [])).push(handler); }
   dispatch(type, event) { return Promise.all((this.listeners[type] || []).map(handler => handler(event))); }
+  querySelector(selector) {
+    const name = String(selector || '').replace(/^\./, '');
+    let found = null;
+    walk(this, node => {
+      if (found || node === this) return;
+      if (hasClass(node, name)) found = node;
+    });
+    return found;
+  }
 }
 
 function makeDoc() {
-  return { createElement: tag => new FakeElement(tag) };
+  // Значок связи в шапке: на него лобби ставит кружок заявок.
+  const nodes = { hdrConnBtn: new FakeElement('button') };
+  return { createElement: tag => new FakeElement(tag), getElementById: id => nodes[id] || null, nodes };
 }
 
 function walk(node, visit) {
@@ -117,8 +128,9 @@ function makeHarness(overrides) {
   const journal = {
     enqueue(command) { calls.enqueue.push(command); return { ok: true }; }
   };
+  const doc = makeDoc();
   const lobby = lobbyApi.createLobby({
-    doc: makeDoc(),
+    doc,
     mount,
     headerMount,
     popupMount,
@@ -140,7 +152,7 @@ function makeHarness(overrides) {
     fetchIncoming: opts.fetchIncoming
   });
   return {
-    lobby, calls, mount, headerMount, popupMount, transport,
+    lobby, calls, mount, headerMount, popupMount, transport, doc,
     setConfirmResult(value) { confirmResult = value; }
   };
 }
@@ -312,17 +324,18 @@ test('«Остаться» отменяет переход: ни одной ко
   assert.equal(h.calls.command.length, 0);
 });
 
-test('участник открытой смены при входе тоже видит лобби (дефект 1.11.0)', () => {
+test('участник открытой смены при входе остаётся на рабочем экране', () => {
+  const opened = [];
   const h = makeHarness({ user: { uid: 'u_me', displayName: 'Иван', role: 'foreman' } });
   h.lobby.start();
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
   h.lobby.setActiveShift('shift_a');
-  // Решение владельца 01.12.2026: приветственный экран открывается всегда.
-  assert.equal(h.mount.hidden, false);
-  // Вход в смену скрывает лобби, следующий опрос его не возвращает.
-  h.lobby.hide();
-  h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
+  // Решение владельца 01.12.2026: после обновления страницы участник смены
+  // возвращается на рабочий экран, а не в приветственный список.
   assert.equal(h.mount.hidden, true);
+  // Явное «Сменить смену» лобби открывает.
+  h.lobby.show();
+  assert.equal(h.mount.hidden, false);
 });
 
 test('«Сменить смену» не закрывается следующим опросом списка', () => {
@@ -419,8 +432,9 @@ test('отказ «до конца смены» передаёт scope=shift и 
 
 test('без окна подтверждения критическое действие не выполняется', async () => {
   const calls = { command: [] };
+  const doc = makeDoc();
   const lobby = lobbyApi.createLobby({
-    doc: makeDoc(),
+    doc,
     mount: new FakeElement('div'),
     transport: { command(settings) { calls.command.push(settings); return Promise.resolve({ ok: true }); } },
     currentUser: () => ({ uid: 'u_owner', role: 'foreman' }),
@@ -445,22 +459,18 @@ test('отзыв заявки тоже требует подтверждения
 
 // ---------- шапка и всплывающее окно ----------
 
-test('в шапке видны компактные значки смены и онлайн, счётчик заявок числом', () => {
+test('в шапке нет значков смены и онлайна, счётчик заявок — на значке связи', () => {
+  // Решение владельца 01.12.2026: «Сменить смену» и «Выйти в лобби» переехали
+  // в меню аккаунта, «Кто онлайн» слилось со значком связи первой строки.
   const h = makeHarness({ activeShiftId: 'shift_a', user: { uid: 'u_owner', displayName: 'Пётр', role: 'foreman' } });
   h.lobby.setShifts([Object.assign({}, DAY, { joinState: 'member' })]);
   h.lobby.setIncoming([{ uid: 'u2', displayName: 'Иван', targetRole: 'foreman', shiftId: 'shift_a', shift: DAY, canDecide: true }]);
   h.lobby.renderHeader();
   assert.equal(byClass(h.headerMount, 'lobby-header-indicator').length, 0, 'длинный текстовый индикатор не рисуется');
-  assert.equal(byClass(h.headerMount, 'lobby-header-badge')[0].textContent, '1');
-  const change = byClass(h.headerMount, 'lobby-header-change')[0];
-  assert.equal(change.textContent, '🔄');
-  assert.equal(change.getAttribute('aria-label'), 'Сменить смену');
-  assert.equal(change.dataset.action, 'change');
-  const online = byClass(h.headerMount, 'lobby-header-online')[0];
-  assert.equal(online.getAttribute('aria-label'), 'Кто онлайн');
-  assert.equal(online.dataset.action, 'online');
-  // Кружок заявок лежит поверх значка и не занимает место в строке.
-  const badge = byClass(online, 'lobby-header-badge')[0];
+  assert.equal(h.headerMount.children.length, 0, 'в шапке лобби ничего не рисуется');
+  assert.equal(h.headerMount.hidden, true, 'полоса шапки скрыта');
+  // Кружок заявок лежит на объединённом значке связи и не занимает место.
+  const badge = byClass(h.doc.nodes.hdrConnBtn, 'lobby-header-badge')[0];
   assert.equal(badge.textContent, '1');
   assert.equal(badge.getAttribute('aria-label'), 'Заявок: 1');
 });

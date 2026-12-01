@@ -16,13 +16,106 @@
     .tab-content.perm-blocked { display: none !important; }
     .nav-btn.perm-blocked { display: none !important; }
 
-    /* Шапка в две плотные строки (решение владельца 01.12.2026: прежняя
-       занимала 203 px — почти четверть экрана 393×852). Строка 1 — 46 px:
-       связь, возврат в лобби, объект, человек, настройки. Строка 2 — 28 px:
-       цифры линии, действия по смене и версия. Всего ≤ 80 px с рамкой. */
+    /* Шапка в три строки (решение владельца 01.12.2026):
+       0) нулевая, всегда 14 px: номер версии закреплён слева, состояние связи
+          бегущей строкой справа — ничего не сдвигает;
+       1) связь и «Кто онлайн» одним значком, имя, монеты, игры, настройки;
+       2) дата, день/ночь, адрес объекта с настройкой линии, цифры линии.
+       Все кнопки одного размера 28×28, всего ≈ 72 px с рамкой. */
     header { background: var(--card); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 30; }
     .header-inner { padding: 0; border-bottom: 1px solid var(--border); }
-    .top-row { height: 46px; display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; padding: 0 7px; margin: 0; min-width: 0; }
+
+    /* Нулевая строка. Высота фиксирована: сообщения связи приходят и уходят,
+       а шапка не должна прыгать. Версия закреплена, остальное — бегущая
+       строка. */
+    .hdr-status-row {
+      height: 14px; display: flex; align-items: center; gap: 6px;
+      padding: 0 6px; min-width: 0; overflow: hidden;
+      background: rgba(148, 163, 184, 0.08);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+      cursor: pointer; -webkit-tap-highlight-color: transparent;
+    }
+    /* Номер версии в нулевой строке — спокойный серый, а не красный, как на
+       экране входа: красный цвет здесь читался бы как ошибка. !important
+       перебивает общее правило .version-text из style-05.css. */
+    .hdr-status-row .version-text {
+      flex: 0 0 auto; font-size: 9.5px; line-height: 14px; text-decoration: none;
+      color: var(--muted) !important; letter-spacing: 0.2px;
+    }
+    .hdr-status-row .version-text:hover { color: var(--text) !important; }
+    /* Дорожка бегущей строки обрезает текст: он никогда не наезжает на
+       номер версии, даже во время анимации. */
+    .hdr-status-track {
+      flex: 1 1 auto; min-width: 0; overflow: hidden;
+      display: flex; align-items: center;
+    }
+    .hdr-status-move {
+      display: inline-flex; flex: 0 0 auto; align-items: center; gap: 28px;
+      white-space: nowrap;
+    }
+    .hdr-status-text {
+      font-size: 9.5px; line-height: 14px; font-weight: 700;
+      color: var(--muted); white-space: nowrap; display: inline-block;
+    }
+    /* Бегущая строка включается только длинным сообщениям: две копии текста
+       едут на 50% дорожки, поэтому стык незаметен. */
+    .hdr-status-row.is-marquee .hdr-status-move { animation: hdr-marquee 18s linear infinite; }
+    @keyframes hdr-marquee {
+      from { transform: translateX(0); }
+      to { transform: translateX(-50%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .hdr-status-row.is-marquee .hdr-status-move { animation: none; }
+      .hdr-status-track { overflow: hidden; }
+      .hdr-status-move { flex-wrap: nowrap; }
+    }
+    /* Цвет сообщения: обычное состояние не мешает, тревожные — красные. */
+    .hdr-status-row[data-state="syncing"] .hdr-status-text,
+    .hdr-status-row[data-state="init"] .hdr-status-text { color: var(--warning); }
+    .hdr-status-row[data-state="error"] .hdr-status-text,
+    .hdr-status-row[data-state="offline"] .hdr-status-text { color: #fca5a5; }
+    .hdr-status-row[data-state="offline"] { background: rgba(239, 68, 68, 0.14); }
+    .hdr-status-row[data-state="error"] { background: rgba(239, 68, 68, 0.14); }
+
+    .top-row { height: 28px; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; padding: 0 6px; margin: 0; min-width: 0; }
+    /* Порядок первой строки — решение владельца 01.12.2026: связь и онлайн,
+       имя пользователя, свободное место и история действий, монеты, игры,
+       настройки. Модули вставляют свои значки когда захотят, поэтому порядок
+       задаётся здесь, а не очерёдностью вставки. */
+    .top-row > .hdr-conn { order: 1; }
+    .top-row > .user-badge { order: 2; }
+    .top-row > .hdr-grow { order: 3; }
+    .top-row > #undoRedoGroup { order: 4; }
+    .top-row > #game-wallet { order: 5; }
+    .top-row > #arcade-entry { order: 6; }
+    .top-row > .gear-btn { order: 7; }
+
+    /* Связь и «Кто онлайн» в одном значке 28×28: обводка — состояние связи,
+       внутри человечки и число людей онлайн. */
+    .hdr-conn {
+      position: relative; display: inline-flex; align-items: center; justify-content: center;
+      gap: 1px; flex: 0 0 auto; width: 46px; height: 28px; min-width: 46px; min-height: 28px;
+      padding: 0 4px; border: 2px solid var(--border); border-radius: 7px;
+      background: var(--bg); color: var(--text); cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .hdr-conn[data-state="ok"] { border-color: var(--success); }
+    .hdr-conn[data-state="syncing"], .hdr-conn[data-state="init"] { border-color: var(--warning); }
+    .hdr-conn[data-state="degraded"] { border-color: var(--warning); }
+    .hdr-conn[data-state="error"], .hdr-conn[data-state="offline"] { border-color: var(--danger); }
+    .hdr-conn-people { font-size: 11px; line-height: 1; }
+    .hdr-conn-count { font-size: 10px; font-weight: 900; line-height: 1; }
+    /* Точку внутри не рисуем: состояние связи уже показывает обводка значка.
+       Узел остаётся в разметке — updateSyncUI() пишет в него класс и букву. */
+    .hdr-conn .sync-dot { display: none; }
+    .hdr-conn .sync-badge { position: absolute; top: -6px; right: -6px; }
+
+    .hdr-line-row {
+      height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px;
+      min-width: 0; overflow: hidden; white-space: nowrap;
+    }
+    .hdr-date { flex: 0 0 auto; font-size: 11.5px; font-weight: 800; color: var(--text); }
+    .hdr-kind { flex: 0 0 auto; font-size: 12px; line-height: 1; }
 
     .user-stack { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; line-height: 1; }
     .user-stack .version-text { display: inline-flex; align-items: center; max-width: 100%; }
@@ -38,7 +131,9 @@
     .sync-dot-wrap {
       position: relative; display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; user-select: none; -webkit-user-select: none;
-      padding: 2px; border-radius: 50%; transition: background 0.2s ease;
+      width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0;
+      border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
+      transition: background 0.2s ease;
     }
     .sync-dot-wrap:active { background: rgba(255,255,255,0.08); }
     .sync-dot {
@@ -65,10 +160,11 @@
     .sync-badge.show { transform: scale(1); opacity: 1; }
 
     .user-badge {
-      max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      font-size: 11px; padding: 5px 8px; flex: 0 1 auto; min-width: 0;
-      background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-radius: 6px;
-      font-weight: 600; cursor: pointer; line-height: 1.2;
+      max-width: 150px; height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11px; padding: 0 8px; flex: 0 1 auto; min-width: 0;
+      display: inline-flex; align-items: center;
+      background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-radius: 7px;
+      font-weight: 700; cursor: pointer; line-height: 1.2;
     }
     /* Отладочная смена аккаунта: список ролей сеткой, чтобы все пять кнопок
        помещались на телефоне без прокрутки окна. */
@@ -83,57 +179,56 @@
     .role-chip.lopater { background: rgba(16, 185, 129, 0.25); color: #6ee7b7; }
     .role-chip.viewer { background: rgba(148, 163, 184, 0.25); color: #cbd5e1; }
 
-    /* Кнопка-значок шапки: 40×40 в строке 46 px — палец попадает без промаха,
-       но шапка не растёт. Значок без длинной подписи: смысл в title/aria-label. */
+    /* Кнопка-значок шапки: 28×28 — все элементы строки одного размера.
+       Значок без длинной подписи: смысл в title/aria-label. */
     .gear-btn, .hdr-icon {
       background: var(--bg); border: 1px solid var(--border); color: var(--text);
-      font-size: 15px; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
-      border-radius: 9px; cursor: pointer; flex: 0 0 auto;
+      font-size: 13px; width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+      border-radius: 7px; cursor: pointer; flex: 0 0 auto;
       display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1;
     }
     .gear-btn:active, .hdr-icon:active { transform: scale(0.96); }
-    .hdr-back { width: 40px; min-width: 40px; }
+    .hdr-back { width: 28px; min-width: 28px; }
 
     .object-banner-compact {
       flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px;
-      font-size: 13px; font-weight: 800; color: var(--warning);
+      font-size: 11.5px; font-weight: 800; color: var(--warning);
       white-space: nowrap; overflow: hidden;
     }
-    .object-banner-compact #headerObject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .object-banner-compact #headerObject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Шестерёнка настройки линии — сразу после адреса (решение владельца
+       01.12.2026). Кнопка не растягивает строку: 22×22 внутри 28 px. */
+    #mainHeader .tabel-object-gear { display: inline-flex; }
+    #mainHeader .btn-change-object { display: none !important; }
 
-    /* Вторая строка шапки: цифры линии и действия по смене, 28 px. */
-    .hdr-stats-row {
-      height: 28px; display: flex; align-items: center; gap: 5px; padding: 0 7px 5px;
-      font-size: 10.5px; color: var(--muted); overflow: hidden; white-space: nowrap; min-width: 0;
-    }
-    .shift-title-compact { font-size: 10.5px; color: var(--text); font-weight: 700; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .hdr-num { flex: 0 0 auto; }
-    .hdr-num b { color: var(--primary); font-size: 12px; font-weight: 900; }
+    /* Вторая строка — действия по смене, третья — адрес и цифры линии. */
+    .shift-title-compact { font-size: 10.5px; color: var(--text); font-weight: 700; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .hdr-num { flex: 0 0 auto; font-size: 9.5px; color: var(--muted); }
+    .hdr-num b { color: var(--primary); font-size: 11px; font-weight: 900; }
     .hdr-num b.green { color: var(--success); }
     .hdr-grow { flex: 1 1 auto; min-width: 0; }
 
-    /* Телефон 393×852 (решение владельца 01.12.2026): во второй строке рядом
-       стоят дата смены, три цифры, два значка, кружок заявок и версия. При
-       базовых размерах дата сжимается до «0…», поэтому на узком экране строка
-       чуть плотнее: дата «01.12.2026 · День» видна целиком, цифры и версия
-       остаются читаемыми. */
+    /* Телефон 393×852 (решение владельца 01.12.2026): дата и три цифры
+       делят строки с кнопками, поэтому на узком экране шрифт чуть плотнее. */
     @media (max-width: 480px) {
-      .hdr-stats-row { gap: 3px; padding: 0 3px 5px; }
+      .hdr-line-row { gap: 3px; padding-left: 4px; padding-right: 7px; }
       .hdr-num { font-size: 9px; letter-spacing: -0.1px; }
-      .hdr-num b { font-size: 11px; }
-      .version-text { font-size: 9px; }
-      .shift-title-compact { font-size: 9px; }
-      /* Дата важнее пустой распорки: без этого она сжималась до «01.12.20…». */
-      .hdr-grow { display: none; }
+      .hdr-num b { font-size: 10.5px; }
+      .hdr-status-row .version-text { font-size: 9px; }
+      .hdr-status-text { font-size: 9px; }
+      .hdr-date { font-size: 11px; }
+      .object-banner-compact { font-size: 11px; }
     }
     /* Совсем узкие телефоны (320–380 px, iPhone SE и подобные): ещё плотнее,
        иначе дата обрезается до «01.12.2…». */
     @media (max-width: 380px) {
-      .hdr-stats-row { gap: 1px; padding: 0 2px 5px; }
+      .hdr-line-row { gap: 2px; padding-left: 2px; padding-right: 2px; }
       .hdr-num { font-size: 8.5px; }
-      .hdr-num b { font-size: 10.5px; }
-      .version-text { font-size: 8px; }
-      .shift-title-compact { font-size: 8.5px; }
+      .hdr-num b { font-size: 10px; }
+      .hdr-status-row .version-text { font-size: 8.5px; }
+      .hdr-status-text { font-size: 8.5px; }
+      .hdr-date { font-size: 10.5px; }
+      .object-banner-compact { font-size: 10.5px; }
     }
 
     .status-ticker {
@@ -572,9 +667,9 @@
 .tabel-object-gear{box-sizing:border-box!important;width:22px!important;height:22px!important;min-width:22px!important;min-height:22px!important;flex:0 0 22px!important;border:1px solid var(--border);border-radius:50%!important;padding:0!important;margin:0!important;line-height:20px!important;font-size:13px!important;background:var(--card);color:var(--text);align-self:center;}
 
 /* TEST server indicator: the letter identifies the data connection. */
-.sync-dot-wrap{border:0;background:transparent;color:inherit;font:inherit;min-width:36px;min-height:36px}
+.sync-dot-wrap{border:0;background:transparent;color:inherit;font:inherit;min-width:28px;min-height:28px;width:28px;height:28px}
 .sync-dot-wrap:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
-.sync-dot{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font:800 13px/1 system-ui;color:#0f172a;letter-spacing:0}
+.sync-dot{width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font:800 11px/1 system-ui;color:#0f172a;letter-spacing:0;border-radius:50%}
 .sync-dot.offline{background:#64748b;color:#fff;box-shadow:none}
 .sync-dot.init{background:#475569;color:#fff;box-shadow:none}
 .sync-dot.error{color:#fff}
