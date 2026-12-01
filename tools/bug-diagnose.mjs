@@ -57,6 +57,10 @@ const STOP_WORDS = new Set(['нажал', 'пишет', 'кнопка', 'стр�
 export const STATUS_LABELS = {new: 'новая', checking: 'проверяется', checked: 'проверено', fixed: 'исправлено', rejected: 'отклонено', duplicate: 'дубль'};
 export const VERDICT_LABELS = {confirmed: 'подтверждается', likely: 'скорее подтверждается', unclear: 'неясно', not_reproduced: 'не воспроизводится'};
 export const SEVERITY_LABELS = {low: 'низкая', medium: 'средняя', high: 'высокая'};
+// Категории жалоб (решение владельца 02.12.2026): ставит только служба.
+// От категории зависит порядок проверки (критичные — первыми) и ставка монет.
+export const CATEGORIES = ['bug', 'suggestion', 'critical'];
+export const CATEGORY_LABELS = {bug: 'баг', suggestion: 'предложение', critical: 'критическая ошибка'};
 const SCREEN_LABELS = {line: 'Линия', tabel: 'Таблица', lobby: 'Смена', admin: 'Админ', users: 'Юзеры', settings: 'Настройки', reports: 'Сводка'};
 
 // ───────────────────────── чистые функции (их покрывают тесты) ─────────────────────────
@@ -93,11 +97,15 @@ export function parseAiAnswer(raw) {
   const pick = (list, value, fallback) => (list.includes(value) ? value : fallback);
   const verdict = pick(['confirmed', 'likely', 'unclear', 'not_reproduced'], data?.verdict, 'unclear');
   const severity = pick(['low', 'medium', 'high'], data?.severity, 'low');
+  // Категория: неизвестное или отсутствующее значение — null, «ещё не
+  // определена». Подставлять «баг» нельзя: служба тогда молча решала бы за
+  // нейросеть, а категория влияет на порядок проверки и на монеты.
+  const category = CATEGORIES.includes(data?.category) ? data.category : null;
   const rawValue = Number(data?.value);
   const value = Number.isFinite(rawValue) ? Math.min(5, Math.max(0, Math.round(rawValue))) : 0;
   const cause = shortText(data?.cause, 600);
   const nextStep = shortText(data?.next_step ?? data?.nextStep, 600);
-  return {verdict, severity, value, cause, next_step: nextStep, parsed: Boolean(data)};
+  return {verdict, severity, category, value, cause, next_step: nextStep, parsed: Boolean(data)};
 }
 
 // Конец JSON-объекта: считаем фигурные скобки, но не внутри строк.
@@ -184,7 +192,8 @@ export function formatReport(report) {
   const lines = [];
   lines.push(`## №${report?.number ?? '?'} · ${moscowStamp(report?.created_at)} · ${screen} · ${channelLabel(report)}`);
   const referrer = report?.referrer_name ? ` · привёл: ${report.referrer_name}` : '';
-  lines.push(`Автор: ${report?.author_name || '—'} (${report?.author_role || tech.role || '—'})${referrer} · статус: ${STATUS_LABELS[report?.status] || report?.status || '—'}`);
+  const category = CATEGORY_LABELS[report?.category] ? ` · категория: ${CATEGORY_LABELS[report.category]}` : '';
+  lines.push(`Автор: ${report?.author_name || '—'} (${report?.author_role || tech.role || '—'})${referrer} · статус: ${STATUS_LABELS[report?.status] || report?.status || '—'}${category}`);
   lines.push(`«${shortText(report?.message, 500)}»`);
   const steps = Array.isArray(report?.steps) ? report.steps : [];
   // Вердикт нейросети показывается отдельной строкой ниже, поэтому в «Проверке»
@@ -234,6 +243,14 @@ export function buildMarkdown({reports = [], worker = null, now = new Date()} = 
   out.push(`Обновлено: ${moscowStamp(now)} (МСК) · всего жалоб: ${rows.length}${workerNote(worker, now)}`, '');
   out.push('# Сводка', '');
   out.push(`- новые: ${counts.new} · проверяются: ${counts.checking} · проверено: ${counts.checked} · исправлено: ${counts.fixed} · отклонено: ${counts.rejected} · дубль: ${counts.duplicate}`);
+  // Категории считаются по тем же строкам, что и статусы: список берётся
+  // целиком, поэтому цифры в файле всегда сходятся с записями ниже.
+  const categories = {bug: 0, suggestion: 0, critical: 0, none: 0};
+  for (const row of rows) {
+    const key = CATEGORY_LABELS[row?.category] ? row.category : 'none';
+    categories[key] += 1;
+  }
+  out.push(`- категории: баги ${categories.bug} · предложения ${categories.suggestion} · критично ${categories.critical} · не определено ${categories.none}`);
   out.push(`- монет начислено: ${coins}`);
   if (top.length) out.push(`- кто находит: ${top.map((a) => `${a.name} — ${a.reports} (исправлено ${a.fixed}, монет ${a.coins})`).join(' · ')}`);
   else out.push('- кто находит: пока никто');
@@ -453,7 +470,6 @@ async function stepTest(files) {
 }
 
 async function stepAi(report, steps) {
-  const key = await readGatewayKey();
   const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
   const consoleTail = (Array.isArray(tech.console) ? tech.console : []).slice(-8)
     .map((row) => `${row?.s || 'log'}: ${shortText(row?.x, 200)}`);
@@ -468,35 +484,62 @@ async function stepAi(report, steps) {
     consoleTail.length ? `Последние ошибки приложения:\n${consoleTail.join('\n')}` : '',
     netTail.length ? `Последние запросы к серверу:\n${netTail.join('\n')}` : '',
     'Оцени жалобу и ответь одним JSON-объектом без пояснений:',
-    '{"verdict":"confirmed|likely|unclear|not_reproduced","severity":"low|medium|high","value":0,"cause":"одна-две фразы по-русски","next_step":"что проверить или исправить"}',
+    '{"category":"bug|suggestion|critical","verdict":"confirmed|likely|unclear|not_reproduced","severity":"low|medium|high","value":0,"cause":"одна-две фразы по-русски","next_step":"что проверить или исправить"}',
+    'category — что это вообще такое: bug — что-то сломалось и работает неправильно; suggestion — всё работает, но человеку нужно иначе (новая кнопка, другой порядок, удобство); critical — не работает совсем: экран не открывается, данные не сохраняются, смена встала.',
     'value — ценность жалобы для вознаграждения от 0 до 5: 0 — не баг, 5 — серьёзная ошибка, мешающая работе.',
   ].filter(Boolean).join('\n');
 
+  const messages = [
+    {role: 'system', content: 'Ты помощник по разбору жалоб на приложение «Самосвал». Отвечай строго одним JSON-объектом по заданной схеме, без markdown и пояснений.'},
+    {role: 'user', content: user},
+  ];
   let content = '';
   try {
-    const response = await fetch(GATEWAY_URL, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${key}`},
-      body: JSON.stringify({
-        model: 'oc-general',
-        max_tokens: 1200,
-        temperature: 0.2,
-        messages: [
-          {role: 'system', content: 'Ты помощник по разбору жалоб на приложение «Самосвал». Отвечай строго одним JSON-объектом по заданной схеме, без markdown и пояснений.'},
-          {role: 'user', content: user},
-        ],
-      }),
-      signal: AbortSignal.timeout(60000),
-    });
-    if (!response.ok) return {step: {stage: 'нейросеть', ok: false, detail: `шлюз ответил ${response.status}`}, answer: null};
-    const body = await response.json();
-    content = body?.choices?.[0]?.message?.content || '';
+    content = await askGateway(messages, 1200, 60000);
   } catch (error) {
     return {step: {stage: 'нейросеть', ok: false, detail: `запрос к шлюзу не удался: ${firstLine(error)}`}, answer: null};
   }
   const answer = parseAiAnswer(content);
   if (!answer.parsed) return {step: {stage: 'нейросеть', ok: false, detail: 'ответ не разобрался как JSON'}, answer: null};
-  return {step: {stage: 'нейросеть', ok: true, detail: `вердикт «${VERDICT_LABELS[answer.verdict]}», важность ${SEVERITY_LABELS[answer.severity]}, ценность ${answer.value}`}, answer};
+  const category = answer.category ? `, категория «${CATEGORY_LABELS[answer.category]}»` : '';
+  return {step: {stage: 'нейросеть', ok: true, detail: `вердикт «${VERDICT_LABELS[answer.verdict]}»${category}, важность ${SEVERITY_LABELS[answer.severity]}, ценность ${answer.value}`}, answer};
+}
+
+// Один запрос к шлюзу Hermes: ключ, модель и температура одинаковые для
+// полной проверки и для короткой сортировки по категориям. Ошибка шлюза
+// возвращается исключением — вызывающий сам решает, что записать в шаг.
+async function askGateway(messages, maxTokens = 1200, timeoutMs = 60000) {
+  const key = await readGatewayKey();
+  const response = await fetch(GATEWAY_URL, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${key}`},
+    body: JSON.stringify({model: 'oc-general', max_tokens: maxTokens, temperature: 0.2, messages}),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`шлюз ответил ${response.status}`);
+  const body = await response.json();
+  return body?.choices?.[0]?.message?.content || '';
+}
+
+// Короткая сортировка по категориям ДО полной проверки: иначе критичную
+// жалобу не отличить от предложения, пока она не проверена, и «критичные
+// первыми» превратилось бы в пустые слова. Запрос дешёвый (мало токенов),
+// ответ — только категория. Ошибка шлюза не мешает проверке: жалоба просто
+// останется без категории до полного ответа нейросети.
+async function classifyCategory(report) {
+  const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
+  const messages = [
+    {role: 'system', content: 'Ты сортируешь жалобы на приложение «Самосвал». Отвечай строго одним JSON-объектом, без пояснений.'},
+    {role: 'user', content: [
+      `Экран: ${report.screen_title || report.screen || '—'}, роль: ${report.author_role || tech.role || '—'}`,
+      `Что написал человек: ${shortText(report.message, 1200)}`,
+      report.expected ? `Что ожидал: ${shortText(report.expected, 600)}` : '',
+      'К какой категории относится жалоба? bug — сломалось и работает неправильно; suggestion — работает, но нужно иначе (удобство, новая возможность); critical — не работает совсем: экран не открывается, данные теряются, смена встала.',
+      '{"category":"bug|suggestion|critical"}',
+    ].filter(Boolean).join('\n')},
+  ];
+  const raw = await askGateway(messages, 200, 20000);
+  return parseAiAnswer(raw).category;
 }
 
 // Ключ шлюза лежит в конфигурации OpenCode. В лог и в файлы он не попадает —
@@ -525,6 +568,13 @@ async function runChecks(report) {
   const steps = [];
   const push = (step) => { steps.push(step); log(formatStep(step)); return step; };
 
+  // Шаг 0 — категория из короткой сортировки (именно она задаёт порядок очереди).
+  // Пишется в журнал, чтобы в админке и в файле было видно, как жалоба попала
+  // в «баг / предложение / критично», а не только итоговый вердикт.
+  push(report.category
+    ? {stage: 'категория', ok: true, detail: `сортировка определила: ${CATEGORY_LABELS[report.category]}`}
+    : {stage: 'категория', ok: false, detail: 'категория ещё не определена (короткая сортировка не прошла)'});
+
   try { push(await stepVersion(report)); } catch (error) { push({stage: 'версия', ok: false, detail: `не удалось сверить версию: ${firstLine(error)}`}); }
   try { push(await stepBuild(report)); } catch (error) { push({stage: 'сборка', ok: false, detail: `не удалось проверить сборку: ${firstLine(error)}`}); }
   try { push(await stepServer()); } catch (error) { push({stage: 'сервер', ok: false, detail: `не удалось проверить сервер: ${firstLine(error)}`}); }
@@ -548,6 +598,10 @@ async function runChecks(report) {
   const diagnosis = {
     verdict: answer?.verdict || 'unclear',
     severity: answer?.severity || 'low',
+    // Полная проверка видит больше короткой сортировки, поэтому её категория
+    // главнее. Если нейросеть категорию не назвала, остаётся та, что уже
+    // записана при сортировке (или NULL — «не определена»).
+    category: answer?.category || null,
     value: answer?.value ?? 0,
     cause: answer?.cause || 'нейросеть не дала ответа',
     next_step: answer?.next_step || 'разобрать жалобу вручную',
@@ -571,11 +625,18 @@ async function ensureTables(pool, workspace) {
   const {rows} = await pool.query(
     `SELECT to_regclass('public.bug_reports') IS NOT NULL AS reports,
             to_regclass('public.bug_report_steps') IS NOT NULL AS steps,
-            to_regclass('public.bug_worker_state') IS NOT NULL AS worker`,
+            to_regclass('public.bug_worker_state') IS NOT NULL AS worker,
+            EXISTS(SELECT 1 FROM information_schema.columns
+                    WHERE table_schema='public' AND table_name='bug_reports' AND column_name='category') AS category`,
   );
   const row = rows[0] || {};
   if (!row.reports || !row.steps || !row.worker) {
     throw new Error('таблиц жалоб в базе нет (миграция 039 не выполнена) — проверять нечего');
+  }
+  // Категория появилась позже (миграция 040). Без неё служба не смогла бы
+  // сохранить вердикт, поэтому говорим прямо, чего не хватает.
+  if (!row.category) {
+    throw new Error('в таблице жалоб нет поля category (миграция 040 не выполнена)');
   }
   await pool.query('SELECT 1 FROM bug_reports WHERE workspace_id=$1 LIMIT 1', [workspace]);
 }
@@ -591,6 +652,45 @@ async function requeueStale(pool, workspace) {
   if (rowCount) log(`вернул в очередь зависших проверок: ${rowCount}`);
 }
 
+// Короткая сортировка новых жалоб по категориям (решение владельца 02.12.2026).
+// За проход — не больше пяти: полная проверка одной жалобы важнее, чем
+// категории всего списка. Ошибка шлюза прекращает сортировку и не мешает
+// проверке: жалоба получит категорию из полного ответа нейросети.
+async function classifyPending(pool, workspace) {
+  // Берём все жалобы без категории, а не только новые: категория могла не
+  // появиться у старых записей (до миграции 040) или не дойти из-за сбоя
+  // шлюза. Категория не зависит от статуса, поэтому «проверено» тоже
+  // досортировывается — иначе в админке навсегда осталось бы «не определена».
+  const {rows} = await pool.query(
+    `SELECT report_id, author_role, screen, screen_title, message, expected, tech
+       FROM bug_reports
+      WHERE workspace_id=$1 AND category IS NULL
+      ORDER BY created_at ASC, report_id ASC
+      LIMIT 5`,
+    [workspace],
+  );
+  let done = 0;
+  for (const row of rows) {
+    let category = null;
+    try {
+      category = await classifyCategory(row);
+    } catch (error) {
+      log(`категория не определена: ${firstLine(error)}`);
+      break;
+    }
+    if (!category) continue;
+    // Условие category IS NULL не даёт переписать категорию, если её успел
+    // поставить другой проход.
+    await pool.query(
+      'UPDATE bug_reports SET category=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2 AND category IS NULL',
+      [workspace, row.report_id, category],
+    );
+    done += 1;
+  }
+  if (done) log(`отсортировано по категориям: ${done}`);
+  return done;
+}
+
 // Берём ровно одну жалобу и сразу помечаем 'checking' в той же транзакции:
 // SKIP LOCKED не даёт двум проходам схватить одну и ту же запись.
 async function claimReport(pool, workspace) {
@@ -599,10 +699,10 @@ async function claimReport(pool, workspace) {
     await client.query('BEGIN');
     const {rows} = await client.query(
       `SELECT report_id, uid, author_name, author_role, referrer_name, screen, screen_title,
-              message, expected, tech, version, build, channel, status, created_at
+              message, expected, tech, version, build, channel, status, category, created_at
        FROM bug_reports
        WHERE workspace_id=$1 AND status='new'
-       ORDER BY created_at ASC, report_id ASC
+       ORDER BY CASE WHEN category='critical' THEN 0 ELSE 1 END, created_at ASC, report_id ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
       [workspace],
@@ -662,9 +762,9 @@ async function saveResult(pool, workspace, report, steps, diagnosis) {
     }
     await client.query(
       `UPDATE bug_reports
-       SET status='checked', severity=$3, value_score=$4, diagnosis=$5, updated_at=now()
+       SET status='checked', severity=$3, value_score=$4, category=COALESCE($6, category), diagnosis=$5, updated_at=now()
        WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, report.report_id, diagnosis.severity, diagnosis.value, JSON.stringify(diagnosis)],
+      [workspace, report.report_id, diagnosis.severity, diagnosis.value, JSON.stringify(diagnosis), diagnosis.category || null],
     );
     await heartbeat(client, workspace, `проверена жалоба №${report.number}`, report.report_id);
     await client.query('COMMIT');
@@ -695,7 +795,7 @@ async function loadReports(pool, workspace) {
   // остаются в базе и видны в админке.
   const {rows} = await pool.query(
     `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
-            r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.severity,
+            r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.category, r.severity,
             r.value_score, r.reward_coins, r.fixer_name, r.fix_version, r.diagnosis, r.created_at, r.updated_at,
             (SELECT count(*)::int FROM bug_reports x WHERE x.workspace_id=r.workspace_id AND x.created_at <= r.created_at) AS number
      FROM bug_reports r
@@ -760,6 +860,9 @@ async function runOnce({reportOnly = false} = {}) {
       return {ok: true, checked: 0};
     }
     await requeueStale(pool, conn.workspace);
+    // Сначала короткая сортировка новых жалоб по категориям, потом проверка:
+    // критичная жалоба должна проверяться первой, а не той, что пришла раньше.
+    await classifyPending(pool, conn.workspace);
     const report = await claimReport(pool, conn.workspace);
     if (!report) {
       await heartbeat(pool, conn.workspace, 'новых жалоб нет');

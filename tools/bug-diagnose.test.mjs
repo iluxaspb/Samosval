@@ -64,6 +64,18 @@ test('ответ нейросети: мусор не попадает в баз�
   assert.equal(parseAiAnswer('{"cause":"текст {со скобками}","value":1}').value, 1);
 });
 
+test('категория разбирается строго: неизвестное значение — «не определена»', () => {
+  // Решение владельца 02.12.2026: категорию ставит нейросеть. Мусор от модели
+  // не должен попадать в базу — иначе жалоба молча стала бы «багом».
+  assert.equal(parseAiAnswer('{"category":"bug"}').category, 'bug');
+  assert.equal(parseAiAnswer('{"category":"suggestion"}').category, 'suggestion');
+  assert.equal(parseAiAnswer('{"category":"critical"}').category, 'critical');
+  assert.equal(parseAiAnswer('{"category":"БАГ"}').category, null);
+  assert.equal(parseAiAnswer('{"category":"feature"}').category, null);
+  assert.equal(parseAiAnswer('{"verdict":"confirmed"}').category, null);
+  assert.equal(parseAiAnswer('').category, null);
+});
+
 test('сборка: короткий номер жалобы совпадает с полным номером манифеста', () => {
   assert.equal(buildMatches('de3f3c40', 'de3f3c40aaaa1111'), true);
   assert.equal(buildMatches('DE3F3C40', 'de3f3c40aaaa1111'), true);
@@ -124,6 +136,11 @@ test('запись жалобы собрана по разделу 7 догов�
   assert.equal(lines[4], 'Вердикт: подтверждается · важность высокая · ценность 4');
   assert.equal(lines[5], 'Причина: Двойная отправка Следующий шаг: Проверить очередь');
 
+  // Категория показывается в строке статуса (решение владельца 02.12.2026).
+  assert.match(formatReport(sample({category: 'critical'})),
+    /статус: проверено · категория: критическая ошибка/);
+  assert.doesNotMatch(formatReport(sample({category: 'unknown'})), /категория/, 'неизвестной категории в файле нет');
+
   // Пустые/битые поля не ломают запись.
   const bare = formatReport({number: 1, created_at: '2026-12-01T17:15:00Z', message: 'x', status: 'new'});
   assert.match(bare, /^## №1 · 01\.12 20:15 · экран · тест —$/m);
@@ -133,9 +150,9 @@ test('запись жалобы собрана по разделу 7 догов�
 
 test('файл жалоб: разделы по порядку, новые сверху, счётчики и топ авторов', () => {
   const reports = [
-    sample({number: 3, created_at: '2026-12-01T18:00:00Z', status: 'new', diagnosis: null, value_score: null, steps: [], author_name: 'Пётр', uid: 'u2'}),
-    sample({number: 2, created_at: '2026-12-01T17:00:00Z', status: 'fixed', reward_coins: 10, fixer_name: 'Админ', fix_version: '1.17.10', uid: 'u1'}),
-    sample({number: 1, created_at: '2026-12-01T16:00:00Z', status: 'rejected', reward_coins: 0, uid: 'u3', author_name: 'Сидор'}),
+    sample({number: 3, created_at: '2026-12-01T18:00:00Z', status: 'new', diagnosis: null, value_score: null, steps: [], author_name: 'Пётр', uid: 'u2', category: 'bug'}),
+    sample({number: 2, created_at: '2026-12-01T17:00:00Z', status: 'fixed', reward_coins: 10, fixer_name: 'Админ', fix_version: '1.17.10', uid: 'u1', category: 'suggestion'}),
+    sample({number: 1, created_at: '2026-12-01T16:00:00Z', status: 'rejected', reward_coins: 0, uid: 'u3', author_name: 'Сидор', category: 'critical'}),
   ];
   const md = buildMarkdown({reports, worker: {last_run_at: '2026-12-01T17:55:00Z'}, now: new Date('2026-12-01T18:00:00Z')});
   const order = ['# Сводка', '# В работе', '# Проверено', '# Исправлено'].map((h) => md.indexOf(h));
@@ -143,6 +160,8 @@ test('файл жалоб: разделы по порядку, новые све
   assert.ok(order.every((i) => i > 0));
 
   assert.match(md, /новые: 1 · проверяются: 0 · проверено: 0 · исправлено: 1 · отклонено: 1 · дубль: 0/);
+  // Разбивка по категориям в сводке (решение владельца 02.12.2026).
+  assert.match(md, /категории: баги 1 · предложения 1 · критично 1 · не определено 0/);
   assert.match(md, /монет начислено: 10/);
   assert.match(md, /служба проверки: работает/);
   // Внутри раздела новые сверху: в «В работе» одна запись, в «Проверено» —

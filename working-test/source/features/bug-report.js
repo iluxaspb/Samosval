@@ -466,10 +466,24 @@
     return node.hidden;
   }
 
+  // Табель — отдельный полноэкранный слой (.tn-app) со своей нижней строкой
+  // состояния и вкладками. Кнопку поднимаем над ними классом body.tabel-open:
+  // без этого она закрывала бы «Справочник» и «Историю» табеля
+  // (жалоба владельца 02.12.2026). Следим за появлением слоя, а не за нажатием
+  // «Табель»: слой открывается и из лобби, и из настроек линии.
+  function syncTabelLayer() {
+    try {
+      const app = document.querySelector('.tn-app');
+      const open = !!(app && !app.hidden);
+      document.body.classList.toggle('tabel-open', open);
+    } catch (error) { /* разметка без табеля — класс не нужен */ }
+  }
+
   function start() {
     if (typeof document === 'undefined') return;
     ensureButton();
     syncButton();
+    syncTabelLayer();
     // Состояние входа меняет updateNavUI (02-permissions.js): подписываемся на
     // него, чтобы кнопка появлялась сразу после входа без перезагрузки.
     const previous = root.updateNavUI;
@@ -484,6 +498,13 @@
     }
     root.addEventListener('online', () => { void flushQueue(); syncButton(); });
     root.addEventListener('offline', () => { /* очередь ждёт связи */ });
+    // Слой табеля появляется и исчезает асинхронно (модель грузится по клику),
+    // поэтому наблюдаем за разметкой: childList — сам слой, attributes — его
+    // признак hidden (фонтовый режим прячет табель тем же атрибутом).
+    if (typeof MutationObserver === 'function') {
+      const observer = new MutationObserver(syncTabelLayer);
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+    }
     // Очередь прошлого запуска: отправляем сразу, если сеть есть.
     void flushQueue();
   }

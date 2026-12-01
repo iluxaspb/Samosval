@@ -5,14 +5,15 @@
 393×852: кнопка видна администратору, окно открывается, жалоба уходит тем
 телом, которое ждёт сервер (экран, версия, сборка, журнал), без сети жалоба
 ложится в очередь телефона, в окне ошибки есть «Отправить разработчику», а
-раздел админки «🐞 Жалобы» показывает состояние службы, счётчики, вердикт и
-шаги проверки.
+раздел админки «🐞 Жалобы» показывает состояние службы, счётчики, категорию,
+вердикт и шаги проверки.
 
 Сеть подменена: настоящий сервер не нужен, все запросы к /api/v1/bugs
 перехватываются. Снимки — /tmp/opencode/shots/.
 """
 import http.server
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -20,6 +21,11 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
 SHOTS = Path('/tmp/opencode/shots')
+
+# Версия берётся из оболочки, а не пишется в тесте: иначе каждый выпуск
+# падал бы с «ожидли 1.17.11» там, где всё в порядке.
+SHELL = (ROOT / 'working-test' / 'source' / 'shell.html').read_text(encoding='utf8')
+RELEASE_VERSION = re.search(r'name="working-test-version"\s+content="([^"]+)"', SHELL).group(1)
 
 SETUP = """() => {
   hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
@@ -61,10 +67,10 @@ REPORT = {
     'kind': 'complaint',
     'message': 'Нажал «Погрузку» — пишет, что уже отмечено',
     'expected': 'Погрузка проходит',
-    'tech': {'version': '1.17.11', 'build': '3ca9dec4d583a507', 'screen': 'line', 'role': 'master',
+    'tech': {'version': RELEASE_VERSION, 'build': '3ca9dec4d583a507', 'screen': 'line', 'role': 'master',
              'console': [{'t': '22:41', 's': 'error', 'x': 'Ошибка загрузки: nas-shifts'}],
              'net': [{'m': 'POST', 'p': '/api/v1/line/operations', 's': 409, 'ms': 420}]},
-    'status': 'checked', 'severity': 'high', 'value_score': 4, 'reward_coins': 0,
+    'status': 'checked', 'category': 'critical', 'severity': 'high', 'value_score': 4, 'reward_coins': 0,
     'diagnosis': {'verdict': 'confirmed', 'severity': 'high', 'value': 4,
                   'cause': 'Погрузка уже отмечена другим оператором',
                   'next_step': 'Проверить блокировку повторной погрузки'},
@@ -78,6 +84,7 @@ LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
     'counts': {'new': 2, 'checking': 1, 'checked': 3, 'fixed': 4, 'rejected': 1, 'duplicate': 0},
+    'categories': {'bug': 6, 'suggestion': 3, 'critical': 2, 'none': 0},
     'reports': [REPORT],
     'stats': {'total': 11, 'confirmed': 7, 'fixed': 4, 'coins': 60,
               'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'fixed': 3, 'coins': 40}],
@@ -105,6 +112,8 @@ def main():
     origin = f'http://127.0.0.1:{server.server_port}'
     SHOTS.mkdir(parents=True, exist_ok=True)
     sent = []
+    # Какие списки запрашивала админка — по ним проверяем фильтр категорий.
+    gets = []
     # Перехват маршрутов отвечает даже при выключенной сети, поэтому «нет
     # связи» изображаем сами: запрос к API рвём, как это делает браузер.
     net = {'offline': False}
@@ -125,6 +134,7 @@ def main():
                 return route.abort('internetdisconnected')
             if '/api/v1/bugs' in request.url:
                 if request.method == 'GET':
+                    gets.append(request.url)
                     return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
                 sent.append(json.loads(request.post_data or '{}'))
                 return route.fulfill(status=200, content_type='application/json',
@@ -161,11 +171,11 @@ def main():
         assert body['message'] == 'Не сохраняется погрузка на линии'
         assert body['expected'] == 'Должна пройти'
         tech = body['tech']
-        assert tech['version'] == '1.17.11', tech.get('version')
+        assert tech['version'] == RELEASE_VERSION, tech.get('version')
         assert tech['build'] and len(tech['build']) == 16, tech.get('build')
         assert tech['channel'] == 'working-test'
         assert isinstance(tech['console'], list) and isinstance(tech['net'], list)
-        print('OK   жалоба уходит с экраном, версией 1.17.11, сборкой и журналом')
+        print(f'OK   жалоба уходит с экраном, версией {RELEASE_VERSION}, сборкой и журналом')
 
         # 3. Без сети жалоба ждёт в телефоне.
         context.set_offline(True)
@@ -221,6 +231,16 @@ def main():
         assert 'Иван Петров' in text and 'Пётр Админов' in text, 'нет автора и пригласившего'
         assert 'Нажал «Погрузку»' in text, 'нет текста жалобы'
         assert 'подтверждается' in text, 'нет вердикта'
+        # Категории (решение владельца 02.12.2026): метка у записи, отдельный
+        # ряд фильтров и запрос к серверу с выбранным фильтром.
+        assert 'критическая ошибка' in text, 'нет метки категории'
+        chips = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-category]'))"
+                              ".map(e => e.dataset.bugCategory)")
+        assert chips == ['all', 'bug', 'suggestion', 'critical', 'none'], chips
+        page.evaluate("() => document.querySelector('[data-bug-category=\"critical\"]').click()")
+        page.wait_for_timeout(800)
+        assert any('category=critical' in url for url in gets), gets[-3:]
+        print('OK   категории: метка у жалобы, ряд фильтров, запрос с category=critical')
         page.wait_for_timeout(300)
         details = page.locator('#bugAdminRoot').inner_text()
         assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'

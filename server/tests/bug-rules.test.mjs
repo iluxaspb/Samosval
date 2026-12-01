@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SCREENS,STATUSES,VALUE_COINS,checkBugBody,
+  SCREENS,STATUSES,CATEGORIES,CATEGORY_COINS,CATEGORY_LABELS,checkBugBody,
   normalizeBugReport,normalizeBugOperation,bugReward,bugRateLimit,isBugReporterAllowed
 } from '../src/bug-rules.mjs';
 
@@ -81,10 +81,19 @@ test('a report over 32 KB is refused with 413',()=>{
   assert.equal(checkBugBody({reportId:ID,screen:'line',message:'текст жалобы'}).reportId,ID);
 });
 
-test('reward table follows 0→0 … 5→50 and ignores anything else',()=>{
-  assert.deepEqual({...VALUE_COINS},{0:0,1:2,2:5,3:10,4:20,5:50});
-  for(const [score,coins] of [[0,0],[1,2],[2,5],[3,10],[4,20],[5,50]])assert.equal(bugReward(score),coins);
-  for(const bad of [-1,6,1.5,'3',null,undefined])assert.equal(bugReward(bad),0);
+// Решение владельца 02.12.2026: ставка монет зависит от категории жалобы.
+// Критическая ошибка — всегда 50, баг — 2…20, предложение — до 10 и только
+// когда его зачли (начисление идёт при статусе «исправлена»).
+test('coins depend on category: critical 50, bug 2…20, suggestion up to 10',()=>{
+  assert.deepEqual([...CATEGORIES],['bug','suggestion','critical']);
+  assert.equal(CATEGORY_LABELS.critical,'критическая ошибка');
+  for(const score of [0,1,2,3,4,5])assert.equal(bugReward(score,'critical'),50);
+  for(const [score,coins] of [[0,0],[1,2],[2,5],[3,10],[4,15],[5,20]])assert.equal(bugReward(score,'bug'),coins);
+  for(const [score,coins] of [[0,0],[1,2],[2,4],[3,6],[4,8],[5,10]])assert.equal(bugReward(score,'suggestion'),coins);
+  // Жалобы без категории (до миграции 040) считаются багами.
+  for(const [score,coins] of [[1,2],[5,20]])assert.equal(bugReward(score),coins);
+  assert.equal(bugReward(5,'unknown'),20,'неизвестная категория — как баг');
+  for(const bad of [-1,6,1.5,'3',null,undefined])assert.equal(bugReward(bad,'bug'),0);
 });
 
 test('rate limit is 20 per hour for the admin and 5 for everyone else',()=>{

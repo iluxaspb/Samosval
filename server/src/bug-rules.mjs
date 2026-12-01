@@ -5,8 +5,19 @@ import {fail,map} from './tabel-access.mjs';
 export const SCREENS=Object.freeze(['line','report','archive','trucks','analytics','backup','admin','tabel','other']);
 export const KINDS=Object.freeze(['complaint','error']);
 export const STATUSES=Object.freeze(['new','checking','checked','fixed','rejected','duplicate']);
-// Монеты за ценность жалобы (договор §5): 0→0, 1→2, 2→5, 3→10, 4→20, 5→50.
-export const VALUE_COINS=Object.freeze({0:0,1:2,2:5,3:10,4:20,5:50});
+// Категории жалоб (решение владельца 02.12.2026): баг, предложение,
+// критическая ошибка. Ставит только служба проверки, человек не выбирает.
+export const CATEGORIES=Object.freeze(['bug','suggestion','critical']);
+export const CATEGORY_LABELS=Object.freeze({bug:'баг',suggestion:'предложение',critical:'критическая ошибка'});
+// Монеты за жалобу (договор §5, решение владельца 02.12.2026): ставка зависит
+// от категории и ценности. Критическая ошибка — всегда 50: она мешает работе
+// целиком, торговаться не о чем. Баг — 2…20 по ценности, предложение — до 10 и
+// только когда его зачли (монеты начисляются при статусе «исправлена»).
+export const CATEGORY_COINS=Object.freeze({
+  critical:{0:50,1:50,2:50,3:50,4:50,5:50},
+  bug:{0:0,1:2,2:5,3:10,4:15,5:20},
+  suggestion:{0:0,1:2,2:4,3:6,4:8,5:10},
+});
 const REPORT_ID=/^bug_[a-f0-9]{32}$/;
 // Ссылка на жалобу-дубль: внутренний reportId или номер для человека («12»).
 const DUPLICATE_REF=/^(bug_[a-f0-9]{32}|[1-9]\d{0,8})$/;
@@ -128,8 +139,12 @@ export function normalizeBugOperation(input){
   }
   return op;
 }
-export function bugReward(valueScore){
-  return Number.isInteger(valueScore)?VALUE_COINS[valueScore]??0:0;
+// Жалобы, пришедшие до появления категорий, считаются багами: другого разумного
+// прочтения у них нет, а монеты по ним ещё не начислялись.
+export function bugReward(valueScore, category='bug'){
+  if(!Number.isInteger(valueScore))return 0;
+  const table=CATEGORY_COINS[CATEGORIES.includes(category)?category:'bug'];
+  return table[valueScore]??0;
 }
 // Частота отправки: администратору 20 жалоб в час, остальным 5 — чтобы кнопка
 // не стала способом завалить разборщик.

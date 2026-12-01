@@ -24,6 +24,8 @@ const definitions = {
   // последнего литерала — `samosval_test` остаётся, и прогон на временной базе
   // проходит.
   '039_bug_reports.sql': ['4544d4ff71126de3608fbdb4b787c02ec66b571c96efd907444f6d84e5aae90c', "current_database()<>'samosval_test_clean'"],
+  // 040 — категории жалоб, тот жеguard из 039: две тестовые базы.
+  '040_bug_categories.sql': ['f46bff6c6ea7491ec7b77503f389a6353154c3f448572aa97d6dbb407f8aa1bb', "current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

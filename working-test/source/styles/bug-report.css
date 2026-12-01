@@ -5,12 +5,14 @@
    статусные --success/--warning/--danger): цвета не фиксируем, иначе в светлой
    теме текст и кнопки пропадают. Компактно — телефон 393×852. */
 
-/* Кнопка стоит над нижним меню (56 px) и не перекрывает карточки линии. */
+/* Кнопка стоит над нижним меню (56 px) и не перекрывает карточки линии.
+   Слой выше табеля: у .tn-app тоже 10050, а табель вставляется в страницу
+   позже и закрывал кнопку целиком (жалоба владельца 02.12.2026). */
 .bug-report-fab {
   position: fixed;
   right: 10px;
   bottom: calc(56px + 12px + env(safe-area-inset-bottom, 0px));
-  z-index: 10050;
+  z-index: 10060;
   width: 44px;
   height: 44px;
   padding: 0;
@@ -29,6 +31,14 @@
 }
 .bug-report-fab[hidden] { display: none !important; }
 .bug-report-fab:active { transform: scale(0.94); }
+
+/* Открыт табель: его нижняя строка состояния (46 px) и свои вкладки (38 px)
+   лежат в тех же 100 px над меню, поэтому кнопка поднимается выше них —
+   иначе она закрывала бы «Справочник» и «Историю» табеля. Класс ставит
+   features/bug-report.js по появлению .tn-app. */
+body.tabel-open .bug-report-fab {
+  bottom: calc(56px + 38px + 46px + 10px + env(safe-area-inset-bottom, 0px));
+}
 
 /* Окно жалобы: обычный <dialog>, чтобы браузер сам держал верхний слой. */
 .bug-report-dialog {
@@ -126,6 +136,27 @@
 .bug-admin-status.is-duplicate { color: var(--muted); }
 /* Сбой приложения (⚠️) в общем списке — не путать с жалобами людей. */
 .bug-admin-kind { font-size: 11px; font-weight: 600; color: var(--warning); }
+
+/* Категории жалоб (решение владельца 02.12.2026): второй ряд кнопок-фильтров
+   и метка у каждой записи. Цвета — только переменные темы; критичная ошибка
+   красная, потому что её проверяют первой. */
+.bug-admin-categories { margin-top: 2px; }
+.bug-admin-cat.is-bug { border-style: dashed; }
+.bug-admin-cat.is-critical { border-color: var(--danger); color: var(--danger); }
+.bug-admin-cat.is-suggestion { color: var(--primary); }
+.bug-admin-cat.is-none { color: var(--muted); }
+.bug-admin-cat.is-active { border-color: var(--primary); font-weight: 700; }
+.bug-admin-category {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.bug-admin-category.is-bug { color: var(--warning); }
+.bug-admin-category.is-suggestion { color: var(--primary); }
+.bug-admin-category.is-critical { color: var(--danger); background: var(--bg); }
 
 .bug-admin-item__body {
   display: flex;

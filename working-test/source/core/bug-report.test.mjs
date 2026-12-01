@@ -193,8 +193,10 @@ test('id операции — bugop_ и UUID без дефисов', () => {
   assert.match(id, /^bugop_[0-9a-f]{32}$/, 'формат id операции');
 });
 
-test('ценность и монеты совпадают с договором: 0→0, 1→2, 2→5, 3→10, 4→20, 5→50', () => {
-  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 5, 3: 10, 4: 20, 5: 50 \}/, 'таблица монет');
+test('монеты по категориям: критично 50, баг 2…20, предложение до 10', () => {
+  assert.match(adminSource, /critical: Object\.freeze\(\{ 0: 50/, 'критичная ошибка — всегда 50');
+  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 5, 3: 10, 4: 15, 5: 20 \}/, 'ставка бага');
+  assert.match(adminSource, /\{ 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10 \}/, 'ставка предложения');
   assert.match(adminSource, /\[0, 1, 2, 3, 4, 5\]/, 'выбор ценности 0..5');
 });
 
@@ -251,4 +253,35 @@ test('стили жалоб используют переменные темы, 
   assert.match(css, /\.bug-admin/, 'админский раздел');
   assert.match(css, /var\(--card\)/, 'цвета берутся из темы');
   assert.doesNotMatch(css, /#[0-9a-fA-F]{6}/, 'жёстких цветов нет — иначе светлая тема ломается');
+});
+
+// Решение владельца 02.12.2026: жалобы делятся на баги, предложения и
+// критические ошибки. Категорию ставит служба проверки, в админке — метка у
+// записи и фильтр по категориям, ставка монет зависит от категории.
+test('категории жалоб видны в админке и меняют ставку монет', () => {
+  assert.match(adminSource, /CATEGORY_COINS/, 'ставки по категориям');
+  assert.match(adminSource, /CATEGORY_LABELS/, 'подписи категорий');
+  assert.match(adminSource, /data-bug-category/, 'кнопки фильтра по категориям');
+  assert.match(adminSource, /bug-admin-category is-/, 'метка категории у записи');
+  assert.match(css, /\.bug-admin-category\.is-critical/, 'критичная ошибка выделена');
+  assert.match(css, /\.bug-admin-cat\.is-critical/, 'фильтр критичных выделен');
+});
+
+// Жалоба владельца 02.12.2026: в табеле кнопки 🐞 не было. Табель — свой
+// полноэкранный слой с тем же z-index, что кнопка, и вставляется в страницу
+// позже, то есть рисовался поверх и полностью её закрывал.
+test('кнопка 🐞 лежит выше слоя табеля и не закрывает его переключатели', () => {
+  const workspace = read('..', '..', 'tabel-v2', 'workspace.css');
+  const layer = (source, selector) => Number(new RegExp(selector + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(source)[1]);
+  const fab = layer(css, '\\.bug-report-fab');
+  const app = layer(workspace, '\\.tn-app');
+  assert.ok(fab > app, `слой кнопки ${fab} обязан быть выше табеля ${app}`);
+
+  // Под кнопкой в табеле лежат его строка состояния (46 px) и свои вкладки
+  // (38 px), поэтому кнопка поднимается выше них, а не висит поверх них.
+  assert.match(css, /body\.tabel-open \.bug-report-fab\s*\{[^}]*bottom:\s*calc\(56px \+ 38px \+ 46px/,
+    'в табеле кнопка поднимается над его строкой состояния и вкладками');
+  assert.match(reportSource, /classList\.toggle\('tabel-open'/, 'класс ставит модуль жалоб');
+  assert.match(reportSource, /new MutationObserver\(syncTabelLayer\)/,
+    'слой табеля появляется асинхронно — следим наблюдателем, а не по клику');
 });

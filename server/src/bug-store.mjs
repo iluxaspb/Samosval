@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {fail} from './tabel-access.mjs';
 import {moscowTime} from './moscow-time.mjs';
-import {normalizeBugReport,normalizeBugOperation,bugReward,bugRateLimit,isBugReporterAllowed,STATUSES} from './bug-rules.mjs';
+import {normalizeBugReport,normalizeBugOperation,bugReward,bugRateLimit,isBugReporterAllowed,STATUSES,CATEGORIES,CATEGORY_LABELS} from './bug-rules.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 const profile=async(client,uid,lock='')=>(await client.query('SELECT uid,email,display_name,role,status,profile FROM app_users WHERE uid=$1 '+lock,[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
@@ -21,7 +21,7 @@ const NUMBER_QUERY=`SELECT count(*) AS n FROM bug_reports n JOIN bug_reports b
 const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.author_name,author_role:row.author_role,
   referrer_uid:row.referrer_uid,referrer_name:row.referrer_name,screen:row.screen,screen_title:row.screen_title,
   kind:row.kind,message:row.message,expected:row.expected,tech:row.tech||{},version:row.version,build:row.build,
-  channel:row.channel,status:row.status,severity:row.severity,value_score:row.value_score,
+  channel:row.channel,status:row.status,category:row.category||null,severity:row.severity,value_score:row.value_score,
   reward_coins:Number(row.reward_coins||0),fixer_uid:row.fixer_uid,fixer_name:row.fixer_name,
   fix_version:row.fix_version,duplicate_of:row.duplicate_of,diagnosis:row.diagnosis||null,
   created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()});
@@ -87,6 +87,10 @@ export async function submitBugReport(pool,uid,input){
 export async function readBugReports(pool,uid,query={}){
   const status=typeof query.status==='string'?query.status.trim():'';
   if(status&&status!=='all'&&!STATUSES.includes(status))throw fail('invalid-bug-query');
+  // Фильтр по категории: «все» и «ещё не определена» (жалоба только пришла,
+  // служба проверки её ещё не смотрела).
+  const category=typeof query.category==='string'?query.category.trim():'';
+  if(category&&category!=='all'&&category!=='none'&&!CATEGORIES.includes(category))throw fail('invalid-bug-query');
   const rawLimit=Number(query.limit);
   const limit=Number.isInteger(rawLimit)&&rawLimit>0?Math.min(rawLimit,200):50;
   const client=await pool.connect();
@@ -100,8 +104,9 @@ export async function readBugReports(pool,uid,query={}){
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
         WHERE ($2::text='' OR status=$2)
+          AND ($4::text='' OR ($4::text='none' AND category IS NULL) OR category=$4)
         ORDER BY created_at DESC, report_id DESC LIMIT $3`,
-      [WS,status==='all'?'':status,limit])).rows;
+      [WS,status==='all'?'':status,limit,category==='all'?'':category])).rows;
     const steps=rows.length?(await client.query(
       'SELECT report_id,stage,detail,ok,at FROM bug_report_steps WHERE workspace_id=$1 AND report_id=ANY($2::text[]) ORDER BY report_id,step_no',
       [WS,rows.map(row=>row.report_id)])).rows:[];
@@ -114,6 +119,15 @@ export async function readBugReports(pool,uid,query={}){
     const countRows=(await client.query('SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY status',[WS])).rows;
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
     for(const row of countRows)if(row.status in counts)counts[row.status]=Number(row.n);
+    // Разбивка по категориям: сколько багов, предложений, критичных и сколько
+    // ещё не разобрано («не определена»). Считается по всей базе, а не по
+    // фильтру — иначе фильтр обнулял бы остальные счётчики.
+    const categoryRows=(await client.query('SELECT category,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY category',[WS])).rows;
+    const categories=Object.fromEntries([...CATEGORIES,'none'].map(name=>[name,0]));
+    for(const row of categoryRows){
+      if(row.category===null)categories.none=Number(row.n);
+      else if(row.category in categories)categories[row.category]=Number(row.n);
+    }
     // «Подтверждено» — вердикт проверки confirmed/likely: именно такие жалобы
     // владелец считает полезными, независимо от того, исправлены они или нет.
     const totals=(await client.query(
@@ -144,7 +158,7 @@ export async function readBugReports(pool,uid,query={}){
       worker.alive=Date.now()-worker.lastRunAt<=10*60*1000;
     }
     await client.query('COMMIT');
-    return {format:'samosval-bugs',version:1,source:'ubuntu',worker,counts,
+    return {format:'samosval-bugs',version:1,source:'ubuntu',worker,counts,categories,
       reports:rows.map(row=>({...reportRow(row),number:Number(row.number),steps:stepMap.get(row.report_id)||[]})),
       stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),fixed:Number(totals.fixed),coins:Number(totals.coins),authors,fixers}};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
@@ -168,7 +182,9 @@ export async function bugOperation(pool,uid,input){
     const number=Number((await client.query(NUMBER_QUERY,[WS,target.report_id])).rows[0].n);
     let result;
     if(op.type==='bug.fix'){
-      const coins=bugReward(op.valueScore);
+      // Ставка монет зависит от категории (решение владельца 02.12.2026):
+      // критическая ошибка — 50, баг — 2…20 по ценности, предложение — до 10.
+      const coins=bugReward(op.valueScore,target.category);
       await client.query(
         `UPDATE bug_reports SET status='fixed',fixer_uid=$3,fixer_name=$4,fix_version=$5,value_score=$6,reward_coins=$7,updated_at=now()
           WHERE workspace_id=$1 AND report_id=$2`,
@@ -177,7 +193,7 @@ export async function bugOperation(pool,uid,input){
       // кошелёк считает поправки по collection='coinTransactions'.
       if(coins>0){
         const author=(await client.query('SELECT uid,email,display_name FROM app_users WHERE uid=$1',[target.uid])).rows[0];
-        const now=Date.now(),reason='Жалоба №'+number+' зачтена';
+        const now=Date.now(),reason='Жалоба №'+number+' зачтена'+(target.category?` (${CATEGORY_LABELS[target.category]||target.category})`:'');
         const entry={userUid:uid,userEmail:actor.email,createdByEmail:actor.email,userName:actor.display_name,
           timestamp:now,timeStr:moscowTime(now),eventType:'game_coin_adjustment',amount:coins,
           targetUid:author?.uid||target.uid,targetEmail:author?.email||null,
@@ -187,7 +203,7 @@ export async function bugOperation(pool,uid,input){
         await client.query("INSERT INTO game_records(workspace_id,record_id,collection,payload) VALUES ($1,$2,'coinTransactions',$3::jsonb) ON CONFLICT DO NOTHING",
           [WS,'coin_grant_bug_'+op.reportId,JSON.stringify(entry)]);
       }
-      result={reportId:op.reportId,status:'fixed',valueScore:op.valueScore,rewardCoins:coins,fixerUid:uid,fixerName:actor.display_name};
+      result={reportId:op.reportId,status:'fixed',category:target.category||null,valueScore:op.valueScore,rewardCoins:coins,fixerUid:uid,fixerName:actor.display_name};
     }else if(op.type==='bug.reject'){
       // Причина отказа кладётся рядом с вердиктом проверки: сам диагноз не стираем.
       await client.query(

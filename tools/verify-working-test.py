@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.11'
+REQUIRED_VERSION = '1.17.12'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -165,6 +165,11 @@ ALLOWED_NEW_FILES = {
     'working-test/source/styles/bug-report.css',
     'working-test/source/core/bug-report.test.mjs',
     'tests/global/bug-report-browser.py',
+    # 1.17.12: категории жалоб (баг / предложение / критично) — миграция 040,
+    # и кнопка 🐞 поверх слоя табеля (жалоба владельца 02.12.2026).
+    'server/sql/040_bug_categories.sql',
+    'server/scripts/isolated-db/legacy-guards.mjs',
+    'tests/global/bug-report-fab-tabel-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

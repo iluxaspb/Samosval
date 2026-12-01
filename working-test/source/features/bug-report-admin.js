@@ -13,7 +13,18 @@
 
   const REFRESH_MS = 15000;
   const BADGE_MS = 60000;
-  const COINS = Object.freeze({ 0: 0, 1: 2, 2: 5, 3: 10, 4: 20, 5: 50 });
+  // Ставки монет по категориям (решение владельца 02.12.2026): критическая
+  // ошибка — всегда 50, баг — 2…20 по ценности, предложение — до 10 и только
+  // когда его зачли. Те же числа, что в server/src/bug-rules.mjs.
+  const CATEGORY_COINS = Object.freeze({
+    critical: Object.freeze({ 0: 50, 1: 50, 2: 50, 3: 50, 4: 50, 5: 50 }),
+    bug: Object.freeze({ 0: 0, 1: 2, 2: 5, 3: 10, 4: 15, 5: 20 }),
+    suggestion: Object.freeze({ 0: 0, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10 })
+  });
+  const CATEGORY_LABELS = Object.freeze({
+    bug: 'баг', suggestion: 'предложение', critical: 'критическая ошибка', none: 'не определена'
+  });
+  const CATEGORY_ORDER = Object.freeze(['bug', 'suggestion', 'critical', 'none']);
   const STATUS_LABELS = Object.freeze({
     new: 'новая', checking: 'проверяется', checked: 'проверена',
     fixed: 'исправлена', rejected: 'не баг', duplicate: 'дубль'
@@ -29,7 +40,8 @@
   let loading = false;
   let badgeLoading = false;
   let filter = 'all';
-  let data = { worker: null, counts: {}, reports: [], stats: null };
+  let categoryFilter = 'all';
+  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null };
   const expanded = new Set();
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
   let editor = { reportId: '', kind: '', value: 3 };
@@ -134,10 +146,12 @@
     if (loading || !isAdmin()) return;
     loading = true;
     try {
-      const payload = await api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) + '&limit=100');
+      const payload = await api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) +
+        '&category=' + encodeURIComponent(categoryFilter) + '&limit=100');
       data = {
         worker: payload.worker || null,
         counts: payload.counts || {},
+        categories: payload.categories || {},
         reports: Array.isArray(payload.reports) ? payload.reports : [],
         stats: payload.stats || null
       };
@@ -201,6 +215,18 @@
       STATUS_ORDER.map(key => chip(key, STATUS_LABELS[key], counts[key])).join('') + '</div>';
   }
 
+  // Второй ряд кнопок — категории (решение владельца 02.12.2026). Категорию
+  // ставит служба проверки, человек её только фильтрует: «покажи все баги».
+  function categoriesHtml(categories) {
+    const counts = categories && typeof categories === 'object' ? categories : {};
+    const total = CATEGORY_ORDER.reduce((sum, key) => sum + (Number(counts[key]) || 0), 0);
+    const chip = (key, label, value) => '<button type="button" class="bug-admin-count bug-admin-cat' +
+      (key === 'all' ? '' : ' is-' + key) + (categoryFilter === key ? ' is-active' : '') +
+      '" data-bug-category="' + esc(key) + '">' + esc(label) + ' · ' + (Number(value) || 0) + '</button>';
+    return '<div class="bug-admin-counts bug-admin-categories">' + chip('all', 'Все', total) +
+      CATEGORY_ORDER.map(key => chip(key, CATEGORY_LABELS[key], counts[key])).join('') + '</div>';
+  }
+
   function techHtml(report) {
     const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
     const version = report.version || tech.version || '—';
@@ -248,12 +274,15 @@
       ' · монет: ' + (Number(report.reward_coins) || 0) + '</div>';
   }
 
-  function editorHtml(id, kind) {
+  function editorHtml(id, kind, category) {
     const isValue = kind === 'fix' || kind === 'rescore';
+    // Ставка монет зависит от категории жалобы: админ видит, сколько получит
+    // автор, ещё до нажатия «Зачесть».
+    const coins = CATEGORY_COINS[category] || CATEGORY_COINS.bug;
     const valueButtons = isValue
       ? '<div class="bug-admin-values">' + [0, 1, 2, 3, 4, 5].map(score =>
         '<button type="button" class="' + (editor.value === score ? 'is-active' : '') + '" data-bug-value="' + score + '">' +
-        score + ' · ' + COINS[score] + ' 🪙</button>').join('') + '</div>'
+        score + ' · ' + coins[score] + ' 🪙</button>').join('') + '</div>'
       : '';
     let fieldHtml = '';
     let runLabel = 'Зачесть';
@@ -283,7 +312,7 @@
     if (status !== 'duplicate') parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="duplicate" data-bug-id="' + esc(id) + '">Дубль</button>');
     parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="rescore" data-bug-id="' + esc(id) + '">Ценность</button>');
     let html = '<div class="bug-admin-actions">' + parts.join('') + '</div>';
-    if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind);
+    if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind, report.category);
     return html;
   }
 
@@ -300,6 +329,8 @@
       // Сбой приложения (кнопка «Отправить разработчику») помечаем ⚠️, чтобы
       // не путать с жалобами людей (договор п. 1.1).
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
+      (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
+        esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
       '<span class="bug-admin-status is-' + esc(status) + '">' + esc(STATUS_LABELS[status] || status) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
@@ -366,6 +397,7 @@
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       countsHtml(data.counts || {}) +
+      categoriesHtml(data.categories || {}) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
       statsHtml(data.stats) +
       '</div>';
@@ -451,6 +483,8 @@
       }
       const filterButton = target.closest('[data-bug-filter]');
       if (filterButton) { filter = filterButton.dataset.bugFilter || 'all'; void load(); return; }
+      const categoryButton = target.closest('[data-bug-category]');
+      if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
       const valueButton = target.closest('[data-bug-value]');
       if (valueButton) { editor.value = Number(valueButton.dataset.bugValue) || 0; paint(); return; }
       const run = target.closest('[data-bug-run]');
