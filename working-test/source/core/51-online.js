@@ -221,6 +221,10 @@
       readAt: null,
       timer: null,
       visibility: null,
+      // Фоновый опрос для значка связи: живёт всё время, пока приложение на
+      // экране, и не зависит от открытого листа.
+      watchTimer: null,
+      watchVisibility: null,
       // Ожидающие заявки и ключ той, по которой сейчас идёт решение: во время
       // запроса её кнопки гаснут, чтобы не отправить команду дважды.
       requests: [],
@@ -452,11 +456,9 @@
       state.error = '';
       // Наружу — только общее число людей онлайн: его показывает значок связи
       // в шапке (решение владельца 01.12.2026).
-      if (typeof config.onCount === 'function') {
-        let total = 0;
-        state.groups.forEach(group => { total += Number(group.online) || 0; });
-        try { config.onCount(total); } catch (_) { /* значок не критичен */ }
-      }
+      let total = 0;
+      state.groups.forEach(group => { total += Number(group.online) || 0; });
+      publishCount(total);
       return true;
     }
 
@@ -514,6 +516,84 @@
       }
     }
 
+    // ---------- живой счёт для значка связи ----------
+
+    // Число людей онлайн должно быть верным всегда, а не только после нажатия
+    // на значок (замечание владельца 01.12.2026: «пока не нажмёшь — не
+    // показывает, что кто-то онлайн»). Раньше счёт считался только при
+    // отрисовке открытого листа, поэтому значок в шапке до первого нажатия
+    // стоял с прошлым числом. Теперь в фоне идёт отдельный лёгкий опрос:
+    // он ничего не рисует, только обновляет счёт.
+    function screenOnline() {
+      if (typeof config.online === 'function') return config.online() !== false;
+      if (typeof root.navigator !== 'undefined' && root.navigator && root.navigator.onLine === false) return false;
+      return true;
+    }
+
+    function docVisible() {
+      const visibility = typeof doc.visibilityState === 'string' ? doc.visibilityState : 'visible';
+      return visibility === 'visible';
+    }
+
+    function countOf(overview) {
+      const groups = buildGroups(overview, now());
+      let total = 0;
+      groups.forEach(group => { total += Number(group.online) || 0; });
+      return total;
+    }
+
+    function publishCount(total) {
+      if (typeof config.onCount !== 'function') return;
+      try { config.onCount(total); } catch (_) { /* значок не критичен */ }
+    }
+
+    // Один фоновый запрос. Открытый лист обновляет счёт сам (applyOverview),
+    // поэтому в это время фон молчит: двух запросов на одно и то же не бывает.
+    async function refreshCount() {
+      if (state.open) return { ok: false, code: 'sheet-open' };
+      if (!transport || typeof transport.readPresenceOverview !== 'function') {
+        return { ok: false, code: 'transport-unavailable' };
+      }
+      if (!screenOnline()) return { ok: false, code: 'offline' };
+      if (!docVisible()) return { ok: false, code: 'hidden' };
+      let result = null;
+      try { result = await transport.readPresenceOverview(); } catch (_) { result = null; }
+      const overview = result && result.ok === true ? normalizeOverview(result.overview) : null;
+      if (!overview) return { ok: false, code: 'overview-failed' };
+      const total = countOf(overview);
+      publishCount(total);
+      return { ok: true, total: total };
+    }
+
+    function onWatchVisibility() {
+      if (docVisible()) void refreshCount();
+    }
+
+    function startWatch() {
+      if (state.watchTimer !== null) return api;
+      void refreshCount();
+      if (setIntervalFn) {
+        state.watchTimer = setIntervalFn(function () { void refreshCount(); }, refreshMs);
+      }
+      if (visibilityTarget && typeof visibilityTarget.addEventListener === 'function') {
+        state.watchVisibility = onWatchVisibility;
+        visibilityTarget.addEventListener('visibilitychange', state.watchVisibility);
+      }
+      return api;
+    }
+
+    function stopWatch() {
+      if (state.watchTimer !== null && clearIntervalFn) {
+        clearIntervalFn(state.watchTimer);
+        state.watchTimer = null;
+      }
+      if (state.watchVisibility && visibilityTarget && typeof visibilityTarget.removeEventListener === 'function') {
+        visibilityTarget.removeEventListener('visibilitychange', state.watchVisibility);
+      }
+      state.watchVisibility = null;
+      return api;
+    }
+
     // Открытие — поверх текущего экрана: лобби и шапка остаются под листом,
     // закрытие возвращает ровно туда, откуда открыли.
     function open() {
@@ -562,8 +642,14 @@
         if (state.open) render();
         return state.requests.slice();
       },
+      // Фоновый счёт для значка: включается при готовом мосте и живёт всё
+      // время работы приложения, а не только на открытом листе.
+      startWatch: startWatch,
+      stopWatch: stopWatch,
+      refreshCount: refreshCount,
       destroy: function () {
         closeScreen();
+        stopWatch();
         clear(mount);
       },
       state: function () {

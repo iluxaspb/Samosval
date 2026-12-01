@@ -67,16 +67,30 @@ async function hasPresenceTable(client) {
   return row?.present === true;
 }
 
-// Открытая смена человека, если он в ней участник. Одна — самая свежая: в
-// `last_shift_id` нужна подсказка, а не весь список.
+// Открытая смена человека, если он в ней участник или её хозяин. Одна — самая
+// свежая: в `last_shift_id` нужна подсказка, а не весь список. Хозяин тоже
+// считается «в смене»: администратор управляет без членства и не появляется в
+// `shift_members`, но смена всё равно его.
 async function openShiftOf(client, workspaceId, uid) {
+  const hasOwner = await hasShiftOwnerColumns(client);
+  const ownerUidExpr = hasOwner
+    ? 'COALESCE(s.owner_uid, s.opened_by_uid)'
+    : 's.opened_by_uid';
   const row = (await client.query(
-    `SELECT s.shift_id
-       FROM shift_members m
-       JOIN shifts s ON s.workspace_id=m.workspace_id AND s.shift_id=m.shift_id
-      WHERE m.workspace_id=$1 AND m.uid=$2 AND m.removed_at IS NULL
-        AND ${OPEN_SHIFT_SQL}
-      ORDER BY s.opened_at DESC, s.shift_id COLLATE "C" ASC
+    `SELECT rows.shift_id
+       FROM (
+         SELECT s.shift_id, s.opened_at
+           FROM shift_members m
+           JOIN shifts s ON s.workspace_id=m.workspace_id AND s.shift_id=m.shift_id
+          WHERE m.workspace_id=$1 AND m.uid=$2 AND m.removed_at IS NULL
+            AND ${OPEN_SHIFT_SQL}
+         UNION
+         SELECT s.shift_id, s.opened_at
+           FROM shifts s
+          WHERE s.workspace_id=$1 AND ${ownerUidExpr}=$2
+            AND ${OPEN_SHIFT_SQL}
+       ) rows
+      ORDER BY rows.opened_at DESC, rows.shift_id COLLATE "C" ASC
       LIMIT 1`,
     [workspaceId, uid],
   )).rows[0];
@@ -154,6 +168,13 @@ export async function readPresenceOverview(pool, actor, options = {}) {
     const ownerExpr = hasOwner
       ? 'COALESCE(s.owner_name_snapshot, s.opened_by_name_snapshot)'
       : 's.opened_by_name_snapshot';
+    // Хозяин смены — тот, кому она передана, иначе её автор. Администратор
+    // управляет сменой без членства и в `shift_members` не попадает, поэтому
+    // иначе мастер не видел бы в своей смене администратора-хозяина
+    // (замечание владельца 01.12.2026).
+    const ownerUidExpr = hasOwner
+      ? 'COALESCE(s.owner_uid, s.opened_by_uid)'
+      : 's.opened_by_uid';
 
     const shiftParams = [workspaceId];
     let membershipFilter = '';
@@ -167,7 +188,8 @@ export async function readPresenceOverview(pool, actor, options = {}) {
     const shiftRows = (await client.query(
       `SELECT s.shift_id, s.object_name_snapshot, s.shift_type,
               to_char(s.work_date,'YYYY-MM-DD') AS work_date,
-              ${ownerExpr} AS owner_name
+              ${ownerExpr} AS owner_name,
+              ${ownerUidExpr} AS owner_uid
          FROM shifts s
         WHERE s.workspace_id=$1
           AND ${OPEN_SHIFT_SQL}
@@ -178,15 +200,27 @@ export async function readPresenceOverview(pool, actor, options = {}) {
 
     const shiftIds = shiftRows.map(row => row.shift_id);
     const memberFilter = visibility.includeViewer ? '' : "AND u.role <> 'viewer'";
+    // Состав = участники + хозяева смен. `UNION` (не `UNION ALL`) убирает
+    // дубликат, когда хозяин и так в составе.
     const memberRows = shiftIds.length === 0 ? [] : (await client.query(
-      `SELECT m.shift_id, u.uid, u.display_name, u.role, u.status
-         FROM shift_members m
-         JOIN app_users u ON u.uid=m.uid
-        WHERE m.workspace_id=$1 AND m.shift_id = ANY($2::text[])
-          AND m.removed_at IS NULL
-          AND u.status='active'
-          ${memberFilter}
-        ORDER BY m.shift_id COLLATE "C", u.display_name COLLATE "C", u.uid COLLATE "C"`,
+      `SELECT rows.shift_id, rows.uid, rows.display_name, rows.role, rows.status
+         FROM (
+           SELECT m.shift_id, u.uid, u.display_name, u.role, u.status
+             FROM shift_members m
+             JOIN app_users u ON u.uid=m.uid
+            WHERE m.workspace_id=$1 AND m.shift_id = ANY($2::text[])
+              AND m.removed_at IS NULL
+              AND u.status='active'
+              ${memberFilter}
+           UNION
+           SELECT s.shift_id, u.uid, u.display_name, u.role, u.status
+             FROM shifts s
+             JOIN app_users u ON u.uid = ${ownerUidExpr}
+            WHERE s.workspace_id=$1 AND s.shift_id = ANY($2::text[])
+              AND u.status='active'
+              ${memberFilter}
+         ) rows
+        ORDER BY rows.shift_id COLLATE "C", rows.display_name COLLATE "C", rows.uid COLLATE "C"`,
       [workspaceId, shiftIds],
     )).rows;
 
@@ -211,6 +245,11 @@ export async function readPresenceOverview(pool, actor, options = {}) {
                 FROM shift_members m
                 JOIN shifts s ON s.workspace_id=m.workspace_id AND s.shift_id=m.shift_id
                WHERE m.workspace_id=$1 AND m.uid=u.uid AND m.removed_at IS NULL
+                 AND ${OPEN_SHIFT_SQL})
+            AND NOT EXISTS (
+              SELECT 1
+                FROM shifts s
+               WHERE s.workspace_id=$1 AND ${ownerUidExpr}=u.uid
                  AND ${OPEN_SHIFT_SQL})`,
         [workspaceId],
       )).rows;

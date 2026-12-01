@@ -22,6 +22,9 @@ const context = vm.createContext(sandbox);
 vm.runInContext(source, context, { filename: file });
 const online = sandbox.WorkingTestOnline || {};
 
+const navigationFile = here + '19-navigation.js';
+const navigationSource = readFileSync(navigationFile, 'utf8');
+
 const lobbyFile = here + '50-lobby.js';
 const lobbySandbox = { console, structuredClone };
 const lobbyContext = vm.createContext(lobbySandbox);
@@ -175,7 +178,8 @@ function makeScreen(overrides) {
     visibilityTarget: opts.visibilityTarget || new FakeElement('div'),
     onDiagnostics: opts.onDiagnostics,
     requests: opts.requests,
-    onDecide: opts.onDecide
+    onDecide: opts.onDecide,
+    onCount: opts.onCount
   });
   return { screen, mount, calls, timers };
 }
@@ -587,4 +591,74 @@ test('заявки обновляются снаружи без переоткр
   rows = sampleRequests();
   built.screen.refreshRequests();
   assert.equal(byClass(built.mount, 'online-request').length, 2, 'новая заявка видна сразу');
+});
+
+// Замечание владельца 01.12.2026: значок связи показывал число онлайн только
+// после нажатия — счёт считался лишь при отрисовке открытого листа. Теперь
+// фон обновляет счёт сам, пока приложение на экране.
+test('значок получает число онлайн без открытия листа', async () => {
+  const counts = [];
+  const built = makeScreen({ onCount: total => counts.push(total) });
+  built.screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  // В образце онлайн: Иван в смене и Анна вне смены — итого 2.
+  assert.deepEqual(counts, [2], 'счёт посчитан фоном');
+  assert.equal(built.screen.isOpen(), false, 'лист не открывался');
+  assert.equal(byClass(built.mount, 'online-panel').length, 0, 'лист не рисовался');
+});
+
+test('фон обновляет счёт по таймеру, а не только один раз', async () => {
+  const counts = [];
+  const built = makeScreen({ onCount: total => counts.push(total) });
+  built.screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const watch = built.timers.intervals.filter(item => !item.cleared);
+  assert.equal(watch.length, 1, 'один фоновый таймер');
+  assert.equal(watch[0].ms, online.REFRESH_MS);
+  assert.deepEqual(counts, [2], 'первый счёт — сразу при запуске');
+  watch[0].fn();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(counts, [2, 2], 'счёт приходит и по таймеру');
+});
+
+test('пока лист открыт, фон не делает второй такой же запрос', async () => {
+  const counts = [];
+  const built = makeScreen({ onCount: total => counts.push(total) });
+  built.screen.open();
+  await Promise.resolve();
+  const before = built.calls.overview;
+  built.screen.startWatch();
+  const result = await built.screen.refreshCount();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'sheet-open');
+  assert.equal(built.calls.overview, before, 'лишнего запроса нет');
+  assert.ok(counts.length >= 1, 'счёт уже пришёл от открытого листа');
+});
+
+test('stopWatch снимает фоновый таймер и слушатель видимости', () => {
+  const built = makeScreen({ onCount: () => {} });
+  built.screen.startWatch();
+  const watch = built.timers.intervals.find(item => !item.cleared);
+  built.screen.stopWatch();
+  assert.equal(watch.cleared, true, 'таймер снят');
+  built.screen.startWatch();
+  assert.equal(built.timers.intervals.filter(item => !item.cleared).length, 1,
+    'повторный запуск не плодит таймеры');
+});
+
+test('без сети фон молчит и счёт не обнуляет', async () => {
+  const counts = [];
+  const built = makeScreen({ onCount: total => counts.push(total), online: false });
+  const result = await built.screen.refreshCount();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'offline');
+  assert.deepEqual(counts, [], 'при отсутствии сети значок не трогаем');
+});
+
+test('навигация включает фоновый счёт сразу после создания листа', () => {
+  // Без этого значок связи снова ждал бы первого нажатия (замечание
+  // владельца 01.12.2026). Проверяем именно подключение в 19-navigation.js:
+  // лист сам себя не запускает.
+  assert.match(navigationSource, /onlineScreen\.startWatch\(\)/,
+    'фоновая сводка включается вместе с мостом');
 });

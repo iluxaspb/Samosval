@@ -259,6 +259,47 @@ test('v2 presence: heartbeat throttle, online window and server-side visibility'
       assert.equal((await presenceRow(ids.owner)).last_shift_id, shift.main);
     });
 
+    // Замечание владельца 01.12.2026: у мастера администратор-хозяин смены не
+    // показывался онлайн, потому что администратор управляет сменой без
+    // членства и в `shift_members` его нет. Хозяин обязан быть в своей смене.
+    await t.test('хозяин смены виден в своей смене, даже если он не участник', async () => {
+      const ownerShift = prefix + '_shift_admin_owner';
+      const ownerObject = prefix + '_object_admin_owner';
+      await pool.query(
+        'INSERT INTO workspace_objects(workspace_id,object_id,payload) VALUES($1,$2,$3)',
+        [WORKSPACE, ownerObject, {id: ownerObject, name: 'Object admin'}],
+      );
+      await pool.query(
+        'INSERT INTO shifts(workspace_id,shift_id,is_active,payload) VALUES($1,$2,true,$3)',
+        [WORKSPACE, ownerShift, shiftPayload({
+          id: ownerShift, objectId: ownerObject, workShift: 'day', startedAt: now,
+          uid: ids.admin, name: 'Администратор',
+        })],
+      );
+      // Мастер — участник, администратор — только хозяин, без членства.
+      await insertMember(ownerShift, ids.master);
+      await seedPresence(ids.admin, now - 5_000, ownerShift);
+
+      const master = await readPresenceOverview(pool, {uid: ids.master, role: 'master'}, {workspaceId: WORKSPACE, now});
+      const own = master.shifts.find(item => item.shiftId === ownerShift);
+      assert.ok(own, 'мастер видит свою смену');
+      const adminRow = own.members.find(member => member.uid === ids.admin);
+      assert.ok(adminRow, 'администратор-хозяин есть в составе смены');
+      assert.equal(adminRow.role, 'admin');
+      assert.equal(adminRow.online, true, 'администратор онлайн');
+      assert.equal(own.members.filter(member => member.uid === ids.admin).length, 1,
+        'хозяин не задвоен, если он и участник');
+      assert.equal(own.online, 2, 'мастер и администратор');
+
+      // Своя смена — не повод показывать хозяина «вне смены».
+      const adminView = await readPresenceOverview(pool, {uid: ids.admin, role: 'admin'}, {workspaceId: WORKSPACE, now});
+      assert.equal(adminView.outside.some(row => row.uid === ids.admin), false);
+
+      // И отметка хозяина ставит его в эту смену, хотя членства нет.
+      await heartbeat(pool, {uid: ids.admin, role: 'admin'}, {workspaceId: WORKSPACE, now: now + 300_000});
+      assert.equal((await presenceRow(ids.admin)).last_shift_id, ownerShift);
+    });
+
     await t.test('закрывающаяся смена не считается открытой для last_shift_id', async () => {
       const result = await heartbeat(pool, {uid: ids.outside, role: 'foreman'}, {workspaceId: WORKSPACE, now: now + 200_000});
       assert.equal(result.saved, true);

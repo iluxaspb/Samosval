@@ -166,6 +166,44 @@ APPROVE = """async () => {
   };
 }"""
 
+# ---------- 2.1 живой счёт онлайна в значке связи ----------
+
+COUNT = """async () => {
+  const out = {};
+  const mount = document.createElement('div');
+  mount.hidden = true;
+  document.body.appendChild(mount);
+  const screen = WorkingTestOnline.createOnlineScreen({
+    doc: document, mount,
+    transport: {
+      readPresenceOverview() {
+        return Promise.resolve({ ok: true, overview: {
+          format: 'samosval-presence-overview', version: 1, readAt: Date.now(),
+          shifts: [{ shiftId: 'shift_a', objectName: 'Тестовая смена', shiftKind: 'day',
+                     workDate: '2026-12-01', online: 2,
+                     members: [
+                       { uid: 'u1', name: 'Иван', role: 'foreman', online: true, lastSeenAt: Date.now() },
+                       { uid: 'u2', name: 'Пётр', role: 'master', online: true, lastSeenAt: Date.now() }
+                     ] }],
+          outside: [] } });
+      },
+      presenceHeartbeat() { return Promise.resolve({ ok: true }); }
+    },
+    now: () => Date.now(),
+    onCount: total => window.__wtSetHeaderOnlineCount(total)
+  });
+  window.__probeCountScreen = screen;
+  screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const node = document.getElementById('hdrOnlineCount');
+  out.text = node.textContent;
+  out.hidden = node.hidden;
+  out.open = screen.isOpen();
+  out.panel = mount.querySelectorAll('.online-panel').length;
+  screen.stopWatch();
+  return out;
+}"""
+
 # ---------- 3. мастер открывает свою смену ----------
 
 START = """async () => {
@@ -235,6 +273,9 @@ def main():
         approved = page.evaluate(APPROVE)
         print('одобрение:', approved)
 
+        count = page.evaluate(COUNT)
+        print('счёт онлайна:', count)
+
         start = page.evaluate(START)
         print('открытие смены:', start)
 
@@ -271,6 +312,11 @@ def main():
             failures.append('одобрение из листа ушло не той командой: ' + repr(approved['commands']))
         if approved['incoming'] != 1 or approved['rows'] != 1:
             failures.append('после одобрения список не обновился: ' + repr([approved['incoming'], approved['rows']]))
+
+        if count['text'] != '2' or count['hidden']:
+            failures.append('значок связи не показал число онлайн без нажатия: ' + repr(count))
+        if count['open'] or count['panel']:
+            failures.append('лист открывался ради счёта: ' + repr([count['open'], count['panel']]))
 
         if not start['v2On']:
             failures.append('на собранной странице v2-смены выключены: мастер не сможет открыть смену')
