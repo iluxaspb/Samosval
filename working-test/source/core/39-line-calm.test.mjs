@@ -80,13 +80,16 @@ function runGetSyncStatus({ errors, everConnected, queued = 0, offline = false, 
 
 test('v2: legacy-снимок выключается сразу после старта моста', () => {
   assert.match(runtimeSrc, /lineEnabled:nasLegacyLineReadAllowed/, 'v1-подписка проверяет владельца линии');
-  assert.match(runtimeSrc, /function nasLegacyLineReadAllowed\(\)[\s\S]*?if\(nasV2BridgeActive&&!nasV2Unsupported\)\{[\s\S]*?return !nasV2Visible;/,
-    'пока мост поднят и у пользователя есть видимая смена, v1-снимок не запрашивается');
+  // Гейт считается по непустому v2-списку смен: не-участнику v1-снимок вернул бы
+  // содержимое чужой смены (старое чтение участие не проверяет), поэтому линию
+  // в этом случае ведёт v2 — подтверждённой пустотой.
+  assert.match(runtimeSrc, /function nasLegacyLineReadAllowed\(\)[\s\S]*?if\(nasV2BridgeActive&&!nasV2Unsupported\)\{[\s\S]*?return !nasV2Listed;/,
+    'пока мост поднят и в списке есть открытая смена, v1-снимок не запрашивается');
   assert.match(runtimeSrc, /nasV2BridgeActive=true/,
     'мост объявляет себя владельцем линии при старте');
   assert.match(runtimeSrc, /status===404\|\|status===405\|\|status===426\|\|status===501\)nasV2Unsupported=true/,
     'старый сервер без v2-маршрутов возвращает линию на v1');
-  assert.match(runtimeSrc, /nasV2BridgeLive=false;nasV2LineRefused=false;[\s\S]{0,90}?nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;/,
+  assert.match(runtimeSrc, /nasV2BridgeLive=false;nasV2LineRefused=false;[\s\S]{0,120}?nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;nasV2Listed=false;/,
     'при остановке моста политика сбрасывается');
   assert.match(runtimeSrc, /nasV2LineRefused=true/,
     'ожидаемый отказ v1 фиксируется, чтобы не повторять бессмысленный запрос');
@@ -108,6 +111,7 @@ test('v2: пустой список смен не блокирует v1-сним
       nasV2BridgeActive: state.bridgeActive !== false,
       nasV2Unsupported: state.unsupported === true,
       nasV2Visible: state.visible === true,
+      nasV2Listed: state.listed === true,
       nasV2LineRefused: state.refused === true,
       nasV2LineRefusedAt: state.refusedAt ?? 0,
       NAS_V2_LINE_REFUSED_RETRY_MS: 60000,
@@ -118,20 +122,24 @@ test('v2: пустой список смен не блокирует v1-сним
       + functionBody(runtimeSrc, 'nasLegacyLineReadAllowed') + '\nnasLegacyLineReadAllowed()';
     return vm.runInNewContext(body, context);
   };
-  assert.equal(run({ visible: false }), true,
-    'мост поднят, но видимых смен нет: линию читает v1-снимок');
-  assert.equal(run({ visible: true }), false,
-    'у пользователя есть видимая смена: линию ведёт v2-мост');
-  assert.equal(run({ visible: false, refused: true, refusedAt: Date.now() }), false,
+  assert.equal(run({ listed: false }), true,
+    'мост поднят, но открытых смен в списке нет: линию читает v1-снимок');
+  assert.equal(run({ listed: true }), false,
+    'в списке есть открытая смена: линию ведёт v2-мост (даже если человек не участник)');
+  assert.equal(run({ listed: true, visible: false }), false,
+    'не-участник с непустым списком тоже на v2: иначе v1 вернул бы чужую смену');
+  assert.equal(run({ listed: false, refused: true, refusedAt: Date.now() }), false,
     'свежий отказ multiple-active-shifts: запрос отложен, а не повторяется каждые 4 с');
-  assert.equal(run({ visible: false, refused: true, refusedAt: Date.now() - 61000 }), true,
+  assert.equal(run({ listed: false, refused: true, refusedAt: Date.now() - 61000 }), true,
     'отказ не вечен: через минуту v1 спрашивается снова (смену могли закрыть)');
-  assert.equal(run({ visible: false, unsupported: true }), true,
+  assert.equal(run({ listed: false, unsupported: true }), true,
     'старый сервер без v2: линия всегда на v1');
-  assert.equal(run({ visible: true, v2: false }), true,
+  assert.equal(run({ listed: true, v2: false }), true,
     'флаг параллельных смен выключен: линия на v1');
-  assert.match(runtimeSrc, /nasV2Visible=visible;/,
-    'мост сообщает, есть ли у пользователя видимая смена');
+  assert.match(runtimeSrc, /nasV2Listed=items\.length>0;/,
+    'мост запоминает, что в списке есть открытая смена');
+  assert.match(runtimeSrc, /visible=typeof store\.activeShiftId==='function'&&!!store\.activeShiftId\(\);/,
+    'рабочей считается только смена, куда человека пускают (joinState member/bypass)');
 });
 
 // Жалоба владельца 29.11.2026 (debug-роль master): при ДВУХ активных сменах
@@ -172,6 +180,7 @@ test('v2: пустой список подтверждает линию, а 409 
       nasV2BridgeActive: state.bridgeActive !== false,
       nasV2Unsupported: state.unsupported === true,
       nasV2Visible: state.visible === true,
+      nasV2Listed: state.listed === true,
       nasV2LineRefused: state.refused === true,
       nasV2LineRefusedAt: state.refusedAt ?? 0,
       NAS_V2_LINE_REFUSED_RETRY_MS: 60000,
@@ -182,10 +191,15 @@ test('v2: пустой список подтверждает линию, а 409 
       + functionBody(runtimeSrc, 'nasLegacyLineReadAllowed') + '\nnasLegacyLineReadAllowed()';
     return vm.runInNewContext(body, context);
   };
-  assert.equal(run({ visible: false }), true,
-    'не участник активной смены: линию читает v1-снимок');
-  assert.equal(run({ visible: true }), false,
+  // Список пуст — линию читает v1-снимок (не мигрированная смена или смен не
+  // открыто). Список непустой — линию ведёт v2: и участнику (снимком смены),
+  // и не-участнику (подтверждённой пустотой), потому что v1 отдал бы чужую смену.
+  assert.equal(run({ listed: false }), true,
+    'открытых смен в списке нет: линию читает v1-снимок');
+  assert.equal(run({ listed: true, visible: true }), false,
     'у участника смены линия принадлежит v2-мосту');
+  assert.equal(run({ listed: true, visible: false }), false,
+    'у не-участника линия тоже на v2 — но пустая, без ошибки');
 });
 
 test('баннер: повторная ошибка источника после успешного чтения не показывает «Ошибка загрузки»', () => {
@@ -235,7 +249,9 @@ function runReportSyncError(error) {
     console: { error() {}, warn() {} },
     updateSyncUI() {},
   };
-  const report = vm.runInNewContext(functionBody(formattingSrc, 'reportSyncError') + '\nreportSyncError', context);
+  const body = functionBody(formattingSrc, 'syncErrorText') + '\n'
+    + functionBody(formattingSrc, 'reportSyncError') + '\nreportSyncError';
+  const report = vm.runInNewContext(body, context);
   report('nas', error);
   return context.syncState.errors;
 }
@@ -455,4 +471,16 @@ test('поведение: nasActiveRefresh читает живые источн�
   assert.equal(calls['nas-objects'], 1, 'живой источник перечитывается');
   assert.equal(calls['nas-games'], 0, 'источник в бэкоффе надзирателя пропускается');
   assert.equal(resetCalls, 0, '15-с цикл больше не сбрасывает бэкофф надзирателя');
+});
+
+// Замечание владельца 01.12.2026: в окне диагностики было «ОШИБКА nas-shifts:
+// shift-not-visible · [object Object]» — по такой строке не понять, что
+// случилось. Причина должна читаться словами.
+test('диагностика: причина ошибки читается словами, а не [object Object]', () => {
+  const errors = runReportSyncError(Object.assign(new Error('api-http-404'), {
+    code: 'shift-not-visible', status: 404, details: { shiftId: 'shift_a' }
+  }));
+  assert.equal(errors.nas.code, 'shift-not-visible', 'код остаётся для разбора');
+  assert.match(errors.nas.message, /не её участник/, 'вместо [object Object] — понятный текст');
+  assert.doesNotMatch(errors.nas.message, /object Object/);
 });

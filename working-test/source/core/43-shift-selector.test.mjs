@@ -93,8 +93,15 @@ function makeStore(rows, options = {}) {
   return {
     visibleShifts() { return visible.map(row => ({ ...row })); },
     activeShiftId() { return activeId; },
+    // Полоса спрашивает store, пускают ли человека в смену. Без этой функции
+    // (старый store) все вкладки считаются доступными.
+    canOpenShift(shiftId) {
+      if (typeof options.canOpen === 'function') return options.canOpen(shiftId) === true;
+      return visible.some(row => idOf(row) === shiftId);
+    },
     selectShift(shiftId) {
       if (!visible.some(row => idOf(row) === shiftId)) return false;
+      if (typeof options.canOpen === 'function' && options.canOpen(shiftId) !== true) return false;
       activeId = shiftId;
       return true;
     },
@@ -119,14 +126,14 @@ function makeStore(rows, options = {}) {
 }
 
 function setup({ rows, contexts = {}, active, legacyState, minShifts, onSwitch, offline, transport, queue,
-                 lastActionAt, seenAt, markSeen } = {}) {
+                 lastActionAt, seenAt, markSeen, canOpen } = {}) {
   const doc = makeDoc();
   const mount = new FakeElement('div');
   // Разметку контейнера задаёт shell.html: полоса не обязана её переписывать.
   mount.setAttribute('role', 'tablist');
   mount.setAttribute('aria-label', 'Открытые смены');
   mount.scrollTop = 137;
-  const store = makeStore(rows, { contexts, active });
+  const store = makeStore(rows, { contexts, active, canOpen });
   const switches = [];
   const state = legacyState || {};
   scrollCalls.length = 0;
@@ -557,4 +564,38 @@ test('уничтожение полосы снимает запас и не ос
   assert.equal(doc.body.classList.contains('shift-strip-open'), true);
   selector.destroy();
   assert.equal(doc.body.classList.contains('shift-strip-open'), false);
+});
+
+// Замечание владельца 01.12.2026: у мастера и лопатаря полоса смен показывала
+// чужую открытую смену как рабочую, а её содержимое сервер не отдаёт. Теперь
+// такая вкладка видна (это смена объекта), но не нажимается: вход через лобби.
+test('вкладка чужой смены видна, но не открывается', () => {
+  const rows = [
+    { ...shiftA, joinState: 'can-request' },
+    { ...shiftB, joinState: 'member' }
+  ];
+  const canOpen = shiftId => rows.some(row => row.shiftId === shiftId && row.joinState === 'member');
+  const { mount, selector } = setup({ rows, canOpen });
+  selector.render();
+  const foreign = tabOf(mount, 'shift_a');
+  const mine = tabOf(mount, 'shift_b');
+  assert.ok(foreign && mine, 'обе смены на месте');
+  assert.equal(foreign.disabled, true, 'чужая смена не нажимается');
+  assert.equal(foreign.getAttribute('aria-disabled'), 'true');
+  assert.match(foreign.title, /не участник/);
+  assert.notEqual(mine.disabled, true, 'своя смена открывается');
+  assert.equal(selector.activeShiftId(), 'shift_b', 'рабочая смена — своя, а не первая в списке');
+  assert.deepEqual(activeTabs(mount).map(tab => tab.dataset.shiftId), ['shift_b']);
+});
+
+test('когда открываемых смен нет, ни одна вкладка не подсвечена', () => {
+  const rows = [
+    { ...shiftA, joinState: 'can-request' },
+    { ...shiftB, joinState: 'blocked' }
+  ];
+  const { mount, selector } = setup({ rows, canOpen: () => false });
+  selector.render();
+  assert.equal(selector.activeShiftId(), null);
+  assert.deepEqual(activeTabs(mount), [], 'рабочей смены нет — подсветки нет');
+  assert.equal(tabs(mount).every(tab => tab.disabled === true), true);
 });

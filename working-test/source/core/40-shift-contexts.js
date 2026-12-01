@@ -12,6 +12,14 @@
 
   const SELECTION_PREFIX = 'samosval:shift-contexts:selection:';
   const VISIBLE_STATES = { active: true, closing: true };
+  // Список открытых смен рабочего пространства видит каждый активный человек
+  // (решение владельца 30.11.2026), а содержимое смены читает только её
+  // участник: сервер отвечает 404 shift-not-visible. Поэтому рабочей сменой
+  // становится только та, про которую сервер сказал «ты участник» (member)
+  // или где роль пускает без участия (bypass — администратор). Раньше клиент
+  // брал первую смену списка, читал её снимок и получал 404, а шапка краснела
+  // «Ошибка загрузки: nas-shifts» (замечание владельца 01.12.2026).
+  const OPEN_JOIN_STATES = { member: true, bypass: true };
 
   function scopeStorageKey(uid, workspaceId) {
     return SELECTION_PREFIX + uid + '/' + workspaceId;
@@ -57,6 +65,15 @@
   function visibleShift(row) {
     const shift = normalizeShift(row);
     return shift && VISIBLE_STATES[shift.state] ? shift : null;
+  }
+
+  // Пускает ли сервер человека в содержимое этой смены. Отсутствие joinState —
+  // старый сервер или фикстура: ведём себя как раньше, то есть пускаем.
+  function mayOpenShift(shift) {
+    if (!shift || typeof shift !== 'object') return false;
+    const joinState = typeof shift.joinState === 'string' ? shift.joinState : '';
+    if (!joinState) return true;
+    return OPEN_JOIN_STATES[joinState] === true;
   }
 
   function emptyContext(shift) {
@@ -177,9 +194,18 @@
         }
       }
 
-      let candidate = activeShiftId && nextById[activeShiftId] ? activeShiftId : null;
-      if (!candidate && pendingSelection && nextById[pendingSelection]) candidate = pendingSelection;
-      if (!candidate && next.length) candidate = next[0].shiftId;
+      let candidate = activeShiftId && nextById[activeShiftId] && mayOpenShift(nextById[activeShiftId])
+        ? activeShiftId
+        : null;
+      if (!candidate && pendingSelection && nextById[pendingSelection] && mayOpenShift(nextById[pendingSelection])) {
+        candidate = pendingSelection;
+      }
+      // Автовыбор — только по сменам, куда человека действительно пускают:
+      // иначе первый же снимок чужой смены вернёт 404 и покрасит шапку.
+      if (!candidate) {
+        const openable = next.find(mayOpenShift);
+        if (openable) candidate = openable.shiftId;
+      }
       pendingSelection = null;
       activeShiftId = candidate;
 
@@ -191,6 +217,29 @@
 
     function selectShift(shiftId) {
       if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
+      // В чужую смену переключиться нельзя: её содержимое сервер всё равно не
+      // отдаст. Вход — через лобби, заявкой или добавлением участника.
+      if (!mayOpenShift(visibleById[shiftId])) return false;
+      activeShiftId = shiftId;
+      writeSelection(shiftId);
+      return true;
+    }
+
+    function canOpenShift(shiftId) {
+      if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
+      return mayOpenShift(visibleById[shiftId]);
+    }
+
+    // Сервер только что подтвердил участие командой (вход в смену, добавление
+    // участника), а список смен ещё не обновился — до следующего опроса store
+    // считал бы смену чужой и не дал бы её открыть. Отмечаем участие локально:
+    // следующий список с сервера это подтвердит или поправит.
+    function markShiftOpen(shiftId) {
+      const found = typeof shiftId === 'string' ? visibleById[shiftId] : null;
+      if (!found) return false;
+      found.joinState = 'member';
+      const target = contexts[shiftId];
+      if (target) target.shift = copy(found);
       activeShiftId = shiftId;
       writeSelection(shiftId);
       return true;
@@ -478,6 +527,8 @@
     return {
       replaceVisibleShifts,
       selectShift,
+      canOpenShift,
+      markShiftOpen,
       beginRequest,
       applySnapshot,
       applyCrossShiftResult,

@@ -130,10 +130,14 @@ function syncStatus(h) {
 // Мост поднимается вручную: фейковые store и транспорт повторяют контракт
 // 40-shift-contexts.js / 41-v2-transport.js только в той части, которую читает
 // 21-nas-runtime.js (visibleShifts и подписка с колбэками).
-function bridge(h, { rows = [], context = null } = {}) {
+function bridge(h, { rows = [], context = null, openable = true } = {}) {
   const state = { rows, context, handlers: null, closed: false };
   const store = {
     visibleShifts: () => state.rows.slice(),
+    // Настоящий store выбирает рабочую смену только среди тех, куда человека
+    // пускают (joinState member/bypass). В фейке список короткий — берём первую,
+    // если проверка не просит обратного.
+    activeShiftId: () => (openable === false ? null : (state.rows[0] && state.rows[0].shiftId) || null),
     visibleContext: () => state.context
   };
   h.c.WorkingTestShiftContexts = { createShiftContextStore: () => store };
@@ -379,4 +383,52 @@ test('пустой v2-список не перебивает линию, уже 
   fake.state.handlers.onList({ listGeneration: 1, items: [], nextCursor: null });
   assert.deepEqual(h.marked, [], 'нули не перебивают подтверждённую v1-линию');
   assert.equal(h.c.syncState.docCount.shift, 1, 'количество смен осталось прежним');
+});
+
+// Замечание владельца 01.12.2026: при смене аккаунта на мастера или лопатаря
+// шапка показывала «Ошибка загрузки: nas-shifts», хотя связь была в порядке.
+// Причина: список открытых смен видят все, а содержимое читает только участник,
+// и ответ 404 shift-not-visible попадал в общий индикатор связи. Хуже — 404
+// считался признаком «сервер не знает маршрутов v2» и навсегда выключал мост.
+test('отказ по участию не красит шапку и не выключает v2', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [{ shiftId: 'shift_a', state: 'active' }] });
+  const error = Object.assign(new Error('api-http-404'), { code: 'shift-not-visible', status: 404 });
+  fake.state.handlers.onError(error);
+  fake.state.handlers.onError(error);
+  assert.deepEqual(h.reported, [], '«Ошибка загрузки: nas-shifts» не появляется');
+  assert.equal(h.c.syncState.errors['nas-shifts'], undefined, 'ошибки в syncState нет');
+  assert.equal(vm.runInContext('nasV2Unsupported', h.c), false, 'мост v2 не выключается из-за отказа по участию');
+  assert.equal(h.warns.length, 1, 'причина видна в консоли ровно один раз, без спама каждые 4 с');
+});
+
+test('отказ 403 not-shift-member тоже не сбой связи', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [{ shiftId: 'shift_a', state: 'active' }] });
+  fake.state.handlers.onError(Object.assign(new Error('api-http-403'), { code: 'not-shift-member', status: 403 }));
+  assert.deepEqual(h.reported, []);
+  assert.equal(vm.runInContext('nasV2Unsupported', h.c), false);
+});
+
+// Тот же случай с другой стороны: смена в списке есть, но человек в неё не
+// входит. Тогда у него нет рабочей смены — линия пустая по факту, а не из-за
+// сбоя. Источники линии подтверждаются нулями, шапка спокойная.
+test('список с чужой сменой подтверждает пустую линию, а не ошибку', () => {
+  const h = harness();
+  h.c.WORKING_TEST_V2_SHIFTS = true;
+  const fake = bridge(h, { rows: [{ shiftId: 'shift_a', state: 'active', joinState: 'can-request' }], openable: false });
+  fake.state.handlers.onList({
+    listGeneration: 1,
+    items: [{ shiftId: 'shift_a', state: 'active', joinState: 'can-request' }],
+    nextCursor: null
+  });
+  assert.deepEqual(h.reported, [], 'красной плашки нет');
+  assert.deepEqual(h.marked.map(entry => entry.source), ['nas', 'shift', 'status', 'logs'],
+    'линия подтверждена пустой: не-участник видит «Нет машин», а не ошибку');
+  assert.equal(h.c.initialized, true, 'первичная загрузка завершена');
+  const status = syncStatus(h);
+  assert.notEqual(status.state, 'error', 'шапка не показывает ошибку загрузки');
+  assert.doesNotMatch(status.text, /Ошибка загрузки/);
 });

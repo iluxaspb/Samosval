@@ -646,13 +646,38 @@ const firebaseConfig = {
       queueMicrotask(() => offlineReplayJournal());
     }
   }
+  // Понятный текст причины для окна диагностики. Сервер присылает код и объект
+  // подробностей, и раньше строка выглядела «shift-not-visible · [object
+  // Object]» — по ней нельзя понять, что случилось (замечание владельца
+  // 01.12.2026). Таблица внутри функции: проверка читает её без окружения модуля.
+  function syncErrorText(error) {
+    const texts = {
+      'shift-not-visible': 'смена недоступна: вы не её участник',
+      'not-shift-member': 'вы не участник смены',
+      'unauthenticated': 'нужен вход в аккаунт',
+      'forbidden': 'нет доступа',
+      'shift-closed': 'смена уже закрыта',
+      'shift-closing': 'смена закрывается',
+      'multiple-active-shifts': 'открыто несколько смен — линия не выбрана',
+      'unavailable': 'сервер недоступен',
+      'api-http-404': 'сервер не нашёл адрес запроса',
+      'api-http-500': 'внутренняя ошибка сервера',
+      'api-timeout': 'сервер не ответил вовремя',
+      'workspace-not-ready': 'рабочее пространство не готово'
+    };
+    const code = error?.code || error?.serverCode || 'unknown';
+    if (texts[code]) return texts[code];
+    const message = error?.message;
+    if (typeof message === 'string' && message && message !== '[object Object]') return message;
+    return error?.status ? ('ответ сервера ' + error.status) : 'без подробностей';
+  }
   function reportSyncError(source, error) {
     // Обрыв по нашей собственной команде (возврат на экран, смена сети,
     // перезапуск подписки) — не сбой связи. Иначе каждое пробуждение телефона
     // записывало «api-timeout: response-headers» и показывало «Ошибка загрузки».
     if (error && error.code === 'api-aborted') return;
     syncState.errors = syncState.errors || {};
-    syncState.errors[source] = { code: error?.code || 'unknown', message: error?.message || String(error), at: Date.now() }; if(offlineTransportError(error))offlineTransportFailed(error);try{if(offlineTransportError(error))nasConnectionHeart(false,error);}catch(_){}
+    syncState.errors[source] = { code: error?.code || 'unknown', message: syncErrorText(error), at: Date.now() }; if(offlineTransportError(error))offlineTransportFailed(error);try{if(offlineTransportError(error))nasConnectionHeart(false,error);}catch(_){}
     console.error('[sync:' + source + ']', error);
     updateSyncUI();
   }
@@ -919,11 +944,16 @@ const firebaseConfig = {
   let nasV2BridgeActive = false;
   // Сервер не знает маршрутов v2 (старый релиз): линия возвращается на v1.
   let nasV2Unsupported = false;
-  // Мост уже отдал этому пользователю хотя бы одну видимую смену. Если список
-  // пуст (пользователь не участник ни одной смены, а администратор смену не
-  // открывал), линию читает v1-снимок: иначе приходит сеанс и права, а линия
-  // не приходит никогда, и шапка навсегда остаётся «Загрузка данных и прав…».
+  // Мост уже отдал этому пользователю хотя бы одну смену, которую он ведёт.
+  // «Ведёт» — значит сервер пускает его в содержимое (joinState member/bypass).
+  // Список открытых смен видит каждый активный человек, поэтому непустой список
+  // сам по себе ничего не значит (замечание владельца 01.12.2026: мастер и
+  // лопатарь видели «Ошибка загрузки: nas-shifts», хотя связь была).
   let nasV2Visible = false;
+  // Список смен v2 ответил и в нём есть хотя бы одна открытая смена. По этому
+  // признаку линия принадлежит v2: v1-снимок не спрашиваем, иначе на не-участнике
+  // он вернул бы содержимое чужой смены (старое чтение участие не проверяет).
+  let nasV2Listed = false;
   // Пробуждение после смены сети: обработчики событий и защита от наложения.
   let nasWakeStop=null, nasWakeInFlight=false, nasWakeAt=0;
   // Активное обновление: пока приложение на экране, данные читаются сами.
@@ -1310,14 +1340,14 @@ const firebaseConfig = {
   function nasLegacyLineReadAllowed(){
     if(!nasV2ShiftsEnabled())return true;
     // v2 включён и мост поднят — линия его, но только если этому пользователю
-    // есть что показывать. Пустой список смен (не участник активной смены,
-    // смена не открыта) не должен гасить v1-снимок: без него линия не грузится
+    // есть что показывать. Пустой список смен (смена не открыта, старый сервер
+    // без миграции) не должен гасить v1-снимок: без него линия не грузится
     // вовсе, шапка висит на «Загрузка данных и прав…» и ошибок нет.
     if(nasV2BridgeActive&&!nasV2Unsupported){
       // Отказ v1 (409 multiple-active-shifts) откладывает запрос, но не
       // отменяет его навсегда: смену могли закрыть, и линия снова одна.
       if(nasV2LineRefused&&Date.now()-nasV2LineRefusedAt<NAS_V2_LINE_REFUSED_RETRY_MS)return false;
-      return !nasV2Visible;
+      return !nasV2Listed;
     }
     return !nasV2BridgeLive&&!nasV2LineRefused;
   }
@@ -1342,7 +1372,7 @@ const firebaseConfig = {
     try{nasV2Bridge?.handle?.close?.();}catch(_){}
     nasV2Bridge=null;nasV2BridgeErrorLogged=false;nasV2BridgeLive=false;nasV2LineRefused=false;
     nasV2LineRefusedAt=0;nasV2EmptyLineConfirmed=false;
-    nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;
+    nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;nasV2Listed=false;
     nasRestoredV1=[];nasRestoredContexts=[];nasRestoredRead=null;nasRestoredReadAt=0;
   }
 
@@ -1572,9 +1602,23 @@ const firebaseConfig = {
   // «Ошибка загрузки: nas-shifts»: пока мост ни разу не отдал данные, экран
   // живёт на v1 и работает как раньше, а причина остаётся в консоли.
   function nasV2BridgeError(store,error){
+    const status=Number(error?.status)||0;
+    const code=String(error?.code||error?.serverCode||'');
+    // «Ты не участник этой смены» — не сбой связи. Список открытых смен видит
+    // каждый активный человек (решение 30.11.2026), а содержимое читает только
+    // участник: сервер отвечает 404 shift-not-visible или 403 not-shift-member.
+    // Раньше это красило шапку «Ошибка загрузки: nas-shifts» и вдобавок навсегда
+    // выключало v2 — 404 считался признаком «сервер не знает маршрутов»
+    // (замечание владельца 01.12.2026: мастер и лопатарь).
+    if(code==='shift-not-visible'||code==='not-shift-member'){
+      if(!nasV2BridgeErrorLogged){
+        nasV2BridgeErrorLogged=true;
+        console.warn('[sync:nas-shifts] смена недоступна: пользователь не участник',code);
+      }
+      return;
+    }
     // 404/405/426/501 — сервер этого канала ещё не знает v2-маршрутов.
     // Это не сбой связи: линию честно продолжает вести v1, как до перехода.
-    const status=Number(error?.status)||0;
     if(status===404||status===405||status===426||status===501)nasV2Unsupported=true;
     let rows=null;
     try{rows=store?.visibleShifts?.();}catch(_){rows=null;}
@@ -1612,7 +1656,13 @@ const firebaseConfig = {
       intervalMs:nasFeedIntervalMs(4000),
       onList:list=>{if(!live())return;
         nasV2BridgeSynced(store);
-        const visible=Array.isArray(list?.items)&&list.items.length>0;
+        const items=Array.isArray(list?.items)?list.items:[];
+        // Есть ли смена, которую этот человек действительно ведёт. Список
+        // открытых смен видит каждый, но содержимое — только участник, поэтому
+        // рабочая смена одна: выбранная store (joinState member/bypass).
+        let visible=false;
+        try{visible=typeof store.activeShiftId==='function'&&!!store.activeShiftId();}catch(_){visible=false;}
+        nasV2Listed=items.length>0;
         // Состав списка изменился (вошёл в смену, вышел, смену открыли или
         // закрыли) — прежний отказ v1-линии больше не актуален. Сбрасываем
         // флаг только на переходе: пустой список приходит каждые 4 секунды, и
@@ -1622,12 +1672,18 @@ const firebaseConfig = {
         nasV2Visible=visible;
         // Непустой список ничего не подтверждает: линию подтвердит только
         // снимок выбранной смены (onSnapshot). Пустой успешный список — это
-        // подтверждённый ответ сервера «видимой смены у этого пользователя
-        // нет»: линия пуста по факту, а не из-за сбоя. Отмечаем источники
-        // линии нулями и завершаем первичную загрузку — без выдуманного
-        // снимка. Иначе обязательные shift/status не подтверждались никогда,
-        // а v1 при двух открытых сменах отвечал 409: шапка навсегда оставалась
-        // «Загрузка данных и прав…» (жалоба владельца 29.11.2026, роль master).
+        // подтверждённый ответ сервера «смены, которую ты ведёшь, у этого
+        // пользователя нет»: линия пуста по факту, а не из-за сбоя. Отмечаем
+        // источники линии нулями и завершаем первичную загрузку — без
+        // выдуманного снимка. Иначе обязательные shift/status не подтверждались
+        // никогда, а v1 при двух открытых сменах отвечал 409: шапка навсегда
+        // оставалась «Загрузка данных и прав…» (жалоба владельца 29.11.2026,
+        // роль master).
+        //
+        // Тот же ответ приходит и не-участнику: открытая смена в списке есть, но
+        // читать её нельзя (404 shift-not-visible). Красной плашки «Ошибка
+        // загрузки: nas-shifts» здесь быть не должно — связь в порядке
+        // (замечание владельца 01.12.2026).
         if(visible){nasV2EmptyLineConfirmed=false;}
         else if(!nasV2EmptyLineConfirmed){
           nasV2EmptyLineConfirmed=true;
@@ -7284,6 +7340,17 @@ function addTruckPhone(id){
           onOpenShift: function (row) {
             const shiftId = row && (row.shiftId || row.id);
             if (!shiftId) return;
+            // Вход командой только что прошёл, а список смен ещё не обновился:
+            // store считает смену чужой и не даёт её открыть. Сервер участие
+            // уже подтвердил, поэтому отмечаем его локально — следующий список
+            // с сервера это подтвердит.
+            try {
+              if (typeof bridge.store.canOpenShift === 'function'
+                  && bridge.store.canOpenShift(shiftId) === false
+                  && typeof bridge.store.markShiftOpen === 'function') {
+                bridge.store.markShiftOpen(shiftId);
+              }
+            } catch (_) { /* отметка не критична: список догонит */ }
             if (typeof window.shiftStripSelect === 'function') window.shiftStripSelect(shiftId);
             else { try { bridge.store.selectShift(shiftId); } catch (_) { /* выбор не критичен */ } }
             try { lobby.dismiss(); } catch (_) { /* уже скрыт */ }
@@ -8531,6 +8598,14 @@ window.addEventListener('DOMContentLoaded',()=>{
 
   const SELECTION_PREFIX = 'samosval:shift-contexts:selection:';
   const VISIBLE_STATES = { active: true, closing: true };
+  // Список открытых смен рабочего пространства видит каждый активный человек
+  // (решение владельца 30.11.2026), а содержимое смены читает только её
+  // участник: сервер отвечает 404 shift-not-visible. Поэтому рабочей сменой
+  // становится только та, про которую сервер сказал «ты участник» (member)
+  // или где роль пускает без участия (bypass — администратор). Раньше клиент
+  // брал первую смену списка, читал её снимок и получал 404, а шапка краснела
+  // «Ошибка загрузки: nas-shifts» (замечание владельца 01.12.2026).
+  const OPEN_JOIN_STATES = { member: true, bypass: true };
 
   function scopeStorageKey(uid, workspaceId) {
     return SELECTION_PREFIX + uid + '/' + workspaceId;
@@ -8576,6 +8651,15 @@ window.addEventListener('DOMContentLoaded',()=>{
   function visibleShift(row) {
     const shift = normalizeShift(row);
     return shift && VISIBLE_STATES[shift.state] ? shift : null;
+  }
+
+  // Пускает ли сервер человека в содержимое этой смены. Отсутствие joinState —
+  // старый сервер или фикстура: ведём себя как раньше, то есть пускаем.
+  function mayOpenShift(shift) {
+    if (!shift || typeof shift !== 'object') return false;
+    const joinState = typeof shift.joinState === 'string' ? shift.joinState : '';
+    if (!joinState) return true;
+    return OPEN_JOIN_STATES[joinState] === true;
   }
 
   function emptyContext(shift) {
@@ -8696,9 +8780,18 @@ window.addEventListener('DOMContentLoaded',()=>{
         }
       }
 
-      let candidate = activeShiftId && nextById[activeShiftId] ? activeShiftId : null;
-      if (!candidate && pendingSelection && nextById[pendingSelection]) candidate = pendingSelection;
-      if (!candidate && next.length) candidate = next[0].shiftId;
+      let candidate = activeShiftId && nextById[activeShiftId] && mayOpenShift(nextById[activeShiftId])
+        ? activeShiftId
+        : null;
+      if (!candidate && pendingSelection && nextById[pendingSelection] && mayOpenShift(nextById[pendingSelection])) {
+        candidate = pendingSelection;
+      }
+      // Автовыбор — только по сменам, куда человека действительно пускают:
+      // иначе первый же снимок чужой смены вернёт 404 и покрасит шапку.
+      if (!candidate) {
+        const openable = next.find(mayOpenShift);
+        if (openable) candidate = openable.shiftId;
+      }
       pendingSelection = null;
       activeShiftId = candidate;
 
@@ -8710,6 +8803,29 @@ window.addEventListener('DOMContentLoaded',()=>{
 
     function selectShift(shiftId) {
       if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
+      // В чужую смену переключиться нельзя: её содержимое сервер всё равно не
+      // отдаст. Вход — через лобби, заявкой или добавлением участника.
+      if (!mayOpenShift(visibleById[shiftId])) return false;
+      activeShiftId = shiftId;
+      writeSelection(shiftId);
+      return true;
+    }
+
+    function canOpenShift(shiftId) {
+      if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
+      return mayOpenShift(visibleById[shiftId]);
+    }
+
+    // Сервер только что подтвердил участие командой (вход в смену, добавление
+    // участника), а список смен ещё не обновился — до следующего опроса store
+    // считал бы смену чужой и не дал бы её открыть. Отмечаем участие локально:
+    // следующий список с сервера это подтвердит или поправит.
+    function markShiftOpen(shiftId) {
+      const found = typeof shiftId === 'string' ? visibleById[shiftId] : null;
+      if (!found) return false;
+      found.joinState = 'member';
+      const target = contexts[shiftId];
+      if (target) target.shift = copy(found);
       activeShiftId = shiftId;
       writeSelection(shiftId);
       return true;
@@ -8997,6 +9113,8 @@ window.addEventListener('DOMContentLoaded',()=>{
     return {
       replaceVisibleShifts,
       selectShift,
+      canOpenShift,
+      markShiftOpen,
       beginRequest,
       applySnapshot,
       applyCrossShiftResult,
@@ -10777,8 +10895,10 @@ window.addEventListener('DOMContentLoaded',()=>{
 
     function chooseSelection(rows) {
       const active = typeof store.activeShiftId === 'function' ? store.activeShiftId() : null;
-      if (isNonEmptyString(active) && rows.some(row => row.shiftId === active)) return active;
-      return rows.length ? rows[0].shiftId : null;
+      const openable = row => (typeof store.canOpenShift === 'function' ? store.canOpenShift(row.shiftId) : true);
+      if (isNonEmptyString(active) && rows.some(row => row.shiftId === active && openable(row))) return active;
+      const first = rows.find(openable);
+      return first ? first.shiftId : null;
     }
 
     function badgeState(row) {
@@ -10909,6 +11029,13 @@ window.addEventListener('DOMContentLoaded',()=>{
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-selected', 'false');
         tab.dataset.shiftId = row.shiftId;
+        // Смену, куда человека ещё не пустили, показываем, но не даём открыть:
+        // содержимое такой смены сервер не отдаёт. Вход — через лобби.
+        if (typeof store.canOpenShift === 'function' && store.canOpenShift(row.shiftId) === false) {
+          tab.disabled = true;
+          tab.setAttribute('aria-disabled', 'true');
+          tab.title = 'Вы не участник этой смены — войти можно через лобби';
+        }
         const labelEl = doc.createElement('span');
         labelEl.className = 'shift-tab-label';
         const badgesEl = doc.createElement('span');

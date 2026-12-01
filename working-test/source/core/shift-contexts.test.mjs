@@ -475,3 +475,63 @@ test('unknown or hidden shift requests and selections are rejected', () => {
     snapshot: snapshotFor(shiftA)
   }).reason, 'shift-not-visible');
 });
+
+// Список открытых смен видит каждый активный человек (решение владельца
+// 30.11.2026), а содержимое читает только участник: сервер отвечает 404
+// shift-not-visible. Клиент не имеет права делать чужую смену рабочей — иначе
+// первый же снимок вернёт 404, а шапка покраснеет «Ошибка загрузки:
+// nas-shifts» (замечание владельца 01.12.2026: мастер и лопатарь).
+test('смена, куда не пускают, не становится рабочей', () => {
+  const store = makeStore();
+  const foreign = { ...shiftA, joinState: 'can-request' };
+  const mine = { ...shiftB, joinState: 'member' };
+  store.replaceVisibleShifts([foreign, mine]);
+  assert.equal(store.activeShiftId(), 'shift_b', 'автовыбор идёт по своей смене, а не по первой в списке');
+  assert.equal(store.selectShift('shift_a'), false, 'в чужую смену переключиться нельзя');
+  assert.equal(store.canOpenShift('shift_a'), false);
+  assert.equal(store.canOpenShift('shift_b'), true);
+  assert.equal(store.visibleShifts().length, 2, 'лобби по-прежнему видит обе смены');
+});
+
+test('без смены, куда пускают, рабочей смены нет — линия пустая', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([{ ...shiftA, joinState: 'can-request' }]);
+  assert.equal(store.activeShiftId(), null, 'рабочей смены нет: снимок не запрашивается');
+  assert.equal(store.visibleShifts().length, 1, 'смена остаётся в списке лобби');
+  assert.equal(store.visibleContext(), null);
+});
+
+test('администратор открывает смену без участия (bypass)', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([{ ...shiftA, joinState: 'bypass' }]);
+  assert.equal(store.activeShiftId(), 'shift_a');
+  assert.equal(store.canOpenShift('shift_a'), true);
+});
+
+test('потеря участия убирает смену из работы', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([{ ...shiftA, joinState: 'member' }]);
+  assert.equal(store.activeShiftId(), 'shift_a');
+  store.replaceVisibleShifts([{ ...shiftA, joinState: 'can-request' }]);
+  assert.equal(store.activeShiftId(), null, 'перестал быть участником — смена больше не рабочая');
+});
+
+test('старый сервер без joinState работает как раньше', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA, shiftB]);
+  assert.equal(store.activeShiftId(), 'shift_a');
+  assert.equal(store.canOpenShift('shift_b'), true);
+});
+
+// Вход в смену командой прошёл, а список смен ещё не обновился (опрос раз в
+// 4 секунды). Без локальной отметки store считал бы смену чужой и не пустил
+// человека внутрь сразу после успешного входа.
+test('подтверждённое участие открывает смену до обновления списка', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([{ ...shiftA, joinState: 'can-request' }]);
+  assert.equal(store.activeShiftId(), null);
+  assert.equal(store.markShiftOpen('shift_a'), true);
+  assert.equal(store.canOpenShift('shift_a'), true, 'сервер подтвердил участие — смена открывается');
+  assert.equal(store.activeShiftId(), 'shift_a');
+  assert.equal(store.markShiftOpen('shift_unknown'), false, 'неизвестную смену отметить нельзя');
+});

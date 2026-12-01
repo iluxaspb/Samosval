@@ -33,11 +33,16 @@
   let nasV2BridgeActive = false;
   // Сервер не знает маршрутов v2 (старый релиз): линия возвращается на v1.
   let nasV2Unsupported = false;
-  // Мост уже отдал этому пользователю хотя бы одну видимую смену. Если список
-  // пуст (пользователь не участник ни одной смены, а администратор смену не
-  // открывал), линию читает v1-снимок: иначе приходит сеанс и права, а линия
-  // не приходит никогда, и шапка навсегда остаётся «Загрузка данных и прав…».
+  // Мост уже отдал этому пользователю хотя бы одну смену, которую он ведёт.
+  // «Ведёт» — значит сервер пускает его в содержимое (joinState member/bypass).
+  // Список открытых смен видит каждый активный человек, поэтому непустой список
+  // сам по себе ничего не значит (замечание владельца 01.12.2026: мастер и
+  // лопатарь видели «Ошибка загрузки: nas-shifts», хотя связь была).
   let nasV2Visible = false;
+  // Список смен v2 ответил и в нём есть хотя бы одна открытая смена. По этому
+  // признаку линия принадлежит v2: v1-снимок не спрашиваем, иначе на не-участнике
+  // он вернул бы содержимое чужой смены (старое чтение участие не проверяет).
+  let nasV2Listed = false;
   // Пробуждение после смены сети: обработчики событий и защита от наложения.
   let nasWakeStop=null, nasWakeInFlight=false, nasWakeAt=0;
   // Активное обновление: пока приложение на экране, данные читаются сами.
@@ -424,14 +429,14 @@
   function nasLegacyLineReadAllowed(){
     if(!nasV2ShiftsEnabled())return true;
     // v2 включён и мост поднят — линия его, но только если этому пользователю
-    // есть что показывать. Пустой список смен (не участник активной смены,
-    // смена не открыта) не должен гасить v1-снимок: без него линия не грузится
+    // есть что показывать. Пустой список смен (смена не открыта, старый сервер
+    // без миграции) не должен гасить v1-снимок: без него линия не грузится
     // вовсе, шапка висит на «Загрузка данных и прав…» и ошибок нет.
     if(nasV2BridgeActive&&!nasV2Unsupported){
       // Отказ v1 (409 multiple-active-shifts) откладывает запрос, но не
       // отменяет его навсегда: смену могли закрыть, и линия снова одна.
       if(nasV2LineRefused&&Date.now()-nasV2LineRefusedAt<NAS_V2_LINE_REFUSED_RETRY_MS)return false;
-      return !nasV2Visible;
+      return !nasV2Listed;
     }
     return !nasV2BridgeLive&&!nasV2LineRefused;
   }
@@ -456,7 +461,7 @@
     try{nasV2Bridge?.handle?.close?.();}catch(_){}
     nasV2Bridge=null;nasV2BridgeErrorLogged=false;nasV2BridgeLive=false;nasV2LineRefused=false;
     nasV2LineRefusedAt=0;nasV2EmptyLineConfirmed=false;
-    nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;
+    nasV2BridgeActive=false;nasV2Unsupported=false;nasV2Visible=false;nasV2Listed=false;
     nasRestoredV1=[];nasRestoredContexts=[];nasRestoredRead=null;nasRestoredReadAt=0;
   }
 
@@ -686,9 +691,23 @@
   // «Ошибка загрузки: nas-shifts»: пока мост ни разу не отдал данные, экран
   // живёт на v1 и работает как раньше, а причина остаётся в консоли.
   function nasV2BridgeError(store,error){
+    const status=Number(error?.status)||0;
+    const code=String(error?.code||error?.serverCode||'');
+    // «Ты не участник этой смены» — не сбой связи. Список открытых смен видит
+    // каждый активный человек (решение 30.11.2026), а содержимое читает только
+    // участник: сервер отвечает 404 shift-not-visible или 403 not-shift-member.
+    // Раньше это красило шапку «Ошибка загрузки: nas-shifts» и вдобавок навсегда
+    // выключало v2 — 404 считался признаком «сервер не знает маршрутов»
+    // (замечание владельца 01.12.2026: мастер и лопатарь).
+    if(code==='shift-not-visible'||code==='not-shift-member'){
+      if(!nasV2BridgeErrorLogged){
+        nasV2BridgeErrorLogged=true;
+        console.warn('[sync:nas-shifts] смена недоступна: пользователь не участник',code);
+      }
+      return;
+    }
     // 404/405/426/501 — сервер этого канала ещё не знает v2-маршрутов.
     // Это не сбой связи: линию честно продолжает вести v1, как до перехода.
-    const status=Number(error?.status)||0;
     if(status===404||status===405||status===426||status===501)nasV2Unsupported=true;
     let rows=null;
     try{rows=store?.visibleShifts?.();}catch(_){rows=null;}
@@ -726,7 +745,13 @@
       intervalMs:nasFeedIntervalMs(4000),
       onList:list=>{if(!live())return;
         nasV2BridgeSynced(store);
-        const visible=Array.isArray(list?.items)&&list.items.length>0;
+        const items=Array.isArray(list?.items)?list.items:[];
+        // Есть ли смена, которую этот человек действительно ведёт. Список
+        // открытых смен видит каждый, но содержимое — только участник, поэтому
+        // рабочая смена одна: выбранная store (joinState member/bypass).
+        let visible=false;
+        try{visible=typeof store.activeShiftId==='function'&&!!store.activeShiftId();}catch(_){visible=false;}
+        nasV2Listed=items.length>0;
         // Состав списка изменился (вошёл в смену, вышел, смену открыли или
         // закрыли) — прежний отказ v1-линии больше не актуален. Сбрасываем
         // флаг только на переходе: пустой список приходит каждые 4 секунды, и
@@ -736,12 +761,18 @@
         nasV2Visible=visible;
         // Непустой список ничего не подтверждает: линию подтвердит только
         // снимок выбранной смены (onSnapshot). Пустой успешный список — это
-        // подтверждённый ответ сервера «видимой смены у этого пользователя
-        // нет»: линия пуста по факту, а не из-за сбоя. Отмечаем источники
-        // линии нулями и завершаем первичную загрузку — без выдуманного
-        // снимка. Иначе обязательные shift/status не подтверждались никогда,
-        // а v1 при двух открытых сменах отвечал 409: шапка навсегда оставалась
-        // «Загрузка данных и прав…» (жалоба владельца 29.11.2026, роль master).
+        // подтверждённый ответ сервера «смены, которую ты ведёшь, у этого
+        // пользователя нет»: линия пуста по факту, а не из-за сбоя. Отмечаем
+        // источники линии нулями и завершаем первичную загрузку — без
+        // выдуманного снимка. Иначе обязательные shift/status не подтверждались
+        // никогда, а v1 при двух открытых сменах отвечал 409: шапка навсегда
+        // оставалась «Загрузка данных и прав…» (жалоба владельца 29.11.2026,
+        // роль master).
+        //
+        // Тот же ответ приходит и не-участнику: открытая смена в списке есть, но
+        // читать её нельзя (404 shift-not-visible). Красной плашки «Ошибка
+        // загрузки: nas-shifts» здесь быть не должно — связь в порядке
+        // (замечание владельца 01.12.2026).
         if(visible){nasV2EmptyLineConfirmed=false;}
         else if(!nasV2EmptyLineConfirmed){
           nasV2EmptyLineConfirmed=true;

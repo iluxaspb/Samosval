@@ -113,8 +113,10 @@
 
     function chooseSelection(rows) {
       const active = typeof store.activeShiftId === 'function' ? store.activeShiftId() : null;
-      if (isNonEmptyString(active) && rows.some(row => row.shiftId === active)) return active;
-      return rows.length ? rows[0].shiftId : null;
+      const openable = row => (typeof store.canOpenShift === 'function' ? store.canOpenShift(row.shiftId) : true);
+      if (isNonEmptyString(active) && rows.some(row => row.shiftId === active && openable(row))) return active;
+      const first = rows.find(openable);
+      return first ? first.shiftId : null;
     }
 
     function badgeState(row) {
@@ -245,6 +247,13 @@
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-selected', 'false');
         tab.dataset.shiftId = row.shiftId;
+        // Смену, куда человека ещё не пустили, показываем, но не даём открыть:
+        // содержимое такой смены сервер не отдаёт. Вход — через лобби.
+        if (typeof store.canOpenShift === 'function' && store.canOpenShift(row.shiftId) === false) {
+          tab.disabled = true;
+          tab.setAttribute('aria-disabled', 'true');
+          tab.title = 'Вы не участник этой смены — войти можно через лобби';
+        }
         const labelEl = doc.createElement('span');
         labelEl.className = 'shift-tab-label';
         const badgesEl = doc.createElement('span');

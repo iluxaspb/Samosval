@@ -121,13 +121,38 @@
       queueMicrotask(() => offlineReplayJournal());
     }
   }
+  // Понятный текст причины для окна диагностики. Сервер присылает код и объект
+  // подробностей, и раньше строка выглядела «shift-not-visible · [object
+  // Object]» — по ней нельзя понять, что случилось (замечание владельца
+  // 01.12.2026). Таблица внутри функции: проверка читает её без окружения модуля.
+  function syncErrorText(error) {
+    const texts = {
+      'shift-not-visible': 'смена недоступна: вы не её участник',
+      'not-shift-member': 'вы не участник смены',
+      'unauthenticated': 'нужен вход в аккаунт',
+      'forbidden': 'нет доступа',
+      'shift-closed': 'смена уже закрыта',
+      'shift-closing': 'смена закрывается',
+      'multiple-active-shifts': 'открыто несколько смен — линия не выбрана',
+      'unavailable': 'сервер недоступен',
+      'api-http-404': 'сервер не нашёл адрес запроса',
+      'api-http-500': 'внутренняя ошибка сервера',
+      'api-timeout': 'сервер не ответил вовремя',
+      'workspace-not-ready': 'рабочее пространство не готово'
+    };
+    const code = error?.code || error?.serverCode || 'unknown';
+    if (texts[code]) return texts[code];
+    const message = error?.message;
+    if (typeof message === 'string' && message && message !== '[object Object]') return message;
+    return error?.status ? ('ответ сервера ' + error.status) : 'без подробностей';
+  }
   function reportSyncError(source, error) {
     // Обрыв по нашей собственной команде (возврат на экран, смена сети,
     // перезапуск подписки) — не сбой связи. Иначе каждое пробуждение телефона
     // записывало «api-timeout: response-headers» и показывало «Ошибка загрузки».
     if (error && error.code === 'api-aborted') return;
     syncState.errors = syncState.errors || {};
-    syncState.errors[source] = { code: error?.code || 'unknown', message: error?.message || String(error), at: Date.now() }; if(offlineTransportError(error))offlineTransportFailed(error);try{if(offlineTransportError(error))nasConnectionHeart(false,error);}catch(_){}
+    syncState.errors[source] = { code: error?.code || 'unknown', message: syncErrorText(error), at: Date.now() }; if(offlineTransportError(error))offlineTransportFailed(error);try{if(offlineTransportError(error))nasConnectionHeart(false,error);}catch(_){}
     console.error('[sync:' + source + ']', error);
     updateSyncUI();
   }

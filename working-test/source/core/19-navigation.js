@@ -456,6 +456,17 @@
           onOpenShift: function (row) {
             const shiftId = row && (row.shiftId || row.id);
             if (!shiftId) return;
+            // Вход командой только что прошёл, а список смен ещё не обновился:
+            // store считает смену чужой и не даёт её открыть. Сервер участие
+            // уже подтвердил, поэтому отмечаем его локально — следующий список
+            // с сервера это подтвердит.
+            try {
+              if (typeof bridge.store.canOpenShift === 'function'
+                  && bridge.store.canOpenShift(shiftId) === false
+                  && typeof bridge.store.markShiftOpen === 'function') {
+                bridge.store.markShiftOpen(shiftId);
+              }
+            } catch (_) { /* отметка не критична: список догонит */ }
             if (typeof window.shiftStripSelect === 'function') window.shiftStripSelect(shiftId);
             else { try { bridge.store.selectShift(shiftId); } catch (_) { /* выбор не критичен */ } }
             try { lobby.dismiss(); } catch (_) { /* уже скрыт */ }
