@@ -276,12 +276,26 @@
 
       const head = el('div', 'online-head');
       head.appendChild(el('div', 'online-title', 'Кто сейчас онлайн'));
+      const tools = el('div', 'online-head-tools');
+      // Маленькая «Диагностика» рядом с крестиком: подробности соединения
+      // нужны редко, но под рукой (решение владельца 01.12.2026). Прежнее
+      // нажатие на строку состояния шапки убрано.
+      const diag = el('button', 'online-diag', 'Диагностика');
+      diag.type = 'button';
+      diag.title = 'Диагностика соединения';
+      diag.dataset.action = 'diagnostics';
+      diag.addEventListener('click', function () {
+        if (typeof config.onDiagnostics !== 'function') return;
+        try { config.onDiagnostics(); } catch (_) { /* окно не критично */ }
+      });
+      tools.appendChild(diag);
       const close = el('button', 'online-close', '✕');
       close.type = 'button';
       close.setAttribute('aria-label', 'Закрыть');
       close.dataset.action = 'close';
       close.addEventListener('click', function () { closeScreen(); });
-      head.appendChild(close);
+      tools.appendChild(close);
+      head.appendChild(tools);
       sheet.appendChild(head);
 
       const body = el('div', 'online-body');

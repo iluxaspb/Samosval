@@ -497,6 +497,11 @@
           now: function () { return Date.now(); },
           // Число людей онлайн показывается прямо в значке связи в шапке.
           onCount: function (total) { setHeaderOnlineCount(total); },
+          // «Диагностика» в листе «Кто сейчас онлайн» открывает окно с
+          // подробностями соединения (решение владельца 01.12.2026).
+          onDiagnostics: function () {
+            if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics();
+          },
           online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; }
         });
         presenceBeacon = WorkingTestOnline.createPresenceBeacon({

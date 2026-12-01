@@ -224,7 +224,7 @@
       rejected.forEach(x=>lines.push(x.truckName||truckName(x.truckId),new Date(x.createdAt).toLocaleString('ru-RU'),offlineReasonLabel(x.result),''));
       lines.push('Карточки показывают итоговое серверное состояние.');
     }
-    appNotice(lines.join('\n'));
+    openDiagnosticsDialog(lines.join('\n'));
     if(rejected.length) {
       const all=offlineJournalRead();
       all.forEach(x=>{if(x.status==='rejected')x.reviewed=true;});
@@ -232,9 +232,93 @@
     }
     // Инструмент разбора неподтверждённых изменений (панель с кнопками
     // «Повторить/Отбросить») открывается и отсюда, а не только из баннера
-    // обновления.
-    if(typeof window!=='undefined'&&typeof window.__wtShowUnsyncedPanel==='function'){try{window.__wtShowUnsyncedPanel();}catch(_){}}
+    // обновления — но только когда такие изменения действительно есть.
+    // Раньше панель открывалась всегда и накрывала окно диагностики пустым
+    // экраном «все изменения подтверждены» (замечание владельца 01.12.2026).
+    if(rejected.length&&typeof window!=='undefined'&&typeof window.__wtShowUnsyncedPanel==='function'){try{window.__wtShowUnsyncedPanel();}catch(_){}}
   }
+  // Окно диагностики. Данных много, и они не помещаются на экран телефона,
+  // поэтому тело окна прокручивается пальцем, а «Закрыть» есть и сверху, и
+  // снизу: до нижней кнопки можно добраться прокруткой, верхняя всегда видна
+  // (решение владельца 01.12.2026). Текст кладётся в <pre> как есть — без
+  // экранирования и без потери переносов строк.
+  function openDiagnosticsDialog(text) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    const previous = document.getElementById('wtDiagOverlay');
+    if (previous && previous.parentNode) previous.parentNode.removeChild(previous);
+
+    const overlay = document.createElement('div');
+    overlay.className = 'wt-diag-overlay';
+    overlay.id = 'wtDiagOverlay';
+
+    const card = document.createElement('div');
+    card.className = 'wt-diag-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-labelledby', 'wtDiagTitle');
+
+    const head = document.createElement('div');
+    head.className = 'wt-diag-head';
+    const title = document.createElement('div');
+    title.className = 'wt-diag-title';
+    title.id = 'wtDiagTitle';
+    title.textContent = 'Диагностика';
+    const closeTop = document.createElement('button');
+    closeTop.type = 'button';
+    closeTop.className = 'wt-diag-x';
+    closeTop.setAttribute('aria-label', 'Закрыть');
+    closeTop.dataset.action = 'close';
+    closeTop.textContent = '✕';
+    head.appendChild(title);
+    head.appendChild(closeTop);
+
+    const body = document.createElement('pre');
+    body.className = 'wt-diag-body';
+    body.textContent = String(text == null ? '' : text);
+
+    const foot = document.createElement('div');
+    foot.className = 'wt-diag-foot';
+    const closeBottom = document.createElement('button');
+    closeBottom.type = 'button';
+    closeBottom.className = 'wt-diag-close';
+    closeBottom.dataset.action = 'close';
+    closeBottom.textContent = 'Закрыть';
+    foot.appendChild(closeBottom);
+
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(foot);
+    overlay.appendChild(card);
+
+    let closed = false;
+    function close() {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKey);
+      overlay.classList.remove('is-open');
+      setTimeout(function () {
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      }, 180);
+    }
+    function onKey(event) { if (event.key === 'Escape') close(); }
+
+    [closeTop, closeBottom].forEach(function (button) {
+      button.addEventListener('click', close);
+    });
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) close();
+    });
+    document.addEventListener('keydown', onKey);
+
+    document.body.appendChild(overlay);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { overlay.classList.add('is-open'); });
+    } else {
+      overlay.classList.add('is-open');
+    }
+    return overlay;
+  }
+
   function stopSync() {
     stopNasRuntime();
     lineCountAuditStop?.(); lineCountAuditStop = null; lineCountAuditKey = ''; state.lineAudit = [];

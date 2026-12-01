@@ -428,3 +428,62 @@ body.lobby-back-open .tn-app {
 .online-btn-retry { width: 100%; }
 .online-note, .online-stamp, .online-group-empty { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .online-stamp { text-align: right; }
+
+/* Окно «Диагностика» (03-formatting.js). Данных много: тело прокручивается
+   пальцем, «Закрыть» есть сверху и снизу, поэтому выход виден всегда
+   (решение владельца 01.12.2026). */
+.wt-diag-overlay {
+  /* Выше панели разбора неподтверждённых изменений (z-index 12000), иначе
+     диагностика оказывалась за ней. */
+  position: fixed; inset: 0; z-index: 12100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 10px; background: rgba(2, 6, 23, 0.68);
+  opacity: 0; transition: opacity 0.18s ease;
+}
+.wt-diag-overlay.is-open { opacity: 1; }
+.wt-diag-card {
+  width: 100%; max-width: 560px; max-height: 88vh;
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--border); border-radius: 14px;
+  overflow: hidden; box-shadow: 0 18px 40px rgba(2, 6, 23, 0.5);
+}
+.wt-diag-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border);
+  background: var(--bg); flex: 0 0 auto;
+}
+.wt-diag-title { font-size: 15px; font-weight: 800; line-height: 1.2; }
+.wt-diag-x {
+  width: 36px; height: 36px; min-width: 36px; padding: 0; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--border); color: var(--text);
+  font-size: 15px; font-weight: 800; cursor: pointer; flex: 0 0 auto;
+}
+.wt-diag-x:active { transform: scale(0.96); }
+.wt-diag-body {
+  flex: 1 1 auto; min-height: 0; margin: 0;
+  overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  user-select: text; -webkit-user-select: text;
+}
+.wt-diag-foot {
+  flex: 0 0 auto; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border); background: var(--bg);
+}
+.wt-diag-close {
+  width: 100%; min-height: 44px; border-radius: 10px; cursor: pointer;
+  background: var(--primary); color: #ffffff; border: 0;
+  font-size: 14px; font-weight: 800;
+}
+.wt-diag-close:active { transform: scale(0.99); }
+/* «Диагностика» в шапке листа «Кто сейчас онлайн» — маленькая кнопка. */
+.online-head-tools { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.online-diag {
+  height: 30px; padding: 0 9px; border-radius: 8px; cursor: pointer;
+  background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  font-size: 11px; font-weight: 800; white-space: nowrap;
+}
+.online-diag:active { transform: scale(0.96); color: var(--text); }

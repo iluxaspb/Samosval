@@ -109,11 +109,10 @@
       </div>
     </div>
     <!-- Строка состояния — в самом низу шапки (решение владельца 01.12.2026):
-         номер версии слева, состояние связи бегущей строкой. Нажатие
-         раскрывает подробности соединения. -->
-    <div class="hdr-status-row" id="hdrStatusRow" role="button" tabindex="0"
-         title="Подробности соединения" aria-label="Состояние связи, подробности"
-         onclick="showSyncDiagnostics()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();showSyncDiagnostics();}">
+         номер версии слева, состояние связи бегущей строкой. Сама строка не
+         нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
+         «Диагностика» (решение владельца 01.12.2026). -->
+    <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
       <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.0</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->

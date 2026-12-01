@@ -127,6 +127,10 @@ MEASURE = """() => {
       return o ? getComputedStyle(o).color : null; })(),
     connRadius: (() => { const c = document.getElementById('hdrConnBtn');
       return c ? getComputedStyle(c).borderRadius : null; })(),
+    statusCursor: (() => { const r = document.getElementById('hdrStatusRow');
+      return r ? getComputedStyle(r).cursor : null; })(),
+    statusClickable: (() => { const r = document.getElementById('hdrStatusRow');
+      return r ? (!!r.getAttribute('onclick') || r.getAttribute('role') === 'button') : null; })(),
     gapToGear: (() => { const o = document.getElementById('headerObject');
       const g = document.querySelector('.tabel-object-gear');
       return o && g ? Math.round(g.getBoundingClientRect().left - o.getBoundingClientRect().right) : null; })(),
@@ -207,6 +211,10 @@ def main():
                         failures.append(f"[{theme}] {name} вылезает за 393 px: "
                                         f"scrollWidth {row['scrollWidth']} > "
                                         f"clientWidth {row['clientWidth']}")
+                # Строка состояния только показывает состояние: нажатия на
+                # ней нет (решение владельца 01.12.2026).
+                if data["statusClickable"] or data["statusCursor"] == "pointer":
+                    failures.append(f"[{theme}] строка состояния выглядит нажимаемой")
                 # Строка состояния — последняя в шапке (решение владельца
                 # 01.12.2026): она ниже строки линии.
                 if data["statusTop"] < data["lineBottom"] - 1:

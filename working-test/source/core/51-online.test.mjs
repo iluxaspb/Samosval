@@ -172,7 +172,8 @@ function makeScreen(overrides) {
     online: () => opts.online !== false,
     setInterval: timers.setInterval,
     clearInterval: timers.clearInterval,
-    visibilityTarget: opts.visibilityTarget || new FakeElement('div')
+    visibilityTarget: opts.visibilityTarget || new FakeElement('div'),
+    onDiagnostics: opts.onDiagnostics
   });
   return { screen, mount, calls, timers };
 }
@@ -479,4 +480,20 @@ test('транспорт отвергает чужой формат списка
   const broken = makeTransport(() => Promise.reject(new Error('нет сети')));
   const beat = await broken.presenceHeartbeat();
   assert.equal(beat.ok, false);
+});
+
+test('в шапке листа есть маленькая «Диагностика» и она зовёт окно диагностики', () => {
+  // Решение владельца 01.12.2026: подробности соединения открываются отсюда.
+  let called = 0;
+  const built = makeScreen({ onDiagnostics: () => { called += 1; } });
+  built.screen.open();
+  const heads = byClass(built.mount, 'online-head');
+  assert.equal(heads.length, 1, 'шапка листа одна');
+  const diag = byClass(heads[0], 'online-diag');
+  assert.equal(diag.length, 1, 'кнопка «Диагностика» в шапке');
+  assert.equal(diag[0].textContent, 'Диагностика');
+  assert.equal(diag[0].dataset.action, 'diagnostics');
+  return diag[0].dispatch('click').then(() => {
+    assert.equal(called, 1, 'нажатие открывает диагностику');
+  });
 });

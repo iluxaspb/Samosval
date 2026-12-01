@@ -33,7 +33,9 @@
       padding: 0 6px; min-width: 0; overflow: hidden;
       background: rgba(148, 163, 184, 0.08);
       border-top: 1px solid rgba(148, 163, 184, 0.12);
-      cursor: pointer; -webkit-tap-highlight-color: transparent;
+      /* Строка только показывает состояние: нажатия на ней нет, диагностика
+         открывается из листа «Кто онлайн» (решение владельца 01.12.2026). */
+      -webkit-tap-highlight-color: transparent;
     }
     /* Номер версии в нулевой строке — спокойный серый, а не красный, как на
        экране входа: красный цвет здесь читался бы как ошибка. !important

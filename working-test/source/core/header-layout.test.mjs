@@ -240,6 +240,19 @@ test('в шапке короткие имя и роль: «Илья И. 👑 А�
   assert.match(config, /admin:\s*\{[^}]*short:\s*'АДМИН'/, 'короткая подпись администратора');
 });
 
+test('строка состояния не нажимается: диагностика только из «Кто онлайн»', () => {
+  // Решение владельца 01.12.2026: нажатие со строки состояния убрано,
+  // подробности соединения открывает кнопка «Диагностика» в листе «Кто онлайн».
+  const header = headerBlock();
+  const status = header.slice(header.indexOf('id="hdrStatusRow"') - 200,
+                              header.indexOf('id="hdrStatusText"'));
+  assert.doesNotMatch(status, /onclick=/, 'нажатия на строке нет');
+  assert.doesNotMatch(status, /role="button"/, 'строка не кнопка');
+  assert.doesNotMatch(status, /tabindex=/, 'строка не в порядке табуляции');
+  assert.doesNotMatch(header, /showSyncDiagnostics\(\)/, 'шапка не зовёт диагностику');
+  assert.doesNotMatch(rule(style04, '.hdr-status-row'), /cursor:\s*pointer/, 'нет вида «нажимается»');
+});
+
 test('строка состояния стоит последней в шапке', () => {
   // Решение владельца 01.12.2026: версию и состояние связи перенесли в самый
   // низ шапки — сверху сразу идут рабочие значки.
@@ -250,4 +263,31 @@ test('строка состояния стоит последней в шапк�
   assert.ok(top > 0 && line > top && status > line,
     'порядок: первая строка → строка линии → строка состояния');
   assert.match(rule(style04, '.hdr-status-row'), /border-top:/, 'разделитель сверху, а не снизу');
+});
+
+test('окно диагностики: прокрутка и «Закрыть» сверху и снизу', () => {
+  // Замечание владельца 01.12.2026: данные убегали за экран, кнопки «Закрыть»
+  // не было видно. Теперь тело окна прокручивается, а закрыть можно и сверху,
+  // и нижней большой кнопкой.
+  const formatting = readFileSync(here + '03-formatting.js', 'utf8');
+  const body = formatting.slice(formatting.indexOf('function openDiagnosticsDialog('));
+  assert.match(body, /wt-diag-overlay/, 'окно диагностики');
+  assert.match(body, /wt-diag-body/, 'тело с текстом');
+  assert.match(body, /wt-diag-x/, 'крестик сверху');
+  assert.match(body, /wt-diag-close/, 'кнопка «Закрыть» снизу');
+  assert.match(body, /\'Закрыть\'/, 'подпись нижней кнопки');
+  // Окно открывается вместо простого уведомления appNotice.
+  const show = formatting.slice(formatting.indexOf('function showSyncDiagnostics('),
+                                formatting.indexOf('function openDiagnosticsDialog('));
+  assert.match(show, /openDiagnosticsDialog\(lines\.join/, 'диагностика идёт в окно, а не в appNotice');
+  assert.doesNotMatch(show, /appNotice\(lines\.join/, 'прежнего уведомления больше нет');
+  // Панель разбора неподтверждённых изменений не должна накрывать диагностику.
+  assert.match(show, /rejected\.length&&typeof window!=='undefined'/, 'панель открывается только при реальных изменениях');
+
+  const css = readFileSync(new URL('../styles/style-05.css', import.meta.url), 'utf8');
+  assert.match(rule(css, '.wt-diag-body'), /overflow-y:\s*auto/, 'тело прокручивается');
+  assert.match(rule(css, '.wt-diag-body'), /-webkit-overflow-scrolling:\s*touch/, 'прокрутка пальцем');
+  assert.match(rule(css, '.wt-diag-card'), /max-height:\s*88vh/, 'окно не выше экрана');
+  assert.match(rule(css, '.wt-diag-foot'), /flex:\s*0 0 auto/, 'нижняя кнопка всегда на месте');
+  assert.match(rule(css, '.online-diag'), /font-size:\s*11px/, '«Диагностика» в шапке листа — маленькая');
 });
