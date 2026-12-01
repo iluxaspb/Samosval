@@ -68,7 +68,8 @@
         "core/50-lobby.js",
         "core/51-online.js",
         "core/52-lobby-settings.js",
-        "core/53-lobby-routes.js"
+        "core/53-lobby-routes.js",
+        "core/54-share-app.js"
       ]
     },
     {

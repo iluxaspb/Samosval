@@ -1496,3 +1496,17 @@ file-watcher по `/`, `/etc`, `/home`, `/home/iluxa`, ответ `503` на `/a
 **Порядок выпуска (повтор, работает):** версия в четырёх источниках (`shell.html` meta + два видимых, `working-test-release.js`, первая запись `release-history.js`, `REQUIRED_VERSION` в `verify-working-test.py`) → сборка → тесты (иначе тест собранной страницы краснеет) → браузерные → verify → публикация → live.
 
 **Как проверять (числа этого выпуска):** `node --test tests/tabel-v2/*.test.mjs` — 190 pass; `node --test working-test/source/core/*.test.mjs` — 667 pass; `SAMOSVAL_NODE_BIN=<node22> python3 tools/verify-working-test.py` — «ИТОГ: УСПЕШНО» (19 разделов); браузерные `tests/global/button-no-select-browser.py index-working-test.html` и `tests/tabel-v2/line-materials-browser.py` — «ИТОГ: OK». Собранная страница в Chromium 393×852: версия 1.14.0, build совпадает, `close/cancel` и «Отменить закрытие» в `core.js`, pageerror 0, ошибок загрузки 0. Образ API `samosval-working-test:lobby4-975698a`, старый контейнер `samosval-api-working-test-prev-975698a` остановлен.
+
+## 112. 01.12.2026: «Поделиться приложением» — свой кодировщик QR в админке
+
+**Что сделано:** в админке появилась вкладка «📤 Поделиться» (`core/54-share-app.js`): три карточки — рабочая версия, тестовая и печать бланков — со ссылкой, кнопками «Открыть», «Скопировать», «QR-код», «Отправить» и QR-кодом прямо в карточке.
+
+**Симптом (поймано до выпуска):** юнит-тест структуры проходил, но настоящий сканер не читал код: `cv2.QRCodeDetector` возвращал пустую строку.
+**Причина:** первая копия форматной информации писалась зеркально (биты 0–5 в строке 8, а не в столбце 8). Тест проверял только «две копии совпадают» — совпадали обе неправильные.
+**Что делать:** для самописного QR обязательна сверка с эталонной реализацией по модулям. Рабочий способ: `python3 -m pip install --target /tmp/opencode/pylibs qrcode opencv-python-headless`, собрать матрицу из `SamosvalShareQr.encode()` в JSON и сравнить `qrcode.QRCode(version=..., error_correction=M, mask_pattern=...)` — расхождение 0 модулей на версиях 4, 6, 8, 9 (проверены одиночные и многоблочные версии, version info). Дополнительно: отрисовать canvas в Chromium и раскодировать скриншот тем же `cv2`.
+
+**Неочевидно — сборка отстаёт от исходников:** `index-working-test.html` собирается из `shell.html`, поэтому новой вкладки и секции `#admin-sub-share` в текущей собранной странице нет. Браузерный тест `tests/global/share-app-browser.py` поэтому создаёт секцию сам (и прячет `#authOverlay`, иначе клик перехватывает окно входа). После сборки проверять уже настоящую вкладку.
+
+**Неочевидно — `tests/` защищён от новых файлов:** `ALLOWED_NEW_PREFIXES` в `verify-working-test.py` содержит только `working-test/` и `docs/superpowers/`. Новый `tests/global/share-app-browser.py` не попадёт в проверку, только если закоммичен: `check_git()` читает `git status`, а не историю.
+
+**Как проверять:** `node --test working-test/source/core/54-share-app.test.mjs` — 7 pass; `python3 tests/global/share-app-browser.py` — «ИТОГ: OK» (3 карточки, 3 ссылки, кнопки, canvas 185–205 px, нет прокрутки, pageerror 0, снимки `/tmp/opencode/shots/share-dark.png` и `share-light.png`).
