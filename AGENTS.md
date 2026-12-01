@@ -117,10 +117,11 @@
 - Формат один — **вариант 3**: маленькое превью шириной 200 px (обрезанное до нужного места) и **под ним текстовая ссылка**, которая открывает в новом окне **полное, необрезанное** изображение с сервера:
 
   ```html
-  <a href="https://opencode.iluxa.pro/share/pU7K9DSBnUJX_hU_/shots/shot.png" target="_blank"><img src="https://opencode.iluxa.pro/share/pU7K9DSBnUJX_hU_/shots/shot-thumb.png" width="200"></a>
-  <a href="https://opencode.iluxa.pro/share/pU7K9DSBnUJX_hU_/shots/shot.png" target="_blank">Открыть полное изображение</a>
+  <a href="https://opencode.iluxa.pro/_assets/shots/shot.png" target="_blank"><img src="https://opencode.iluxa.pro/_assets/shots/shot-thumb.png" width="200"></a>
+  <a href="https://opencode.iluxa.pro/_assets/shots/shot.png" target="_blank">Открыть полное изображение</a>
   ```
 
+- Путь `/share/...` на этом домене для ссылок **не годится**: service worker приложения перехватывает все переходы, кроме `/api`, `/auth`, `/assets`, `/_assets`, и ссылка открывала приложение с ошибкой «Unrecognised route!» вместо картинки. Поэтому картинки лежат под `/_assets/shots/`.
 - Готовит обе строки `python3 /tmp/opencode/make-thumb.py <снимок> [--crop x0,y0,x1,y1]`: делает превью, копирует превью и полный снимок в `/home/iluxa/share/opencode-mobile/shots/` (её Caddy отдаёт по адресу выше) и печатает готовые строки. Снимки лучше сразу снимать нужной части экрана (`clip` в Playwright), тогда обрезка не нужна.
 - Превью не должно занимать весь экран: ширина 200 px, высота — по содержимому. Большие картинки во всю ширину не присылать.
 - Сначала картинка и ссылка, потом 1–3 предложения текста: что изменилось и что проверено.
