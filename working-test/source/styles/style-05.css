@@ -110,7 +110,7 @@ body.shift-strip-open {
 button, .btn, [class*="btn"], [role="button"], [onclick],
 input[type="button"], input[type="submit"],
 .nav-btn, .shift-tab, .lobby-section-btn, .lobby-action, .lobby-chip,
-.online-chip, .online-close, .online-btn, .lobby-return-btn, [data-action],
+.online-chip, .online-close, .online-btn, .lobby-return-btn, .lobby-logout, [data-action],
 a[role="button"], summary, .tab-btn, .admin-tab-btn,
 .version-text, .user-badge, .gear-btn, .sync-dot-wrap, .tabel-object-gear,
 .shift-strip, .shift-strip * {
@@ -145,11 +145,19 @@ a[role="button"], summary, .tab-btn, .admin-tab-btn,
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   padding: 8px 10px;
 }
+.lobby-hello-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .lobby-hello-title { font-size: 16px; font-weight: 800; line-height: 1.2; }
 .lobby-hello-role {
   font-size: 12px; font-weight: 700; color: var(--text);
   background: var(--bg); border: 1px solid var(--border);
   border-radius: 999px; padding: 4px 10px; white-space: nowrap;
+  align-self: flex-start;
+}
+/* «Выйти» рядом с именем: компактная кнопка, зона нажатия не меньше 44 px,
+   цвета только из переменных темы. */
+.lobby-logout {
+  flex: 0 0 auto; min-height: 44px; min-width: 44px; padding: 8px 14px;
+  font-size: 13px; font-weight: 800;
 }
 .lobby-offline, .lobby-error {
   border-radius: 10px; padding: 8px 10px; font-size: 13px; font-weight: 600;

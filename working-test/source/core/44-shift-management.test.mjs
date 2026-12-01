@@ -88,7 +88,7 @@ function contextWith(shiftId, { shiftRevision = 7, members = [], logs = [] } = {
 test('модуль публикует полный контракт и не зависит от DOM', () => {
   assert.equal(typeof managementApi.createShiftManagement, 'function', 'глобальный контракт WorkingTestShiftManagement');
   const { management } = setup({});
-  for (const name of ['canCreate', 'canManageMembers', 'canClose', 'canForceTransfer', 'createShift', 'addMember', 'removeMember', 'closeShift', 'describe']) {
+  for (const name of ['canCreate', 'canManageMembers', 'canClose', 'canForceTransfer', 'createShift', 'addMember', 'removeMember', 'closeShift', 'cancelClose', 'describe']) {
     assert.equal(typeof management[name], 'function', name);
   }
 });
@@ -371,12 +371,16 @@ test('describe покрывает стабильные коды v2 и не па�
 test('участники: отказ по роли и отказ без права названы по-человечески', () => {
   const { management } = setup({});
   // Серверный member-not-eligible раньше падал в UNKNOWN_MESSAGE. Теперь у
-  // него есть собственный текст: роль не участник смены, кто может добавить.
+  // него есть собственный текст. С 01.12.2026 участником может быть любая
+  // активная роль, поэтому причина — неактивная или удалённая учётная запись,
+  // а не список ролей.
   const ineligible = management.describe({ code: 'member-not-eligible' });
   assert.ok(!ineligible.includes('Не удалось выполнить действие'),
     'member-not-eligible не должен выглядеть как неизвестная ошибка: ' + ineligible);
-  assert.match(ineligible, /роли|роль|участник/i);
-  assert.match(ineligible, /прораб|мастер/i, 'текст называет, кого можно добавить: ' + ineligible);
+  assert.match(ineligible, /учётную запись|учетную запись/i);
+  assert.match(ineligible, /неактивна или удалена/i, 'текст называет настоящую причину: ' + ineligible);
+  assert.doesNotMatch(ineligible, /старший прораб|прораб или мастер/i,
+    'устаревший список ролей убран: ' + ineligible);
   // Локальный отказ без права manage_shift_members больше не «Обратитесь к
   // администратору»: текст называет право и того, кто добавляет участника.
   const forbidden = management.describe({ code: 'forbidden', details: { right: 'manage_shift_members' } });
@@ -440,4 +444,72 @@ test('передача смены: чужому, самому себе и чел
   const outside = await outsider.management.transferOwner({ shiftId: 'shift_a', uid: 'u_9' });
   assert.equal(outside.code, 'owner-not-member');
   assert.equal(outsider.calls.length, 0);
+});
+
+test('отмена закрытия уходит командой с operationId и без ревизий', async () => {
+  const ok = setup({ rows: [Object.assign({}, shiftA, { state: 'closing', closing: true })] });
+  const result = await ok.management.cancelClose({ operationId: 'op_cancel_1', shiftId: 'shift_a' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(ok.calls.map(call => call.name), ['cancelClose']);
+  assert.deepEqual(ok.calls[0].input, { operationId: 'op_cancel_1', shiftId: 'shift_a' },
+    'тело отмены — только operationId и смена');
+
+  // Без operationId команда не уходит вовсе: сервер не примет её без ключа.
+  const generated = await setup({}).management.cancelClose({ shiftId: 'shift_a' });
+  assert.equal(generated.ok, true);
+  const noRight = setup({ rights: Object.assign({}, ALL_RIGHTS, { close_shift: false }) });
+  const denied = await noRight.management.cancelClose({ shiftId: 'shift_a' });
+  assert.equal(denied.code, 'forbidden');
+  assert.equal(denied.details.right, 'close_shift');
+  assert.deepEqual(noRight.calls, [], 'без права команда не дошла до транспорта');
+
+  const noShift = setup({});
+  assert.equal((await noShift.management.cancelClose({})).code, 'invalid-shift-id');
+  assert.deepEqual(noShift.calls, []);
+});
+
+test('отмена закрытия объясняет отказ сервера по-человечески', async () => {
+  const busy = setup({
+    handlers: { cancelClose: () => ({ ok: false, error: { code: 'close-cancel-blocked' } }) }
+  });
+  const result = await busy.management.cancelClose({ shiftId: 'shift_a' });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'close-cancel-blocked');
+  assert.match(busy.management.describe(result), /архив уже публикуется/);
+
+  const notClosing = setup({
+    handlers: { cancelClose: () => ({ ok: false, error: { code: 'shift-not-closing' } }) }
+  });
+  const again = await notClosing.management.cancelClose({ shiftId: 'shift_a' });
+  assert.match(notClosing.management.describe(again), /отменять нечего/);
+});
+
+test('коды закрытия и заявок объяснены точным текстом, а не общим «сообщите администратору»', () => {
+  const { management } = setup({});
+  const expected = {
+    'shift-closing': 'Смена сейчас закрывается. Присоединиться к ней нельзя — попросите открыть новую смену или подождите, пока её закроют.',
+    'join-blocked': 'В эту смену вход закрыт: заявку отклонили до конца смены.',
+    'join-already-member': 'Вы уже участник этой смены.',
+    'close-cancel-blocked': 'Отменить закрытие нельзя: архив уже публикуется.',
+    'shift-not-closing': 'Смена не закрывается, отменять нечего.',
+    'member-not-eligible': 'Эту учётную запись нельзя добавить в смену: она неактивна или удалена.'
+  };
+  for (const code of Object.keys(expected)) {
+    assert.equal(management.describe({ code }), expected[code], code);
+    assert.notEqual(management.describe(code), management.describe('unknown-future-code'),
+      'код ' + code + ' не проваливается в общий текст');
+  }
+  assert.doesNotMatch(management.describe('member-not-eligible'), /старший прораб|прораб или мастер/,
+    'старое правило про роли убрано');
+});
+
+test('describe читает код и из ответа транспорта (error.code), а не только из settled', () => {
+  const { management } = setup({});
+  // Так отказ приходит из 41-v2-transport.js: код лежит в error.code.
+  const transportResult = { ok: false, error: { code: 'shift-closing', details: {} } };
+  assert.match(management.describe(transportResult), /Смена сейчас закрывается/,
+    'лобби получает точный текст, а не общий');
+  assert.match(management.describe({ ok: false, error: { code: 'join-already-member' } }), /уже участник/);
+  assert.match(management.describe({ ok: false, code: 'join-blocked' }), /вход закрыт/i,
+    'settled-результат тоже читается');
 });

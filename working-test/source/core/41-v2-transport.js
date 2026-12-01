@@ -792,6 +792,22 @@
       });
     }
 
+    // Отмена закрытия: тело пустое, команда опознаётся operationId и путём.
+    // Сервер возвращает смену в рабочее состояние, поэтому клиент не шлёт ни
+    // ревизий, ни токена закрытия.
+    function cancelClose(input) {
+      const settings = input || {};
+      const missing = requireFields(settings, ['operationId', 'shiftId']);
+      if (missing) return Promise.resolve(failure('invalid-argument', { field: missing }));
+      return command({
+        method: 'POST',
+        path: '/api/v2/shifts/' + segment(settings.shiftId) + '/close/cancel',
+        operationId: settings.operationId,
+        shiftId: settings.shiftId,
+        body: {}
+      });
+    }
+
     async function readRestoredArchive(input) {
       const settings = input || {};
       if (!isNonEmptyString(settings.archiveId)) return failure('invalid-argument', { field: 'archiveId' });
@@ -971,6 +987,7 @@
       prepareClose,
       confirmMaterial,
       finishClose,
+      cancelClose,
       readRestoredArchive,
       submitArchiveV2,
       subscribeShifts,

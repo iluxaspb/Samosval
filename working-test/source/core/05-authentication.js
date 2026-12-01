@@ -339,8 +339,12 @@
     try { localStorage.removeItem(WT_AUTH_EMAIL_KEY); } catch (_) {}
     wtNotifySession(null);
   }
-  async function handleLogout() {
-    if (!(await appConfirm('Выйти?'))) return;
+  // `confirmed: true` — вопрос уже задан вызывающим экраном (кнопка «Выйти» в
+  // лобби спрашивает точным текстом). Второго окна тогда нет, а выход
+  // остаётся ровно одним путём.
+  async function handleLogout(options) {
+    const alreadyConfirmed = !!(options && options.confirmed === true);
+    if (!alreadyConfirmed && !(await appConfirm('Выйти?'))) return;
     await wtEndSessionQuietly();
     wtShowAuthScreens('signed-out');
     // Перезагрузка только после очистки токенов и экранов: если она не

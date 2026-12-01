@@ -113,7 +113,7 @@ test('классический скрипт публикует полный на
     'listShifts', 'readShiftSnapshot', 'createShift', 'changeShiftObject',
     'addMember', 'removeMember', 'addTruck', 'removeTruck',
     'forceTransferTruck', 'completeDetachedTrip', 'submitLineV2',
-    'prepareClose', 'confirmMaterial', 'finishClose', 'readRestoredArchive', 'submitArchiveV2',
+    'prepareClose', 'confirmMaterial', 'finishClose', 'cancelClose', 'readRestoredArchive', 'submitArchiveV2',
     'subscribeShifts', 'refreshCrossShift'
   ]) assert.equal(typeof transport[name], 'function', name);
 });
@@ -735,4 +735,18 @@ test('общий запрос session-client умеет GET, POST, PATCH, DELETE
   assert.equal(seen[3].method, 'PATCH');
   assert.equal(JSON.parse(seen[3].body).operationId, 'op-3');
   client.stop();
+});
+
+test('отмена закрытия идёт на /close/cancel с пустым телом и operationId', async () => {
+  const { transport, calls } = harness(call => receipt(call.body.operationId, { state: 'active' }));
+  const result = await transport.cancelClose({ shiftId: 'shift_a', operationId: 'op-cancel' });
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].path, '/api/v2/shifts/shift_a/close/cancel');
+  assert.deepEqual(calls[0].body, { operationId: 'op-cancel', protocolVersion: 2 },
+    'тело — только operationId и версия протокола: смену берём из пути');
+
+  const missing = await transport.cancelClose({ shiftId: 'shift_a' });
+  assert.equal(missing.ok, false, 'без operationId запрос не уходит');
+  assert.equal(calls.length, 1);
 });

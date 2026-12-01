@@ -43,7 +43,15 @@
     'not-shift-owner': 'Передать смену может только её хозяин. Если хозяин другой — попросите его передать смену вам.',
     'owner-not-member': 'Передать смену можно только её участнику. Сначала добавьте человека в смену.',
     'invalid-owner-target': 'Выберите участника, кому передать смену.',
-    'member-not-eligible': 'Эту учётную запись нельзя добавить участником смены: участник — старший прораб, прораб или мастер.',
+    'member-not-eligible': 'Эту учётную запись нельзя добавить в смену: она неактивна или удалена.',
+    // Закрытие смены и заявки в неё: сервер отвечает этими кодами, поэтому у
+    // человека должен быть точный русский текст, а не общее «сообщите
+    // администратору» (жалоба владельца 01.12.2026).
+    'shift-closing': 'Смена сейчас закрывается. Присоединиться к ней нельзя — попросите открыть новую смену или подождите, пока её закроют.',
+    'join-blocked': 'В эту смену вход закрыт: заявку отклонили до конца смены.',
+    'join-already-member': 'Вы уже участник этой смены.',
+    'close-cancel-blocked': 'Отменить закрытие нельзя: архив уже публикуется.',
+    'shift-not-closing': 'Смена не закрывается, отменять нечего.',
     'invalid-command': 'Команда заполнена некорректно и не отправлена. Проверьте значения полей.',
     'invalid-shift-type': 'Тип смены должен быть «День» или «Ночь».',
     'invalid-work-date': 'Дата смены должна быть в формате ГГГГ-ММ-ДД и существовать в календаре.',
@@ -467,10 +475,32 @@
       };
     }
 
+    // Отмена закрытия: смена возвращается в рабочее состояние. Права те же,
+    // что у закрытия (хозяин, старший прораб, администратор), тело пустое —
+    // только operationId, как у остальных команд (§5).
+    async function cancelClose(input) {
+      const settings = input || {};
+      if (!canClose()) return fail('forbidden', { right: RIGHTS.close });
+      const shiftId = text(settings.shiftId);
+      if (!shiftId) return fail('invalid-shift-id', { field: 'shiftId' });
+      const operationId = operationFor(settings.operationId);
+      if (!operationId) return fail('invalid-operation-id', { field: 'operationId' });
+      const response = await transport.cancelClose({ operationId, shiftId });
+      return settle(response, { operationId, shiftId });
+    }
+
     function describe(input) {
-      const code = isNonEmptyString(input)
-        ? input
-        : (isRecord(input) && isNonEmptyString(input.code) ? input.code : '');
+      // Транспорт возвращает отказ как { ok: false, error: { code } }, а
+      // settled-результат management — как { ok: false, code }. Без чтения
+      // error.code экран лобби показывал общий текст «сообщите
+      // администратору» даже для известных кодов (жалоба владельца
+      // 01.12.2026 на бесконечные повторы заявки).
+      let code = '';
+      if (isNonEmptyString(input)) code = input;
+      else if (isRecord(input)) {
+        if (isNonEmptyString(input.code)) code = input.code;
+        else if (isRecord(input.error) && isNonEmptyString(input.error.code)) code = input.error.code;
+      }
       return MESSAGES[code] || UNKNOWN_MESSAGE;
     }
 
@@ -485,6 +515,7 @@
       removeMember,
       transferOwner,
       closeShift,
+      cancelClose,
       describe
     };
   }

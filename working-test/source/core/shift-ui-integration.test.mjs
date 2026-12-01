@@ -98,3 +98,26 @@ test('интеграция: перевод и оставшиеся рейсы п
   assert.match(transfer, /Завершить в прежней смене/);
   assert.match(transfer, /Отменить перевод будет нельзя\./);
 });
+
+test('интеграция: отмена закрытия есть в листе и уходит через мост v2', () => {
+  // Смена в закрытии: закрывать её второй раз нечего, зато можно вернуть в
+  // работу. Команда идёт только через v2-мост (management.cancelClose).
+  assert.match(navigation, /management\.cancelClose\(\{ shiftId: activeShiftId \}\)/);
+  assert.match(navigation, /Отменить закрытие/);
+  assert.match(navigation, /Отменить закрытие смены «' \+ activeShiftName \+ '»\? Смена снова станет рабочей, участники смогут присоединяться\./);
+  assert.match(navigation, /'Оставить как есть'/);
+  assert.match(navigation, /report\(result, 'Закрытие отменено'\)/);
+  assert.match(navigation, /closing === true/);
+  assert.doesNotMatch(navigation, /nasCancelClose|nasCloseCurrentShift\(/);
+});
+
+test('интеграция: выход из лобби идёт через handleLogout приложения', () => {
+  // Вопрос задаёт лобби (точный текст), выход выполняет единственная функция
+  // приложения. Второго пути и второго окна быть не должно.
+  assert.match(navigation, /onLogout: function \(\) \{/);
+  assert.match(navigation, /handleLogout\(\{ confirmed: true \}\)/);
+  const auth = readFileSync(here + '05-authentication.js', 'utf8');
+  assert.match(auth, /async function handleLogout\(options\)/);
+  assert.match(auth, /options\.confirmed === true/);
+  assert.match(style, /\.lobby-logout\s*\{[^}]*min-height:\s*44px/s);
+});

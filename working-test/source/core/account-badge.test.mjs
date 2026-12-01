@@ -35,8 +35,10 @@ test('администратор получает окно аккаунта, о�
 
 test('выход и отладочная смена используют одно завершение сессии', () => {
   assert.match(auth, /async function wtEndSessionQuietly\(\)/, 'завершение сессии вынесено отдельно');
-  const logout = auth.slice(auth.indexOf('async function handleLogout()'));
-  assert.match(logout.slice(0, 400), /await wtEndSessionQuietly\(\);/, 'обычный выход использует тот же код');
+  const logout = auth.slice(auth.indexOf('async function handleLogout('));
+  // Выход может прийти с уже заданным вопросом (кнопка «Выйти» в лобби), но
+  // завершение сессии остаётся одним и тем же вызовом.
+  assert.match(logout.slice(0, 500), /await wtEndSessionQuietly\(\);/, 'обычный выход использует тот же код');
   assert.match(debug, /wtEndSessionQuietly|previousRefreshToken/, 'смена аккаунта гасит прежнюю сессию');
 });
 

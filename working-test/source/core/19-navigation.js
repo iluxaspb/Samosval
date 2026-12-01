@@ -381,6 +381,12 @@
             if (isError) { if (typeof showError === 'function') showError(message); }
             else if (typeof showToastEl === 'function') showToastEl(message, false);
           },
+          // Выход из лобби. Лобби спрашивает своим окном с точным текстом,
+          // поэтому handleLogout получает confirmed: true и второго окна не
+          // показывает. Другого пути выхода нет — только эта функция.
+          onLogout: function () {
+            return typeof handleLogout === 'function' ? handleLogout({ confirmed: true }) : false;
+          },
           describeError: function (result) { return shiftManagement ? shiftManagement.describe(result) : ''; },
           online: function () { return typeof navigator === 'undefined' || navigator.onLine !== false; },
           hasTab: function (tab) { return typeof hasTabAccess === 'function' ? hasTabAccess(tab) : false; },
@@ -874,6 +880,51 @@
         transferBox.appendChild(targetSelect);
         transferBox.appendChild(transferButton);
       }
+    }
+
+    // Смена уже закрывается: закрывать её второй раз нечего, зато её можно
+    // вернуть в работу. Права те же, что у закрытия (хозяин, старший прораб,
+    // администратор) — их и проверяет management.canClose().
+    const closingNow = !!activeShiftId && [activeRow, snapshotShift].some(row => row
+      && typeof row === 'object'
+      && (row.state === 'closing' || row.closing === true));
+    if (closingNow) {
+      const cancelBox = section('Закрытие смены');
+      const cancelNote = document.createElement('p');
+      cancelNote.className = 'shift-management-note';
+      cancelNote.textContent = 'Смена закрывается: новые участники не принимаются, архив ещё не опубликован.';
+      cancelBox.appendChild(cancelNote);
+      const cancelButton = document.createElement('button');
+      cancelButton.className = 'btn btn-secondary';
+      cancelButton.textContent = 'Отменить закрытие';
+      cancelButton.disabled = !management.canClose();
+      cancelButton.addEventListener('click', async () => {
+        const ok = await confirmAction(
+          'Отменить закрытие',
+          'Отменить закрытие смены «' + activeShiftName + '»? Смена снова станет рабочей, участники смогут присоединяться.',
+          'Отменить закрытие',
+          'Оставить как есть',
+          'primary'
+        );
+        if (!ok) return;
+        cancelButton.disabled = true;
+        try {
+          const result = await management.cancelClose({ shiftId: activeShiftId });
+          report(result, 'Закрытие отменено');
+          if (result.ok) {
+            // Смена снова рабочая: обновляем полосу, лобби и сам лист, чтобы
+            // человек увидел актуальное состояние, а не прежнюю пометку.
+            try { window.__wtRenderShiftStrip?.(); } catch (_) { /* обновится тиком */ }
+            try { if (lobby) lobby.refresh(); } catch (_) { /* обновится тиком */ }
+            renderAll();
+            openShiftManagement();
+          }
+        } finally {
+          cancelButton.disabled = !management.canClose();
+        }
+      });
+      cancelBox.appendChild(cancelButton);
+      return;
     }
 
     // Закрыть смену: материал и объём заполняются, только если в смене есть рейсы.

@@ -135,6 +135,7 @@ function makeHarness(overrides) {
     describeError: () => 'Понятная ошибка',
     onOpenShift: row => calls.open.push(row),
     onSection: id => calls.section.push(id),
+    onLogout: opts.onLogout,
     activeShiftId: opts.activeShiftId === undefined ? undefined : () => opts.activeShiftId,
     fetchIncoming: opts.fetchIncoming
   });
@@ -566,4 +567,71 @@ test('refresh загружает смены и подтягивает заявк
   });
   await worker.lobby.refresh();
   assert.equal(workerAsked, 0);
+});
+
+// ---------- выход из аккаунта ----------
+
+test('кнопка «Выйти» стоит в приветствии, спрашивает точным текстом и зовёт выход приложения', async () => {
+  const logged = [];
+  const h = makeHarness({ onLogout: () => logged.push('logout') });
+  h.lobby.setShifts([]);
+  const screen = h.lobby.render();
+
+  const button = byAction(screen, 'logout')[0];
+  assert.ok(button, 'кнопка выхода нарисована в блоке приветствия');
+  assert.equal(button.textContent, 'Выйти');
+  assert.equal(button.disabled, false);
+
+  await button.dispatch('click');
+  assert.equal(h.calls.confirm.length, 1, 'перед выходом одно окно подтверждения');
+  assert.equal(h.calls.confirm[0].title, 'Выйти из аккаунта');
+  assert.equal(
+    h.calls.confirm[0].message,
+    'Выйти из аккаунта? Чтобы вернуться, нужно будет войти заново.'
+  );
+  assert.equal(h.calls.confirm[0].options.confirmLabel, 'Выйти');
+  assert.equal(h.calls.confirm[0].options.cancelLabel, 'Отмена');
+  assert.deepEqual(logged, ['logout'], 'выход выполнила функция приложения');
+});
+
+test('отмена окна выхода не завершает сессию', async () => {
+  const logged = [];
+  const h = makeHarness({ onLogout: () => logged.push('logout'), confirmResult: false });
+  h.lobby.setShifts([]);
+  const screen = h.lobby.render();
+  await byAction(screen, 'logout')[0].dispatch('click');
+  assert.equal(h.calls.confirm.length, 1, 'вопрос задан');
+  assert.deepEqual(logged, [], 'без согласия выход не выполняется');
+});
+
+test('в красном экране запрета второй кнопки выхода нет — она уже в pending-card', () => {
+  const h = makeHarness({ user: { uid: 'u_me', displayName: 'Иван', role: 'lopater', status: 'disabled' } });
+  const screen = h.lobby.render();
+  assert.match(screen.textContent, /Доступ запрещён/);
+  assert.equal(byAction(screen, 'logout').length, 0, 'кнопку не дублируем');
+});
+
+// ---------- смена в закрытии ----------
+
+test('смена в закрытии: пометка «Смена закрывается» и неактивный «Вход закрыт»', () => {
+  const h = makeHarness();
+  h.lobby.setShifts([Object.assign({}, DAY, { state: 'closing', closing: true })]);
+  const screen = h.lobby.render();
+  const card = byClass(screen, 'lobby-shift')[0];
+  assert.match(card.textContent, /Смена закрывается/);
+  const button = byClass(card, 'lobby-btn-shift')[0];
+  assert.equal(button.textContent, 'Вход закрыт');
+  assert.equal(button.disabled, true);
+  assert.equal(button.dataset.action, 'none');
+});
+
+test('buttonFor: закрытие важнее joinState — заявку всё равно не отправить', () => {
+  const closing = lobbyApi.buttonFor({ shiftId: 's', closing: true, joinState: 'can-request' });
+  assert.equal(closing.label, 'Вход закрыт');
+  assert.equal(closing.enabled, false);
+  const closingByState = lobbyApi.buttonFor({ shiftId: 's', state: 'closing', joinState: 'member' });
+  assert.equal(closingByState.label, 'Вход закрыт');
+  assert.equal(closingByState.enabled, false);
+  // Обычная смена по-прежнему «Присоединиться».
+  assert.equal(lobbyApi.buttonFor({ shiftId: 's', joinState: 'can-request' }).label, 'Присоединиться');
 });

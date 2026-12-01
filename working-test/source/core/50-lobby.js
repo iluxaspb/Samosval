@@ -66,6 +66,12 @@
     Object.freeze({ id: 'settings', label: 'Настройки', icon: '⚙️' }),
     Object.freeze({ id: 'admin', label: 'Админка', icon: '👑' })
   ]);
+  // Выход из аккаунта: окно подтверждения с точным текстом (решение
+  // владельца 01.12.2026). Сам выход выполняет handleLogout() приложения —
+  // здесь только вопрос, чтобы он не спрашивал второй раз.
+  const LOGOUT_TITLE = 'Выйти из аккаунта';
+  const LOGOUT_QUESTION = 'Выйти из аккаунта? Чтобы вернуться, нужно будет войти заново.';
+  const CLOSING_LABEL = 'Смена закрывается';
   const UNKNOWN_OBJECT = 'Объект не указан';
   const UNKNOWN_DATE = 'Дата не указана';
   const UNKNOWN_TYPE = 'Тип смены не указан';
@@ -185,6 +191,11 @@
   }
 
   function buttonFor(row) {
+    // Смена в закрытии: сервер уже не принимает заявки (`shift-closing`),
+    // поэтому кнопка сразу «Вход закрыт», а не «Присоединиться».
+    if (isRecord(row) && (row.closing === true || row.state === 'closing')) {
+      return { state: 'blocked', label: 'Вход закрыт', enabled: false, action: null };
+    }
     const state = joinStateOf(row);
     const spec = BUTTONS[state] || BUTTONS['can-request'];
     return { state: state, label: spec.label, enabled: spec.enabled, action: spec.action };
@@ -532,7 +543,9 @@
       const head = el('div', 'lobby-shift-head');
       head.appendChild(el('div', 'lobby-shift-name', objectNameOf(row)));
       const button = buttonFor(row);
-      if (button.state === 'member' && shiftIdOf(row) === activeShiftIdOf()) {
+      if (row.closing === true || row.state === 'closing') {
+        head.appendChild(el('span', 'lobby-chip lobby-chip-warn', CLOSING_LABEL));
+      } else if (button.state === 'member' && shiftIdOf(row) === activeShiftIdOf()) {
         head.appendChild(el('span', 'lobby-chip lobby-chip-active', 'ваша смена'));
       } else if (row.overdue === true) {
         head.appendChild(el('span', 'lobby-chip lobby-chip-warn', 'просрочена'));
@@ -730,9 +743,19 @@
       const me = currentUser();
 
       const hello = el('div', 'lobby-hello');
-      hello.appendChild(el('div', 'lobby-hello-title',
+      const helloText = el('div', 'lobby-hello-text');
+      helloText.appendChild(el('div', 'lobby-hello-title',
         'Здравствуйте' + (isNonEmptyString(me.displayName) ? ', ' + me.displayName : '')));
-      hello.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
+      helloText.appendChild(el('div', 'lobby-hello-role', roleLabel(me.role)));
+      hello.appendChild(helloText);
+      // Выход из аккаунта: вопрос здесь, действие — handleLogout() приложения.
+      // Кнопка компактная (зона нажатия 44 px), текст не выделяется.
+      const logoutButton = el('button', 'lobby-btn lobby-btn-ghost lobby-logout', 'Выйти');
+      logoutButton.type = 'button';
+      logoutButton.dataset.action = 'logout';
+      logoutButton.title = LOGOUT_TITLE;
+      logoutButton.addEventListener('click', function () { return logout(); });
+      hello.appendChild(logoutButton);
       screen.appendChild(hello);
 
       // 0. Действия по правам: те же экраны, что и раньше, но под рукой.
@@ -795,6 +818,20 @@
     }
 
     // ---------- действия ----------
+
+    // Выход из аккаунта. Вопрос — общим окном подтверждения приложения, само
+    // действие — существующим handleLogout(): второго понятия выхода нет.
+    async function logout() {
+      const run = typeof config.onLogout === 'function' ? config.onLogout : null;
+      if (!run) {
+        notify('Выход недоступен. Обновите страницу и повторите.', true);
+        return false;
+      }
+      const ok = await ask('Выйти из аккаунта', LOGOUT_QUESTION, 'Выйти', 'Отмена', true);
+      if (!ok) return false;
+      try { run(); } catch (_) { notify('Не удалось выйти. Обновите страницу и повторите.', true); return false; }
+      return true;
+    }
 
     function reportFailure(result, fallback) {
       let message = fallback || 'Не получилось. Попробуйте ещё раз.';
@@ -1366,6 +1403,7 @@
       actions: actionsForRole,
       returnButton: renderReturnButton,
       notifyRequest: notifyRequest,
+      logout: logout,
       closePopup: closePopup,
       switchTo: switchTo,
       joinShift: joinShift,
