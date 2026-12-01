@@ -1,0 +1,279 @@
+// Журнал встроенной консоли админки (решение владельца 01.12.2026).
+// Раньше журнал жил только в памяти: после перезагрузки страницы причина
+// сбоя пропадала, а запросы к серверу в него не писались вовсе — по
+// присланному логу нельзя было понять, что произошло. Теперь журнал
+// переживает перезагрузку (localStorage, 800 последних записей), пишет
+// действия приложения (net/shift) и отправляется одной кнопкой.
+// Запуск: node --test working-test/source/core/console-log.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(join(here, '00-config-state.js'), 'utf8');
+
+// Мини-окружение браузера: DOM подменяем заглушками, таймеры — ручные,
+// localStorage — карта в памяти.
+function createApp({ storage = new Map(), share = null, clipboard = true, view = null } = {}) {
+  const toasts = [];
+  const listeners = {};
+  const timers = new Map();
+  let timerId = 0;
+  const store = {
+    getItem: key => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, value) => { storage.set(key, String(value)); },
+    removeItem: key => { storage.delete(key); }
+  };
+  const clipboardCalls = [];
+  const navigator = {
+    clipboard: clipboard ? { writeText: async text => { clipboardCalls.push(text); } } : undefined
+  };
+  if (share) navigator.share = share;
+  const windowStub = {
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    dispatchEvent() { return true; },
+    localStorage: store
+  };
+  const viewStub = view || null;
+  const context = vm.createContext({
+    console: { log() {}, warn() {}, error() {}, info() {} },
+    localStorage: store,
+    window: windowStub,
+    document: {
+      getElementById: id => (id === 'consoleView' ? viewStub : null),
+      querySelectorAll: () => []
+    },
+    navigator,
+    requestAnimationFrame: () => 0,
+    setTimeout: (fn) => { const id = ++timerId; timers.set(id, fn); return id; },
+    clearTimeout: id => { timers.delete(id); },
+    showToastEl: (message, isError) => { toasts.push({ message, isError }); }
+  });
+  vm.runInContext(source, context, { filename: '00-config-state.js' });
+  return {
+    context,
+    storage,
+    toasts,
+    clipboardCalls,
+    listeners,
+    run: code => vm.runInContext(code, context),
+    logs: () => vm.runInContext('appConsoleLogs.slice()', context),
+    flushTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); }
+  };
+}
+
+test('запись попадает в журнал с полями type/text/ts/src', () => {
+  const app = createApp();
+  app.run("appLog('log', 'net', 'GET /api/v1/shifts', '→ 200')");
+  const logs = app.logs();
+  assert.equal(logs.length, 1);
+  const entry = logs[0];
+  assert.equal(entry.type, 'log');
+  assert.equal(entry.src, 'net');
+  assert.equal(entry.text, 'GET /api/v1/shifts → 200');
+  assert.equal(typeof entry.ts, 'number');
+  assert.ok(entry.ts > 0, 'у записи есть время');
+});
+
+test('при переполнении остаётся ровно 800 последних записей', () => {
+  const app = createApp();
+  for (let i = 1; i <= 900; i += 1) app.run(`appLog('log', 'app', 'запись №${i}')`);
+  const logs = app.logs();
+  assert.equal(logs.length, 800);
+  assert.equal(logs[0].text, 'запись №101', 'самые старые записи вытесняются');
+  assert.equal(logs[799].text, 'запись №900', 'последняя запись на месте');
+});
+
+test('журнал восстанавливается из localStorage и не падает на битом JSON', () => {
+  const saved = new Map();
+  saved.set('wt_console_v1', JSON.stringify([
+    { type: 'error', text: 'старая ошибка', ts: 1700000000000, src: 'error' },
+    { type: 'log', text: 'старый запрос', ts: 1700000001000, src: 'net' }
+  ]));
+  const restored = createApp({ storage: saved });
+  const logs = restored.logs();
+  assert.equal(logs.length, 2, 'записи подняты после перезагрузки');
+  assert.equal(logs[0].text, 'старая ошибка');
+  assert.equal(logs[1].src, 'net');
+
+  const broken = new Map();
+  broken.set('wt_console_v1', '{"это": не журнал');
+  const app = createApp({ storage: broken });
+  assert.equal(app.logs().length, 0, 'битый JSON — начинаем с пустого журнала');
+});
+
+test('принудительное сохранение пишет журнал в localStorage (pagehide)', () => {
+  const app = createApp();
+  app.run("appLog('log', 'app', 'до перезагрузки')");
+  assert.equal(app.storage.has('wt_console_v1'), false, 'обычная запись отложена ограничением частоты');
+  app.listeners.pagehide.forEach(fn => fn());
+  const raw = app.storage.get('wt_console_v1');
+  assert.match(raw, /до перезагрузки/);
+  assert.equal(JSON.parse(raw)[0].src, 'app');
+});
+
+test('Bearer, password=, token и телефон вырезаются из текста', () => {
+  const app = createApp();
+  app.run(`appLog('error', 'net',
+    'Authorization: Bearer abc.def-123',
+    'password=hunter2',
+    '{"token":"secret-value"}',
+    'звонок +79161234567')`);
+  const text = app.logs()[0].text;
+  assert.doesNotMatch(text, /abc\.def-123/, 'токен Authorization вырезан');
+  assert.doesNotMatch(text, /hunter2/, 'пароль вырезан');
+  assert.doesNotMatch(text, /secret-value/, 'token из JSON вырезан');
+  assert.doesNotMatch(text, /\+79161234567/, 'телефон вырезан');
+  assert.match(text, /Bearer \*\*\*/);
+  assert.match(text, /password=\*\*\*/);
+});
+
+test('одна запись не длиннее 2000 символов, циклические объекты не роняют журнал', () => {
+  const app = createApp();
+  app.run(`const loop = { name: 'объект' }; loop.self = loop; appLog('log', 'app', loop, 'x'.repeat(5000));`);
+  const logs = app.logs();
+  assert.equal(logs.length, 1);
+  assert.ok(logs[0].text.length <= 2000, 'запись обрезана до 2000 символов');
+  assert.match(logs[0].text, /циклическая ссылка/);
+});
+
+test('запрос к серверу пишется без query и без токенов', () => {
+  const app = createApp();
+  app.run(`__wtLogRequest({ method: 'get', path: '/api/v1/tabel/presence?objectId=7&token=abc', status: 200, ms: 120 })`);
+  const entry = app.logs()[0];
+  assert.equal(entry.src, 'net');
+  assert.match(entry.text, /^GET \/api\/v1\/tabel\/presence → 200 · 120 мс$/);
+  assert.doesNotMatch(entry.text, /objectId|token=abc/);
+});
+
+test('ошибка запроса попадает в журнал с серверным кодом', () => {
+  const app = createApp();
+  app.run(`__wtLogRequest({ method: 'POST', path: '/api/v1/shifts/join', status: 409, ms: 87, code: 'shift-closing' })`);
+  const entry = app.logs()[0];
+  assert.equal(entry.type, 'warn');
+  assert.equal(entry.src, 'net');
+  assert.match(entry.text, /POST \/api\/v1\/shifts\/join → 409 · 87 мс · код shift-closing/);
+});
+
+test('фильтр «Сеть» отбирает записи src:net, остальные не показывает', () => {
+  const view = { innerHTML: '', scrollTop: 0, scrollHeight: 0 };
+  const app = createApp({ view });
+  app.run("appLog('log', 'app', 'обычная запись'); __wtLogRequest({ method: 'GET', path: '/api/v1/session', status: 200, ms: 5 });");
+  app.run("consoleFilter('net')");
+  assert.match(view.innerHTML, /\[net\]/, 'у записи есть серая метка источника');
+  assert.match(view.innerHTML, /\/api\/v1\/session/);
+  assert.doesNotMatch(view.innerHTML, /обычная запись/, 'чужие записи скрыты');
+  app.run("consoleFilter('all')");
+  assert.match(view.innerHTML, /обычная запись/, 'фильтр «Все» возвращает журнал');
+});
+
+test('consoleShare без navigator.share копирует журнал и показывает тост', async () => {
+  const app = createApp();
+  app.run("appLog('error', 'shift', 'код shift-closing')");
+  await app.context.consoleShare();
+  assert.equal(app.clipboardCalls.length, 1, 'текст скопирован в буфер');
+  assert.match(app.clipboardCalls[0], /\[ERROR\] \[shift\] код shift-closing/);
+  assert.deepEqual(app.toasts.at(-1), { message: 'Журнал скопирован — вставьте в сообщение', isError: false });
+});
+
+test('consoleShare с navigator.share открывает системное «Поделиться»', async () => {
+  const shared = [];
+  const app = createApp({ share: async payload => { shared.push(payload); } });
+  app.run("appLog('log', 'net', 'GET /api/v1/line/snapshot → 200 · 15 мс')");
+  await app.context.consoleShare();
+  assert.equal(shared.length, 1);
+  assert.equal(shared[0].title, 'Журнал Самосвал');
+  assert.match(shared[0].text, /GET \/api\/v1\/line\/snapshot/);
+  assert.equal(app.toasts.length, 0, 'при успешном «Поделиться» тост не нужен');
+});
+
+test('отказ пользователя (AbortError) — молча выходим без ошибки и копии', async () => {
+  const app = createApp({ share: async () => { const error = new Error('отмена'); error.name = 'AbortError'; throw error; } });
+  app.run("appLog('log', 'app', 'запись')");
+  await app.context.consoleShare();
+  assert.equal(app.clipboardCalls.length, 0);
+  assert.equal(app.toasts.length, 0);
+});
+
+test('текст для отправки обрезается до 40 000 символов (последние записи)', async () => {
+  const app = createApp();
+  for (let i = 1; i <= 100; i += 1) {
+    app.run(`appLog('log', 'app', 'строка №${i} ' + 'я'.repeat(1000))`);
+  }
+  await app.context.consoleShare();
+  const text = app.clipboardCalls[0];
+  assert.ok(text.length <= 40000, `длина ${text.length} не больше 40 000`);
+  assert.ok(text.length > 35000, 'журнал не обрезан до пустоты');
+  assert.match(text, /строка №100/, 'в отправке есть последние записи');
+  assert.doesNotMatch(text, /строка №1 /, 'самые старые записи в лимит не попали');
+});
+
+test('очистка консоли стирает и сохранённый журнал', () => {
+  const app = createApp();
+  app.run("appLog('log', 'app', 'мусор')");
+  app.listeners.pagehide.forEach(fn => fn());
+  assert.ok(app.storage.has('wt_console_v1'));
+  app.run('consoleClear()');
+  assert.equal(app.logs().length, 0);
+  assert.equal(app.storage.has('wt_console_v1'), false);
+});
+
+// Слой запросов к серверу (synology/session-client.mjs) обязан отдавать в
+// журнал метод, путь, код ответа и время — иначе по присланному логу нельзя
+// понять, что именно ответил сервер.
+test('session-client пишет каждый запрос в журнал: метод, путь, код, время', async () => {
+  const { createNasClient } = await import('../../synology/session-client.mjs');
+  const calls = [];
+  const previous = globalThis.__wtLogRequest;
+  globalThis.__wtLogRequest = info => calls.push(info);
+  try {
+    const okResponse = {
+      ok: true, status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        format: 'samosval-session', version: 1, source: 'ubuntu', workspaceId: 'main_workspace',
+        identityReady: true,
+        profile: { uid: 'one', status: 'active', role: 'admin', deleted: false },
+        permissions: { tabs: ['line'], actions: [] }
+      }),
+      clone() { return this; }
+    };
+    const client = createNasClient({
+      baseUrl: 'https://samosval-test.iluxa.pro',
+      workspaceId: 'main_workspace',
+      getUser: () => ({ uid: 'one', getIdToken: async () => 'token' }),
+      fetchImpl: async () => okResponse
+    });
+    await client.readSession();
+    assert.equal(calls.length, 1, 'один запрос — одна запись в журнале');
+    const info = calls[0];
+    assert.equal(info.method, 'GET');
+    assert.equal(info.path, '/api/v1/session');
+    assert.equal(info.status, 200);
+    assert.equal(typeof info.ms, 'number');
+    assert.equal(info.code, undefined, 'успешный ответ без кода ошибки');
+
+    calls.length = 0;
+    const failing = createNasClient({
+      baseUrl: 'https://samosval-test.iluxa.pro',
+      workspaceId: 'main_workspace',
+      getUser: () => ({ uid: 'one', getIdToken: async () => 'token' }),
+      fetchImpl: async () => ({
+        ok: false, status: 409,
+        headers: { get: () => null },
+        json: async () => ({ error: 'shift-closing' }),
+        clone() { return this; }
+      })
+    });
+    await assert.rejects(failing.readSession(), { serverCode: 'shift-closing' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].status, 409);
+    assert.equal(calls[0].code, 'shift-closing', 'серверный код ошибки попадает в журнал');
+  } finally {
+    if (previous === undefined) delete globalThis.__wtLogRequest;
+    else globalThis.__wtLogRequest = previous;
+  }
+});

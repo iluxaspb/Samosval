@@ -81,7 +81,8 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
     const body=write?JSON.stringify(operation):undefined;
     const controller=new AbortController(); controllers.add(controller);
     const timer=setTimeout(()=>controller.abort(),timeoutMs);
-    let phase='credentials',httpStatus=0,responseType='';
+    let phase='credentials',httpStatus=0,responseType='',logCode='';
+    const startedAt=Date.now();
     const invalidResponse=problem=>{
       const error=new NasClientError('invalid-api-response',{status:httpStatus,retryable:true,uncertain:write});
       error.phase=phase;error.problem=problem;
@@ -141,16 +142,21 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
       if(controller.signal.aborted){
         if(controller.deliberateAbort){
           const aborted=new NasClientError('api-aborted',{retryable:true,uncertain:write});
-          aborted.phase=phase;aborted.message+=': '+phase;throw aborted;
+          aborted.phase=phase;aborted.message+=': '+phase;logCode='api-aborted';throw aborted;
         }
         const timeout=new NasClientError('api-timeout',{retryable:true,uncertain:write});
-        timeout.phase=phase;timeout.message+=': '+phase;throw timeout;
+        timeout.phase=phase;timeout.message+=': '+phase;logCode='api-timeout';throw timeout;
       }
-      if(error instanceof NasClientError)throw error;
+      if(error instanceof NasClientError){logCode=error.serverCode||error.code;throw error;}
       const failure=new NasClientError('api-unreachable',{retryable:true,uncertain:write});
       const detail=['Failed to fetch','Illegal invocation','Load failed'].includes(error?.message)?error.message:error?.name||'network-error';
-      failure.message+=': '+detail;throw failure;
-    }finally{clearTimeout(timer);controllers.delete(controller);}
+      failure.message+=': '+detail;logCode='api-unreachable';throw failure;
+    }finally{
+      clearTimeout(timer);controllers.delete(controller);
+      // Журнал админки: метод, путь без query, код ответа и время. Ни тел,
+      // ни заголовков, ни токенов — только метаданные запроса.
+      try{globalThis.__wtLogRequest?.({method:httpMethod,path,status:httpStatus,ms:Date.now()-startedAt,...(logCode?{code:logCode}:{})});}catch{}
+    }
   }
   function applyAuthority(session){
     const a=session?.authority;

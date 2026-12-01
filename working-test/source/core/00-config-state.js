@@ -11,34 +11,155 @@ const firebaseConfig = {
   // ==========================================
   // ВСТРОЕННАЯ КОНСОЛЬ ОТЛАДКИ
   // ==========================================
+  // Журнал живёт не только в памяти: последние записи сохраняются в
+  // localStorage, поэтому после перезагрузки страницы причина сбоя остаётся
+  // на месте. Пишутся не только ошибки, но и действия приложения: запросы к
+  // серверу, обрыв/восстановление связи, отказы заявок и смен.
   const appConsoleLogs = [];
-  const APP_CONSOLE_MAX = 500;
+  const APP_CONSOLE_MAX = 800;
+  const APP_CONSOLE_STORE_KEY = 'wt_console_v1';
+  const APP_CONSOLE_TEXT_MAX = 2000;
+  const APP_CONSOLE_SHARE_MAX = 40000;
+  const APP_CONSOLE_SAVE_GAP_MS = 2000;
   let consoleFilterMode = 'all';
+  let _consoleSaveTimer = null;
+  let _consoleLastSaveAt = 0;
   const _origConsoleLog = console.log.bind(console);
   const _origConsoleWarn = console.warn.bind(console);
   const _origConsoleError = console.error.bind(console);
   const _origConsoleInfo = console.info.bind(console);
 
-  function _addConsoleEntry(type, args) {
+  // Только текст: объекты сериализуются безопасно (без падения на циклических
+  // ссылках), секреты и телефоны вырезаются, запись обрезается до 2000 символов.
+  function _consoleJson(value) {
+    const seen = new WeakSet();
+    return JSON.stringify(value, (key, item) => {
+      if (typeof item === 'bigint') return String(item);
+      if (typeof item === 'object' && item !== null) {
+        if (seen.has(item)) return '[циклическая ссылка]';
+        seen.add(item);
+      }
+      return item;
+    });
+  }
+
+  function _consoleCleanText(value) {
+    let text;
+    if (typeof value === 'string') text = value;
+    else if (value instanceof Error) text = value.message + (value.stack ? '\n' + value.stack.split('\n').slice(1,3).join(' ') : '');
+    else if (typeof value === 'object' && value !== null) { try { text = _consoleJson(value); } catch(e) { text = String(value); } }
+    else text = String(value);
+    text = text
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/g, 'Bearer ***')
+      .replace(/"token"\s*:\s*"[^"]*"/g, '"token":"***"')
+      .replace(/\bpassword\s*=\s*[^\s&;]+/gi, 'password=***')
+      .replace(/\+7\d{10}\b/g, '+7**********');
+    return text;
+  }
+
+  function _consoleArgsText(args) {
+    const text = (args || []).map(_consoleCleanText).filter(part => part !== '').join(' ');
+    if (text.length > APP_CONSOLE_TEXT_MAX) return text.slice(0, APP_CONSOLE_TEXT_MAX - 1) + '…';
+    return text;
+  }
+
+  // --- сохранение журнала между перезагрузками ---
+  function _saveConsoleNow() {
     try {
-      const text = args.map(a => {
-        if (a instanceof Error) return a.message + (a.stack ? '\n' + a.stack.split('\n').slice(1,3).join(' ') : '');
-        if (typeof a === 'object' && a !== null) { try { return JSON.stringify(a); } catch(e) { return String(a); } }
-        return String(a);
-      }).join(' ');
-      appConsoleLogs.push({ type, text, ts: Date.now() });
+      localStorage.setItem(APP_CONSOLE_STORE_KEY, _consoleJson(appConsoleLogs));
+    } catch(e) {}
+  }
+  // Частая запись тормозит телефон, поэтому не чаще раза в 2 секунды.
+  // При уходе со страницы (beforeunload/pagehide) сохраняем принудительно.
+  function _scheduleConsoleSave() {
+    if (_consoleSaveTimer) return;
+    const wait = Math.max(0, APP_CONSOLE_SAVE_GAP_MS - (Date.now() - _consoleLastSaveAt));
+    _consoleSaveTimer = setTimeout(() => {
+      _consoleSaveTimer = null;
+      _consoleLastSaveAt = Date.now();
+      _saveConsoleNow();
+    }, wait);
+  }
+  function _flushConsoleSave() {
+    if (_consoleSaveTimer) { clearTimeout(_consoleSaveTimer); _consoleSaveTimer = null; }
+    _consoleLastSaveAt = Date.now();
+    _saveConsoleNow();
+  }
+  // Битый JSON не должен ронять приложение: молча начинаем с пустого журнала.
+  function _restoreConsole() {
+    try {
+      const raw = localStorage.getItem(APP_CONSOLE_STORE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!Array.isArray(saved)) return;
+      saved.forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const text = typeof item.text === 'string' ? item.text : '';
+        if (!text) return;
+        appConsoleLogs.push({
+          type: typeof item.type === 'string' && item.type ? item.type : 'log',
+          text: text.slice(0, APP_CONSOLE_TEXT_MAX),
+          ts: Number.isFinite(item.ts) ? item.ts : Date.now(),
+          src: typeof item.src === 'string' && item.src ? item.src : 'app'
+        });
+      });
       while (appConsoleLogs.length > APP_CONSOLE_MAX) appConsoleLogs.shift();
+    } catch(e) { appConsoleLogs.length = 0; }
+  }
+  _restoreConsole();
+  try {
+    window.addEventListener('beforeunload', _flushConsoleSave);
+    window.addEventListener('pagehide', _flushConsoleSave);
+  } catch(e) {}
+
+  function _pushConsoleEntry(type, src, text) {
+    try {
+      appConsoleLogs.push({ type, text, ts: Date.now(), src });
+      while (appConsoleLogs.length > APP_CONSOLE_MAX) appConsoleLogs.shift();
+      _scheduleConsoleSave();
       renderConsoleIfActive();
     } catch(e) {}
   }
 
-  console.log = function(...args) { _addConsoleEntry('log', args); _origConsoleLog.apply(console, args); };
-  console.warn = function(...args) { _addConsoleEntry('warn', args); _origConsoleWarn.apply(console, args); };
-  console.error = function(...args) { _addConsoleEntry('error', args); _origConsoleError.apply(console, args); };
-  console.info = function(...args) { _addConsoleEntry('info', args); _origConsoleInfo.apply(console, args); };
+  function _addConsoleEntry(type, args, src) {
+    _pushConsoleEntry(type, src || (type === 'error' ? 'error' : 'app'), _consoleArgsText(args));
+  }
 
-  window.addEventListener('error', (e) => { _addConsoleEntry('error', ['[Uncaught] ' + (e.message||'') + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'')]); });
-  window.addEventListener('unhandledrejection', (e) => { const r = e.reason; _addConsoleEntry('error', ['[Promise rejection] ' + (r?.message || r || 'unknown')]); });
+  // Публичный вход в журнал: appLog('log', 'net', 'GET /api/v1/shifts → 200').
+  function appLog(type, src, ...args) {
+    const text = _consoleArgsText(args);
+    if (!text) return '';
+    _pushConsoleEntry(String(type || 'log'), String(src || 'app'), text);
+    return text;
+  }
+  window.appLog = appLog;
+
+  console.log = function(...args) { _addConsoleEntry('log', args, 'app'); _origConsoleLog.apply(console, args); };
+  console.warn = function(...args) { _addConsoleEntry('warn', args, 'app'); _origConsoleWarn.apply(console, args); };
+  console.error = function(...args) { _addConsoleEntry('error', args, 'error'); _origConsoleError.apply(console, args); };
+  console.info = function(...args) { _addConsoleEntry('info', args, 'app'); _origConsoleInfo.apply(console, args); };
+
+  // Запросы к серверу: session-client.mjs зовёт это после каждого ответа или
+  // ошибки. Только метод, путь без query, код и время — ни тел, ни токенов.
+  function __wtLogRequest(info) {
+    try {
+      if (!info || typeof info !== 'object') return;
+      const method = String(info.method || 'GET').toUpperCase();
+      let path = String(info.path || '');
+      const cut = path.search(/[?#]/);
+      if (cut >= 0) path = path.slice(0, cut);
+      const status = Number(info.status) || 0;
+      const ms = Number.isFinite(info.ms) ? Math.max(0, Math.round(info.ms)) : 0;
+      const code = typeof info.code === 'string' ? info.code : '';
+      let text = method + ' ' + (path || '—') + ' → ' + (status ? status : 'нет ответа') + ' · ' + ms + ' мс';
+      if (code) text += ' · код ' + code;
+      appLog(status && status < 400 ? 'log' : 'warn', 'net', text);
+    } catch(e) {}
+  }
+  window.__wtLogRequest = __wtLogRequest;
+
+  window.addEventListener('error', (e) => { _addConsoleEntry('error', ['[Uncaught] ' + (e.message||'') + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'')], 'error'); });
+  window.addEventListener('unhandledrejection', (e) => { const r = e.reason; _addConsoleEntry('error', ['[Promise rejection] ' + (r?.message || r || 'unknown')], 'error'); });
 
   function renderConsoleIfActive() {
     const tabAdmin = document.getElementById('tab-admin');
@@ -48,28 +169,79 @@ const firebaseConfig = {
     renderConsole();
   }
 
+  // Фильтр «Все» показывает всё; остальные — по типу записи или по её
+  // источнику (кнопка «Сеть» отбирает записи с src:'net').
+  function _consoleMatches(entry, mode) {
+    if (mode === 'all') return true;
+    return entry.type === mode || entry.src === mode;
+  }
+
   function renderConsole() {
     const view = document.getElementById('consoleView');
     if (!view) return;
-    const filtered = consoleFilterMode === 'all' ? appConsoleLogs : appConsoleLogs.filter(l => l.type === consoleFilterMode);
+    const filtered = appConsoleLogs.filter(l => _consoleMatches(l, consoleFilterMode));
     if (!filtered.length) { view.innerHTML = '<div style="color:#475569; text-align:center; padding:20px; font-family:sans-serif;">Пусто</div>'; return; }
-    view.innerHTML = filtered.slice(-500).map(l => {
-      const color = l.type === 'error' ? '#f87171' : l.type === 'warn' ? '#fbbf24' : l.type === 'info' ? '#60a5fa' : '#94a3b8';
-      const icon = l.type === 'error' ? '❌' : l.type === 'warn' ? '⚠️' : l.type === 'info' ? 'ℹ️' : '›';
+    view.innerHTML = filtered.slice(-APP_CONSOLE_MAX).map(l => {
+      const color = l.type === 'error' ? '#f87171' : l.type === 'warn' ? '#fbbf24' : l.type === 'info' ? '#60a5fa' : l.type === 'net' ? '#7dd3fc' : '#94a3b8';
+      const icon = l.type === 'error' ? '❌' : l.type === 'warn' ? '⚠️' : l.type === 'info' ? 'ℹ️' : l.type === 'net' ? '⇄' : '›';
       const time = new Date(l.ts).toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
       const safeText = String(l.text).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-      return `<div style="color:${color}; border-bottom:1px solid #1e293b; padding:5px 0; word-break:break-all; user-select:text; font-family:'Courier New',monospace;"><span style="color:#475569; font-size:9px;">${time}</span> ${icon} ${safeText}</div>`;
+      const src = l.src && l.src !== 'app' ? `<span style="color:#64748b; font-size:9px;">[${String(l.src).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}]</span> ` : '';
+      return `<div style="color:${color}; border-bottom:1px solid #1e293b; padding:5px 0; word-break:break-all; user-select:text; font-family:'Courier New',monospace;"><span style="color:#475569; font-size:9px;">${time}</span> ${icon} ${src}${safeText}</div>`;
     }).join('');
     requestAnimationFrame(() => { view.scrollTop = view.scrollHeight; });
   }
 
-  function consoleClear() { appConsoleLogs.length = 0; renderConsole(); if (typeof showToastEl === 'function') showToastEl('🗑 Консоль очищена', false); }
+  // Текст журнала: время + тип + источник + текст. Для отправки берём только
+  // последние записи в пределах лимита, чтобы «Поделиться» не упало.
+  function _consoleText(list, limit) {
+    let text = list.map(l => {
+      const time = new Date(l.ts).toLocaleTimeString('ru-RU');
+      const src = l.src && l.src !== 'app' ? ` [${l.src}]` : '';
+      return `[${time}] [${String(l.type).toUpperCase()}]${src} ${l.text}`;
+    }).join('\n');
+    if (limit && text.length > limit) {
+      text = text.slice(text.length - limit);
+      const nl = text.indexOf('\n');
+      if (nl >= 0) text = text.slice(nl + 1);
+    }
+    return text;
+  }
+
+  function consoleClear() {
+    appConsoleLogs.length = 0;
+    try { localStorage.removeItem(APP_CONSOLE_STORE_KEY); } catch(e) {}
+    renderConsole();
+    if (typeof showToastEl === 'function') showToastEl('🗑 Консоль очищена', false);
+  }
   async function consoleCopy() {
-    const filtered = consoleFilterMode === 'all' ? appConsoleLogs : appConsoleLogs.filter(l => l.type === consoleFilterMode);
+    const filtered = appConsoleLogs.filter(l => _consoleMatches(l, consoleFilterMode));
     if (!filtered.length) { if (typeof showToastEl === 'function') showToastEl('Нечего копировать', true); return; }
-    const text = filtered.map(l => { const time = new Date(l.ts).toLocaleTimeString('ru-RU'); return `[${time}] [${l.type.toUpperCase()}] ${l.text}`; }).join('\n');
+    const text = _consoleText(filtered, 0);
     try { await navigator.clipboard.writeText(text); if (typeof showToastEl === 'function') showToastEl('📋 Скопировано в буфер', false); }
     catch(e) { if (typeof showToastEl === 'function') showToastEl('⚠️ Браузер заблокировал копирование', true); }
+  }
+  // «Отправить»: системное «Поделиться», а если его нет — копирование в буфер.
+  async function consoleShare() {
+    const filtered = appConsoleLogs.filter(l => _consoleMatches(l, consoleFilterMode));
+    if (!filtered.length) { if (typeof showToastEl === 'function') showToastEl('Нечего отправлять', true); return; }
+    const text = _consoleText(filtered, APP_CONSOLE_SHARE_MAX);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'Журнал Самосвал', text });
+        return;
+      } catch(e) {
+        // Пользователь передумал — молча выходим, без ошибки и без копии.
+        if (e && e.name === 'AbortError') return;
+        // Поделиться не получилось (нет жеста, запрет браузера) — копируем.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      if (typeof showToastEl === 'function') showToastEl('Журнал скопирован — вставьте в сообщение', false);
+    } catch(e) {
+      if (typeof showToastEl === 'function') showToastEl('Не удалось отправить журнал', true);
+    }
   }
   function consoleFilter(mode) {
     consoleFilterMode = mode;

@@ -551,6 +551,11 @@
         if (isNonEmptyString(input.code)) code = input.code;
         else if (isRecord(input.error) && isNonEmptyString(input.error.code)) code = input.error.code;
       }
+      // Отказ заявки/смены виден в журнале админки с серверным кодом — иначе
+      // по присланному логу нельзя понять, почему действие не прошло.
+      if (code && typeof root.appLog === 'function') {
+        try { root.appLog('error', 'shift', 'код ' + code); } catch (_) {}
+      }
       return messageFor(code);
     }
 

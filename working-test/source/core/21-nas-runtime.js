@@ -281,7 +281,7 @@
         if(typeof client.probe==='function')return await client.probe(15000);
         return await client.readSession();
       },
-      log:text=>{console.log(text);},
+      log:text=>{if(typeof appLog==='function')appLog('log','net',text);else console.log(text);},
       emit:(kind,detail)=>{
         try{window.dispatchEvent(new CustomEvent('samosval-working-test-connection',{detail:{kind,...detail}}));}catch(_){}
         if(kind==='offline'){
