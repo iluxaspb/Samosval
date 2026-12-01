@@ -287,8 +287,10 @@ test('окно диагностики: прокрутка и «Закрыть» 
                                 formatting.indexOf('function openDiagnosticsDialog('));
   assert.match(show, /openDiagnosticsDialog\(lines\.join/, 'диагностика идёт в окно, а не в appNotice');
   assert.doesNotMatch(show, /appNotice\(lines\.join/, 'прежнего уведомления больше нет');
-  // Панель разбора неподтверждённых изменений не должна накрывать диагностику.
-  assert.match(show, /rejected\.length&&typeof window!=='undefined'/, 'панель открывается только при реальных изменениях');
+  // Панель разбора неподтверждённых изменений не накрывает диагностику:
+  // решение владельца 01.12.2026 — после окна с отказом второго окна быть не
+  // должно, а пустой зелёный экран «все изменения подтверждены» тем более.
+  assert.doesNotMatch(show, /__wtShowUnsyncedPanel/, 'диагностика не открывает второе окно');
 
   const css = readFileSync(new URL('../styles/style-05.css', import.meta.url), 'utf8');
   assert.match(rule(css, '.wt-diag-body'), /overflow-y:\s*auto/, 'тело прокручивается');

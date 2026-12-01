@@ -1192,7 +1192,7 @@
           // Подтверждённая операция линии (прибытие, погрузка, ТТН,
           // направление) — пересчитываем материалы в Табеле текущей смены.
           queueLineMaterialsSync();
-          if(result.outcome==='rejected')showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(result.reason)));
+          if(result.outcome==='rejected')offlineRejectionPanel(op,result.reason);
         }catch(error){
           if(!live())return;
           // HTTP/auth/transport failures have no business receipt. Keep the intent.
@@ -1208,7 +1208,7 @@
             const reason=error.status===403?'permission-denied':(/^invalid-/.test(code)?code:'invalid-operation');
             offlineResolve(op.id,'rejected',reason);
             offlineProjectState();refreshLineViews();
-            showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(reason)));
+            offlineRejectionPanel(op,reason);
             continue;
           }
           if(error.retryable||error.uncertain)offlineTransportFailed(error);

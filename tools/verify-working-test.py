@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.5'
+REQUIRED_VERSION = '1.17.6'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -112,6 +112,10 @@ ALLOWED_NEW_FILES = {
     # своей смены мастером — браузерная проверка собранной страницы
     # (замечания владельца 01.12.2026).
     'tests/global/lobby-requests-browser.py',
+    # 1.17.6: один отказ — одно окно с «Понятно» и «Подробнее», прочтение
+    # снимает ошибку сразу (замечание владельца 01.12.2026 о трёх экранах на
+    # одну ошибку). Браузерная проверка собранной страницы.
+    'tests/global/rejection-window-browser.py',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

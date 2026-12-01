@@ -181,7 +181,11 @@
     if (required.some(source => !syncState.everConnected[source] || syncState.fromCache[source])) return {state:'init',text:'Данные из кеша. Ожидаем подтверждения сервера…'};
     if (pendingOps > 0 || queued > 0) return { state: 'syncing', text: `Синхронизация... (${pendingOps + queued})` };
     const failures=offlineUnreviewedFailures().length;
-    if(failures)return {state:'error',text:'Не подтверждено действий: '+failures+' · Нажмите индикатор для подробностей'};
+    // Коротко и без бегущей строки: подробности человек уже прочитал в окне с
+    // отказом, а старые записи разбираются в диагностике значка связи.
+    // noHint — не приписывать «нажмите для подробностей»: отказ снимается
+    // окном, а не индикатором (решение владельца 01.12.2026).
+    if(failures)return {state:'error',text:'Не подтверждено действий: '+failures,noHint:true};
     return { state: 'ok', text: 'Всё на сервере' };
   }
   // Третья (нулевая) строка шапки — единственное место для сообщений:
@@ -251,7 +255,7 @@
     // когда данные читаются. Тревожные состояния (ошибка загрузки, работа
     // локально) едут бегущей строкой.
     const quiet = st.state === 'ok' || st.state === 'degraded' || !currentUid;
-    headerSyncText = quiet ? '' : (st.state === 'error' ? st.text + ' · нажмите для подробностей' : st.text);
+    headerSyncText = quiet ? '' : (st.state === 'error' && !st.noHint ? st.text + ' · нажмите для подробностей' : st.text);
     headerSyncState = currentUid ? st.state : 'init';
     paintHeaderStatus();
     const conn = document.getElementById('hdrConnBtn');
@@ -284,16 +288,19 @@
     }
     openDiagnosticsDialog(lines.join('\n'));
     if(rejected.length) {
+      // Диагностика остаётся запасным путём для старых записей, накопленных до
+      // 1.17.6: их окно с отказом уже не покажет, а висеть в шапке они не
+      // должны. Обычный отказ снимает само окно с кнопками «Понятно» и
+      // «Подробнее» (решение владельца 01.12.2026).
       const all=offlineJournalRead();
       all.forEach(x=>{if(x.status==='rejected')x.reviewed=true;});
       offlineJournalWrite(all);
+      if(typeof updateSyncUI==='function')updateSyncUI();
     }
-    // Инструмент разбора неподтверждённых изменений (панель с кнопками
-    // «Повторить/Отбросить») открывается и отсюда, а не только из баннера
-    // обновления — но только когда такие изменения действительно есть.
-    // Раньше панель открывалась всегда и накрывала окно диагностики пустым
-    // экраном «все изменения подтверждены» (замечание владельца 01.12.2026).
-    if(rejected.length&&typeof window!=='undefined'&&typeof window.__wtShowUnsyncedPanel==='function'){try{window.__wtShowUnsyncedPanel();}catch(_){}}
+    // Панель «Неподтверждённые изменения» здесь больше НЕ открывается: владелец
+    // видел, как после «Диагностики» выходило второе окно с зелёным «все
+    // изменения подтверждены сервером». Панель осталась только в баннере
+    // обновления, где она и нужна.
   }
   // Окно диагностики. Данных много, и они не помещаются на экран телефона,
   // поэтому тело окна прокручивается пальцем, а «Закрыть» есть и сверху, и

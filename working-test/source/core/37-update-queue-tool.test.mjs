@@ -180,21 +180,22 @@ test('(ж) рантайм: ошибки отправки (кроме 400/409) з
     'nasAdminAction тоже фиксирует причину');
 });
 
-test('(з) автоматическое обновление: панель разбора остаётся доступной как диагностика (обе копии pwa.js)', () => {
+test('(з) автоматическое обновление: баннера и кнопки «Установить» нет (обе копии pwa.js)', () => {
   for (const pwa of [readSource('src/pwa.js'), readSource('../src/pwa.js')]) {
-    // Баннер и кнопка «Установить» удалены из основного пути (1.8.4): панель
-    // разбора больше не привязана к ним и живёт в showSyncDiagnostics.
     assert.doesNotMatch(pwa, /app-update-banner/, 'баннер обновления удалён');
     assert.doesNotMatch(pwa, /app-update-apply/, 'кнопка «Установить» удалена');
-    // Панель по-прежнему доступна из диагностики синхронизации.
   }
-  const formatting = readSource('core/03-formatting.js');
-  assert.match(formatting, /__wtShowUnsyncedPanel/, 'showSyncDiagnostics открывает панель (дублируется проверкой (и))');
 });
 
-test('(и) диагностика синхронизации открывает ту же панель', () => {
+test('(и) диагностика синхронизации НЕ открывает окно неподтверждённых изменений', () => {
+  // Решение владельца 01.12.2026: после окна с отказом («Понятно»/«Подробнее»)
+  // человек больше ничего не должен открывать. Раньше диагностика вдобавок
+  // показывала пустой зелёный экран «все изменения подтверждены».
   const formatting = readSource('core/03-formatting.js');
-  assert.match(formatting, /__wtShowUnsyncedPanel/, 'showSyncDiagnostics открывает панель');
+  assert.doesNotMatch(formatting, /__wtShowUnsyncedPanel/, 'второго окна после диагностики нет');
+  // Сам инструмент разбора остался доступен как отдельная панель.
+  const tool = readSource('core/37-update-queue-tool.js');
+  assert.match(tool, /window\.__wtShowUnsyncedPanel=showUnsyncedChangesPanel/, 'панель по-прежнему можно открыть явно');
 });
 
 test('(к) модуль подключён в сборку core', () => {

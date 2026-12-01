@@ -439,18 +439,58 @@
   // Панель длинных ошибок: одна на всё приложение, по центру экрана,
   // закрывается только кнопкой «Понятно» (без таймера и закрытия по клику
   // мимо панели).
-  function showErrorPanel(html) {
+  //
+  // Второй аргумент (решение владельца 01.12.2026): `details` — подробности,
+  // которые раскрываются в этой же панели кнопкой «Подробнее», `onRead` —
+  // «человек прочитал». Раньше отказ вроде «прибытие уже отметил другой
+  // оператор» висел в шапке, пока не зайдёшь в «Онлайн» → «Диагностика» и не
+  // пролистаешь вниз; теперь достаточно прочитать окно и нажать любую кнопку.
+  function showErrorPanel(html, options) {
+    const opts = options || {};
     let panel = document.getElementById('errorPanel');
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'errorPanel';
       panel.className = 'error-panel';
       panel.setAttribute('role', 'alert');
-      panel.innerHTML = '<div class="error-panel-text"></div><button type="button" class="btn btn-secondary error-panel-close">Понятно</button>';
-      panel.querySelector('.error-panel-close').addEventListener('click', () => panel.classList.remove('open'));
+      panel.innerHTML = '<div class="error-panel-text"></div>'
+        + '<div class="error-panel-details" hidden></div>'
+        + '<div class="error-panel-actions">'
+        + '<button type="button" class="btn btn-secondary error-panel-more" hidden>Подробнее</button>'
+        + '<button type="button" class="btn btn-secondary error-panel-close">Понятно</button>'
+        + '</div>';
+      // Слушатели ставятся один раз на всю жизнь панели: она переиспользуется.
+      const readOnce = () => {
+        if (panel.dataset.read === '1') return;
+        panel.dataset.read = '1';
+        const callback = panel.__wtOnRead;
+        panel.__wtOnRead = null;
+        if (typeof callback === 'function') { try { callback(); } catch (_) { /* не критично */ } }
+      };
+      panel.querySelector('.error-panel-close').addEventListener('click', () => {
+        readOnce();
+        panel.classList.remove('open');
+      });
+      panel.querySelector('.error-panel-more').addEventListener('click', () => {
+        // «Подробнее» не закрывает окно: человек ещё читает. Но ошибка уже
+        // считается прочитанной — строка в шапке гаснет сразу.
+        readOnce();
+        const box = panel.querySelector('.error-panel-details');
+        if (box) box.hidden = !box.hidden;
+      });
       document.body.appendChild(panel);
     }
     panel.querySelector('.error-panel-text').innerHTML = html;
+    const details = panel.querySelector('.error-panel-details');
+    const more = panel.querySelector('.error-panel-more');
+    const hasDetails = typeof opts.details === 'string' && opts.details.length > 0;
+    if (details) {
+      details.innerHTML = hasDetails ? opts.details : '';
+      details.hidden = true;
+    }
+    if (more) more.hidden = !hasDetails;
+    panel.dataset.read = '0';
+    panel.__wtOnRead = typeof opts.onRead === 'function' ? opts.onRead : null;
     panel.classList.add('open');
   }
   function showError(msg) {

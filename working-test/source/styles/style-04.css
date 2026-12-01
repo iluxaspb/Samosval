@@ -590,6 +590,13 @@
     }
     .error-panel.open { transform: translate(-50%, -50%) scale(1); opacity: 1; pointer-events: auto; }
     .error-panel-text { white-space: pre-wrap; }
+    .error-panel-details {
+      border-top: 1px solid var(--border, #334155);
+      padding-top: 10px; font-size: 12px; line-height: 1.6;
+      color: var(--muted, #94a3b8); white-space: pre-wrap;
+    }
+    .error-panel-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    .error-panel .error-panel-more { flex-shrink: 0; }
     .error-panel-tech { font-size: 11px; opacity: .7; margin-top: 6px; word-break: break-all; }
     .error-panel .error-panel-close { flex-shrink: 0; }
 

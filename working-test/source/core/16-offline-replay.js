@@ -106,7 +106,7 @@
     if(!prepared.ok){
       offlineResolve(op.id,'rejected',prepared.code,{deadLetter:true});
       offlineProjectState();refreshLineViews();
-      showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(prepared.code)));
+      offlineRejectionPanel(op,prepared.code);
       return null;
     }
     return offlineCommandWire(op,prepared.envelope);
@@ -362,6 +362,74 @@
       // владеет данными, а вечный рост журнала переполнял память телефона.
     }
   }
+
+  // «Человек прочитал» (решение владельца 01.12.2026). Раньше отказ вроде
+  // «прибытие уже отметил другой оператор» висел в шапке бегущей строкой, пока
+  // не зайдёшь в «Онлайн» → «Диагностика» и не пролистаешь вниз: только там
+  // ставился флаг reviewed. Теперь ошибку снимает само окно с отказом.
+  function offlineMarkReviewed(ids){
+    const list=Array.isArray(ids)?ids:[ids];
+    const all=offlineJournalRead();
+    let touched=false;
+    all.forEach(x=>{
+      if(x&&list.indexOf(x.id)>=0&&x.status==='rejected'&&!x.reviewed){x.reviewed=true;touched=true;}
+    });
+    if(touched){
+      try{offlineJournalWrite(all);}catch(_){/* журнал не критичен для показа */}
+      if(typeof updateSyncUI==='function')updateSyncUI();
+    }
+    return touched;
+  }
+
+  const OFFLINE_ACTION_TITLES={arrive:'прибытие на объект',load:'погрузка',ttn:'отметка ТТН',reset:'сброс таймера','no-return':'больше не приедет',direction:'направление'};
+
+  // Подробности отказа для кнопки «Подробнее»: что за самосвал, что именно уже
+  // сделано, кто и во сколько, и что стало с рейсом. Ничего лишнего: только
+  // то, что человеку нужно понять, почему его действие не засчитано.
+  function offlineFailureDetails(op){
+    if(!op||!op.id)return '';
+    const truck=findTruck(op.truckId);
+    const built=truck?(String(truck.brand||'')+' '+String(truck.number||'')).trim():'';
+    const name=String(op.truckName||built||truckName(op.truckId)||'').trim();
+    const st=(state.truckStatus&&state.truckStatus[op.truckId])||{};
+    const clock=value=>{const n=Number(value);return n>0?new Date(n).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';};
+    const lines=[];
+    if(name)lines.push('Самосвал: '+escapeHtml(name));
+    lines.push('Действие: '+escapeHtml(OFFLINE_ACTION_TITLES[op.type]||op.type||'—'));
+    // Кто уже сделал — по типу действия, иначе по последнему действию в статусе.
+    const actor=op.type==='ttn'?st.ttnBy:(op.type==='load'?st.lastLoadBy:(op.type==='arrive'?st.arriveBy:null));
+    const actorAt=op.type==='ttn'?null:(op.type==='load'?st.lastLoadTimestamp:st.arriveTimestamp);
+    if(actor)lines.push('Сделал: '+escapeHtml(actor)+(clock(actorAt)?' · '+clock(actorAt):''));
+    lines.push('Ваше действие: не отправлено, рейс не добавлен');
+    // Состояние на сервере — коротко, по фактам статуса.
+    const server=[];
+    if(st.arriveStatus)server.push('прибытие отмечено'+(clock(st.arriveTimestamp)?' в '+clock(st.arriveTimestamp):''));
+    if(Number(st.lastLoadTimestamp||0)>0)server.push('погрузка была в '+clock(st.lastLoadTimestamp));
+    if(st.ttnStatus===true)server.push('ТТН отмечена');
+    if(st.noReturn===true)server.push('самосвал больше не приедет');
+    if(server.length)lines.push('Состояние на сервере: '+escapeHtml(server.join(', ')));
+    return lines.join('\n');
+  }
+
+  // Одно окно на отказ вместо трёх шагов: короткий текст, «Понятно» и
+  // «Подробнее». Любая кнопка = «прочитал», ошибка снимается сразу.
+  //
+  // Отказы могут прийти подряд (несколько действий в очереди): окно одно,
+  // поэтому id копятся здесь и снимаются все сразу при первом отклике —
+  // иначе второй отказ перекрывал бы первый и тот висел бы в шапке вечно.
+  let offlinePendingRejectionIds=[];
+  function offlineRejectionPanel(op,reason){
+    const id=op&&op.id;
+    if(id&&offlinePendingRejectionIds.indexOf(id)<0)offlinePendingRejectionIds.push(id);
+    showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(reason)),{
+      details:offlineFailureDetails(op),
+      onRead:function(){
+        const ids=offlinePendingRejectionIds.slice();
+        offlinePendingRejectionIds=[];
+        if(ids.length)offlineMarkReviewed(ids);
+      }
+    });
+  }
   // Квота localStorage: панель по центру экрана с человеческим текстом;
   // техническая причина — мелким текстом внутри панели (класс error-panel-tech),
   // а не в заголовке. Флаг storageQuota ставит offlineJournalWrite после
@@ -555,7 +623,7 @@
               }
             }
             offlineNotifyAccepted(op,result).catch(e=>console.warn('[offline effects]',e));
-          }else showErrorPanel('⚠️ '+escapeHtml(offlineReasonLabel(result.reason)));
+          }else offlineRejectionPanel(op,result.reason);
         }catch(e){
           if(e.code==='auth-session-stale')break;
           if(offlineTransportError(e)){offlineTransportFailed(e);break;}
@@ -564,7 +632,7 @@
           offlineResolve(op.id,'rejected',verdict.code,{deadLetter:verdict.deadLetter,details:verdict.details});offlineProjectState();refreshLineViews();
           const label=e.message||offlineReasonLabel(verdict.code);
           showToastEl('⚠️ Офлайн-действие отклонено: '+escapeHtml(label),true);
-          showErrorPanel('⚠️ Офлайн-действие отклонено: '+escapeHtml(label));
+          offlineRejectionPanel(op,verdict.code);
         }
       }
     }finally{
