@@ -131,6 +131,15 @@ export async function assertChatWrite(pool,uid){
   return true;
 }
 
+// Нужен ли файл после неудачной регистрации: если на его sha256 не ссылается
+// ни одна строка вложений, маршрут убирает файл с диска. Без этого отказ
+// (конфликт id, отказ прав) оставлял бы на диске файл, который никто не
+// найдёт и не удалит.
+export async function chatFileUnused(pool,sha256){
+  if(!SHA256.test(String(sha256||'')))return false;
+  return (await pool.query('SELECT 1 FROM chat_attachments WHERE workspace_id=$1 AND sha256=$2 LIMIT 1',[WS,sha256])).rowCount===0;
+}
+
 // Регистрация загруженного файла. Строка живёт без сообщения, пока клиент не
 // отправит его: GET /api/v1/chat/files/<id> уже может отдать файл.
 export async function registerChatFile(pool,uid,input){

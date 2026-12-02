@@ -29,7 +29,7 @@ import {submitArchive} from './archive-store.mjs';
 import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
-import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite} from './chat-store.mjs';
+import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused} from './chat-store.mjs';
 import {writeChatFile,openChatFile,removeChatFile} from './chat-files.mjs';
 import {normalizeChatFile} from './chat-rules.mjs';
 import {pushConfigured,pushPublicKey,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
@@ -490,7 +490,15 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // Право записи — до чтения тела: отказ не должен оставлять файл на диске.
       await assertChatWrite(pool,uid);
       const saved=await writeChatFile(req,{bytes:declared.bytes});
-      const file=await registerChatFile(pool,uid,{...declared,sha256:saved.sha256});
+      let file;
+      try{
+        file=await registerChatFile(pool,uid,{...declared,sha256:saved.sha256});
+      }catch(error){
+        // Регистрация не удалась (конфликт id): файл уже на диске, но на него
+        // никто не ссылается — убираем, иначе он останется мусором навсегда.
+        if(await chatFileUnused(pool,saved.sha256).catch(()=>false))await removeChatFile(saved.sha256);
+        throw error;
+      }
       return send(res,200,file);
     }catch(e){
       if(['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET','ERR_STREAM_DESTROYED'].includes(e?.code))return send(res,400,{error:'incomplete-upload'});

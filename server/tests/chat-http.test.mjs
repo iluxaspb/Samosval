@@ -104,7 +104,15 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   // Наблюдатель без tab_chat не читает и файл.
   assert.equal((await api('viewer','GET','/api/v1/chat/files/'+attachmentId)).status,403);
 
-  // 3.1. Право записи проверяется до чтения тела. Иначе отказ приходил бы уже
+  // 3.1. Конфликт id вложения (тот же id, другое содержимое) — 409, и файл,
+  // который уже лёг на диск, не остаётся там навсегда.
+  const conflictData=Buffer.from('другое содержимое под тем же id вложения');
+  const beforeConflict=await filesSnapshot(filesRoot);
+  const conflict=await upload('master',{'X-Chat-File-Id':attachmentId,'X-Chat-File-Name':encodeURIComponent('другое.png'),'X-Chat-File-Mime':'image/png','X-Chat-File-Bytes':String(conflictData.length)},[conflictData]);
+  assert.equal(conflict.status,409,conflict.text);
+  assert.deepEqual(await filesSnapshot(filesRoot),beforeConflict,'конфликт id не должен оставлять файл на диске');
+
+  // 3.2. Право записи проверяется до чтения тела. Иначе отказ приходил бы уже
   // после того, как байты легли на диск: читатель без chat_write мог бы
   // забивать диск мусором, на который никто не ссылается.
   // Содержимое отличается от уже загруженного: иначе дедупликация по sha256
