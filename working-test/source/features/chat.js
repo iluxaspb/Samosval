@@ -16,7 +16,7 @@
 (function (root) {
   'use strict';
 
-  const POLL_MS = 3000;              // опрос ленты, пока вкладка открыта
+  const POLL_MS = 3000;              // опрос ленты, пока чат открыт
   const PAGE_LIMIT = 50;             // сколько сообщений просим за раз
   const MAX_TEXT = 4000;             // предел текста, как у сервера
   const MAX_ATTACH = 5;              // вложений в одном сообщении
@@ -40,7 +40,7 @@
   let unread = 0;
   let loaded = false;      // первая загрузка ленты состоялась
   let loading = false;     // запрос ленты уже идёт
-  let shown = false;       // вкладка «Чат» открыта
+  let shown = false;       // чат открыт: лента на экране и опрос идёт
   let sending = false;
   let pollTimer = 0;
   let pendingFiles = [];   // выбранные файлы, ещё не загруженные
@@ -836,6 +836,16 @@
     return api && typeof api.open === 'function' && typeof api.close === 'function' ? api : null;
   }
 
+  // Исходный switchTab — тот, что был до нашей обёртки. Нужен, когда модуля
+  // окна в сборке нет: тогда чат открывается прежним способом, обычной вкладкой.
+  let plainSwitchTab = null;
+
+  // Права загружены? Пока нет, штатный switchTab показывает «Подождите, идёт
+  // загрузка прав…», а не молча отказывает. Признак тот же, что у whenReady.
+  function permsReady() {
+    return !!(document.body && document.body.dataset && document.body.dataset.permsReady === '1');
+  }
+
   // Показать ленту и включить опрос. Это прежнее тело open() без проверки прав:
   // показом теперь командует окно, а лента отвечает на его событие.
   function show() {
@@ -853,11 +863,16 @@
 
   // Открыть чат: теперь это окно поверх текущего экрана, а не вкладка. Ленту
   // включит событие wt-chat-window. Без модуля окна (старая сборка) остаётся
-  // прежнее поведение — показываем вкладку с лентой сами.
+  // прежнее поведение: вкладку открываем штатным switchTab, ленту — сами.
   function open() {
+    // Права ещё грузятся: человек должен увидеть причину, а не тишину.
+    if (!permsReady()) { fail('Подождите, идёт загрузка прав...'); return; }
     if (!hasAccess()) { setStatus('Нет доступа к чату', true); stop(); return; }
     const api = windowApi();
     if (api) { api.open(); return; }
+    if (plainSwitchTab) {
+      try { plainSwitchTab('chat', null); } catch (error) { /* откроется кнопкой меню */ }
+    }
     show();
   }
 
@@ -889,14 +904,20 @@
   function hookSwitch() {
     const original = root.switchTab;
     if (typeof original !== 'function' || original.__chatHooked) return;
+    plainSwitchTab = original;
     const wrapped = function (name) {
       if (name === 'chat' && windowApi()) {
+        // Права ещё грузятся: показываем ту же подсказку, что и штатный
+        // switchTab, и окно не открываем — иначе нажатие на иконку молчало бы.
+        if (!permsReady()) { fail('Подождите, идёт загрузка прав...'); return; }
         try { open(); } catch (error) { console.warn('[chat] окно', error && error.message); }
         return;
       }
       const result = original.apply(this, arguments);
       try {
-        if (name === 'chat') open();
+        // Проверку прав сделал штатный switchTab выше, второй раз не повторяем:
+        // просто включаем ленту у уже открытой вкладки.
+        if (name === 'chat') show();
         else if (shown) leave();
       } catch (error) { console.warn('[chat] вкладка', error && error.message); }
       return result;
@@ -978,7 +999,7 @@
     paintPush();
     paintStaged();
     prime();
-    if (root.location && root.location.hash === '#chat' && hasAccess()) {
+    if (root.location && root.location.hash === '#chat') {
       try { open(); } catch (error) { /* откроется иконкой */ }
     }
   });
