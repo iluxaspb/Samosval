@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  parseNotes, parseTabs, parseModules, buildMap, validateMap, indexMap, EXTRA_SCREENS,
+  parseNotes, parseTabs, parseModules, buildMap, validateMap, indexMap, mapsMatch, EXTRA_SCREENS,
 } from './app-map.mjs';
 
 test('parseNotes: экраны и элементы, списки через запятую', () => {
@@ -109,4 +109,16 @@ test('indexMap: элемент по id, элементы по экрану', () 
   assert.deepEqual(index.byScreen('line').map((e) => e.id), ['a', 'b']);
   assert.deepEqual(index.byScreen('report').map((e) => e.id), ['b']);
   assert.deepEqual(index.ids(), ['a', 'b']);
+});
+
+test('mapsMatch: время и commit сборки не считаются расхождением', () => {
+  const base = {
+    schema: 1, generated_at: '2026-12-02T00:00:00Z', baseline_commit: 'aaa',
+    tabs: ['line'], screens: [], elements: [], modules: [],
+  };
+  // Сразу после коммита карта получает новые отметки — это не рассинхрон.
+  assert.equal(mapsMatch(base, {...base, generated_at: '2026-12-02T10:00:00Z', baseline_commit: 'bbb'}), true);
+  // А настоящее изменение содержимого — рассинхрон.
+  assert.equal(mapsMatch(base, {...base, tabs: ['line', 'report']}), false);
+  assert.equal(mapsMatch(base, {...base, screens: [{id: 'line'}]}), false);
 });

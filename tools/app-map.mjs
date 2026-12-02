@@ -191,6 +191,15 @@ export function indexMap(map) {
   };
 }
 
+// Сравнение собранной карты с файлом на диске: смотрим только содержимое.
+// Время сборки и commit, на котором карта собрана, — отметки «когда и от чего»;
+// они меняются при каждом запуске и к рассинхрону карты с кодом отношения не
+// имеют. Иначе проверка краснела бы сразу после каждого коммита карты.
+export function mapsMatch(current, built) {
+  const content = (value) => JSON.stringify({...value, generated_at: '', baseline_commit: ''});
+  return content(current) === content(built);
+}
+
 async function readSources(repo = REPO) {
   const [notesText, modulesText, shellText] = await Promise.all([
     readFile(path.join(repo, NOTES_FILE), 'utf8'),
@@ -226,10 +235,7 @@ async function main() {
       current = null;
     }
     if (!current) problems.push('working-test/app-map.json не собран — запусти tools/app-map.mjs');
-    else {
-      const strip = (value) => JSON.stringify({...value, generated_at: ''});
-      if (strip(current) !== strip(map)) problems.push('working-test/app-map.json устарел — запусти tools/app-map.mjs');
-    }
+    else if (!mapsMatch(current, map)) problems.push('working-test/app-map.json устарел — запусти tools/app-map.mjs');
   }
 
   if (problems.length) {
