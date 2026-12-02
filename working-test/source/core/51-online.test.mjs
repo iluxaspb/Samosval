@@ -137,6 +137,34 @@ function sampleOverview() {
   };
 }
 
+// Жалоба №5 (02.12.2026): администратор открыт в двух сменах сразу, других
+// людей нет — значок связи рисовал «2». Один человек не может быть двумя.
+function doubleShiftOverview() {
+  return {
+    format: 'samosval-presence-overview',
+    version: 1,
+    readAt: EVENING,
+    shifts: [
+      {
+        shiftId: 'shift_a', objectName: 'Сетевая ул.', shiftKind: 'day', workDate: '2026-12-01',
+        online: 1,
+        members: [
+          { uid: 'admin_1', name: 'Илья', role: 'admin', online: true, lastSeenAt: EVENING }
+        ]
+      },
+      {
+        shiftId: 'shift_b', objectName: 'Объект 2', shiftKind: 'night', workDate: '2026-12-01',
+        online: 1,
+        members: [
+          { uid: 'admin_1', name: 'Илья', role: 'admin', online: true, lastSeenAt: EVENING },
+          { uid: 'u2', name: 'Пётр', role: 'master', online: false, lastSeenAt: NOON }
+        ]
+      }
+    ],
+    outside: []
+  };
+}
+
 function makeTimers() {
   const intervals = [];
   return {
@@ -242,6 +270,36 @@ test('счётчик онлайна берётся у сервера, а без 
     outside: []
   }, EVENING);
   assert.equal(withoutCount[0].online, 2);
+});
+
+// Общее число людей онлайн (жалоба №5, 02.12.2026): считается ЧЕЛОВЕК, а не
+// строки смен. Внутри группы счёт остаётся посменным — там вопрос «сколько
+// людей в этой смене», и ответ правильный.
+test('общее число онлайн: один человек в двух сменах считается один раз', () => {
+  const groups = online.buildGroups(doubleShiftOverview(), EVENING);
+  assert.equal(groups[0].online, 1, 'число в группе смены не меняется');
+  assert.equal(groups[1].online, 1);
+  assert.equal(online.uniqueOnlineCount(groups), 1, 'Илья один, хотя в двух сменах');
+});
+
+test('общее число онлайн: офлайн не считается, без uid люди не сливаются', () => {
+  assert.equal(online.uniqueOnlineCount(online.buildGroups(sampleOverview(), EVENING)), 2);
+  const anonymous = online.buildGroups({
+    shifts: [
+      { shiftId: 's1', members: [{ name: 'Без имени', online: true }] },
+      {
+        shiftId: 's2',
+        members: [
+          { name: 'Без имени', online: true },
+          { name: 'Тоже без имени', online: false }
+        ]
+      }
+    ],
+    outside: []
+  }, EVENING);
+  assert.equal(online.uniqueOnlineCount(anonymous), 2, 'без uid отличить людей нельзя');
+  assert.equal(online.uniqueOnlineCount([]), 0);
+  assert.equal(online.uniqueOnlineCount(null), 0);
 });
 
 test('чужой формат ответа не принимается за список', () => {
@@ -605,6 +663,38 @@ test('значок получает число онлайн без открыт�
   assert.deepEqual(counts, [2], 'счёт посчитан фоном');
   assert.equal(built.screen.isOpen(), false, 'лист не открывался');
   assert.equal(byClass(built.mount, 'online-panel').length, 0, 'лист не рисовался');
+});
+
+// Жалоба №5 (02.12.2026): один человек в двух сменах удваивал число в значке,
+// потому что счёт складывался из чисел групп. Значок обязан считать людей.
+test('значок связи: человек в двух сменах не удваивает число людей', async () => {
+  const counts = [];
+  const built = makeScreen({
+    transport: {
+      readPresenceOverview: () => Promise.resolve({ ok: true, overview: doubleShiftOverview() }),
+      presenceHeartbeat: () => Promise.resolve({ ok: true })
+    },
+    onCount: total => counts.push(total)
+  });
+  built.screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(counts, [1], 'один человек в двух сменах не удваивает число');
+});
+
+test('открытый лист отдаёт наружу то же число людей, что и фон', async () => {
+  const counts = [];
+  const built = makeScreen({
+    transport: {
+      readPresenceOverview: () => Promise.resolve({ ok: true, overview: doubleShiftOverview() }),
+      presenceHeartbeat: () => Promise.resolve({ ok: true })
+    },
+    onCount: total => counts.push(total)
+  });
+  built.screen.open();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(counts[counts.length - 1], 1, 'значок считает людей');
+  assert.equal(texts(built.mount, 'online-chip').join('|'), '1 онлайн|1 онлайн',
+    'внутри группы счёт остаётся по смене');
 });
 
 test('фон обновляет счёт по таймеру, а не только один раз', async () => {

@@ -3,7 +3,8 @@
 //
 // Клиент ничего не решает сам: кто онлайн, кого видно и в какой смене человек
 // работает — это приходит с сервера (GET /api/v2/presence/overview). Экран
-// только раскладывает ответ по группам, считает онлайновых для подписи группы
+// только раскладывает ответ по группам, считает онлайновых для подписи группы,
+// общее число людей для значка связи (уникальные люди, а не строки смен)
 // и рисует строки «Иван · Прораб · онлайн» / «Пётр · Мастер · был в 12:40».
 // Наблюдателя и права видимости фильтрует сервер — здесь таких правил нет.
 //
@@ -137,6 +138,29 @@
     if (isRecord(row) && Number.isSafeInteger(row.online) && row.online >= 0) return row.online;
     const list = Array.isArray(members) ? members : membersOf(row);
     return list.filter(member => member.online === true).length;
+  }
+
+  // Общее число людей онлайн для значка связи. Считаем ЛЮДЕЙ, а не строки
+  // смен: один человек в двух сменах — это один человек (жалоба №5,
+  // 02.12.2026). Внутри группы счёт остаётся посменным (`onlineCountOf`),
+  // потому что там вопрос «сколько людей в этой смене». Человек без uid
+  // считается отдельно: без идентификатора двух людей не отличить друг от
+  // друга, а слить их в одного было бы новой неправдой.
+  function uniqueOnlineCount(groups) {
+    const seen = new Set();
+    let anonymous = 0;
+    (Array.isArray(groups) ? groups : []).forEach(group => {
+      if (!isRecord(group) || !Array.isArray(group.people)) return;
+      group.people.forEach(person => {
+        if (!isRecord(person) || person.online !== true) return;
+        if (!isNonEmptyString(person.uid)) {
+          anonymous += 1;
+          return;
+        }
+        seen.add(person.uid);
+      });
+    });
+    return seen.size + anonymous;
   }
 
   // Ответ сервера в понятную модель. Пустой список — это честный ответ
@@ -857,10 +881,10 @@
       state.readAt = overview.readAt || Number(now()) || null;
       state.error = '';
       // Наружу — только общее число людей онлайн: его показывает значок связи
-      // в шапке (решение владельца 01.12.2026).
-      let total = 0;
-      state.groups.forEach(group => { total += Number(group.online) || 0; });
-      publishCount(total);
+      // в шапке (решение владельца 01.12.2026). Считаем уникальных людей, а не
+      // сумму по сменам: один человек в двух сменах не превращается в двоих
+      // (жалоба №5, 02.12.2026).
+      publishCount(uniqueOnlineCount(state.groups));
       return true;
     }
 
@@ -964,10 +988,7 @@
     }
 
     function countOf(overview) {
-      const groups = buildGroups(overview, now());
-      let total = 0;
-      groups.forEach(group => { total += Number(group.online) || 0; });
-      return total;
+      return uniqueOnlineCount(buildGroups(overview, now()));
     }
 
     function publishCount(total) {
@@ -1183,6 +1204,7 @@
     dateShort: dateShort,
     roleLabel: roleLabel,
     onlineCountOf: onlineCountOf,
+    uniqueOnlineCount: uniqueOnlineCount,
     REFRESH_MS: REFRESH_MS,
     HEARTBEAT_MS: HEARTBEAT_MS,
     PRESENCE_FORMAT: PRESENCE_FORMAT,
