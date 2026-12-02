@@ -55,9 +55,12 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 122 = 121 + the bug-report rules unit root (кнопка 🐞, migration 039).
   // 125 = 122 + the bug event log roots (миграция 042: схема ленты, модуль
   // событий) and the honest-publish unit root (решение владельца 02.12.2026).
-  assert.equal(discovery.roots.length, 125);
+  // 126 = 125 + the bug operation event root (события из кнопок владельца,
+  // миграция 042, шаг 7 плана прозрачности).
+  assert.equal(discovery.roots.length, 126);
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-store-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-publish-state.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/lobby-sections-rules.test.mjs'));

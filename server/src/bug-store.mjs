@@ -1,7 +1,12 @@
 import {createHash} from 'node:crypto';
 import {fail} from './tabel-access.mjs';
 import {normalizeBugReport,normalizeBugOperation,bugRateLimit,isBugReporterAllowed,STATUSES,ARCHIVE_STATUSES,CATEGORIES} from './bug-rules.mjs';
+import {recordBugEvent} from './bug-events.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
+// Короткий текст жалобы для ленты. Копируется в событие навсегда: жалоба из
+// архива удаляется через 7 дней, а лента живёт 30, и без копии в ней остались
+// бы строки «№ —» без названия.
+const shortMessage=message=>String(message||'').slice(0,60);
 const profile=async(client,uid,lock='')=>(await client.query('SELECT uid,email,display_name,role,status,profile FROM app_users WHERE uid=$1 '+lock,[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 // Номер жалобы не хранится в таблице (см. комментарий миграции 039): это её
@@ -233,6 +238,10 @@ export async function bugOperation(pool,uid,input){
     }
     const actorName=actor.display_name;
     const nowIso=new Date().toISOString();
+    // Одна строка ленты на операцию. Пишется в этой же транзакции: если
+    // UPDATE откатится, лента не соврёт о том, чего не случилось.
+    const event=(kind,title,detail=null)=>recordBugEvent(client,{reportId:op.reportId,reportNumber:number,
+      reportTitle:shortMessage(target.message),kind,title,detail,actorUid:uid,actorName});
     const decision=extra=>({type:op.type,by:uid,byName:actorName,at:nowIso,note:op.note||'',...extra});
     let result;
     if(op.type==='bug.analyze'||op.type==='bug.launch'||op.type==='bug.rework'){
@@ -247,6 +256,9 @@ export async function bugOperation(pool,uid,input){
                 decision=coalesce(decision,'{}'::jsonb)||$4::jsonb
           WHERE workspace_id=$1 AND report_id=$2`,
         [WS,op.reportId,next,JSON.stringify(decision(extra))]);
+      if(op.type==='bug.analyze')await event('analyze','Владелец отправил на анализ');
+      else if(op.type==='bug.launch')await event('launch','Владелец запустил работу');
+      else await event('rework','Возвращено на доработку',op.note||null);
       result={reportId:op.reportId,status:next};
     }else if(op.type==='bug.release'){
       // Решение владельца: публикацию выполняет та же служба отдельной сессией
@@ -255,7 +267,8 @@ export async function bugOperation(pool,uid,input){
         `UPDATE bug_reports SET status='released',work_state='idle',updated_at=now(),
                 decision=$3::jsonb
           WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,JSON.stringify(decision({publish:{requested:true,done:false}}))]);
+        [WS,op.reportId,JSON.stringify(decision({publish:{requested:true,done:false,state:'requested',at:nowIso}}))]);
+      await event('release_requested','Выпуск запрошен');
       result={reportId:op.reportId,status:'released'};
     }else if(op.type==='bug.done'||op.type==='bug.reject'){
       // «Сделано» и «Отклонить» уводят жалобу с глаз в архив. Прежний статус
@@ -271,6 +284,7 @@ export async function bugOperation(pool,uid,input){
                 decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
           WHERE workspace_id=$1 AND report_id=$2`,
         [WS,op.reportId,target.status,uid,actorName,reason,op.note||'',stop?'stopping':'idle',JSON.stringify(decision())]);
+      await event('archived',op.type==='bug.done'?'В архив: сделано':'В архив: отклонено',op.note||null);
       result={reportId:op.reportId,status:'archived',reason,stopped:stop};
     }else if(op.type==='bug.duplicate'){
       if(archived)throw fail('bug-report-archived',409);
@@ -287,6 +301,7 @@ export async function bugOperation(pool,uid,input){
         duplicateOf=ref.report_id;
       }
       if(duplicateOf===op.reportId)throw fail('invalid-bug-operation');
+      const duplicateNumber=Number((await client.query(NUMBER_QUERY,[WS,duplicateOf])).rows[0].n);
       const stop=target.work_state==='running';
       await client.query(
         `UPDATE bug_reports SET status='archived',prev_status=$3,archived_at=now(),archived_by=$4,
@@ -294,6 +309,7 @@ export async function bugOperation(pool,uid,input){
                 work_state=$8,updated_at=now(),decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
           WHERE workspace_id=$1 AND report_id=$2`,
         [WS,op.reportId,target.status,uid,actorName,op.note||'',duplicateOf,stop?'stopping':'idle',JSON.stringify(decision({duplicateOf}))]);
+      await event('archived',`В архив: дубль №${duplicateNumber}`,op.note||null);
       result={reportId:op.reportId,status:'archived',reason:'duplicate',duplicateOf,stopped:stop};
     }else if(op.type==='bug.restore'){
       // Возврат из архива: только 7 дней, дальше запись удаляется службой и
@@ -306,10 +322,12 @@ export async function bugOperation(pool,uid,input){
         `UPDATE bug_reports SET status=$3,prev_status=NULL,archived_at=NULL,archived_by=NULL,
                 archived_by_name=NULL,archived_reason=NULL,archive_note=NULL,updated_at=now()
           WHERE workspace_id=$1 AND report_id=$2`,[WS,op.reportId,back]);
+      await event('restored','Возвращено из архива');
       result={reportId:op.reportId,status:back};
     }else{
       // bug.rescore — только оценка важности. Ни статуса, ни архива, ни монет:
-      // монет за жалобы больше нет (решение владельца 02.12.2026).
+      // монет за жалобы больше нет (решение владельца 02.12.2026). События
+      // тоже нет: лента — про ход работы, а не про бухгалтерию оценок.
       await client.query('UPDATE bug_reports SET value_score=$3,updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
         [WS,op.reportId,op.valueScore]);
       result={reportId:op.reportId,status:target.status,valueScore:op.valueScore};
