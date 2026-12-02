@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
+  reportBrief,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -329,4 +330,24 @@ test('сбой выпуска: состояние failed и событие relea
   assert.equal(events.length, 1);
   assert.equal(events[0].params[4], 'release_failed');
   assert.equal(events[0].params[7], 'проверка красная');
+});
+
+// Комментарий владельца (миграция 047) обязан попасть в задачу исполнителю:
+// владелец пишет «что изменить», и работа идёт с учётом этих слов, а не только
+// текста жалобы. Пустой список ничего не добавляет — старые жалобы не меняются.
+test('задача исполнителю: комментарии владельца видны, пустые — нет', () => {
+  const base = {number: 3, category: 'bug', screen: 'tabel', screen_title: 'Табель',
+    author_name: 'Илья', author_role: 'admin', message: 'Строка снизу мешает'};
+  const withNotes = reportBrief({...base, notes: [
+    {at: '2026-12-02T03:10:00Z', by: 'Илья', text: 'Убрать снизу совсем'},
+    {at: '2026-12-02T03:12:00Z', by: 'Илья', text: 'Сверху 14 px бегущей строкой'},
+  ]});
+  assert.match(withNotes, /Комментарии владельца: Убрать снизу совсем \| Сверху 14 px бегущей строкой/);
+
+  const withoutNotes = reportBrief(base);
+  assert.doesNotMatch(withoutNotes, /Комментарии владельца/);
+
+  const junk = reportBrief({...base, notes: [null, {text: '  '}, 'строка', {text: 'нормальный'}]});
+  assert.match(junk, /Комментарии владельца: нормальный/);
+  assert.doesNotMatch(junk, /строка/);
 });

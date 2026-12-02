@@ -242,7 +242,9 @@ async function interrupt(sessionId) {
 
 const CATEGORY_WORDS = {bug: 'баг', suggestion: 'предложение', critical: 'критическая ошибка'};
 
-function reportBrief(report) {
+// Экспорт для теста: комментарии владельца обязаны попадать в задачу
+// исполнителю (тест tools/bug-work.test.mjs), а не только в промпт службы.
+export function reportBrief(report) {
   const lines = [
     `Жалоба №${report.number} (${CATEGORY_WORDS[report.category] || 'категория не определена'}).`,
     `Экран: ${report.screen_title || report.screen || '—'}. Автор: ${report.author_name} (${report.author_role}).`,
@@ -252,8 +254,10 @@ function reportBrief(report) {
   if (report.expected) lines.push(`Что ожидалось: ${report.expected}`);
   // Комментарии владельца (миграция 047): исполнитель обязан их видеть — по ним
   // служба перечитывает жалобу. Пустой список строку не добавляет.
-  const notes = Array.isArray(report.notes) ? report.notes.filter(note => note && note.text) : [];
-  if (notes.length) lines.push('Комментарии владельца: ' + notes.map(note => String(note.text)).join(' | '));
+  const notes = Array.isArray(report.notes)
+    ? report.notes.map(note => (note && typeof note.text === 'string' ? note.text.trim() : '')).filter(Boolean)
+    : [];
+  if (notes.length) lines.push('Комментарии владельца: ' + notes.join(' | '));
   const diagnosis = report.diagnosis || {};
   if (diagnosis.verdict) lines.push(`Вердикт автопроверки: ${diagnosis.verdict}; причина: ${diagnosis.cause || '—'}; следующий шаг: ${diagnosis.next_step || '—'}`);
   const tech = report.tech || {};
