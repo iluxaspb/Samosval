@@ -783,9 +783,10 @@
       if (state === 'enabled') {
         const result = await testPush();
         if (result.sent > 0) { toast('Проверочное уведомление отправлено'); return; }
-        // Подписки на сервере нет или она умерла: включаем заново (это заново
-        // регистрирует её на сервере) и пробуем ещё раз.
-        const again = await push.enable();
+        // Ни одна подписка не приняла уведомление. Значит, эта подписка
+        // бесполезна (сервер её не знает или push-сервис ответил 410) —
+        // пересоздаём её целиком: старый endpoint уже не примет никогда.
+        const again = await push.enable(true);
         if (again !== 'enabled') { fail(pushFailText(again)); return; }
         const retry = await testPush();
         if (retry.sent > 0) { toast('Уведомления включены, проверочное отправлено'); return; }

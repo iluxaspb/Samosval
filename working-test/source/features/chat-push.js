@@ -150,7 +150,10 @@
     }
   }
 
-  async function enable() {
+  // force=true — подписка точно мертва (сервер только что получил на неё 410):
+  // пересоздаём её, даже если ключ совпадает. Иначе телефон навсегда остаётся
+  // с недействительным endpoint, а сервер каждый раз его удаляет.
+  async function enable(force) {
     if (!supported() || iosWithoutInstall()) return set('unsupported');
     const permission = await root.Notification.requestPermission();
     if (permission !== 'granted') return set(permission === 'denied' ? 'denied' : 'default');
@@ -158,8 +161,9 @@
     if (!key) return set('disabled');
     const registration = await root.navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
-    if (subscription && !sameKey(subscription, key)) {
-      // Подписка от прежнего ключа: push-сервис её уже не примет.
+    if (subscription && (force === true || !sameKey(subscription, key))) {
+      // Подписка от прежнего ключа или уже отвергнутая push-сервисом:
+      // пользоваться ею нельзя, push-сервис ответит на неё 410.
       try { await subscription.unsubscribe(); } catch (error) { /* уже снята */ }
       subscription = null;
     }

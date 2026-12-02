@@ -179,6 +179,22 @@ test('открытие вкладки восстанавливает потер�
   assert.equal(bench.calls.posts.length, 1, 'probe тоже отправляет подписку на сервер');
 });
 
+test('мёртвую подписку можно пересоздать принудительно, даже с верным ключом', async () => {
+  const dead = {
+    endpoint: 'https://push.example/dead',
+    options: { applicationServerKey: bytesOf(SERVER_KEY) },
+    toJSON() { return { endpoint: 'https://push.example/dead', keys: { p256dh: 'p', auth: 'a' } }; },
+    async unsubscribe() { this.unsubscribed = true; return true; },
+  };
+  const bench = stand({ existing: dead });
+  const push = load();
+
+  assert.equal(await push.enable(true), 'enabled');
+  assert.equal(dead.unsubscribed, true, 'подписку, на которую push-сервис ответил 410, надо снять');
+  assert.equal(bench.calls.subscribe.length, 1, 'и создать новую');
+  assert.equal(bench.calls.posts.length, 1, 'новая подписка уходит на сервер');
+});
+
 test('без подтверждения сервера состояние «включено» не выставляется', async () => {
   const bench = stand({ serverFails: true });
   const push = load();
