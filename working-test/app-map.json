@@ -1,0 +1,621 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-02T02:40:17.725Z",
+  "baseline_commit": "4f538b84a6ef5ba6145ab29ece8bcb189e7d14d9",
+  "tabs": [
+    "line",
+    "report",
+    "archive",
+    "trucks",
+    "analytics",
+    "admin",
+    "backup",
+    "tabel",
+    "online",
+    "lobby"
+  ],
+  "screens": [
+    {
+      "id": "line",
+      "title": "Линия",
+      "purpose": "Главная лента смены: карточки машин и рейсов, старт и ход смены, счётчики объёма",
+      "modules": [
+        "core",
+        "direction-ui",
+        "ticker-name",
+        "line-card-layers"
+      ]
+    },
+    {
+      "id": "report",
+      "title": "Сводка",
+      "purpose": "Бумажный отчёт и матричная таблица за смену, импорт/экспорт Excel и PDF, журнал событий смены",
+      "modules": [
+        "core",
+        "paper-viewer",
+        "analytics-v2"
+      ]
+    },
+    {
+      "id": "archive",
+      "title": "Архив",
+      "purpose": "Прошлые смены и записи: поиск, просмотр, восстановление",
+      "modules": [
+        "core"
+      ]
+    },
+    {
+      "id": "trucks",
+      "title": "База",
+      "purpose": "Справочники: машины, водители, объекты, настройки объекта и приложения",
+      "modules": [
+        "core",
+        "settings-hub"
+      ]
+    },
+    {
+      "id": "analytics",
+      "title": "Аналитика",
+      "purpose": "Сводка по рейсам, объёмам и работе за период, графики",
+      "modules": [
+        "core",
+        "analytics-v2"
+      ]
+    },
+    {
+      "id": "admin",
+      "title": "Админ",
+      "purpose": "Пользователи и права, заявки на доступ, жалобы, управление сменами",
+      "modules": [
+        "core",
+        "bug-report-admin",
+        "debug-accounts"
+      ]
+    },
+    {
+      "id": "backup",
+      "title": "Резерв",
+      "purpose": "Резервные копии данных, выгрузка и восстановление",
+      "modules": [
+        "core",
+        "auto-backup"
+      ]
+    },
+    {
+      "id": "tabel",
+      "title": "Табель",
+      "purpose": "Электронная таблица объекта (tabel-v2): ячейки, формулы, материалы, импорт и экспорт",
+      "modules": [
+        "tabel-v2"
+      ]
+    },
+    {
+      "id": "online",
+      "title": "Кто сейчас онлайн",
+      "purpose": "Лист поверх экрана: кто в приложении, кто в какой смене, кто вышел",
+      "modules": [
+        "core"
+      ]
+    }
+  ],
+  "elements": [
+    {
+      "id": "presence-online-counter",
+      "name": "Счётчик «Люди онлайн»",
+      "screens": [
+        "line",
+        "report",
+        "archive",
+        "analytics",
+        "admin"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/19-navigation.js",
+        "working-test/source/core/51-online.js",
+        "working-test/source/core/41-v2-transport.js"
+      ],
+      "data_source": "GET /api/v2/presence/overview и POST /api/v2/presence/heartbeat — считает сервер, приложение своего счёта не ведёт",
+      "note": "Число людей онлайн в значке связи в шапке и список «Кто сейчас онлайн». Виден на любой вкладке. Если число не совпадает с реальным количеством людей — искать здесь, а не в экране, с которого пришла жалоба."
+    },
+    {
+      "id": "header-connection",
+      "name": "Значок связи в шапке",
+      "screens": [
+        "line",
+        "report",
+        "archive",
+        "analytics",
+        "admin"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/19-navigation.js",
+        "working-test/source/core/31-nas-connection.js",
+        "working-test/source/core/28-nas-activity.js"
+      ],
+      "data_source": "состояние соединения с сервером (NAS/облако) и присутствие людей",
+      "note": "Обводка показывает связь, внутри человечки и число онлайн, красный кружок — заявки в мои смены. Нажатие открывает «Кто сейчас онлайн»."
+    },
+    {
+      "id": "tabel-view-mode",
+      "name": "Переключатель вида таблицы «числа / полный»",
+      "screens": [
+        "tabel"
+      ],
+      "modules": [
+        "tabel-v2"
+      ],
+      "files": [
+        "working-test/tabel-v2/grid.mjs",
+        "working-test/tabel-v2/workspace.mjs"
+      ],
+      "data_source": "настройка config.tableMode в таблице объекта",
+      "note": "Кнопка «Вид: числа» / «Вид: полный» в строке с импортом, экспортом и PDF. Числа — ввод только чисел, полный — формулы и оформление."
+    },
+    {
+      "id": "tabel-import-export",
+      "name": "Импорт и экспорт таблицы (Excel, PDF)",
+      "screens": [
+        "tabel"
+      ],
+      "modules": [
+        "tabel-v2"
+      ],
+      "files": [
+        "working-test/tabel-v2/grid.mjs",
+        "working-test/tabel-v2/file-transfer.mjs",
+        "working-test/tabel-v2/pdf-transfer.mjs"
+      ],
+      "data_source": "файлы Excel и PDF, выбранные человеком",
+      "note": "Кнопки «Импорт Excel», «Экспорт Excel», «Поделиться PDF» в таблице объекта."
+    },
+    {
+      "id": "tabel-cells",
+      "name": "Ячейки и формулы таблицы",
+      "screens": [
+        "tabel"
+      ],
+      "modules": [
+        "tabel-v2"
+      ],
+      "files": [
+        "working-test/tabel-v2/grid.mjs",
+        "working-test/tabel-v2/formula-engine.mjs",
+        "working-test/tabel-v2/domain.mjs"
+      ],
+      "data_source": "значения ячеек и формулы таблицы объекта",
+      "note": "Ввод чисел, формулы, пересчёт, объединение ячеек. Ошибки формул и пропавшие числа — здесь."
+    },
+    {
+      "id": "shift-selector",
+      "name": "Выбор и вход в смену",
+      "screens": [
+        "line",
+        "lobby"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/43-shift-selector.js",
+        "working-test/source/core/15-shifts.js",
+        "working-test/source/core/50-lobby.js"
+      ],
+      "data_source": "открытые смены и участники смены",
+      "note": "Экран «Смена» и выбор смены перед началом работы. Ошибки входа, чужая смена, права участника — здесь."
+    },
+    {
+      "id": "shift-management",
+      "name": "Управление сменами и закрытие",
+      "screens": [
+        "line",
+        "admin"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/44-shift-management.js",
+        "working-test/source/features/closed-shift-duplicates.js",
+        "working-test/source/core/47-shift-transfer-ui.js"
+      ],
+      "data_source": "смены, рейсы, материалы смены",
+      "note": "Передача и закрытие смены, дубли материалов при закрытии, перенос рейсов. Потеря материалов при закрытии — здесь."
+    },
+    {
+      "id": "line-card",
+      "name": "Карточка машины и рейса на Линии",
+      "screens": [
+        "line"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/18-line-ui.js",
+        "working-test/source/features/line-card-layers.js",
+        "working-test/source/features/ticker-name.js"
+      ],
+      "data_source": "список машин смены и их рейсы",
+      "note": "Карточки машин, кнопки рейса, счётчики объёма, имя машины на бегущей строке."
+    },
+    {
+      "id": "trip-actions",
+      "name": "Действия с рейсом (начать, закончить, отменить)",
+      "screens": [
+        "line"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/17-trip-actions.js",
+        "working-test/source/core/16-offline-replay.js"
+      ],
+      "data_source": "рейсы смены, очередь неотправленных действий",
+      "note": "Нажатие кнопок рейса, сохранение без сети, повтор отправки. Рейс не сохранился или задвоился — здесь."
+    },
+    {
+      "id": "analytics-reports",
+      "name": "Аналитика и сводки",
+      "screens": [
+        "analytics",
+        "report"
+      ],
+      "modules": [
+        "core",
+        "analytics-v2"
+      ],
+      "files": [
+        "working-test/source/core/13-analytics.js",
+        "working-test/source/features/analytics-v2.js",
+        "working-test/source/features/paper-viewer.js"
+      ],
+      "data_source": "рейсы и объёмы за период",
+      "note": "Графики, итоги по объёму и рейсам, бумажный отчёт. Неверные цифры в сводке — здесь."
+    },
+    {
+      "id": "bug-report-button",
+      "name": "Кнопка жалобы 🐞 и окно жалобы",
+      "screens": [
+        "line",
+        "report",
+        "archive",
+        "trucks",
+        "analytics",
+        "admin",
+        "backup",
+        "tabel"
+      ],
+      "modules": [
+        "bug-report"
+      ],
+      "files": [
+        "working-test/source/features/bug-report.js",
+        "working-test/source/features/bug-report-admin.js"
+      ],
+      "data_source": "текст жалобы, технические данные страницы",
+      "note": "Сама отправка жалобы, окно «Что не так», раздел «Жалобы» в админке. Ошибки отправки жалобы — здесь."
+    },
+    {
+      "id": "release-history",
+      "name": "Журнал изменений (История релизов)",
+      "screens": [
+        "admin",
+        "line"
+      ],
+      "modules": [
+        "release-history"
+      ],
+      "files": [
+        "working-test/source/features/release-history.js"
+      ],
+      "data_source": "список выпусков приложения",
+      "note": "История версий, открывается нажатием на номер версии. Здесь только тексты выпусков — ошибки других экранов сюда не относятся, даже если слово встречается в описании."
+    },
+    {
+      "id": "permissions-admin",
+      "name": "Пользователи и права",
+      "screens": [
+        "admin"
+      ],
+      "modules": [
+        "core",
+        "debug-accounts"
+      ],
+      "files": [
+        "working-test/source/core/02-permissions.js",
+        "working-test/source/features/debug-accounts.js"
+      ],
+      "data_source": "пользователи, роли, матрица прав",
+      "note": "Кто что видит и может, выдача и снятие прав, заявки на доступ."
+    },
+    {
+      "id": "change-feed",
+      "name": "Лента изменений смены",
+      "screens": [
+        "line",
+        "report"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/49-change-feed.js",
+        "working-test/source/features/history-recorder.js"
+      ],
+      "data_source": "поток изменений смены с сервера",
+      "note": "Живая лента событий смены. Не обновляется или показывает лишнее — здесь."
+    }
+  ],
+  "modules": [
+    {
+      "name": "core",
+      "files": [
+        "working-test/source/core/00-config-state.js",
+        "working-test/source/core/01-patches.js",
+        "working-test/source/core/02-permissions.js",
+        "working-test/source/core/03-formatting.js",
+        "working-test/source/core/21-nas-runtime.js",
+        "working-test/source/core/26-nas-resume.js",
+        "working-test/source/core/28-nas-activity.js",
+        "working-test/source/core/31-nas-connection.js",
+        "working-test/source/core/36-truck-phone.js",
+        "working-test/source/core/35-line-icons.js",
+        "working-test/source/core/37-update-queue-tool.js",
+        "working-test/source/core/04-subscriptions.js",
+        "working-test/source/core/05-authentication.js",
+        "working-test/source/core/06-app-settings.js",
+        "working-test/source/core/07-max-notifications.js",
+        "working-test/source/core/08-png-export.js",
+        "working-test/source/core/09-reports.js",
+        "working-test/source/core/10-archive.js",
+        "working-test/source/core/11-truck-selector.js",
+        "working-test/source/core/12-directories.js",
+        "working-test/source/core/13-analytics.js",
+        "working-test/source/core/14-backup.js",
+        "working-test/source/core/17-backup.js",
+        "working-test/source/core/15-shifts.js",
+        "working-test/source/core/16-offline-replay.js",
+        "working-test/source/core/17-trip-actions.js",
+        "working-test/source/core/18-line-ui.js",
+        "working-test/source/core/19-navigation.js",
+        "working-test/source/core/24-switch-policy.js",
+        "working-test/source/core/20-backend-mode.js",
+        "working-test/source/core/22-server-control.js",
+        "working-test/source/core/40-shift-contexts.js",
+        "working-test/source/core/41-v2-transport.js",
+        "working-test/source/core/42-offline-v2.js",
+        "working-test/source/core/43-shift-selector.js",
+        "working-test/source/core/44-shift-management.js",
+        "working-test/source/core/45-restored-archive.js",
+        "working-test/source/core/46-detached-trips.js",
+        "working-test/source/core/47-shift-transfer-ui.js",
+        "working-test/source/core/48-archive-restored-v2.js",
+        "working-test/source/core/49-change-feed.js",
+        "working-test/source/core/50-lobby.js",
+        "working-test/source/core/51-online.js",
+        "working-test/source/core/52-lobby-settings.js",
+        "working-test/source/core/53-lobby-routes.js",
+        "working-test/source/core/54-share-app.js",
+        "working-test/source/core/55-close-target.js"
+      ]
+    },
+    {
+      "name": "auto-backup",
+      "files": [
+        "working-test/source/features/auto-backup.js"
+      ]
+    },
+    {
+      "name": "history-recorder",
+      "files": [
+        "working-test/source/features/history-recorder.js"
+      ]
+    },
+    {
+      "name": "undo-redo",
+      "files": [
+        "working-test/source/features/undo-redo.js"
+      ]
+    },
+    {
+      "name": "analytics-v2",
+      "files": [
+        "working-test/source/features/analytics-v2.js"
+      ]
+    },
+    {
+      "name": "reset-hold",
+      "files": [
+        "working-test/source/features/reset-hold.js"
+      ]
+    },
+    {
+      "name": "pretty-confirm",
+      "files": [
+        "working-test/source/features/pretty-confirm.js"
+      ]
+    },
+    {
+      "name": "ticker-name",
+      "files": [
+        "working-test/source/features/ticker-name.js"
+      ]
+    },
+    {
+      "name": "nav-sort",
+      "files": [
+        "working-test/source/features/nav-sort.js"
+      ]
+    },
+    {
+      "name": "fix-log-delete",
+      "files": [
+        "working-test/source/features/fix-log-delete.js"
+      ]
+    },
+    {
+      "name": "anim-speeds",
+      "files": [
+        "working-test/source/features/anim-speeds.js"
+      ]
+    },
+    {
+      "name": "direction-ui",
+      "files": [
+        "working-test/source/features/direction-ui.js"
+      ]
+    },
+    {
+      "name": "admin-compact",
+      "files": [
+        "working-test/source/features/admin-compact.js"
+      ]
+    },
+    {
+      "name": "line-card-layers",
+      "files": [
+        "working-test/source/features/line-card-layers.js"
+      ]
+    },
+    {
+      "name": "closed-shift-duplicates",
+      "files": [
+        "working-test/source/features/closed-shift-duplicates.js"
+      ]
+    },
+    {
+      "name": "paper-viewer",
+      "files": [
+        "working-test/source/features/paper-viewer.js"
+      ]
+    },
+    {
+      "name": "gai-report-toggle",
+      "files": [
+        "working-test/source/features/gai-report-toggle.js"
+      ]
+    },
+    {
+      "name": "trip-analytics",
+      "files": [
+        "working-test/source/features/trip-analytics.js"
+      ]
+    },
+    {
+      "name": "offline-feedback",
+      "files": [
+        "working-test/source/features/offline-feedback.js"
+      ]
+    },
+    {
+      "name": "release-history",
+      "files": [
+        "working-test/source/features/release-history.js"
+      ]
+    },
+    {
+      "name": "confirm-bridge",
+      "files": [
+        "working-test/source/features/confirm-bridge.js"
+      ]
+    },
+    {
+      "name": "debug-accounts",
+      "files": [
+        "working-test/source/features/debug-accounts.js"
+      ]
+    },
+    {
+      "name": "reset-settings",
+      "files": [
+        "working-test/source/features/reset-settings.js"
+      ]
+    },
+    {
+      "name": "game-coins-v2",
+      "files": [
+        "working-test/source/features/game-coins-v2.js"
+      ]
+    },
+    {
+      "name": "road-shop-v1",
+      "files": [
+        "working-test/source/features/road-shop-v1.js"
+      ]
+    },
+    {
+      "name": "road-jokes-v1",
+      "files": [
+        "working-test/source/features/road-jokes-v1.js"
+      ]
+    },
+    {
+      "name": "road-season-effects-v1",
+      "files": [
+        "working-test/source/features/road-season-effects-v1.js"
+      ]
+    },
+    {
+      "name": "road-arcade-core",
+      "files": [
+        "working-test/source/features/road-arcade-core.js"
+      ]
+    },
+    {
+      "name": "road-arcade-runtime",
+      "files": [
+        "working-test/source/features/road-arcade-runtime.js"
+      ]
+    },
+    {
+      "name": "road-arcade-ui",
+      "files": [
+        "working-test/source/features/road-arcade-ui.js"
+      ]
+    },
+    {
+      "name": "global-interface-haptics",
+      "files": [
+        "working-test/source/features/global-interface-haptics.js"
+      ]
+    },
+    {
+      "name": "working-test-release",
+      "files": [
+        "working-test/source/features/working-test-release.js"
+      ]
+    },
+    {
+      "name": "bug-report",
+      "files": [
+        "working-test/source/features/bug-report.js"
+      ]
+    },
+    {
+      "name": "bug-report-admin",
+      "files": [
+        "working-test/source/features/bug-report-admin.js"
+      ]
+    },
+    {
+      "name": "bug-events-view",
+      "files": [
+        "working-test/source/features/bug-events-view.js"
+      ]
+    },
+    {
+      "name": "settings-hub",
+      "files": [
+        "working-test/source/features/settings-hub.js",
+        "working-test/source/features/line-motion-test.js"
+      ]
+    }
+  ]
+}

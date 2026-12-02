@@ -1,0 +1,198 @@
+# Карта приложения «Самосвал» для разбора жалоб
+
+Живой справочник: экраны, ключевые элементы и модули, которые их рисуют. По нему
+служба проверки жалоб понимает, **где именно** в приложении находится то, о чём
+написал человек, — вместо поиска по словам и подсчёта совпадений.
+
+Формат: раздел `## Экран <id>` или `## Элемент <id>`, дальше строки `поле: значение`.
+Списки файлов — через запятую, пути от корня репозитория. Правь этот файл в том же
+коммите, где меняешь интерфейс: добавил вкладку или элемент — добавь строку сюда.
+`tools/app-map.mjs` соберёт из него `working-test/app-map.json`.
+
+Правило для файлов элемента: указывать **настоящий модуль, который рисует или считает
+этот элемент**, а не файл, где просто встречается слово. Журнал изменений
+(`release-history.js`) — не место элемента, он только перечисляет прошлые правки.
+
+---
+
+## Экран line
+
+title: Линия
+purpose: Главная лента смены: карточки машин и рейсов, старт и ход смены, счётчики объёма
+modules: core, direction-ui, ticker-name, line-card-layers
+
+## Экран report
+
+title: Сводка
+purpose: Бумажный отчёт и матричная таблица за смену, импорт/экспорт Excel и PDF, журнал событий смены
+modules: core, paper-viewer, analytics-v2
+
+## Экран archive
+
+title: Архив
+purpose: Прошлые смены и записи: поиск, просмотр, восстановление
+modules: core
+
+## Экран trucks
+
+title: База
+purpose: Справочники: машины, водители, объекты, настройки объекта и приложения
+modules: core, settings-hub
+
+## Экран analytics
+
+title: Аналитика
+purpose: Сводка по рейсам, объёмам и работе за период, графики
+modules: core, analytics-v2
+
+## Экран admin
+
+title: Админ
+purpose: Пользователи и права, заявки на доступ, жалобы, управление сменами
+modules: core, bug-report-admin, debug-accounts
+
+## Экран backup
+
+title: Резерв
+purpose: Резервные копии данных, выгрузка и восстановление
+modules: core, auto-backup
+
+## Экран tabel
+
+title: Табель
+purpose: Электронная таблица объекта (tabel-v2): ячейки, формулы, материалы, импорт и экспорт
+modules: tabel-v2
+
+## Экран online
+
+title: Кто сейчас онлайн
+purpose: Лист поверх экрана: кто в приложении, кто в какой смене, кто вышел
+modules: core
+
+---
+
+## Элемент presence-online-counter
+
+name: Счётчик «Люди онлайн»
+screens: line, report, archive, analytics, admin
+modules: core
+files: working-test/source/core/19-navigation.js, working-test/source/core/51-online.js, working-test/source/core/41-v2-transport.js
+data_source: GET /api/v2/presence/overview и POST /api/v2/presence/heartbeat — считает сервер, приложение своего счёта не ведёт
+note: Число людей онлайн в значке связи в шапке и список «Кто сейчас онлайн». Виден на любой вкладке. Если число не совпадает с реальным количеством людей — искать здесь, а не в экране, с которого пришла жалоба.
+
+## Элемент header-connection
+
+name: Значок связи в шапке
+screens: line, report, archive, analytics, admin
+modules: core
+files: working-test/source/core/19-navigation.js, working-test/source/core/31-nas-connection.js, working-test/source/core/28-nas-activity.js
+data_source: состояние соединения с сервером (NAS/облако) и присутствие людей
+note: Обводка показывает связь, внутри человечки и число онлайн, красный кружок — заявки в мои смены. Нажатие открывает «Кто сейчас онлайн».
+
+## Элемент tabel-view-mode
+
+name: Переключатель вида таблицы «числа / полный»
+screens: tabel
+modules: tabel-v2
+files: working-test/tabel-v2/grid.mjs, working-test/tabel-v2/workspace.mjs
+data_source: настройка config.tableMode в таблице объекта
+note: Кнопка «Вид: числа» / «Вид: полный» в строке с импортом, экспортом и PDF. Числа — ввод только чисел, полный — формулы и оформление.
+
+## Элемент tabel-import-export
+
+name: Импорт и экспорт таблицы (Excel, PDF)
+screens: tabel
+modules: tabel-v2
+files: working-test/tabel-v2/grid.mjs, working-test/tabel-v2/file-transfer.mjs, working-test/tabel-v2/pdf-transfer.mjs
+data_source: файлы Excel и PDF, выбранные человеком
+note: Кнопки «Импорт Excel», «Экспорт Excel», «Поделиться PDF» в таблице объекта.
+
+## Элемент tabel-cells
+
+name: Ячейки и формулы таблицы
+screens: tabel
+modules: tabel-v2
+files: working-test/tabel-v2/grid.mjs, working-test/tabel-v2/formula-engine.mjs, working-test/tabel-v2/domain.mjs
+data_source: значения ячеек и формулы таблицы объекта
+note: Ввод чисел, формулы, пересчёт, объединение ячеек. Ошибки формул и пропавшие числа — здесь.
+
+## Элемент shift-selector
+
+name: Выбор и вход в смену
+screens: line, lobby
+modules: core
+files: working-test/source/core/43-shift-selector.js, working-test/source/core/15-shifts.js, working-test/source/core/50-lobby.js
+data_source: открытые смены и участники смены
+note: Экран «Смена» и выбор смены перед началом работы. Ошибки входа, чужая смена, права участника — здесь.
+
+## Элемент shift-management
+
+name: Управление сменами и закрытие
+screens: line, admin
+modules: core
+files: working-test/source/core/44-shift-management.js, working-test/source/features/closed-shift-duplicates.js, working-test/source/core/47-shift-transfer-ui.js
+data_source: смены, рейсы, материалы смены
+note: Передача и закрытие смены, дубли материалов при закрытии, перенос рейсов. Потеря материалов при закрытии — здесь.
+
+## Элемент line-card
+
+name: Карточка машины и рейса на Линии
+screens: line
+modules: core
+files: working-test/source/core/18-line-ui.js, working-test/source/features/line-card-layers.js, working-test/source/features/ticker-name.js
+data_source: список машин смены и их рейсы
+note: Карточки машин, кнопки рейса, счётчики объёма, имя машины на бегущей строке.
+
+## Элемент trip-actions
+
+name: Действия с рейсом (начать, закончить, отменить)
+screens: line
+modules: core
+files: working-test/source/core/17-trip-actions.js, working-test/source/core/16-offline-replay.js
+data_source: рейсы смены, очередь неотправленных действий
+note: Нажатие кнопок рейса, сохранение без сети, повтор отправки. Рейс не сохранился или задвоился — здесь.
+
+## Элемент analytics-reports
+
+name: Аналитика и сводки
+screens: analytics, report
+modules: core, analytics-v2
+files: working-test/source/core/13-analytics.js, working-test/source/features/analytics-v2.js, working-test/source/features/paper-viewer.js
+data_source: рейсы и объёмы за период
+note: Графики, итоги по объёму и рейсам, бумажный отчёт. Неверные цифры в сводке — здесь.
+
+## Элемент bug-report-button
+
+name: Кнопка жалобы 🐞 и окно жалобы
+screens: line, report, archive, trucks, analytics, admin, backup, tabel
+modules: bug-report
+files: working-test/source/features/bug-report.js, working-test/source/features/bug-report-admin.js
+data_source: текст жалобы, технические данные страницы
+note: Сама отправка жалобы, окно «Что не так», раздел «Жалобы» в админке. Ошибки отправки жалобы — здесь.
+
+## Элемент release-history
+
+name: Журнал изменений (История релизов)
+screens: admin, line
+modules: release-history
+files: working-test/source/features/release-history.js
+data_source: список выпусков приложения
+note: История версий, открывается нажатием на номер версии. Здесь только тексты выпусков — ошибки других экранов сюда не относятся, даже если слово встречается в описании.
+
+## Элемент permissions-admin
+
+name: Пользователи и права
+screens: admin
+modules: core, debug-accounts
+files: working-test/source/core/02-permissions.js, working-test/source/features/debug-accounts.js
+data_source: пользователи, роли, матрица прав
+note: Кто что видит и может, выдача и снятие прав, заявки на доступ.
+
+## Элемент change-feed
+
+name: Лента изменений смены
+screens: line, report
+modules: core
+files: working-test/source/core/49-change-feed.js, working-test/source/features/history-recorder.js
+data_source: поток изменений смены с сервера
+note: Живая лента событий смены. Не обновляется или показывает лишнее — здесь.

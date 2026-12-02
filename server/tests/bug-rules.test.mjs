@@ -99,8 +99,12 @@ test('coins are gone: no reward function, no coin table, category stays',()=>{
 // Путь жалобы: проверка → разбор → работа → решение владельца → выпуск,
 // плюс архив отдельной веткой. Старые статусы остаются ради истории.
 test('statuses cover the work path and keep old ones for the archive',()=>{
-  for(const name of ['new','checking','checked','analysis','working','ready','released','archived'])
+  for(const name of ['new','mulling','checking','checked','analysis','working','ready','released','archived'])
     assert.ok(STATUSES.includes(name),`нет статуса ${name}`);
+  // Буфер обдумывания (решение владельца 02.12.2026): пока модель не поняла
+  // жалобу, она в 'mulling' и не видна в обычных действиях, но в счётчиках и
+  // фильтре админки учитывается.
+  assert.ok(ACTIVE_STATUSES.includes('mulling'),'mulling — активный статус, а не архив');
   for(const name of ['fixed','rejected','duplicate'])
     assert.ok(ARCHIVE_STATUSES.includes(name),`старый статус ${name} должен считаться архивом`);
   assert.ok(ARCHIVE_STATUSES.includes('archived'));

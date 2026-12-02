@@ -6,14 +6,14 @@ export const SCREENS=Object.freeze(['line','report','archive','trucks','analytic
 export const KINDS=Object.freeze(['complaint','error']);
 // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
 // OpenCode → решение владельца → выпуск. Архив — отдельная ветка с любого шага.
-export const STATUSES=Object.freeze(['new','checking','checked','analysis','working','ready','released','archived',
+export const STATUSES=Object.freeze(['new','mulling','checking','checked','analysis','working','ready','released','archived',
   // Старые значения с выпусков до 1.17.13: остаются в базе и в счётчиках,
   // чтобы сумма сходилась с числом строк. Новых записей с ними не бывает.
   'fixed','rejected','duplicate']);
 // Что считается архивом: явно закрытые и всё, что закрыто по-старому.
 export const ARCHIVE_STATUSES=Object.freeze(['archived','fixed','rejected','duplicate']);
 // Что видно в обычном списке админки.
-export const ACTIVE_STATUSES=Object.freeze(['new','checking','checked','analysis','working','ready','released']);
+export const ACTIVE_STATUSES=Object.freeze(['new','mulling','checking','checked','analysis','working','ready','released']);
 // Категории жалоб (решение владельца 02.12.2026): баг, предложение,
 // критическая ошибка. Ставит только служба проверки, человек не выбирает.
 export const CATEGORIES=Object.freeze(['bug','suggestion','critical']);

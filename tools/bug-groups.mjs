@@ -3,13 +3,21 @@
 // раздел «Как решается, что похожие»).
 //
 // Что делает: решает, можно ли две жалобы считать одной задачей. Сначала
-// дешёвый отбор без модели (экран, важность, файлы, почти дословный текст),
-// и только если признаки есть — вопрос модели «одна ли это причина».
+// дешёвый отбор без модели (важность, тот же элемент, общая суть, общие файлы,
+// почти дословный текст), и только если признаки есть — вопрос модели «одна ли
+// это причина».
+//
+// Экран больше не барьер (решение владельца 02.12.2026): жалоба на общий
+// элемент (счётчик «Люди онлайн», значок связи) приходит с той вкладки, где
+// человек в этот момент был. Три жалобы про счётчик пришли с `line`, `report` и
+// `archive` — и старая проверка «тот же экран» их даже не сравнила.
 //
 // Почему отдельный модуль: здесь нет базы и сети, поэтому логику можно
 // проверить тестами, а служба автопроверки (tools/bug-diagnose.mjs) остаётся
 // тонкой обвязкой. Ошибка склейки не должна ронять проверку — вызывающий
 // получает отказ и продолжает работу.
+
+import {essenceSimilarity, understandingOf} from './bug-understand.mjs';
 
 // Подписи для вопроса модели: ответ должен читаться по-русски, а не кодами.
 // Копия маленькая и намеренная: служба автопроверки не должна ломать склейку
@@ -22,6 +30,10 @@ const SEVERITY_LABELS = {low: 'низкая', medium: 'средняя', high: '�
 // Порог «почти дословно»: одно слово из десяти ещё можно простить, пересказ
 // своими словами — уже нет (решение владельца: дубль только дословный).
 const DUPLICATE_THRESHOLD = 0.85;
+// Порог «общая суть»: причины-сути короткие (5–15 слов), поэтому совпадение
+// половины значимых слов уже означает одно и то же место. Ниже 0.45 обычно
+// начинаются «разные проблемы одним словом».
+const ESSENCE_THRESHOLD = 0.45;
 // Слова короче трёх букв не различают жалобы: «и», «не», «на» есть везде.
 const MIN_WORD_LENGTH = 3;
 const WHY_LIMIT = 200;
@@ -54,11 +66,10 @@ export function textSimilarity(a, b) {
   return shared / (first.size + second.size - shared);
 }
 
-// Дубль — это тот же экран, та же категория и почти дословный текст.
-// Без экрана или категории сравнивать нечего: жалоба остаётся отдельной.
+// Дубль — та же категория и почти дословный текст. Экран больше не требуется:
+// почти дословный текст про одно и то же — дубль, даже если пришёл с другой
+// вкладки (решение владельца 02.12.2026). Без категории сравнивать нечего.
 export function isNearDuplicate(a, b) {
-  const screen = String(a?.screen || '');
-  if (!screen || screen !== String(b?.screen || '')) return false;
   const category = String(a?.category || '');
   if (!category || category !== String(b?.category || '')) return false;
   return textSimilarity(a?.message, b?.message) >= DUPLICATE_THRESHOLD;
@@ -80,7 +91,7 @@ export function severityCompatible(a, b) {
 }
 
 // Общее место в коде: хотя бы один файл из diagnosis.files совпал. Пути
-// сравниваем как есть — их пишет один и тот же поиск по коду.
+// сравниваем как есть — их пишет карта приложения, а не поиск по словам.
 export function filesOverlap(a, b) {
   const first = Array.isArray(a?.diagnosis?.files) ? a.diagnosis.files : [];
   const second = Array.isArray(b?.diagnosis?.files) ? b.diagnosis.files : [];
@@ -88,14 +99,38 @@ export function filesOverlap(a, b) {
   return first.some((file) => second.includes(file));
 }
 
+// Элемент приложения, который поняла автопроверка («счётчик онлайн», «режим
+// таблицы»). Пусто у старых жалоб — тогда склейка опирается на суть и файлы.
+export function reportElement(report) {
+  return understandingOf(report).element || '';
+}
+
+// Суть проблемы: короткая фраза из понимания, а если её нет — причина из
+// вердикта. Именно суть позволяет склеить жалобы с разных экранов.
+export function reportEssence(report) {
+  const understanding = understandingOf(report);
+  return understanding.essence || String(report?.diagnosis?.cause || '');
+}
+
 // Быстрый отбор без модели. Порядок проверок важен: сначала то, что дешевле
 // и однозначнее. Отказ объясняется по-русски — эта строка идёт в шаг проверки.
 // Если ok:false, модель не спрашиваем вовсе.
-export function groupCandidate(report, other) {
-  const screen = String(report?.screen || '');
-  if (!screen || screen !== String(other?.screen || '')) return {ok: false, why: 'другой экран'};
+//
+// Экрана в проверках нет намеренно: жалоба на общий элемент приходит с той
+// вкладки, где человек был, и разные вкладки — не повод считать проблемы
+// разными (решение владельца 02.12.2026).
+export function groupCandidate(report, other, {elementName} = {}) {
   if (!severityCompatible(report, other)) return {ok: false, why: 'разная важность'};
   if (isNearDuplicate(report, other)) return {ok: true, why: 'почти дословный текст'};
+  const mine = reportElement(report);
+  const theirs = reportElement(other);
+  if (mine && theirs && mine === theirs) {
+    const name = typeof elementName === 'function' ? elementName(mine) : '';
+    return {ok: true, why: name ? `тот же элемент: «${name}»` : 'тот же элемент приложения'};
+  }
+  if (essenceSimilarity(reportEssence(report), reportEssence(other)) >= ESSENCE_THRESHOLD) {
+    return {ok: true, why: 'общая суть проблемы'};
+  }
   if (filesOverlap(report, other)) return {ok: true, why: 'общее место в коде'};
   return {ok: false, why: 'нет общих признаков'};
 }
@@ -146,7 +181,8 @@ export function parseGroupAnswer(raw) {
 }
 
 // Одна жалоба в тексте вопроса: номер, экран, категория, важность, вердикт,
-// причина и найденные файлы — модели нужно всё, чтобы сравнить по сути.
+// элемент, суть, причина и найденные файлы — модели нужно всё, чтобы сравнить
+// по сути, а не по вкладке, с которой человек отправил жалобу.
 function describeReport(report, label) {
   const tech = report?.tech && typeof report.tech === 'object' ? report.tech : {};
   const screen = report?.screen_title || SCREEN_LABELS[report?.screen] || report?.screen || '—';
@@ -154,13 +190,17 @@ function describeReport(report, label) {
   const severity = SEVERITY_LABELS[report?.severity] || report?.severity || '—';
   const verdict = VERDICT_LABELS[report?.diagnosis?.verdict] || report?.diagnosis?.verdict || '—';
   const files = Array.isArray(report?.diagnosis?.files) ? report.diagnosis.files : [];
+  const understanding = understandingOf(report);
   return [
     `${label}: №${report?.number ?? '?'} · экран: ${screen} · категория: ${category} · важность: ${severity}`,
     `Что написал человек: ${shortText(report?.message, 1200)}`,
     report?.expected ? `Что ожидал: ${shortText(report.expected, 600)}` : '',
     `Вердикт автопроверки: ${verdict}`,
+    understanding.element ? `Элемент приложения: ${understanding.element}` : '',
+    understanding.essence ? `Суть проблемы: ${shortText(understanding.essence, 400)}` : '',
+    understanding.confidence ? `Уверенность разбора: ${understanding.confidence}` : '',
     report?.diagnosis?.cause ? `Причина по версии автопроверки: ${shortText(report.diagnosis.cause, 600)}` : '',
-    files.length ? `Найденные файлы: ${files.join(', ')}` : 'Найденные файлы: не найдены',
+    files.length ? `Файлы элемента: ${files.join(', ')}` : 'Файлы элемента: не найдены',
     tech.role ? `Роль автора: ${tech.role}` : '',
   ].filter(Boolean).join('\n');
 }
@@ -176,8 +216,10 @@ export function groupPrompt(report, other) {
     '',
     describeReport(other, 'Жалоба 2'),
     '',
+    'Жалобы могли отправить с разных экранов: человек пишет с той вкладки, где был в этот момент.',
+    'Поэтому разные экраны сами по себе не делают задачи разными — сравнивай элемент приложения и суть проблемы.',
     'Считай это одной задачей, только если править придётся одно место или причина у них общая по сути.',
-    'Разные кнопки, разные экраны или разные причины — это две отдельные задачи.',
+    'Разные элементы и разные причины — это две отдельные задачи.',
     'Ответь строго одним JSON-объектом без пояснений:',
     '{"same":true|false,"why":"одна строка по-русски"}',
   ].join('\n');
@@ -208,10 +250,13 @@ const VERDICT_TEXT_THRESHOLD = 0.85;
 function describeMember(member, index) {
   const screen = member?.screen_title || SCREEN_LABELS[member?.screen] || member?.screen || '—';
   const category = CATEGORY_LABELS[member?.category] || 'не определена';
+  const understanding = understandingOf(member);
   return [
     `Жалоба ${index}: №${member?.number ?? '?'} · автор: ${shortText(member?.author_name, 80) || '—'} · экран: ${screen} · категория: ${category}`,
     `Что написал человек: ${shortText(member?.message, 1200)}`,
     member?.expected ? `Что ожидал: ${shortText(member.expected, 600)}` : '',
+    understanding.element ? `Элемент приложения: ${understanding.element}` : '',
+    understanding.essence ? `Суть проблемы: ${shortText(understanding.essence, 400)}` : '',
   ].filter(Boolean).join('\n');
 }
 
@@ -221,6 +266,7 @@ export function groupVerdictPrompt(members) {
   const list = Array.isArray(members) ? members : [];
   const user = [
     `Жалобы на приложение «Самосвал» (учёт рейсов самосвалов на стройке), склеенные в одну задачу: ${list.length}.`,
+    'Жалобы могли отправить с разных экранов: это нормально, их объединил общий элемент или общая суть.',
     'Нужен один общий вывод по всей группе: что у них общего, в чём причина и что делать.',
     '',
     list.map((member, index) => describeMember(member, index + 1)).join('\n\n'),

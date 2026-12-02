@@ -15,7 +15,7 @@ const report = (over = {}) => ({
   severity: 'medium',
   message: 'при закрытии смены не сохраняется табель рейсов на линии',
   expected: '',
-  diagnosis: {verdict: 'confirmed', cause: 'не сохраняется', files: []},
+  diagnosis: {verdict: 'confirmed', cause: '', files: []},
   ...over,
 });
 
@@ -47,10 +47,13 @@ test('textSimilarity: пустые наборы слов дают 0', () => {
   assert.equal(textSimilarity('и я он', 'и я он'), 0);
 });
 
-test('isNearDuplicate: почти дословный текст — дубль', () => {
+test('isNearDuplicate: почти дословный текст — дубль, даже с разных экранов', () => {
   const a = report();
   const b = report({message: 'при закрытии смены не сохраняется табель рейсов на линии водителя!'});
   assert.equal(isNearDuplicate(a, b), true);
+  // Экран больше не барьер (решение владельца 02.12.2026): текст дословный —
+  // значит дубль, с какой бы вкладки его ни отправили.
+  assert.equal(isNearDuplicate(a, report({screen: 'tabel'})), true);
 });
 
 test('isNearDuplicate: пересказ той же проблемы — не дубль', () => {
@@ -59,12 +62,9 @@ test('isNearDuplicate: пересказ той же проблемы — не д
   assert.equal(isNearDuplicate(a, b), false);
 });
 
-test('isNearDuplicate: разные экраны или категории — не дубль', () => {
+test('isNearDuplicate: без категории сравнивать нечего', () => {
   const a = report();
-  assert.equal(isNearDuplicate(a, report({screen: 'tabel'})), false);
   assert.equal(isNearDuplicate(a, report({category: 'suggestion'})), false);
-  // Нет экрана или категории — сравнивать нечего, дублем не считаем.
-  assert.equal(isNearDuplicate(report({screen: null}), a), false);
   assert.equal(isNearDuplicate(report({category: null}), a), false);
 });
 
@@ -90,17 +90,35 @@ test('filesOverlap: общий файл — да, разные и пустые �
   assert.equal(filesOverlap(report({diagnosis: null}), report({diagnosis: null})), false);
 });
 
-test('groupCandidate: разный экран — отказ без вопроса модели', () => {
-  const result = groupCandidate(report(), report({screen: 'tabel', message: 'совсем другой текст'})
-  );
-  assert.equal(result.ok, false);
-  assert.match(result.why, /экран/);
+test('groupCandidate: разные экраны сами по себе не мешают — решает элемент и суть', () => {
+  // Тот же элемент карты, разные экраны и разные тексты: одна задача.
+  const a = report({screen: 'line', diagnosis: {verdict: 'likely', cause: 'счётчик считает сессии', files: [], understanding: {element: 'presence-online-counter', essence: 'счётчик считает сессии, а не людей', confidence: 0.8}}});
+  const b = report({screen: 'archive', message: 'в шапке два человека вместо одного', diagnosis: {verdict: 'likely', cause: 'двойные сессии присутствия', files: [], understanding: {element: 'presence-online-counter', essence: 'счётчик показывает двух вместо одного', confidence: 0.7}}});
+  const result = groupCandidate(a, b, {elementName: (id) => id === 'presence-online-counter' ? 'Счётчик «Люди онлайн»' : ''});
+  assert.equal(result.ok, true);
+  assert.match(result.why, /тот же элемент/);
+  assert.match(result.why, /Люди онлайн/);
+});
+
+test('groupCandidate: разные экраны, но общая суть — вместе', () => {
+  const a = report({screen: 'line', diagnosis: {verdict: 'likely', cause: 'счётчик онлайн считает presence-сессии, а не уникальных людей', files: []}});
+  const b = report({screen: 'report', message: 'онлайн показывает двух, хотя я один', diagnosis: {verdict: 'likely', cause: 'счётчик онлайн считает сессии вместо уникальных людей', files: []}});
+  const result = groupCandidate(a, b);
+  assert.equal(result.ok, true);
+  assert.match(result.why, /суть/);
 });
 
 test('groupCandidate: разная важность — отказ', () => {
   const result = groupCandidate(report(), report({category: 'suggestion', message: 'совсем другой текст'}));
   assert.equal(result.ok, false);
   assert.match(result.why, /важность/);
+});
+
+test('groupCandidate: критичное не склеивается с мелочью даже по элементу', () => {
+  const element = {verdict: 'confirmed', cause: '', files: [], understanding: {element: 'presence-online-counter', essence: 'одно и то же', confidence: 0.9}};
+  const a = report({category: 'critical', severity: 'high', diagnosis: element});
+  const b = report({category: 'bug', severity: 'low', diagnosis: element});
+  assert.equal(groupCandidate(a, b).ok, false);
 });
 
 test('groupCandidate: почти дословный текст — вместе', () => {
@@ -117,8 +135,10 @@ test('groupCandidate: общее место в коде — вместе', () =>
   assert.match(result.why, /код/);
 });
 
-test('groupCandidate: нет общих признаков — отказ и объяснение', () => {
-  const result = groupCandidate(report(), report({message: 'цвет текста слишком бледный'}));
+test('groupCandidate: разные элементы и разные причины — отказ', () => {
+  const a = report({diagnosis: {cause: 'счётчик онлайн считает сессии вместо людей', files: [], understanding: {element: 'presence-online-counter', essence: 'счётчик онлайн считает сессии вместо людей'}}});
+  const b = report({message: 'цвет текста слишком бледный', diagnosis: {cause: 'тема оформления подобрана с низким контрастом', files: [], understanding: {element: 'header-connection', essence: 'бледный цвет текста в тёмной теме'}}});
+  const result = groupCandidate(a, b);
   assert.equal(result.ok, false);
   assert.match(result.why, /признаков/);
 });

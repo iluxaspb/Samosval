@@ -23,12 +23,12 @@
   // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
   // OpenCode → решение владельца → выпуск. Архив — отдельная ветка.
   const STATUS_LABELS = Object.freeze({
-    new: 'новая', checking: 'проверяется', checked: 'проверена',
+    new: 'новая', mulling: 'обдумывается', checking: 'проверяется', checked: 'проверена',
     analysis: 'на анализе', working: 'в работе', ready: 'ждёт решения',
     released: 'выпущена', archived: 'в архиве',
     fixed: 'в архиве', rejected: 'в архиве', duplicate: 'в архиве'
   });
-  const STATUS_ORDER = Object.freeze(['new', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']);
+  const STATUS_ORDER = Object.freeze(['new', 'mulling', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']);
   // Что можно нажать на каждой стадии. Те же переходы проверяет сервер
   // (server/src/bug-store.mjs): админка только не показывает лишних кнопок.
   const ACTIONS = Object.freeze({
@@ -372,6 +372,17 @@
     let text = parts.join(' · ');
     if (verdict && verdict.cause) text += '\nПричина: ' + String(verdict.cause);
     if (verdict && verdict.next_step) text += '\nЧто проверить: ' + String(verdict.next_step);
+    // Понимание по карте приложения (решение владельца 02.12.2026): к какому
+    // элементу отнесена жалоба и в чём её суть. По сути склеиваются жалобы с
+    // разных экранов, поэтому владельцу видно, почему они вместе.
+    const understanding = verdict && verdict.understanding && typeof verdict.understanding === 'object' ? verdict.understanding : null;
+    if (understanding && (understanding.name || understanding.element)) {
+      text += '\nЭлемент: ' + String(understanding.name || understanding.element);
+    }
+    if (understanding && understanding.essence) text += '\nСуть: ' + String(understanding.essence);
+    if (understanding && Number.isFinite(Number(understanding.confidence)) && Number(understanding.confidence) > 0) {
+      text += '\nУверенность разбора: ' + Math.round(Number(understanding.confidence) * 100) + '%';
+    }
     return '<div class="bug-admin-verdict"><b>' + esc(title || 'Вердикт проверки') + '</b><div>' + esc(text) + '</div></div>';
   }
 
