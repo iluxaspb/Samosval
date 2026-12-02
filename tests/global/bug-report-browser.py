@@ -78,7 +78,9 @@ REPORT = {
     'decision': {'type': 'bug.launch', 'byName': 'Илья Игоревич', 'at': '2026-12-02T01:40:00Z', 'note': ''},
     'diagnosis': {'verdict': 'confirmed', 'severity': 'high', 'value': 4,
                   'cause': 'Погрузка уже отмечена другим оператором',
-                  'next_step': 'Проверить блокировку повторной погрузки'},
+                  'next_step': 'Проверить блокировку повторной погрузки',
+                  'understanding': {'element': 'presence-online-counter', 'name': 'Счётчик «Люди онлайн»',
+                                    'essence': 'счётчик считает сессии, а не людей', 'confidence': 0.8}},
     'steps': [{'stage': 'версия', 'detail': 'совпадает с version.json', 'ok': True},
               {'stage': 'сборка', 'detail': 'каталог и SHA-256 совпали', 'ok': True},
               {'stage': 'нейросеть', 'detail': 'вердикт «подтверждается»', 'ok': True}],
@@ -256,6 +258,11 @@ def main():
         details = page.locator('#bugAdminRoot').inner_text()
         assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'
         assert 'Проверить блокировку' in details, 'нет следующего шага'
+        # Понимание по карте приложения (решение владельца 02.12.2026): элемент,
+        # суть и уверенность разбора видны в карточке.
+        assert 'Счётчик «Люди онлайн»' in details, 'нет элемента приложения'
+        assert 'счётчик считает сессии' in details, 'нет сути проблемы'
+        assert 'Уверенность разбора: 80%' in details, 'нет уверенности разбора'
         page.screenshot(path=str(SHOTS / 'bug-report-admin.png'), full_page=True)
         badge = page.evaluate("() => { const b = document.getElementById('navAdminBadge'); return b ? [b.style.display, b.textContent] : null; }")
         assert badge and badge[0] == 'block' and int(badge[1]) >= 2, badge
