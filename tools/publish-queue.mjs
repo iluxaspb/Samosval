@@ -1,6 +1,5 @@
-import { readFile, writeFile, rename, open, mkdir, stat, unlink } from 'node:fs/promises';
+import { readFile, writeFile, rename, open, mkdir, unlink } from 'node:fs/promises';
 import { readFileSync as readSync } from 'node:fs';
-import { kill } from 'node:process';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -20,7 +19,6 @@ async function withLock(directory, fn) {
   await mkdir(directory, { recursive: true });
   const lockPath = path.join(directory, lockFileName);
   const token = { pid: process.pid, started: processStart(process.pid), token: randomUUID() };
-  const ownerStart = owner => processStart(owner.pid) === owner.started;
   for (;;) {
     try {
       const handle = await open(lockPath, 'wx');
@@ -32,18 +30,15 @@ async function withLock(directory, fn) {
       let owner;
       try { owner = JSON.parse(await readFile(lockPath, 'utf8')); } catch { owner = null; }
       const actualStart = owner && processStart(owner.pid);
-      if (owner && owner.started && (!actualStart || actualStart !== owner.started)) {
+      if (owner && Number.isInteger(owner.pid) && owner.started) {
+        if (actualStart && actualStart === owner.started) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+          continue;
+        }
         await rename(lockPath, `${lockPath}.stale-${randomUUID()}`).catch(() => {});
         continue;
       }
-      if (!owner || !actualStart) {
-        const age = await stat(lockPath).then(s => Date.now() - s.mtimeMs).catch(() => 0);
-        if (age > 30000) {
-          await rename(lockPath, `${lockPath}.stale-${randomUUID()}`).catch(() => {});
-          continue;
-        }
-      }
-      await new Promise(resolve => setTimeout(resolve, 20));
+      throw new Error('Publish queue lock metadata is unreadable; refusing to evict a possible live owner');
     }
   }
   try { return await fn(); }
@@ -124,6 +119,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
   else {
     try {
       const input = { id: args.id, name: args.name, commit: args.commit, error: args.error, outcome: args.outcome };
+      if (command !== 'list') {
+        const caller = process.env.OPENCODE_SESSION_ID;
+        if (!caller) throw new Error('OPENCODE_SESSION_ID is required');
+        if (command === 'reconcile') {
+          const admin = process.env.SAMOSVAL_PUBLISH_QUEUE_ADMIN_ID || 'ses_dcce4ea9dffeXPtKclwua83uZp';
+          if (caller !== admin || args.id !== admin) throw new Error('Reconciliation is restricted to the configured queue owner identity');
+        } else if (args.id !== caller) throw new Error('The supplied --id must match OPENCODE_SESSION_ID');
+      }
       console.log(JSON.stringify(await queue[method](input), null, 2));
     } catch (error) { console.error(error.message); process.exitCode = 1; }
   }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createQueue } from './publish-queue.mjs';
@@ -8,11 +9,11 @@ import { createQueue } from './publish-queue.mjs';
 async function fixture(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'publish-queue-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  return createQueue({ directory: dir });
+  return { queue: createQueue({ directory: dir }), dir };
 }
 
 test('join preserves FIFO; duplicate id does not move or overwrite name', async t => {
-  const q = await fixture(t);
+  const { queue: q } = await fixture(t);
   await q.join({ id: 'a', name: 'Alpha' });
   await q.join({ id: 'b', name: 'Beta' });
   await q.join({ id: 'a', name: 'Renamed' });
@@ -20,7 +21,7 @@ test('join preserves FIFO; duplicate id does not move or overwrite name', async 
 });
 
 test('only owner can skip; only first can begin and finish', async t => {
-  const q = await fixture(t);
+  const { queue: q } = await fixture(t);
   await q.join({ id: 'a', name: 'Alpha' });
   await q.join({ id: 'b', name: 'Beta' });
   await assert.rejects(q.skip({ id: 'b' }), /owner/i);
@@ -33,7 +34,7 @@ test('only owner can skip; only first can begin and finish', async t => {
 });
 
 test('failed and unknown publish outcomes block until explicit reconciliation', async t => {
-  const q = await fixture(t);
+  const { queue: q } = await fixture(t);
   await q.join({ id: 'a', name: 'Alpha' });
   await q.join({ id: 'b', name: 'Beta' });
   await q.beginPublish({ id: 'a' });
@@ -49,10 +50,85 @@ test('failed and unknown publish outcomes block until explicit reconciliation', 
   assert.equal((await q.list()).state, 'published');
 });
 
-test('publishing blocks a second owner and environment path is injectable', async t => {
-  const q = await fixture(t);
+test('publishing blocks a second owner', async t => {
+  const { queue: q } = await fixture(t);
   await q.join({ id: 'a', name: 'A' });
   await q.join({ id: 'b', name: 'B' });
   await q.beginPublish({ id: 'a' });
   await assert.rejects(q.beginPublish({ id: 'b' }), /publishing/i);
+});
+
+test('CLI honors an injected state directory without touching the default directory', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'publish-queue-cli-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = path.join(path.dirname(new URL(import.meta.url).pathname), 'publish-queue.mjs');
+  const result = spawnSync(process.execPath, [cli, 'join', '--id', 'cli-user', '--name', 'CLI'], {
+    encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'cli-user' }
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).map(entry => entry.id), ['cli-user']);
+  assert.equal(JSON.parse(await (await import('node:fs/promises')).readFile(path.join(dir, 'publish-queue.json'), 'utf8')).queue[0].id, 'cli-user');
+  const spoofed = spawnSync(process.execPath, [cli, 'skip', '--id', 'someone-else'], {
+    encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'cli-user' }
+  });
+  assert.notEqual(spoofed.status, 0);
+  assert.match(spoofed.stderr, /must match OPENCODE_SESSION_ID/);
+  const unauthorizedReconcile = spawnSync(process.execPath, [cli, 'reconcile', '--id', 'cli-user', '--outcome', 'not-published'], {
+    encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'cli-user' }
+  });
+  assert.notEqual(unauthorizedReconcile.status, 0);
+  assert.match(unauthorizedReconcile.stderr, /configured queue owner/);
+  const authorizedReconcile = spawnSync(process.execPath, [cli, 'reconcile', '--id', 'ses_dcce4ea9dffeXPtKclwua83uZp', '--outcome', 'not-published'], {
+    encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'ses_dcce4ea9dffeXPtKclwua83uZp' }
+  });
+  assert.notEqual(authorizedReconcile.status, 0);
+  assert.doesNotMatch(authorizedReconcile.stderr, /restricted to the configured queue owner/);
+});
+
+test('valid lock owned by a live PID remains in place', async t => {
+  const { queue: q, dir } = await fixture(t);
+  const lockPath = path.join(dir, 'publish-queue.lock');
+  const workerCode = `import {open} from 'node:fs/promises'; const h=await open(process.argv[1],'wx'); await h.writeFile(JSON.stringify({pid:process.pid,started:process.argv[2],token:'live'})); await h.close(); await new Promise(r=>setTimeout(r,3000));`;
+  const worker = spawn(process.execPath, ['--input-type=module', '-e', workerCode, lockPath, 'unknown']);
+  t.after(() => worker.kill('SIGTERM'));
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try { await stat(lockPath); break; } catch { await new Promise(resolve => setTimeout(resolve, 10)); }
+  }
+  const owner = JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8'));
+  const procStat = await (await import('node:fs/promises')).readFile(`/proc/${owner.pid}/stat`, 'utf8');
+  const started = procStat.slice(procStat.lastIndexOf(')') + 2).split(' ')[19];
+  await (await import('node:fs/promises')).writeFile(lockPath, JSON.stringify({ ...owner, started }));
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `import {createQueue} from ${JSON.stringify(new URL('./publish-queue.mjs', import.meta.url).href)}; await createQueue({directory:${JSON.stringify(dir)}}).join({id:'blocked',name:'Blocked'});`], { timeout: 150, encoding: 'utf8' });
+  assert.equal(result.error?.code, 'ETIMEDOUT');
+  assert.equal(JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8')).pid, owner.pid);
+});
+
+test('malformed old lock errors rather than being evicted by age', async t => {
+  const { queue: q, dir } = await fixture(t);
+  const lockPath = path.join(dir, 'publish-queue.lock');
+  await writeFile(lockPath, '{malformed');
+  const old = new Date(Date.now() - 60000);
+  await (await import('node:fs/promises')).utimes(lockPath, old, old);
+  const moduleUrl = new URL('./publish-queue.mjs', import.meta.url).href;
+  const code = `import {createQueue} from ${JSON.stringify(moduleUrl)}; await createQueue({directory:${JSON.stringify(dir)}}).join({id:'blocked',name:'Blocked'});`;
+  const call = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+  assert.notEqual(call.status, 0);
+  assert.match(call.stdout + call.stderr, /unreadable/i);
+  assert.ok(await stat(lockPath));
+  assert.deepEqual((await q.list()).queue, []);
+});
+
+test('lock from a PID with mismatched process start time is recovered', async t => {
+  const { queue: q, dir } = await fixture(t);
+  const lockPath = path.join(dir, 'publish-queue.lock');
+  const worker = spawnSync(process.execPath, ['-e', `console.log(process.pid)`], { encoding: 'utf8' });
+  const deadPid = 2147483647;
+  await writeFile(lockPath, JSON.stringify({ pid: deadPid, started: '1', token: 'stale' }));
+  const old = new Date(Date.now() - 60000);
+  await (await import('node:fs/promises')).utimes(lockPath, old, old);
+  await q.join({ id: 'recovered', name: 'Recovered' });
+  assert.deepEqual((await q.list()).queue.map(entry => entry.id), ['recovered']);
+  const entries = await (await import('node:fs/promises')).readdir(dir);
+  assert.ok(entries.some(entry => entry.startsWith('publish-queue.lock.stale-')));
+  void worker;
 });
