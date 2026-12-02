@@ -27,6 +27,13 @@ SHOTS = Path('/tmp/opencode/shots')
 SHELL = (ROOT / 'working-test' / 'source' / 'shell.html').read_text(encoding='utf8')
 RELEASE_VERSION = re.search(r'name="working-test-version"\s+content="([^"]+)"', SHELL).group(1)
 
+# Экраны, которые принимает настоящий сервер (server/src/bug-rules.mjs, SCREENS).
+# Подмена сервера ниже отвечает на незнакомый экран 400 invalid-bug-report — как
+# и настоящий: жалоба с вкладки вне этого списка не уходила вовсе (жалоба №17,
+# «Чат»). Список читаем из кода, а не пишем в тесте, чтобы он не разъезжался.
+RULES = (ROOT / 'server' / 'src' / 'bug-rules.mjs').read_text(encoding='utf8')
+SERVER_SCREENS = re.findall(r"'([a-z]+)'", re.search(r'SCREENS=Object\.freeze\(\[([^\]]*)\]\)', RULES).group(1))
+
 SETUP = """() => {
   hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
   currentUserRole = 'admin'; currentUserStatus = 'active'; currentUid = 'debug_admin';
@@ -149,9 +156,13 @@ def main():
                 if request.method == 'GET':
                     gets.append(request.url)
                     return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
-                sent.append(json.loads(request.post_data or '{}'))
+                payload = json.loads(request.post_data or '{}')
+                if payload.get('screen') not in SERVER_SCREENS:
+                    return route.fulfill(status=400, content_type='application/json',
+                                         body=json.dumps({'error': 'invalid-bug-report'}))
+                sent.append(payload)
                 return route.fulfill(status=200, content_type='application/json',
-                                     body=json.dumps({'reportId': json.loads(request.post_data or '{}').get('reportId'),
+                                     body=json.dumps({'reportId': payload.get('reportId'),
                                                       'number': 12, 'status': 'new', 'duplicate': False}))
             return route.abort()
 
@@ -217,6 +228,47 @@ def main():
         assert tech['channel'] == 'working-test'
         assert isinstance(tech['console'], list) and isinstance(tech['net'], list)
         print(f'OK   жалоба уходит с экраном, версией {RELEASE_VERSION}, сборкой и журналом')
+
+        # 2.1. Жалоба №17 (1.17.30): с экрана «Чат» жалоба не отправлялась — сервер
+        # отвечал 400 invalid-bug-report («Проверьте текст сообщения»), потому что
+        # экрана chat не было в его списке SCREENS. Экран берётся из id вкладки,
+        # поэтому проверяем отправку с каждой вкладки, где живёт кнопка 🐞.
+        tabs = page.evaluate("() => Array.from(document.querySelectorAll('.tab-content'))"
+                             ".map(t => t.id.replace(/^tab-/, ''))")
+        assert 'chat' in tabs, tabs
+        # Плавающая иконка чата стоит по умолчанию в правом нижнем углу — ровно
+        # над кнопкой 🐞 (48 px против 44 px, z-index 10070 против 10060), и
+        # перехватывает нажатие. Это отдельное оформление, а не эта жалоба:
+        # уводим иконку пальцем, как это делает человек, и проверяем отправку.
+        bubble = page.locator('#chatBubble').bounding_box()
+        if bubble:
+            page.mouse.move(bubble['x'] + 24, bubble['y'] + 24)
+            page.mouse.down()
+            page.mouse.move(60, 300, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(200)
+        for tab in tabs:
+            page.evaluate("""(tab) => {
+              document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+              document.getElementById('tab-' + tab).classList.add('active');
+            }""", tab)
+            before = len(sent)
+            page.click('#bugReportButton')
+            page.wait_for_function("() => document.querySelector('.bug-report-dialog').open === true")
+            page.fill('[data-bug-message]', f'Жалоба с экрана {tab}: кнопка 🐞 не отправляет')
+            page.click('[data-bug-send]')
+            page.wait_for_function("() => document.querySelector('.bug-report-dialog').open === false")
+            assert len(sent) == before + 1, f'жалоба с экрана {tab} не ушла'
+            body = sent[-1]
+            assert body['screen'] in SERVER_SCREENS, \
+                f'экран {body["screen"]} сервер не принимает (400 invalid-bug-report)'
+            if tab == 'chat':
+                assert body['screen'] == 'chat', body['screen']
+        print(f'OK   жалоба уходит со всех вкладок ({", ".join(tabs)}), включая «Чат»')
+        page.evaluate("""() => {
+          document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+          document.getElementById('tab-line').classList.add('active');
+        }""")
 
         # 3. Без сети жалоба ждёт в телефоне.
         context.set_offline(True)

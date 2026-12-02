@@ -200,6 +200,12 @@ new → checking → checked → analysis → working → ready → released
 
 Правила:
 - `reportId` — `bug_` + 32 hex, иначе `invalid-bug-report`;
+- `screen` — только известный экран: `line`, `report`, `archive`, `trucks`,
+  `analytics`, `chat`, `admin`, `backup`, `tabel`, `server`, `other`. Клиент берёт имя из
+  id вкладки (`tab-chat` → `chat`), поэтому новая вкладка обязана попасть в этот
+  список вместе с `SCREENS` в `server/src/bug-rules.mjs`: иначе сервер отвечает
+  `400 invalid-bug-report` и жалоба с этого экрана не уходит вовсе (жалоба №17,
+  вкладка «Чат»). Незнакомую вкладку клиент называет `other`;
 - повтор того же `reportId` — идемпотентно: возвращается прежний результат (`replayed:true`);
 - ограничение частоты: администратор 20 в час, остальные 5 в час;
 - дубль: та же учётная запись, тот же экран и совпадающий текст (без регистра и

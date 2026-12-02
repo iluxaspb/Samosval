@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as rules from '../src/bug-rules.mjs';
 import {
   SCREENS,STATUSES,ARCHIVE_STATUSES,ACTIVE_STATUSES,CATEGORIES,CATEGORY_LABELS,checkBugBody,
@@ -43,6 +44,19 @@ test('reportId, screen and message are checked against the contract bounds',()=>
   assert.throws(()=>normalizeBugReport(null),{code:'invalid-bug-report'});
   assert.throws(()=>normalizeBugReport([]),{code:'invalid-bug-report'});
   assert.throws(()=>normalizeBugReport(report({tech:[]})),{code:'invalid-bug-report'});
+});
+
+// Жалоба №17 (1.17.30): с экрана «Чат» жалоба не отправлялась — сервер отвечал
+// 400 invalid-bug-report, и человек видел «Проверьте текст сообщения». Имя
+// экрана клиент берёт из id вкладки (`tab-chat` → `chat`), поэтому список
+// сервера обязан покрывать все вкладки приложения: новая вкладка без записи в
+// SCREENS молча запрещает жалобы на своём экране.
+test('every application tab is an accepted screen',()=>{
+  const shell=readFileSync(new URL('../../working-test/source/shell.html',import.meta.url),'utf8');
+  const tabs=[...shell.matchAll(/id="tab-([a-z0-9-]+)"/g)].map(match=>match[1]);
+  assert.ok(tabs.includes('chat'),'в оболочке есть вкладка «Чат»');
+  for(const tab of tabs)assert.ok(SCREENS.includes(tab),`экран ${tab} сервер не принимает`);
+  assert.equal(normalizeBugReport(report({screen:'chat'})).screen,'chat','жалоба с экрана чата принимается');
 });
 
 test('tech keeps only the documented fields and drops secrets',()=>{

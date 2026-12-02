@@ -22,6 +22,12 @@
   const CONSOLE_KEEP = 40;
   const NET_KEEP = 20;
   const BODY_LIMIT = 32 * 1024;
+  // Экраны, которые принимает сервер (server/src/bug-rules.mjs, SCREENS). Имя
+  // экрана берётся из id вкладки, и сервер отвечает 400 на незнакомое — жалоба
+  // не уходит вовсе, а человек видит «проверьте текст» (жалоба №17: так было на
+  // вкладке «Чат»). Поэтому незнакомую вкладку называем other, а совпадение
+  // списков с серверным проверяет core/bug-report.test.mjs.
+  const KNOWN_SCREENS = ['line', 'report', 'archive', 'trucks', 'analytics', 'chat', 'admin', 'backup', 'tabel', 'server', 'other'];
   // Автоловля ошибок (задача 2026-12-02, часть 1): приложение само замечает
   // сбой и отправляет обычную жалобу с пометкой «[авто]». Предохранители
   // обязательны — иначе одна сломанная кнопка за минуту завалила бы админку:
@@ -108,11 +114,15 @@
   }
 
   function screenNow() {
+    let screen = '';
     try {
       const active = document.querySelector('.tab-content.active');
-      if (active && typeof active.id === 'string' && active.id.startsWith('tab-')) return active.id.slice(4);
+      if (active && typeof active.id === 'string' && active.id.startsWith('tab-')) screen = active.id.slice(4);
     } catch (error) { /* остаёмся на линии */ }
-    return 'line';
+    // Незнакомую вкладку сервер отклонил бы целиком (400), поэтому называем её
+    // other: жалоба важнее точного имени нового экрана.
+    if (!screen) return 'line';
+    return KNOWN_SCREENS.includes(screen) ? screen : 'other';
   }
 
   function screenTitle(screen) {

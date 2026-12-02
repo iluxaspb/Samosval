@@ -78,6 +78,34 @@ test('строка журнала запросов разбирается в м�
   assert.equal(report.SamosvalBugReport.parseNetLine('что-то другое'), null, 'чужая строка не разбирается');
 });
 
+test('экран жалобы берётся из вкладки и всегда известен серверу', () => {
+  // Жалоба №17 (1.17.30): с вкладки «Чат» жалоба не уходила — сервер отвечал
+  // 400 invalid-bug-report («Проверьте текст сообщения»), потому что экрана
+  // `chat` не было в его списке. Имя экрана клиент берёт из id вкладки, поэтому
+  // незнакомую вкладку отправляем как `other`, а не как есть.
+  const sandbox = loadModule(reportSource);
+  const onTab = id => {
+    sandbox.document = { querySelector: () => ({ id }) };
+    return sandbox.SamosvalBugReport.screenNow();
+  };
+  assert.equal(onTab('tab-chat'), 'chat', 'с экрана чата уходит экран chat');
+  assert.equal(onTab('tab-line'), 'line', 'линия остаётся линией');
+  assert.equal(onTab('tab-report'), 'report', 'сводка остаётся сводкой');
+  assert.equal(onTab('tab-new-screen'), 'other', 'незнакомая вкладка не ломает отправку');
+  sandbox.document = { querySelector: () => null };
+  assert.equal(sandbox.SamosvalBugReport.screenNow(), 'line', 'без активной вкладки — линия');
+
+  // Список экранов клиента обязан совпадать с серверным (server/src/bug-rules.mjs,
+  // SCREENS): расхождение и есть эта жалоба — сервер отвечает 400, а человек
+  // видит «проверьте текст» и не понимает, что не так с текстом.
+  const list = (source, pattern) => pattern.exec(source)[1].split(',').map(item => item.trim().replace(/'/g, ''));
+  const clientScreens = list(reportSource, /KNOWN_SCREENS = \[([^\]]*)\]/);
+  const serverScreens = list(read('..', '..', '..', 'server', 'src', 'bug-rules.mjs'),
+    /SCREENS=Object\.freeze\(\[([^\]]*)\]\)/);
+  assert.deepEqual([...clientScreens].sort(), [...serverScreens].sort(),
+    'списки экранов клиента и сервера совпадают');
+});
+
 test('жалоба уходит на POST /api/v1/bugs с Bearer-токеном и полем kind', () => {
   assert.match(reportSource, /'\/api\/v1\/bugs'/, 'адрес отправки');
   assert.match(reportSource, /Authorization: 'Bearer ' \+ token/, 'обычный вход по Bearer-токену');

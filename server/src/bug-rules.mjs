@@ -4,7 +4,7 @@ import {fail,map} from './tabel-access.mjs';
 // чтобы одинаковая ошибка не разъезжалась между маршрутом и хранилищем.
 // `server` — экран автоловли серверных ошибок (задача 2026-12-02, часть 2):
 // жалобу создаёт сам сервер, живого автора-человека у неё нет.
-export const SCREENS=Object.freeze(['line','report','archive','trucks','analytics','backup','admin','tabel','server','other']);
+export const SCREENS=Object.freeze(['line','report','archive','trucks','analytics','chat','admin','backup','tabel','server','other']);
 export const KINDS=Object.freeze(['complaint','error']);
 // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
 // OpenCode → решение владельца → выпуск. Архив — отдельная ветка с любого шага.
