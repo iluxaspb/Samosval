@@ -10,7 +10,9 @@
 //   6. при prefers-reduced-motion окно показывается без анимации;
 //   7. каждое изменение состояния сообщается событием wt-chat-window;
 //   8. слой окна (10070) ниже окон подтверждения (10080), а сообщения чата
-//      (тост) видны поверх окна, но ниже подтверждений.
+//      (тост) видны поверх окна, но ниже подтверждений;
+//   9. пока окно открыто, его верх следует за высотой шапки (полоса
+//      «Последнее действие»), а при закрытии слежение снимается.
 //
 // Запуск: /home/iluxa/.local/node22/bin/node --test working-test/source/features/chat-window.test.mjs
 import { test } from 'node:test';
@@ -86,18 +88,51 @@ function el(id) {
 
 // Стенд: поддельные document/окно, подмена таймеров (сворачивание ждёт 220 мс)
 // и иконки чата. Панель окна получает прямоугольник 393×700 под шапкой.
+// Высота шапки меняется через growHeader(): так проверяем, что окно следит за
+// её ростом, пока открыто.
 function stand(options = {}) {
-  const header = options.header === undefined ? 90 : options.header;
+  let header = options.header === undefined ? 90 : options.header;
   const tabPresent = options.tab !== false;
   const created = [];
   const events = [];
   const timers = [];
-  const rect = { left: 0, top: header, right: 393, bottom: header + 700, width: 393, height: 700 };
   const saved = {
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout,
+    addEventListener: globalThis.addEventListener,
+    removeEventListener: globalThis.removeEventListener,
   };
   let seq = 0;
+
+  // Поддельный ResizeObserver: запоминает наблюдателей и даёт вызвать их вручную.
+  const observers = [];
+  function FakeObserver(callback) {
+    this.callback = callback;
+    this.targets = [];
+    this.active = false;
+    observers.push(this);
+  }
+  FakeObserver.prototype.observe = function (target) {
+    this.targets.push(target);
+    this.active = true;
+  };
+  FakeObserver.prototype.disconnect = function () {
+    this.targets = [];
+    this.active = false;
+  };
+
+  // Запасной путь без ResizeObserver: подменяем подписку на события окна.
+  const rootListeners = {};
+  if (options.observer === false) {
+    globalThis.addEventListener = (type, fn) => {
+      (rootListeners[type] = rootListeners[type] || []).push(fn);
+    };
+    globalThis.removeEventListener = (type, fn) => {
+      const list = rootListeners[type] || [];
+      const index = list.indexOf(fn);
+      if (index >= 0) list.splice(index, 1);
+    };
+  }
 
   const body = el('body');
   const nodes = new Map();
@@ -119,7 +154,10 @@ function stand(options = {}) {
     createElement(tag) {
       const node = el();
       node.tagName = String(tag).toUpperCase();
-      node.getBoundingClientRect = () => ({ ...rect });
+      // Панель стоит под шапкой: её верх повторяет текущую высоту шапки.
+      node.getBoundingClientRect = () => ({
+        left: 0, top: header, right: 393, bottom: header + 700, width: 393, height: 700,
+      });
       created.push(node);
       return node;
     },
@@ -181,11 +219,26 @@ function stand(options = {}) {
   if (options.confirm) globalThis.__closeActiveConfirmation = options.confirm;
   else delete globalThis.__closeActiveConfirmation;
 
+  // Наблюдатель за шапкой. По умолчанию поддельный: без него модуль ушёл бы
+  // на настоящий globalThis.addEventListener и оставил следы в других тестах.
+  if (options.observer === false) delete globalThis.ResizeObserver;
+  else globalThis.ResizeObserver = FakeObserver;
+
   delete globalThis.wtChatWindow;
 
   return {
-    created, events, timers, body, tabChat, feed, document, rect,
+    created, events, timers, body, tabChat, feed, document,
     opens() { return events.filter(item => item.type === 'wt-chat-window').map(item => item.detail.open); },
+    // Шапка выросла (появилась полоса «Последнее действие»): меняем её высоту
+    // и, как браузер, зовём колбэк всех активных наблюдателей.
+    growHeader(px) {
+      header = px;
+      for (const item of observers) if (item.active) item.callback([{ target: item.targets[0] }], item);
+    },
+    activeObservers() { return observers.filter(item => item.active).length; },
+    // Запасной путь без ResizeObserver: подписки на события окна.
+    rootListeners(type) { return (rootListeners[type] || []).length; },
+    fireRoot(type, event) { for (const fn of [...(rootListeners[type] || [])]) fn(event || {}); },
     addCollapse() {
       const button = el('chatCollapse');
       tabChat.appendChild(button);
@@ -203,6 +256,9 @@ function stand(options = {}) {
     restore() {
       globalThis.setTimeout = saved.setTimeout;
       globalThis.clearTimeout = saved.clearTimeout;
+      globalThis.addEventListener = saved.addEventListener;
+      globalThis.removeEventListener = saved.removeEventListener;
+      delete globalThis.ResizeObserver;
       delete globalThis.document;
       delete globalThis.wtChatBubble;
       delete globalThis.wtChatWindow;
@@ -434,6 +490,92 @@ test('без иконки окно открывается с origin 50% 100%', (
     chat.open();
     const panel = bench.document.getElementById('chatWindow');
     assert.equal(panel.style.transformOrigin, '50% 100%');
+  } finally { bench.restore(); }
+});
+
+// Шапка растёт, когда на линии что-то произошло: в её низу появляется полоса
+// «Последнее действие» (#statusTicker внутри #mainHeader) и добавляет к шапке
+// 38–66 px. Раньше верх окна считался только при открытии, и полоса оказывалась
+// под окном. Теперь окно следит за высотой шапки, пока оно открыто.
+test('шапка выросла при открытом окне — верх окна пересчитан', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '98px', 'при открытии — под шапкой 90 px');
+    const origin = panel.style.transformOrigin;
+
+    // Появилась строка «Последнее действие»: шапка выросла с 90 до 128 px.
+    bench.growHeader(128);
+
+    assert.equal(
+      panel.style.getPropertyValue('--chat-window-top'), '136px',
+      'верх окна вырос ровно на прирост шапки (128 + 8)'
+    );
+    assert.equal(panel.style.transformOrigin, origin, 'точка роста из иконки не пересчитана');
+    assert.equal(panel.hidden, false, 'окно осталось открытым');
+  } finally { bench.restore(); }
+});
+
+test('после закрытия окна рост шапки ничего не пишет', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    chat.close();
+    bench.flush();
+    assert.equal(chat.isOpen(), false, 'окно закрыто');
+    assert.equal(bench.activeObservers(), 0, 'наблюдатель отключён при закрытии');
+
+    const before = panel.style.getPropertyValue('--chat-window-top');
+    bench.growHeader(170);
+    assert.equal(
+      panel.style.getPropertyValue('--chat-window-top'), before,
+      'закрытое окно высоту шапки не считает'
+    );
+  } finally { bench.restore(); }
+});
+
+test('повторное открытие не плодит наблюдателей за шапкой', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    chat.close();
+    bench.flush();
+    chat.open();
+    chat.close();
+    bench.flush();
+    assert.equal(bench.activeObservers(), 0, 'после двух закрытий наблюдателей нет');
+
+    chat.open();
+    assert.equal(bench.activeObservers(), 1, 'на открытое окно ровно один наблюдатель');
+    bench.growHeader(120);
+    assert.equal(
+      bench.document.getElementById('chatWindow').style.getPropertyValue('--chat-window-top'),
+      '128px',
+      'единственный наблюдатель считает верх один раз'
+    );
+  } finally { bench.restore(); }
+});
+
+test('без ResizeObserver верх пересчитывается по resize окна', () => {
+  const bench = stand({ observer: false });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(bench.rootListeners('resize'), 1, 'запасной обработчик повешен один');
+
+    bench.growHeader(128);
+    bench.fireRoot('resize');
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '136px', 'верх пересчитан по resize');
+
+    chat.close();
+    bench.flush();
+    assert.equal(bench.rootListeners('resize'), 0, 'при закрытии обработчик снят');
   } finally { bench.restore(); }
 });
 

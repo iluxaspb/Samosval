@@ -32,6 +32,8 @@
   let backdrop = null;
   let state = CLOSED;
   let outTimer = 0;     // ожидание конца анимации сворачивания
+  let headerWatch = null; // ResizeObserver на шапку, пока окно открыто
+  let watching = false;   // слежение за шапкой уже включено
 
   function byId(id) { return document.getElementById(id); }
 
@@ -114,6 +116,64 @@
     setVar(panel, '--chat-window-top', (headerBottom() + GAP) + 'px');
   }
 
+  // ===================== шапка выросла, пока окно открыто =====================
+
+  // Шапка не всегда одной высоты: когда на линии что-то произошло, в самом её
+  // низу появляется полоса «Последнее действие» (#statusTicker внутри
+  // #mainHeader) и прибавляет к шапке 38–66 px. Верх окна считается один раз
+  // при открытии, поэтому выросшая полоса оказывалась под окном: слой окна
+  // 10070, шапки — 30. Это уже случалось в 1.17.26 и вернулось с переездом
+  // чата в окно, так что высотой шапки теперь следит сам модуль окна.
+  //
+  // Следим только пока окно открыто: в закрытом состоянии ни наблюдателя, ни
+  // обработчика не держим, иначе при многократном открытии они копились бы.
+  function watchHeader() {
+    if (watching) return;
+    const header = byId('mainHeader');
+    const Observer = root.ResizeObserver;
+    if (header && typeof Observer === 'function') {
+      try {
+        headerWatch = new Observer(function () {
+          // Пока идёт сворачивание (CLOSING), верх окна уже не нужен: панель
+          // уезжает, а лишний пересчёт дёргал бы раскладку впустую.
+          if (state !== OPEN) return;
+          placePanel();
+        });
+        headerWatch.observe(header);
+        watching = true;
+        return;
+      } catch (error) {
+        headerWatch = null; // не смогли — уходим на запасной путь
+      }
+    }
+    // Браузер без ResizeObserver: остаётся поворот и изменение размера окна.
+    // Отдельного события о появлении строки «Последнее действие» в проекте
+    // нет (её показывает renderStatusTicker, ничего не сообщая наружу), своё
+    // событие здесь не выдумываем — ограничиваемся resize.
+    if (typeof root.addEventListener === 'function') {
+      root.addEventListener('resize', onHeaderResize);
+      watching = true;
+    }
+  }
+
+  function onHeaderResize() {
+    if (state !== OPEN) return;
+    placePanel();
+  }
+
+  function unwatchHeader() {
+    if (!watching) return;
+    watching = false;
+    if (headerWatch) {
+      try { headerWatch.disconnect(); } catch (error) { /* уже отключён */ }
+      headerWatch = null;
+      return;
+    }
+    if (typeof root.removeEventListener === 'function') {
+      root.removeEventListener('resize', onHeaderResize);
+    }
+  }
+
   // Точка роста окна — центр плавающей иконки в координатах панели. Без иконки
   // окно растёт из нижней середины, как обычное модальное окно.
   function aimOrigin() {
@@ -158,6 +218,7 @@
       if (outTimer) { root.clearTimeout(outTimer); outTimer = 0; }
       if (panel) panel.classList.remove('chat-window-out');
       state = OPEN;
+      watchHeader(); // сворачивание отменили — слежение за шапкой вернулось
       return true;
     }
 
@@ -177,6 +238,7 @@
     if (document.body && document.body.classList) document.body.classList.add('chat-window-open');
 
     state = OPEN;
+    watchHeader();
     fire(true);
     return true;
   }
@@ -184,6 +246,9 @@
   function close() {
     if (state !== OPEN) return;   // закрыто или уже сворачивается — ничего
     state = CLOSING;
+    // Шапка больше не нужна: снимаем наблюдателя сразу, ещё до анимации.
+    // Панель при этом остаётся на экране до finish() — верх ей уже не меняют.
+    unwatchHeader();
     const tab = byId(TAB_ID);
 
     const finish = function () {
