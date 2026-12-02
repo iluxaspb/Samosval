@@ -81,8 +81,10 @@ test('строка журнала запросов разбирается в м�
 test('жалоба уходит на POST /api/v1/bugs с Bearer-токеном и полем kind', () => {
   assert.match(reportSource, /'\/api\/v1\/bugs'/, 'адрес отправки');
   assert.match(reportSource, /Authorization: 'Bearer ' \+ token/, 'обычный вход по Bearer-токену');
-  assert.match(reportSource, /kind: payload\.kind === 'error' \? 'error' : 'complaint'/,
-    'kind = complaint | error (договор п. 5)');
+  // Видов три: жалоба, сбой приложения и пожелание на будущее (договор п. 5
+  // и раздел 9: план на будущее).
+  assert.match(reportSource, /kind: payload\.kind === 'error' \? 'error' : payload\.kind === 'plan' \? 'plan' : 'complaint'/,
+    'kind = complaint | error | plan (договор п. 5)');
   // Обязательные поля тела запроса.
   for (const field of ['reportId', 'screen', 'screenTitle', 'message', 'expected', 'tech']) {
     assert.match(reportSource, new RegExp('\\b' + field + ':'), 'поле тела ' + field);
@@ -746,3 +748,69 @@ test('события выпуска подписаны по-русски в ле
   assert.equal(admin.SamosvalBugAdmin.eventKindLabel('release_ready'), 'обновление готово');
   assert.equal(admin.SamosvalBugAdmin.eventKindLabel('batch_cancelled'), '', 'чужие события без подписи');
 });
+
+// ---------- план на будущее (план 2026-12-02, задачи 7–8) ----------
+//
+// Владелец и остальные с правом 🐞 говорят не только «сломалось», но и «хочу
+// вот так». Такое сообщение — не жалоба: галочка в том же окне отправляет его
+// с kind='plan', журнал и запросы к пожеланию не прикладываются, а в админке
+// оно живёт одной карточкой «План на будущее». Договор — раздел 9.
+
+test('в окне есть галочка «план на будущее»', () => {
+  assert.match(reportSource, /data-bug-plan/, 'галочка плана в окне 🐞');
+  assert.match(reportSource, /Это не жалоба, а план на будущее/, 'подпись галочки словами владельца');
+});
+
+test('вид plan доходит до сервера', () => {
+  const sandbox = loadModule(reportSource, {});
+  const body = sandbox.SamosvalBugReport.fitBody({
+    reportId: 'bug_' + 'a'.repeat(32), kind: 'plan', screen: 'tabel',
+    message: 'Хочу липкую шапку', expected: '', tech: {}
+  });
+  assert.equal(body.kind, 'plan', 'пожелание уходит своим видом, а не жалобой');
+});
+
+test('с галочкой окно становится планом: заголовок и подсказка поля', () => {
+  assert.match(reportSource, /💡 План на будущее/, 'заголовок окна для плана');
+  assert.match(reportSource, /Что хочу сделать и зачем/, 'подсказка поля для плана');
+  assert.match(reportSource, /function syncPlanMode\(/, 'переключение вида окна отдельной функцией');
+  assert.match(reportSource, /addEventListener\('change'/, 'галочка переключает окно сразу');
+  assert.match(reportSource, /🐞 Сообщить об ошибке/, 'обратно — прежний заголовок');
+});
+
+test('у плана нет журнала и запросов, а версия и экран остаются', () => {
+  const sandbox = loadModule(reportSource, {});
+  const body = sandbox.SamosvalBugReport.fitBody({
+    reportId: 'bug_' + 'b'.repeat(32), kind: 'plan', screen: 'tabel', screenTitle: 'Табель',
+    message: 'Хочу липкую шапку', expected: '',
+    tech: {
+      version: '1.17.36', screen: 'tabel',
+      console: [{ t: '10:00', s: 'error', x: 'сбой' }],
+      net: [{ m: 'GET', p: '/api/v1/bugs', s: 500, ms: 12 }]
+    }
+  });
+  // Массивы приходят из песочницы vm: смотрим длину, а не прототип.
+  assert.equal(body.tech.console.length, 0, 'пожелание не про сбой — журнал не нужен');
+  assert.equal(body.tech.net.length, 0, 'запросы к пожеланию не прикладываются');
+  assert.equal(body.tech.version, '1.17.36', 'версия остаётся: видно, с какой сборки просили');
+  assert.equal(body.screen, 'tabel', 'экран остаётся');
+});
+
+test('подтверждение плана: «План №7 добавлен»', () => {
+  const sandbox = loadModule(reportSource, {});
+  const sent = sandbox.SamosvalBugReport.sentText;
+  assert.equal(sent({ number: 7 }, 'plan'), 'План №7 добавлен');
+  assert.equal(sent({ number: 7, duplicate: true }, 'plan'), 'План №7 добавлен (такая уже есть)');
+  assert.equal(sent({ number: 7 }, 'complaint'), 'Жалоба №7 отправлена', 'у жалобы подпись прежняя');
+});
+
+test('план без сети ждёт в той же очереди и уходит планом', async () => {
+  const { module, requests } = autoSandbox();
+  // Очередь — общая: сообщение с kind='plan' лежит там же, где жалобы.
+  const payload = { reportId: 'bug_' + 'c'.repeat(32), kind: 'plan', screen: 'tabel',
+    screenTitle: 'Табель', message: 'Хочу липкую шапку', expected: '', tech: { version: '1.17.36' } };
+  const body = module.SamosvalBugReport.fitBody(payload);
+  assert.equal(body.kind, 'plan', 'из очереди план уходит планом, а не жалобой');
+  assert.equal(requests.length, 0, 'сам по себе fitBody ничего не отправляет');
+});
+
