@@ -180,10 +180,15 @@
     node.classList.toggle('is-error', !!isError);
   }
 
+  // Точка на кнопке нижнего меню и цифра на плавающей иконке (chat-bubble.js)
+  // питаются одним числом: событие избавляет иконку от второго источника правды.
   function setUnread(count) {
+    const value = Math.max(0, Math.floor(Number(count) || 0));
     const dot = byId('navChatBadge');
-    if (!dot) return;
-    dot.style.display = Number(count) > 0 ? '' : 'none';
+    if (dot) dot.style.display = value > 0 ? '' : 'none';
+    try {
+      document.dispatchEvent(new CustomEvent('wt-chat-unread', { detail: { unread: value } }));
+    } catch (error) { /* старый браузер без CustomEvent — иконка спросит сама */ }
   }
 
   // Верх вкладки — низ шапки. Высоту шапки знает только браузер (она зависит
@@ -883,6 +888,16 @@
     } catch (error) { /* без сети счётчик появится при открытии вкладки */ }
   }
 
+  // Сколько сообщений не прочитано прямо сейчас. Нужен плавающей иконке
+  // (features/chat-bubble.js): она спрашивает раз в 20 секунд, пока приложение
+  // открыто на экране. Адрес сервера, токен и разбор ответа живут здесь.
+  async function unreadNow() {
+    if (!hasAccess()) return 0;
+    const data = await api('GET', '/api/v1/chat?limit=1');
+    const count = Number(data && data.unread);
+    return isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  }
+
   function whenReady(callback) {
     const ready = () => document.body && document.body.dataset.permsReady === '1';
     if (ready()) { callback(); return; }
@@ -931,7 +946,8 @@
   root.wtChat = {
     render: open,
     refresh: refresh,
-    setUnread: setUnread
+    setUnread: setUnread,
+    unread: unreadNow
   };
   console.log('[chat] ✅ Общий чат готов');
 })(typeof window !== 'undefined' ? window : globalThis);
