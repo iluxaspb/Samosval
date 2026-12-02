@@ -189,6 +189,35 @@ body.tabel-open .bug-report-fab {
   word-break: break-word;
 }
 .bug-admin-verdict.is-empty { color: var(--muted); }
+/* Шаги работы по жалобе: видно, на каком шаге агент сейчас, без захода в
+   OpenCode. Полоска не переносится по одному слову — на узком экране
+   переносится целиком, чтобы читалось как путь, а не как каша. */
+.bug-admin-work {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.bug-admin-stages { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0; }
+.bug-admin-stage { color: var(--muted); white-space: nowrap; }
+.bug-admin-stage.is-done { color: var(--success); }
+.bug-admin-stage.is-now { color: var(--text); font-weight: 600; }
+/* Честный выпуск: запрошен / ждёт / выпускается / выпущено / не удалось. */
+.bug-admin-publish {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.bug-admin-publish.is-wait { border-color: var(--warning, #c98a00); }
+.bug-admin-publish.is-done { border-color: var(--success); }
+.bug-admin-publish.is-bad { border-color: var(--danger); }
 /* Подготовленный разбор или исправление: то, на что владелец смотрит перед
    решением «Выпустить / Доработать». */
 .bug-admin-candidate {

@@ -280,6 +280,69 @@
     return '<div class="bug-admin-verdict"><b>Вердикт проверки</b><div>' + esc(text) + '</div></div>';
   }
 
+  // Шаги работы по жалобе (решение владельца 02.12.2026). Владелец не должен
+  // заходить в OpenCode, чтобы понять, на каком шаге дело: полоска показывает
+  // пройденное и текущее, шаг двигает служба по фактическим вызовам агента.
+  const WORK_STAGES = Object.freeze([
+    { key: 'explore', label: 'разбор' }, { key: 'edit', label: 'правка' },
+    { key: 'tests', label: 'тесты' }, { key: 'build', label: 'сборка' },
+    { key: 'verify', label: 'проверка' }, { key: 'publish', label: 'публикация' }
+  ]);
+  // Шаги показываем только когда работа правда шла: иначе пустая полоска
+  // висела бы у каждой новой жалобы и мешала читать карточку.
+  const WORK_STATUSES = Object.freeze(['analysis', 'working', 'ready', 'released']);
+  function workStepsHtml(report) {
+    const status = String(report.status || '');
+    const current = String(report.work_stage || '');
+    const index = WORK_STAGES.findIndex(stage => stage.key === current);
+    const running = report.work_state === 'running';
+    if (index < 0 && !running && !WORK_STATUSES.includes(status)) return '';
+    const marks = WORK_STAGES.map((stage, i) => {
+      const done = index >= 0 && i < index;
+      const now = index >= 0 && i === index;
+      const mark = now ? '●' : done ? '✓' : '○';
+      return '<span class="bug-admin-stage' + (now ? ' is-now' : done ? ' is-done' : '') + '">' +
+        mark + ' ' + esc(stage.label) + '</span>';
+    }).join('');
+    let text = '';
+    if (report.work_state === 'running') {
+      text = 'Сейчас: ' + (index >= 0 ? WORK_STAGES[index].label : 'работа') +
+        (report.work_note && report.work_note !== 'работает' ? ' · ' + String(report.work_note) : '');
+    } else if (report.work_state === 'failed') {
+      text = 'Работа остановилась: ' + (report.work_note || 'причина неизвестна');
+    } else if (report.work_state === 'done') {
+      text = status === 'ready' ? 'Готово, ждёт вашего решения' : 'Шаги работы пройдены';
+    }
+    return '<div class="bug-admin-work">' +
+      '<b>Шаги работы</b>' +
+      '<div class="bug-admin-stages">' + marks + '</div>' +
+      (text ? '<div class="bug-admin-meta">' + esc(text) + '</div>' : '') +
+      '</div>';
+  }
+
+  // Честный выпуск (решение владельца 02.12.2026). Нажатие «Выпустить» —
+  // просьба, а не факт: публикует служба отдельной сессией. Пока не выпущено,
+  // карточка обязана это сказать, иначе владелец идёт в приложение зря.
+  function publishHtml(report) {
+    const publish = report.publish && typeof report.publish === 'object' ? report.publish : null;
+    if (!publish || publish.state === 'none') return '';
+    const when = publish.at ? ' · ' + dateTime(timeOf(publish.at)) : '';
+    let text;
+    if (publish.state === 'done') {
+      text = 'Выпущено ' + (publish.version || '—') + ' · сборка ' + (publish.build || '—') + when;
+    } else if (publish.state === 'waiting') {
+      text = 'Выпуск ждёт: идёт работа по ' + (publish.reason || 'другой жалобе') + when;
+    } else if (publish.state === 'building') {
+      text = 'Выпускается' + (publish.version ? ' · ' + publish.version : '') + when;
+    } else if (publish.state === 'failed') {
+      text = 'Выпуск не удался: ' + (publish.reason || 'причина неизвестна') + when;
+    } else {
+      text = 'Выпуск запрошен · в очереди' + when;
+    }
+    const bad = publish.state === 'failed' ? ' is-bad' : publish.state === 'done' ? ' is-done' : ' is-wait';
+    return '<div class="bug-admin-publish' + bad + '"><b>Выпуск</b><div>' + esc(text) + '</div></div>';
+  }
+
   // Что подготовила служба: разбор (анализ) или готовое исправление. Это то,
   // на что владелец смотрит перед «Выпустить».
   function candidateHtml(report) {
@@ -395,6 +458,21 @@
     return html;
   }
 
+  // Название статуса в шапке карточки. «Выпущена» — только когда публикация
+  // действительно прошла: иначе шапка врала бы так же, как раньше кнопка.
+  function statusLabel(report) {
+    const status = String(report.status || 'new');
+    if (status === 'released') {
+      const publish = report.publish && typeof report.publish === 'object' ? report.publish : null;
+      if (!publish || publish.state === 'none') return 'выпуск запрошен';
+      if (publish.state === 'done') return STATUS_LABELS.released;
+      if (publish.state === 'failed') return 'выпуск не удался';
+      if (publish.state === 'waiting') return 'выпуск ждёт';
+      return 'выпускается';
+    }
+    return STATUS_LABELS[status] || status;
+  }
+
   function itemHtml(report) {
     const id = reportIdOf(report);
     const status = String(report.status || 'new');
@@ -410,7 +488,7 @@
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(STATUS_LABELS[status] || status) + '</span>' +
+      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
       '</button>';
@@ -423,6 +501,8 @@
       // важно), затем то, что подготовлено и что решил владелец, и только
       // потом журнал и шаги проверки.
       verdictHtml(report) +
+      workStepsHtml(report) +
+      publishHtml(report) +
       candidateHtml(report) +
       decisionHtml(report) +
       '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
