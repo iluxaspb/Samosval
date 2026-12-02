@@ -125,6 +125,17 @@ export async function submitBugReport(pool,uid,input){
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Вердикт группы для карточки: поля как у diagnosis жалобы плюс общий итог по
+// всем текстам. `texts` — рабочий материал склейки: карточка берёт тексты из
+// members, поэтому в список их не отдаём и не гоняем на каждый ответ лишнее.
+const VERDICT_FIELDS=['category','severity','cause','next_step','summary','at'];
+const groupVerdict=verdict=>{
+  if(!verdict||typeof verdict!=='object')return null;
+  const picked=Object.fromEntries(VERDICT_FIELDS.filter(field=>field in verdict).map(field=>[field,verdict[field]]));
+  // Вердикт из одних текстов карточке показать нечего — значит вывода нет.
+  return Object.keys(picked).length?picked:null;
+};
+
 export async function readBugReports(pool,uid,query={}){
   const status=typeof query.status==='string'?query.status.trim():'';
   // 'archive' — отдельный вид списка: закрытые жалобы, которые можно вернуть
@@ -166,17 +177,54 @@ export async function readBugReports(pool,uid,query={}){
     const groupIds=[...new Set(rows.map(row=>row.group_id).filter(Boolean))];
     const groupMembers=new Map();
     if(groupIds.length){
+      // Одним запросом берём и номера соседей, и весь состав карточки: два
+      // прохода по тем же строкам стоили бы лишнего чтения на каждый список.
       const members=(await client.query(
-        `SELECT b.report_id,b.group_id,(SELECT count(*)::int FROM bug_reports n
-            WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+        `SELECT b.report_id,b.group_id,b.author_name,b.message,b.expected,b.status,b.category,b.severity,
+                (SELECT count(*)::int FROM bug_reports n
+                   WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number,
+                -- Номер дубля ищем по всей таблице, включая архив: ссылка может
+                -- вести на жалобу, которой в живых уже нет. NULLIF(…,0) — ноль
+                -- строк значит битую ссылку, и номера у неё нет.
+                NULLIF((SELECT count(*)::int FROM bug_reports n JOIN bug_reports d
+                          ON d.workspace_id=n.workspace_id AND d.report_id=b.duplicate_of
+                         WHERE n.workspace_id=b.workspace_id
+                           AND (n.created_at,n.report_id)<=(d.created_at,d.report_id)),0) AS duplicate_of_number
            FROM bug_reports b
           WHERE b.workspace_id=$1 AND b.group_id=ANY($2::text[])
             AND b.archived_at IS NULL AND NOT (b.status=ANY($3::text[]))
           ORDER BY b.created_at,b.report_id`,[WS,groupIds,ARCHIVE_STATUSES])).rows;
       for(const member of members){
         const list=groupMembers.get(member.group_id)||[];
-        list.push({id:member.report_id,number:Number(member.number)});
+        list.push(member);
         groupMembers.set(member.group_id,list);
+      }
+    }
+    // Карточка группы: одна тема — одна карточка, поэтому фронтенду нужен весь
+    // живой состав, ведущая жалоба и общий вердикт. Собираем заранее, чтобы в
+    // ответе у каждой жалобы был один и тот же объект группы.
+    const groupViews=new Map();
+    if(groupIds.length){
+      const groups=(await client.query(
+        'SELECT group_id,status,lead_report_id,verdict FROM bug_groups WHERE workspace_id=$1 AND group_id=ANY($2::text[])',
+        [WS,groupIds])).rows;
+      const byGroup=new Map(groups.map(group=>[group.group_id,group]));
+      for(const groupId of groupIds){
+        const group=byGroup.get(groupId)||null,members=groupMembers.get(groupId)||[];
+        // Ведущая — самая старая жалоба группы. Если она ушла в архив, карточку
+        // ведёт самый старый живой участник: показывать номер архивной значило
+        // бы открывать карточку на записи, которой в работе нет.
+        const lead=members.find(member=>member.report_id===group?.lead_report_id)||members[0]||null;
+        groupViews.set(groupId,{group_id:groupId,
+          // Строки группы нет — состав ещё открыт: так карточка не соврёт о
+          // «закрытой» теме, которой никто не закрывал.
+          status:group?.status||'open',
+          lead_number:lead?Number(lead.number):null,
+          verdict:groupVerdict(group?.verdict),
+          members:members.map(member=>({number:Number(member.number),author_name:member.author_name,
+            message:member.message,expected:member.expected,category:member.category||null,
+            severity:member.severity,status:member.status,
+            duplicate_of_number:member.duplicate_of_number===null?null:Number(member.duplicate_of_number)}))});
       }
     }
     const countRows=(await client.query('SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY status',[WS])).rows;
@@ -230,7 +278,10 @@ export async function readBugReports(pool,uid,query={}){
     return {format:'samosval-bugs',version:1,source:'ubuntu',worker,counts,categories,
       reports:rows.map(row=>({...reportRow(row),number:Number(row.number),
         // Остальные живые участники группы — для подписи «вместе с №2, №5».
-        group_numbers:(groupMembers.get(row.group_id)||[]).filter(member=>member.id!==row.report_id).map(member=>member.number),
+        group_numbers:(groupMembers.get(row.group_id)||[]).filter(member=>member.report_id!==row.report_id).map(member=>Number(member.number)),
+        // Полная группа — только у жалобы с группой. У одиночной поля нет
+        // совсем: её карточка должна выглядеть как раньше.
+        ...(row.group_id&&groupViews.has(row.group_id)?{group:groupViews.get(row.group_id)}:{}),
         steps:stepMap.get(row.report_id)||[]})),
       stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),released:Number(totals.released),
              working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),authors,fixers}};

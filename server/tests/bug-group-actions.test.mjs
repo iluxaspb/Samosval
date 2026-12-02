@@ -108,6 +108,100 @@ test('readBugReports: карточка получает group_id и номера
  });
 });
 
+// Карточка группы (задача 6): фронтенд рисует одну карточку на тему, поэтому
+// ему нужен не только номер соседа, но и весь живой состав, ведущая жалоба и
+// общий вердикт. Проверяем тот же список, что получает админка.
+test('readBugReports: у участников группы полный состав, ведущая и вердикт',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await withGroup(async({pool,ws,adminUid,groupId,reports,numbers})=>{
+  const list=await readBugReports(pool,adminUid,{status:'all',limit:200});
+  const byId=new Map(list.reports.map(row=>[row.report_id,row]));
+  for(const report of reports){
+   const row=byId.get(report.id);
+   assert.ok(row.group,report.id);
+   assert.equal(row.group.group_id,groupId,report.id);
+   assert.equal(row.group.status,'open',report.id);
+   // Состав — все живые участники по возрастанию номера, а не только соседи.
+   assert.deepEqual(row.group.members.map(member=>member.number),numbers,report.id);
+   // Ведущая — самая старая жалоба, её номер и показывает карточка.
+   assert.equal(row.group.lead_number,numbers[0],report.id);
+   assert.equal(row.group.verdict,null,report.id);
+  }
+  // Подпись «вместе с …» у ведущей по-прежнему перечисляет остальных.
+  assert.deepEqual(byId.get(reports[0].id).group_numbers,numbers.slice(1));
+  // Поля участника — те же, что нужны карточке: кто, что просил и в каком он
+  // статусе. Ссылок на дубль нет — значит и номера нет.
+  for(const [i,member] of byId.get(reports[0].id).group.members.entries()){
+   assert.equal(member.author_name,'Автор Жалобы',String(i));
+   assert.equal(member.message,`Сообщение ${reports[i].id}`,String(i));
+   assert.equal(member.expected,null,String(i));
+   assert.equal(member.status,'checked',String(i));
+   assert.equal(member.severity,null,String(i));
+   assert.equal(member.duplicate_of_number,null,String(i));
+  }
+ });
+});
+
+test('readBugReports: вердикт группы отдаётся как есть, без текстов',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ // `texts` — рабочий материал склейки: карточка берёт тексты из members, и
+ // гонять их в каждом ответе списка незачем.
+ const groupVerdict={category:'bug',severity:'high',cause:'общая причина',next_step:'поправить',
+   summary:'итог по группе',at:'2031-01-01T00:00:00.000Z',texts:['Сообщение первое','Сообщение второе']};
+ await withGroup(async({pool,ws,adminUid,reports})=>{
+  const list=await readBugReports(pool,adminUid,{status:'all',limit:200});
+  const row=list.reports.find(item=>item.report_id===reports[0].id);
+  assert.deepEqual(row.group.verdict,{category:'bug',severity:'high',cause:'общая причина',
+    next_step:'поправить',summary:'итог по группе',at:'2031-01-01T00:00:00.000Z'});
+  assert.equal(row.group.verdict.texts,undefined);
+ },{verdict:groupVerdict});
+});
+
+test('readBugReports: у одиночной жалобы поля group нет совсем',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await withGroup(async({pool,ws,adminUid,reports})=>{
+  const list=await readBugReports(pool,adminUid,{status:'all',limit:200});
+  const row=list.reports.find(item=>item.report_id===reports[0].id);
+  // Именно отсутствует, а не null: одиночная карточка должна выглядеть как раньше.
+  assert.equal('group' in row,false);
+  assert.equal(row.group_id,null);
+  assert.deepEqual(row.group_numbers,[]);
+ },{count:1});
+});
+
+test('readBugReports: ведущая в архиве — ведущей становится самый старый живой',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await withGroup(async({pool,ws,adminUid,reports,numbers})=>{
+  const list=await readBugReports(pool,adminUid,{status:'all',limit:200});
+  const live=list.reports.find(row=>row.report_id===reports[1].id);
+  assert.equal(live.group.lead_number,numbers[1]);
+  assert.deepEqual(live.group.members.map(member=>member.number),numbers.slice(1));
+  // Архивная жалоба в списке архива тоже получает группу, но ведущей она быть
+  // не может: карточка ведёт по живой работе.
+  const archive=await readBugReports(pool,adminUid,{status:'archive',limit:200});
+  assert.equal(archive.reports.find(row=>row.report_id===reports[0].id).group.lead_number,numbers[1]);
+ },{archivedAt:[0]});
+});
+
+test('readBugReports: номер дубля считается и по архивной жалобе',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await withGroup(async({pool,ws,adminUid,reports,numbers})=>{
+  // Ссылка ведёт на жалобу, которой в живых уже нет: номер всё равно должен
+  // найтись, иначе карточка покажет «дубль №null».
+  const oldId=rid();
+  try{
+   await insertReport(pool,ws,{id:oldId,uid:adminUid,at:-10,status:'archived',archivedAt:true,prevStatus:'checked',diagnosis:null});
+   const oldNumber=await numberOf(pool,ws,oldId);
+   await pool.query('UPDATE bug_reports SET duplicate_of=$3 WHERE workspace_id=$1 AND report_id=$2',[ws,reports[1].id,oldId]);
+   // Старая жалоба встала в начало списка — номера участников пересчитываем,
+   // иначе проверка сравнивала бы с номерами до вставки.
+   const fresh=[];
+   for(const report of reports)fresh.push(await numberOf(pool,ws,report.id));
+   const list=await readBugReports(pool,adminUid,{status:'all',limit:200});
+   const byId=new Map(list.reports.map(row=>[row.report_id,row]));
+   assert.equal(byId.get(reports[1].id).group.members.find(member=>member.number===fresh[1]).duplicate_of_number,oldNumber);
+   for(const i of [0,2])assert.equal(byId.get(reports[i].id).group.members.find(member=>member.number===fresh[i]).duplicate_of_number,null,String(i));
+  }finally{
+   await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,oldId]);
+  }
+ });
+});
+
 test('«Сделано» у одного: архив у всех, у каждого прежний статус, группа закрыта',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  await withGroup(async({pool,ws,adminUid,groupId,reports,numbers})=>{
   const result=await bugOperation(pool,adminUid,{id:opId(),type:'bug.done',reportId:reports[2].id});
