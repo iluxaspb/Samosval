@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.29'
+REQUIRED_VERSION = '1.17.30'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -717,7 +717,7 @@ def check_modules(entry_text, model, manifest, build_id):
         'bug-report-style', 'bug-report', 'bug-report-admin', 'bug-events-view',
         # Общий чат (решение владельца 02.12.2026): сначала тестовый канал,
         # в рабочую версию пока не входит.
-        'chat-style', 'chat', 'chat-push',
+        'chat-style', 'chat', 'chat-push', 'chat-bubble',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

@@ -323,3 +323,61 @@ textarea.chat-text {
   .chat-feed { padding: 4px 8px 8px; }
   .chat-msg { max-width: 88%; }
 }
+
+/* ===================== плавающая иконка чата ===================== */
+
+/* Круг 48 px поверх всех экранов (features/chat-bubble.js). Выше контента и
+   нижнего меню (10060), но ниже окон подтверждения (10080/10090): критическое
+   действие всегда перекрывает иконку, а не наоборот. Позицию модуль пишет
+   через left/top, вид — только переменные темы, чтобы читалось в тёмной и
+   светлой теме. */
+#chatBubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  z-index: 10070;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grab;
+}
+#chatBubble:active { cursor: grabbing; }
+#chatBubble:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Значок не должен перехватывать палец: перетаскивается вся кнопка. */
+.chat-bubble-icon { pointer-events: none; }
+
+/* Цифра непрочитанных: 1…99, дальше «99+». При нуле модуль её скрывает. */
+.chat-bubble-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--card);
+  pointer-events: none;
+}
+.chat-bubble-count[hidden] { display: none; }

@@ -427,6 +427,14 @@
       ]
     },
     {
+      "name": "chat-bubble",
+      "kind": "script",
+      "attributes": " id=\"test-chat-bubble\"",
+      "sources": [
+        "features/chat-bubble.js"
+      ]
+    },
+    {
       "name": "bug-report",
       "kind": "script",
       "attributes": " id=\"test-bug-report\"",

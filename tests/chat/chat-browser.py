@@ -13,7 +13,12 @@
   7. нет связи с API — понятная ошибка и сохранённый текст в поле ввода;
   8. полоса открытых смен и выросшая шапка не перекрывают поле ввода и
      заголовок чата (дефекты живого канала 1.17.24);
-  9. ни одной ошибки страницы (pageerror) и ни одного несобранного модуля.
+  9. плавающая иконка чата видна на «Линии», перетаскивается и запоминает
+     позицию после перезагрузки;
+ 10. нажатие на иконку открывает чат, на самой вкладке чата иконки нет;
+ 11. новое сообщение от наблюдателя растит цифру на иконке без открытия чата;
+ 12. окно подтверждения перекрывает иконку (критическое действие выше);
+ 13. ни одной ошибки страницы (pageerror) и ни одного несобранного модуля.
 
 Как устроен стенд:
 
@@ -557,6 +562,72 @@ def main():
             admin.unroute(f'https://127.0.0.1:{relay.port}/**')
             admin_page.screenshot(path=str(shots / 'chat-offline.png'))
             print('OK 7: без связи — понятная ошибка, текст остался в поле')
+
+            # 9. Плавающая иконка чата: видна на «Линии», перетаскивается,
+            #    позиция запоминается в браузере и восстанавливается.
+            admin_page.click('#nav-line')
+            admin_page.wait_for_selector('#chatBubble', state='visible', timeout=15000)
+            assert not admin_page.locator('#chatBubbleCount').is_visible(), \
+                'у прочитанных сообщений на иконке не должно быть цифры'
+            before_box = admin_page.locator('#chatBubble').bounding_box()
+            cx = before_box['x'] + before_box['width'] / 2
+            cy = before_box['y'] + before_box['height'] / 2
+            admin_page.mouse.move(cx, cy)
+            admin_page.mouse.down()
+            admin_page.mouse.move(cx - 90, cy - 140, steps=10)
+            admin_page.mouse.up()
+            after_box = admin_page.locator('#chatBubble').bounding_box()
+            assert after_box['x'] < before_box['x'] - 40, \
+                f'иконка не сдвинулась: {before_box} → {after_box}'
+            saved = json.loads(admin_page.evaluate(
+                "() => localStorage.getItem('wt_chat_bubble_v1')") or 'null')
+            assert saved and abs(saved['x'] - round(after_box['x'])) <= 2, \
+                f'позиция не сохранилась: {saved} / {after_box}'
+            admin_page.reload(wait_until='domcontentloaded')
+            admin_page.wait_for_selector('#chatBubble', state='visible', timeout=45000)
+            restored = admin_page.locator('#chatBubble').bounding_box()
+            assert abs(restored['x'] - after_box['x']) <= 2 \
+                and abs(restored['y'] - after_box['y']) <= 2, \
+                f'после перезагрузки иконка не там: {after_box} → {restored}'
+            admin_page.screenshot(path=str(shots / 'chat-bubble.png'))
+            print('OK 9: иконка перетащена и восстановлена после перезагрузки '
+                  f"({round(restored['x'])},{round(restored['y'])})")
+
+            # 10. Нажатие открывает чат; на вкладке чата иконки нет.
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#tab-chat.active', timeout=15000)
+            assert not admin_page.locator('#chatBubble').is_visible(), \
+                'иконка осталась поверх ленты чата'
+            print('OK 10: нажатие открыло чат, на вкладке чата иконка скрыта')
+
+            # 11. Новое сообщение от наблюдателя растит цифру без открытия чата.
+            admin_page.click('#nav-line')
+            admin_page.wait_for_selector('#chatBubble', state='visible', timeout=15000)
+            fresh = 'Новое для иконки ' + stamp
+            status, _ = api.call(viewer_token, 'POST', '/api/v1/chat/messages',
+                                 {'id': 'msg_qa_bubble_' + stamp, 'text': fresh})
+            assert status == 200, f'наблюдатель не отправил сообщение: HTTP {status}'
+            assert wait_until(lambda: admin_page.locator('#chatBubbleCount').is_visible(),
+                              timeout=35), 'цифра на иконке не появилась'
+            number = admin_page.locator('#chatBubbleCount').inner_text().strip()
+            assert number.isdigit() and int(number) >= 1, f'на иконке не число: {number!r}'
+            admin_page.screenshot(path=str(shots / 'chat-bubble-count.png'))
+            print(f'OK 11: цифра на иконке выросла без открытия чата ({number})')
+
+            # 12. Окно подтверждения перекрывает иконку: критическое действие
+            #     всегда выше плавающей кнопки.
+            covered = admin_page.evaluate("""() => {
+              window.showConfirmModal('Проверка', 'Иконка не должна перекрывать окно', {});
+              const box = document.getElementById('chatBubble').getBoundingClientRect();
+              const x = Math.round(box.left + box.width / 2);
+              const y = Math.round(box.top + box.height / 2);
+              const hit = document.elementFromPoint(x, y);
+              return {hit: hit ? (hit.id || hit.className) : null,
+                      modal: !!(hit && hit.closest && hit.closest('.pcm-overlay'))};
+            }""")
+            admin_page.click('.pcm-btn-cancel')
+            assert covered['modal'], f'окно подтверждения не перекрыло иконку: {covered}'
+            print('OK 12: окно подтверждения выше плавающей иконки')
 
             # 8. Ошибки страницы и сборки модулей.
             assert not errors, 'ошибки страницы: ' + '; '.join(errors[:5])
