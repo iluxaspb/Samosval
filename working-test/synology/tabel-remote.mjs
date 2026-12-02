@@ -1,4 +1,18 @@
 // Optional NAS backend for the existing durable Tabel Store. No Firebase fallback.
+// Отказ сервера объясняется его кодом, а не номером ответа: по коду видно
+// причину («Табель отключён на сервере»), а не «Ubuntu HTTP 409».
+const TABEL_ERROR_TEXT={
+  'tabel-not-ready':'Табель отключён на сервере',
+  'dataset-restored-reload':'Данные восстановлены: перезагрузите программу',
+  'operation-id-reused':'Сервер уже принял эту операцию с другими данными',
+  'forbidden':'Нет права писать в табель',
+  'record-too-large':'Запись больше 350 КБ',
+  'unsupported-media-type':'Сервер не принял формат запроса',
+  'unauthorized':'Нужен повторный вход',
+};
+export function tabelErrorText(code,status) {
+  return TABEL_ERROR_TEXT[code] || ('Ubuntu HTTP '+status);
+}
 export function createTabelRemote({baseUrl,getIdToken,fetchImpl=globalThis.fetch,guard=()=>{},timeoutMs=20000,pollMs=5000,datasetEpoch=0}={}) {
   let base;
   try {base=new URL(baseUrl);} catch {throw TypeError('invalid-api-url');}
@@ -22,7 +36,14 @@ export function createTabelRemote({baseUrl,getIdToken,fetchImpl=globalThis.fetch
         const response=await fetchImpl(url,{method:body===undefined?'GET':'POST',body,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json','X-Samosval-Epoch':String(datasetEpoch)})},signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
         const epoch=response.headers?.get?.('X-Samosval-Epoch');if(epoch!=null&&Number(epoch)!==datasetEpoch)throw Object.assign(Error('Данные восстановлены: перезагрузите программу'),{code:'dataset-restored-reload',status:409});
         if (response.status===401 && attempt===0)continue;
-        if(!response.ok)throw Object.assign(Error('Ubuntu HTTP '+response.status),{code:'api-http-'+response.status,status:response.status});
+        if(!response.ok){
+          // Тело отказа несёт короткий код сервера (tabel-not-ready и т.п.):
+          // без него причина отказа неотличима от сетевой ошибки, и закрытие
+          // смены упирается в непонятное «Ubuntu HTTP 409».
+          const failure=await response.json().catch(()=>null);
+          const code=typeof failure?.error==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(failure.error)?failure.error:'api-http-'+response.status;
+          throw Object.assign(Error(tabelErrorText(code,response.status)),{code,status:response.status});
+        }
         const value=await response.json();
         guard(job);
         if(!value || typeof value!=='object' || Array.isArray(value))throw Error('Некорректный ответ сервера табеля');

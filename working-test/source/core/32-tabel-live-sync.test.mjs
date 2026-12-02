@@ -220,3 +220,41 @@ test("интервал опроса табеля снижен с 10 до 5 се�
     "клиент табеля по умолчанию опрашивает сервер каждые 5 секунд",
   );
 });
+
+// Жалоба №14 (02.12.2026): сервер отвечал 409 «tabel-not-ready», а прораб видел
+// только «Ubuntu HTTP 409» — причину отказа узнать было нельзя.
+test("отказ сервера приходит с его кодом и понятной причиной, а не «Ubuntu HTTP 409»", async () => {
+  const failing = (body) =>
+    createTabelRemote({
+      baseUrl: "https://api.test",
+      getIdToken: async () => "token",
+      fetchImpl: async () => ({
+        ok: false,
+        status: 409,
+        json: async () => body,
+        headers: { get: () => null },
+      }),
+    });
+  const job = { id: "op-1", key: CONFIG_KEY, data: {}, before: { revision: 0, data: null } };
+  await assert.rejects(
+    failing({ error: "tabel-not-ready" }).commit(job),
+    (e) =>
+      e.code === "tabel-not-ready" &&
+      e.status === 409 &&
+      /Табель отключён на сервере/.test(e.message),
+  );
+  await assert.rejects(
+    failing({ error: "operation-id-reused" }).commit(job),
+    (e) => e.code === "operation-id-reused" && /другими данными/.test(e.message),
+  );
+  // Незнакомый код сервера сохраняется, но без перевода; нечитаемое тело
+  // оставляет только номер ответа — разбор не ломается.
+  await assert.rejects(
+    failing({ error: "unexpected-shape" }).commit(job),
+    (e) => e.code === "unexpected-shape" && e.message === "Ubuntu HTTP 409",
+  );
+  await assert.rejects(
+    failing(null).commit(job),
+    (e) => e.code === "api-http-409" && e.message === "Ubuntu HTTP 409",
+  );
+});

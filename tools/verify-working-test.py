@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.32'
+REQUIRED_VERSION = '1.17.33'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -465,6 +465,14 @@ ALLOWED_NEW_FILES = {
     # владельца 02.12.2026): заголовок события «ждёт вашего решения» приходит
     # через карточку жалобы, а лента получает свой заголовок.
     'tools/bug-stages.mjs',
+    # 1.17.31/1.17.33: жалоба №14 — закрытие смены упиралось в 409 «tabel-not-ready».
+    # Служебный тест обновления табеля убирал за собой ВСЕ записи и включатель
+    # табеля на тестовой базе канала, после чего сервер отказывал в любой
+    # записи. Уборка теперь снимает только свои строки и отказывается работать
+    # на живой базе; клиент показывает код отказа сервера словами.
+    'server/scripts/prepare-test-refresh.mjs',
+    'server/tests/refresh-source.test.mjs',
+    'tests/tabel-v2/store-rebase-after-restore.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
