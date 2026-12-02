@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.35'
+REQUIRED_VERSION = '1.17.38'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -485,6 +485,10 @@ ALLOWED_NEW_FILES = {
     'server/scripts/prepare-test-refresh.mjs',
     'server/tests/refresh-source.test.mjs',
     'tests/tabel-v2/store-rebase-after-restore.test.mjs',
+    # Жалоба №15 (02.12.2026): надпись «ТТН забрал» на карточке гасла вместе с
+    # контейнером. Проверка считает накопленную прозрачность по родителям, а не
+    # только собственную прозрачность надписи.
+    'tests/direction/card-dim-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

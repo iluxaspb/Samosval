@@ -295,7 +295,14 @@
     .truck-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; transition: opacity 0.2s, border-color 0.2s, background 0.2s; will-change: transform; }
     .truck-card.arrived { border: 2px solid var(--warning); background: #332611; box-shadow: 0 0 10px rgba(245, 158, 11, 0.2); }
     .truck-card.faded { background: #131b2e; }
-    .truck-card.faded > :not(.action-row) { opacity: 0.35; filter: grayscale(50%); }
+    /* Гасим части карточки по отдельности, а не контейнер целиком: прозрачность
+       родителя делает бледной и надпись «ТТН забрал» / «Больше не приедет», а
+       яркость самой надписи этого не исправляет (жалоба №15). */
+    .truck-card.faded .truck-top > .truck-info,
+    .truck-card.faded .truck-identity > :not(.absent-mark),
+    .truck-card.faded .truck-header > :not(.absent-mark):not(.truck-name),
+    .truck-card.faded .truck-header > .truck-name > :not(.absent-mark),
+    .truck-card.faded > .last-load-info { opacity: 0.35; filter: grayscale(50%); }
     /* Кнопки «Приехал» и «Погрузка» гаснут как раньше, а служебные ТТН и
        «больше не приедет» остаются яркими: на них держится отметка
        «действие выполнено», и зелёный не должен выглядеть серым. */
