@@ -1,24 +1,35 @@
-"""Сквозная браузерная проверка вкладки «Чат» на собранном клиенте.
+"""Сквозная браузерная проверка окна чата на собранном клиенте.
+
+Чат — не вкладка нижнего меню, а окно поверх текущего экрана (решение владельца
+02.12.2026): его открывает плавающая иконка, а кнопка «Свернуть» возвращает
+окно в иконку и оставляет под ним тот экран, с которого его открыли.
 
 Что проверяется (Chromium, мобильный вид 393×852, настоящий API на изолированной
 базе PostgreSQL):
 
-  1. вход в приложение и открытие вкладки «Чат»;
+  1. вход в приложение и открытие чата нажатием на плавающую иконку: окно,
+     лента и поле ввода на месте;
+  1б. полоса открытых смен под окном не перекрывает поле ввода и «Отправить»;
+  1в. выросшая шапка не накрывает заголовок окна чата;
   2. отправка текста — сообщение появляется в ленте и есть на сервере;
   3. отправка PNG — превью в ленте, файл скачивается с сервера байт в байт;
   4. файл 52 428 801 байт — понятная ошибка, на диске сервера мусора не остаётся;
-  5. второй пользователь-наблюдатель — точка непрочитанного, нет поля ввода,
-     сервер отвечает 403 на попытку отправки;
+  5. второй пользователь-наблюдатель — цифра непрочитанного на иконке, нет поля
+     ввода, сервер отвечает 403 на попытку отправки;
   6. удаление своего сообщения через окно подтверждения;
   7. нет связи с API — понятная ошибка и сохранённый текст в поле ввода;
-  8. полоса открытых смен и выросшая шапка не перекрывают поле ввода и
-     заголовок чата (дефекты живого канала 1.17.24);
-  9. плавающая иконка чата видна на «Линии», перетаскивается и запоминает
-     позицию после перезагрузки;
- 10. нажатие на иконку открывает чат, на самой вкладке чата иконки нет;
- 11. новое сообщение от наблюдателя растит цифру на иконке без открытия чата;
- 12. окно подтверждения перекрывает иконку (критическое действие выше);
- 13. ни одной ошибки страницы (pageerror) и ни одного несобранного модуля.
+  8. плавающая иконка чата видна на «Линии», перетаскивается и запоминает
+     позицию после перезагрузки (бывшая проверка 9);
+  9. в нижнем меню нет кнопки «Чат»: #nav-chat и #navChatBadge в DOM нет;
+ 10. нажатие на иконку открывает окно #chatWindow: вкладка чата активна, окно
+     вылетает из иконки (стартовый масштаб меньше 1, точка роста — центр иконки);
+ 11. кнопка «Свернуть» возвращает прежний экран: #tab-line остаётся active,
+     #tab-chat без active, иконка снова видна на своём месте;
+ 12. затемнение и Esc тоже закрывают окно, а открытие со «Сводки» и «Архива»
+     возвращает именно тот экран;
+ 13. окно подтверждения перекрывает окно чата, Esc при открытом подтверждении
+     чат не закрывает; ни одной ошибки страницы (pageerror) и ни одного
+     несобранного модуля.
 
 Как устроен стенд:
 
@@ -360,14 +371,16 @@ def main():
         page.fill('#authEmail', email)
         page.fill('#authPassword', password)
         page.click("button:has-text('Войти')")
-        # Флага permsReady в приложении нет: вход считается завершённым, когда
-        # окно входа скрыто, а нижнее меню уже показано (до ответа /session оно
-        # скрыто через style.display='none', хотя кнопки в разметке есть).
+        # Вход завершён, когда окно входа скрыто и права уже загружены
+        # (body[data-perms-ready="1"]). Нижнее меню для признака не годится:
+        # у наблюдателя нет ни одной вкладки, и меню у него пустое. Без прав
+        # чат на нажатие иконки только ругается «Подождите, идёт загрузка
+        # прав...», поэтому ждём именно готовности.
         page.wait_for_function(
             "() => { const o = document.getElementById('authOverlay');"
-            " const n = document.getElementById('nav-chat');"
-            " return (!o || getComputedStyle(o).display === 'none')"
-            " && !!n && n.getClientRects().length > 0; }", timeout=60000)
+            " const ready = document.body && document.body.dataset.permsReady === '1';"
+            " return (!o || getComputedStyle(o).display === 'none') && ready; }",
+            timeout=60000)
 
     def send_text(page, value):
         page.fill('#chatText', value)
@@ -384,47 +397,62 @@ def main():
             admin_page = admin.new_page()
             attach(admin_page, 'admin')
 
-            # 1. Вход и вкладка «Чат».
+            # 1. Вход и открытие чата плавающей иконкой. Кнопки «Чат» в нижнем
+            # меню больше нет: чат — окно поверх текущего экрана.
             login(admin_page, args.admin_email, args.admin_password)
-            assert admin_page.locator('#nav-chat').is_visible(), 'кнопки «Чат» нет в нижнем меню'
-            admin_page.click('#nav-chat')
-            admin_page.wait_for_selector('#tab-chat.active', timeout=10000)
+            assert wait_until(lambda: admin_page.locator('#chatBubble').is_visible(), timeout=10), \
+                'нет плавающей иконки чата'
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            assert admin_page.locator('#tab-chat').evaluate(
+                "node => node.classList.contains('active')"), 'вкладка чата не активна в окне'
             assert admin_page.locator('#chatComposer').is_visible(), 'у администратора нет поля ввода'
             assert admin_page.locator('#chatMessages').is_visible(), 'лента не отрисовалась'
-            admin_page.screenshot(path=str(shots / 'chat-tab.png'))
-            print('OK 1: вход и вкладка «Чат» открылись')
+            admin_page.screenshot(path=str(shots / 'chat-window.png'))
+            print('OK 1: вход и окно чата открылись нажатием на иконку')
 
             # 1б. Полоса открытых смен не перекрывает поле ввода. На живом
             # канале 1.17.24 при двух открытых сменах полоса (fixed, ~53 px над
             # нижним меню) накрывала кнопку «Отправить» — отправлять было нельзя.
-            # Стенд полосу сам не рисует, поэтому её состояние задаётся явно:
-            # класс и высоту пишет 43-shift-selector.js, здесь они те же.
+            # Теперь окно чата лежит поверх полосы (слой 10070 против 10060),
+            # поэтому проверяем не «до какого пикселя», а что поле ввода, текст и
+            # кнопка целиком внутри панели и в этих точках на экране именно они.
+            # Стенд полосу сам не рисует, состояние задаётся явно: класс и высоту
+            # пишет 43-shift-selector.js, здесь они те же.
             strip = admin_page.evaluate("""() => {
               document.body.classList.add('shift-strip-open');
               document.body.style.setProperty('--shift-strip-h', '53px');
+              const panel = document.getElementById('chatWindow').getBoundingClientRect();
               const composer = document.getElementById('chatComposer').getBoundingClientRect();
+              const text = document.getElementById('chatText').getBoundingClientRect();
               const send = document.getElementById('chatSend').getBoundingClientRect();
-              const limit = window.innerHeight - 56 - 53;
-              return {composer: Math.round(composer.bottom), send: Math.round(send.bottom),
-                      limit: Math.round(limit)};
+              const inside = box => box.top >= panel.top - 1 && box.bottom <= panel.bottom + 1
+                && box.left >= panel.left - 1 && box.right <= panel.right + 1;
+              const hitAt = box => {
+                const hit = document.elementFromPoint(
+                  Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2));
+                return !!(hit && hit.closest && hit.closest('#chatWindow'));
+              };
+              return {panel: Math.round(panel.bottom),
+                      composer: Math.round(composer.bottom), send: Math.round(send.bottom),
+                      composerInside: inside(composer), textInside: inside(text),
+                      sendInside: inside(send), textHit: hitAt(text), sendHit: hitAt(send)};
             }""")
             admin_page.screenshot(path=str(shots / 'chat-strip.png'))
             admin_page.evaluate("""() => {
               document.body.classList.remove('shift-strip-open');
               document.body.style.removeProperty('--shift-strip-h');
             }""")
-            assert (
-                strip['composer'] <= strip['limit']
-            ), f"поле ввода под полосой смен: {strip}"
-            assert (
-                strip['send'] <= strip['limit']
-            ), f"кнопка «Отправить» под полосой смен: {strip}"
-            print(f'OK 1б: полоса смен не перекрывает поле ввода ({strip})')
+            assert strip['composerInside'] and strip['textInside'] and strip['sendInside'], \
+                f'поле ввода вылезло за пределы окна: {strip}'
+            assert strip['textHit'] and strip['sendHit'], \
+                f'поле ввода или «Отправить» накрыты полосой смен: {strip}'
+            print(f'OK 1б: полоса смен под окном, поле ввода целиком в окне ({strip})')
 
             # 1в. Бегущая строка «Последнее действие» появляется уже после
-            # открытия вкладки и растит шапку на 38–66 px. Верх вкладки обязан
-            # пересчитаться, иначе заголовок «Чат» с кнопками уезжает под строку
-            # (так было на живом канале 1.17.25).
+            # открытия окна и растит шапку на 38–66 px. Панель окна стоит выше
+            # шапки (слой 10070), поэтому заголовок чата обязан остаться на
+            # экране и не уйти под строку (так было на живом канале 1.17.25).
             grown = admin_page.evaluate("""() => {
               const ticker = document.getElementById('statusTicker');
               ticker.style.display = '';
@@ -432,10 +460,15 @@ def main():
               return new Promise(resolve => {
                 requestAnimationFrame(() => requestAnimationFrame(() => {
                   const header = document.getElementById('mainHeader').getBoundingClientRect();
+                  const panel = document.getElementById('chatWindow').getBoundingClientRect();
                   const head = document.querySelector('#tab-chat .chat-head').getBoundingClientRect();
+                  const hit = document.elementFromPoint(
+                    Math.round(head.left + head.width / 2), Math.round(head.top + head.height / 2));
                   resolve({headerBottom: Math.round(header.bottom),
+                           panelTop: Math.round(panel.top),
                            chatTop: Math.round(head.y),
-                           chatBottom: Math.round(head.bottom)});
+                           chatBottom: Math.round(head.bottom),
+                           onTop: !!(hit && hit.closest && hit.closest('#chatWindow'))});
                 }));
               });
             }""")
@@ -445,10 +478,9 @@ def main():
               ticker.textContent = '';
               ticker.style.display = 'none';
             }""")
-            assert (
-                grown['chatTop'] >= grown['headerBottom']
-            ), f"заголовок чата под бегущей строкой: {grown}"
-            print(f'OK 1в: шапка выросла — вкладка пересчитана ({grown})')
+            assert grown['chatTop'] >= grown['panelTop'] and grown['onTop'], \
+                f'заголовок чата ушёл под шапку: {grown}'
+            print(f'OK 1в: шапка выросла — заголовок чата на виду ({grown})')
 
             # 2. Текст: лента + сервер.
             marker = 'Проверка чата ' + build_id
@@ -520,22 +552,27 @@ def main():
             viewer_page = viewer.new_page()
             attach(viewer_page, 'viewer')
             login(viewer_page, args.viewer_email, args.viewer_password)
-            assert viewer_page.locator('#nav-chat').is_visible(), 'наблюдатель не видит вкладку «Чат»'
-            badge = viewer_page.locator('#navChatBadge')
-            assert wait_until(lambda: badge.is_visible()), 'нет точки непрочитанного у наблюдателя'
+            assert wait_until(lambda: viewer_page.locator('#chatBubble').is_visible(), timeout=10), \
+                'наблюдатель не видит плавающую иконку чата'
+            # Непрочитанное у наблюдателя теперь цифра на самой иконке.
+            badge = viewer_page.locator('#chatBubbleCount')
+            assert wait_until(lambda: badge.is_visible(), timeout=20), \
+                'нет цифры непрочитанного на иконке у наблюдателя'
+            number = badge.inner_text().strip()
+            assert number.isdigit() and int(number) >= 1, f'на иконке не число: {number!r}'
             viewer_page.screenshot(path=str(shots / 'chat-viewer-badge.png'))
-            viewer_page.click('#nav-chat')
-            viewer_page.wait_for_selector('#tab-chat.active', timeout=10000)
+            viewer_page.locator('#chatBubble').click()
+            viewer_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
             viewer_page.wait_for_selector('.chat-msg', timeout=20000)
             assert not viewer_page.locator('#chatComposer').is_visible(), \
                 'наблюдателю показали поле ввода'
             assert viewer_page.locator('#chatReadOnly').is_visible(), 'нет пояснения «только чтение»'
-            assert wait_until(lambda: not badge.is_visible()), 'точка непрочитанного не погасла'
+            assert wait_until(lambda: not badge.is_visible()), 'цифра непрочитанного не погасла'
             status, _ = api.call(viewer_token, 'POST', '/api/v1/chat/messages',
                                  {'id': 'msg_qa_viewer_denied', 'text': 'нельзя'})
             assert status == 403, f'наблюдателю разрешили писать: HTTP {status}'
             viewer_page.screenshot(path=str(shots / 'chat-viewer.png'))
-            print('OK 5: наблюдатель — точка непрочитанного, только чтение, сервер 403')
+            print(f'OK 5: наблюдатель — цифра {number} на иконке, только чтение, сервер 403')
 
             # 6. Удаление своего сообщения через окно подтверждения.
             node = admin_page.locator(f'.chat-msg[data-id="{text_id}"]')
@@ -563,13 +600,18 @@ def main():
             admin_page.screenshot(path=str(shots / 'chat-offline.png'))
             print('OK 7: без связи — понятная ошибка, текст остался в поле')
 
-            # 9. Плавающая иконка чата: видна на «Линии», перетаскивается,
-            #    позиция запоминается в браузере и восстанавливается.
-            admin_page.click('#nav-line')
-            admin_page.wait_for_selector('#chatBubble', state='visible', timeout=15000)
+            # 8. Плавающая иконка чата: видна на «Линии», перетаскивается,
+            #    позиция запоминается в браузере и восстанавливается (бывшая 9).
+            #    Окно чата перед этим сворачиваем: оно перекрывает нижнее меню.
+            admin_page.click('#chatCollapse')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert wait_until(lambda: admin_page.locator('#chatBubble').is_visible(), timeout=5), \
+                'после сворачивания чата иконка не вернулась'
+            assert admin_page.locator('#tab-line').evaluate(
+                "node => node.classList.contains('active')"), '«Линия» перестала быть активной'
+            before_box = admin_page.locator('#chatBubble').bounding_box()
             assert not admin_page.locator('#chatBubbleCount').is_visible(), \
                 'у прочитанных сообщений на иконке не должно быть цифры'
-            before_box = admin_page.locator('#chatBubble').bounding_box()
             cx = before_box['x'] + before_box['width'] / 2
             cy = before_box['y'] + before_box['height'] / 2
             admin_page.mouse.move(cx, cy)
@@ -590,49 +632,163 @@ def main():
                 and abs(restored['y'] - after_box['y']) <= 2, \
                 f'после перезагрузки иконка не там: {after_box} → {restored}'
             admin_page.screenshot(path=str(shots / 'chat-bubble.png'))
-            print('OK 9: иконка перетащена и восстановлена после перезагрузки '
+            print('OK 8: иконка перетащена и восстановлена после перезагрузки '
                   f"({round(restored['x'])},{round(restored['y'])})")
 
-            # 10. Нажатие открывает чат; на вкладке чата иконки нет.
+            # 9. Кнопки «Чат» в нижнем меню больше нет: чат открывает иконка.
+            assert not admin_page.evaluate("() => !!document.getElementById('nav-chat')"), \
+                'в нижнем меню осталась кнопка #nav-chat'
+            assert not admin_page.evaluate("() => !!document.getElementById('navChatBadge')"), \
+                'остался значок #navChatBadge'
+            assert not admin_page.locator('#bottomNav .nav-btn', has_text='Чат').count(), \
+                'в нижнем меню есть кнопка с подписью «Чат»'
+            print('OK 9: кнопки «Чат» в нижнем меню нет — ни #nav-chat, ни #navChatBadge')
+
+            # 10. Нажатие на иконку открывает окно: вкладка чата активна, окно
+            #     вылетает из иконки. Стартовый масштаб ловим наблюдателем за
+            #     появлением панели: к моменту возврата из click() анимация
+            #     260 мс уже может доехать до scale(1), поэтому запись идёт в
+            #     момент вставки панели и на animationstart.
+            opened_from = admin_page.locator('#chatBubble').bounding_box()
+            admin_page.evaluate("""() => {
+              window.__chatOpenProbe = {frames: [], anim: false};
+              const probe = window.__chatOpenProbe;
+              const record = node => {
+                probe.frames.push(getComputedStyle(node).transform);
+                if (node.classList.contains('chat-window-anim')) probe.anim = true;
+              };
+              const observer = new MutationObserver(() => {
+                const node = document.getElementById('chatWindow');
+                if (!node || node.__chatProbeSeen) return;
+                node.__chatProbeSeen = true;
+                record(node);
+                node.addEventListener('animationstart', () => record(node), {once: true});
+                requestAnimationFrame(() => record(node));
+              });
+              observer.observe(document.body, {childList: true, subtree: true});
+            }""")
             admin_page.locator('#chatBubble').click()
-            admin_page.wait_for_selector('#tab-chat.active', timeout=15000)
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(400)
+            probe = admin_page.evaluate("() => window.__chatOpenProbe")
+            scales = [float(match.group(1)) for match in
+                      (re.match(r'matrix\(([-0-9.]+),', frame) for frame in probe['frames'])
+                      if match]
+            assert probe['anim'], f'окно открылось без класса chat-window-anim: {probe}'
+            assert scales and min(scales) < 0.9, \
+                f'окно не вылетало из иконки (масштаб не поймали): {probe}'
+            geometry = admin_page.evaluate("""() => {
+              const panel = document.getElementById('chatWindow');
+              const box = panel.getBoundingClientRect();
+              return {origin: getComputedStyle(panel).transformOrigin,
+                      left: box.left, top: box.top};
+            }""")
+            assert '%' not in geometry['origin'], \
+                f"точка роста окна не привязана к иконке: {geometry['origin']}"
+            origin_x, origin_y = (float(part.replace('px', ''))
+                                  for part in geometry['origin'].split()[:2])
+            expect_x = opened_from['x'] + opened_from['width'] / 2 - geometry['left']
+            expect_y = opened_from['y'] + opened_from['height'] / 2 - geometry['top']
+            assert abs(origin_x - expect_x) <= 2 and abs(origin_y - expect_y) <= 2, \
+                f'окно растёт не из центра иконки: {geometry} / {opened_from}'
+            assert admin_page.locator('#tab-chat').evaluate(
+                "node => node.classList.contains('active')"), 'вкладка чата не активна'
             assert not admin_page.locator('#chatBubble').is_visible(), \
-                'иконка осталась поверх ленты чата'
-            print('OK 10: нажатие открыло чат, на вкладке чата иконка скрыта')
+                'иконка осталась поверх окна чата'
+            assert admin_page.evaluate(
+                "() => document.body.classList.contains('chat-window-open')"), \
+                'страница под окном не заблокирована'
+            admin_page.screenshot(path=str(shots / 'chat-window-open.png'))
+            print(f'OK 10: иконка открыла окно из своего центра '
+                  f"(масштаб {round(min(scales), 2)} → 1, origin {origin_x:.0f},{origin_y:.0f})")
 
-            # 11. Новое сообщение от наблюдателя растит цифру без открытия чата.
-            admin_page.click('#nav-line')
-            admin_page.wait_for_selector('#chatBubble', state='visible', timeout=15000)
-            fresh = 'Новое для иконки ' + stamp
-            status, _ = api.call(viewer_token, 'POST', '/api/v1/chat/messages',
-                                 {'id': 'msg_qa_bubble_' + stamp, 'text': fresh})
-            assert status == 200, f'наблюдатель не отправил сообщение: HTTP {status}'
-            assert wait_until(lambda: admin_page.locator('#chatBubbleCount').is_visible(),
-                              timeout=35), 'цифра на иконке не появилась'
-            number = admin_page.locator('#chatBubbleCount').inner_text().strip()
-            assert number.isdigit() and int(number) >= 1, f'на иконке не число: {number!r}'
-            admin_page.screenshot(path=str(shots / 'chat-bubble-count.png'))
-            print(f'OK 11: цифра на иконке выросла без открытия чата ({number})')
+            # 11. «Свернуть» возвращает прежний экран: «Линия» остаётся
+            #     активной, чат снимается, иконка встаёт на своё место.
+            admin_page.click('#chatCollapse')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert admin_page.locator('#tab-line').evaluate(
+                "node => node.classList.contains('active')"), \
+                'после сворачивания «Линия» перестала быть активной'
+            assert not admin_page.locator('#tab-chat').evaluate(
+                "node => node.classList.contains('active')"), \
+                'после сворачивания вкладка чата осталась активной'
+            assert not admin_page.evaluate(
+                "() => document.body.classList.contains('chat-window-open')"), \
+                'страница осталась заблокированной после сворачивания'
+            assert wait_until(lambda: admin_page.locator('#chatBubble').is_visible(), timeout=5), \
+                'иконка не вернулась после сворачивания'
+            back = admin_page.locator('#chatBubble').bounding_box()
+            assert abs(back['x'] - restored['x']) <= 2 and abs(back['y'] - restored['y']) <= 2, \
+                f'иконка вернулась не на своё место: {restored} → {back}'
+            admin_page.screenshot(path=str(shots / 'chat-window-collapsed.png'))
+            print('OK 11: «Свернуть» вернула «Линию» и иконку на место '
+                  f"({round(back['x'])},{round(back['y'])})")
 
-            # 12. Окно подтверждения перекрывает иконку: критическое действие
-            #     всегда выше плавающей кнопки.
+            # 12. Затемнение и Esc тоже закрывают окно, а открытие с другого
+            #     экрана возвращает именно его: «Сводку» и «Архив».
+            admin_page.click('#nav-report')
+            admin_page.wait_for_selector('#tab-report.active', timeout=10000)
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(400)
+            admin_page.mouse.click(6, 20)   # затемнение над шапкой приложения
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert admin_page.locator('#tab-report').evaluate(
+                "node => node.classList.contains('active')"), \
+                'после затемнения «Сводка» перестала быть активной'
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(300)
+            admin_page.keyboard.press('Escape')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert admin_page.locator('#tab-report').evaluate(
+                "node => node.classList.contains('active')"), \
+                'после Esc «Сводка» перестала быть активной'
+            admin_page.click('#nav-archive')
+            admin_page.wait_for_selector('#tab-archive.active', timeout=10000)
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(300)
+            admin_page.keyboard.press('Escape')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert admin_page.locator('#tab-archive').evaluate(
+                "node => node.classList.contains('active')"), \
+                'после Esc «Архив» перестал быть активным'
+            admin_page.screenshot(path=str(shots / 'chat-window-archive.png'))
+            print('OK 12: затемнение и Esc закрывают окно, «Сводка» и «Архив» остаются')
+
+            # 13. Окно подтверждения выше окна чата, а Esc при открытом
+            #     подтверждении закрывает только его: чат не должен схлопнуться
+            #     вместе с диалогом (правка chat-window.js).
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(400)
+            # showConfirmModal возвращает Promise, который разрешается только
+            # после закрытия окна. Поэтому вызываем его телом в фигурных
+            # скобках: иначе evaluate ждал бы этот Promise и проверка зависла бы.
+            admin_page.evaluate(
+                "() => { window.showConfirmModal('Проверка', "
+                "'Окно чата не должно закрыться по Esc', {}); }")
+            admin_page.wait_for_selector('.pcm-overlay.pcm-open', timeout=10000)
             covered = admin_page.evaluate("""() => {
-              window.showConfirmModal('Проверка', 'Иконка не должна перекрывать окно', {});
-              const box = document.getElementById('chatBubble').getBoundingClientRect();
-              const x = Math.round(box.left + box.width / 2);
-              const y = Math.round(box.top + box.height / 2);
+              const panel = document.getElementById('chatWindow').getBoundingClientRect();
+              const x = Math.round(panel.left + panel.width / 2);
+              const y = Math.round(panel.top + 40);
               const hit = document.elementFromPoint(x, y);
               return {hit: hit ? (hit.id || hit.className) : null,
                       modal: !!(hit && hit.closest && hit.closest('.pcm-overlay'))};
             }""")
-            admin_page.click('.pcm-btn-cancel')
-            assert covered['modal'], f'окно подтверждения не перекрыло иконку: {covered}'
-            print('OK 12: окно подтверждения выше плавающей иконки')
-
-            # 8. Ошибки страницы и сборки модулей.
+            assert covered['modal'], f'окно подтверждения не перекрыло окно чата: {covered}'
+            admin_page.keyboard.press('Escape')
+            admin_page.wait_for_selector('.pcm-overlay', state='detached', timeout=10000)
+            assert admin_page.locator('#chatWindow').is_visible(), \
+                'Esc при открытом подтверждении закрыл окно чата'
+            admin_page.keyboard.press('Escape')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
             assert not errors, 'ошибки страницы: ' + '; '.join(errors[:5])
             assert not module_failures, 'модули не загрузились: ' + ', '.join(module_failures[:5])
-            print('OK 8: ошибок страницы нет, все модули сборки загрузились')
+            print('OK 13: подтверждение выше окна чата, Esc его не закрыл; '
+                  'ошибок страницы и сборки нет')
 
             admin.close()
             viewer.close()
