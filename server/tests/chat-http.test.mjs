@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';import http from 'node:http';import {once} from 'node:events';
-import {createHash} from 'node:crypto';import {mkdtemp,rm} from 'node:fs/promises';
+import {createHash} from 'node:crypto';import {mkdtemp,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';
 import pg from 'pg';import {signSession} from '../src/auth-local.mjs';
 import {CHAT_MAX_FILE_BYTES} from '../src/chat-rules.mjs';
@@ -9,6 +9,21 @@ import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.m
 // Маршруты /api/v1/chat на живом сервере: права, загрузка потоком, отдача
 // файла, отправка сообщения с вложением и удаление. Push без VAPID-ключей
 // обязан отвечать push-disabled, а не ломать чат.
+// Снимок каталога файлов: относительные пути, чтобы увидеть и временный хвост,
+// и уже переименованный файл.
+async function filesSnapshot(directory){
+ const out=[];
+ const walk=async(current,prefix)=>{
+  let items=[];try{items=await readdir(current,{withFileTypes:true});}catch{return;}
+  for(const item of items){
+   const rel=prefix?prefix+'/'+item.name:item.name;
+   if(item.isDirectory())await walk(join(current,item.name),rel);else out.push(rel);
+  }
+ };
+ await walk(directory,'');
+ return out.sort();
+}
+
 test('chat HTTP: права, загрузка и отдача файла, сообщение и удаление',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  // Изолированный стенд клонирует цель из шаблона S24: таблицы чата (049)
  // добавляем привилегированным соединением, которое он выдаёт.
@@ -16,18 +31,19 @@ test('chat HTTP: права, загрузка и отдача файла, соо
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const secret='7c'.repeat(32),origin='http://127.0.0.1:18098';
  const filesRoot=await mkdtemp(join(tmpdir(),'samosval-chat-http-'));
- const uids={admin:'chat_http_admin',viewer:'chat_http_viewer',master:'chat_http_master'};
+ const uids={admin:'chat_http_admin',viewer:'chat_http_viewer',master:'chat_http_master',reader:'chat_http_reader'};
  const tokens={};const attachmentId='att_http_1',messageId='msg_http_1';
  let child=null;
  try{
-  for(const [key,role] of [['admin','admin'],['viewer','viewer'],['master','master']]){
+  for(const [key,role] of [['admin','admin'],['viewer','viewer'],['master','master'],['reader','viewer']]){
    const uid=uids[key];
    await pool.query('INSERT INTO app_users(uid,email,display_name,role,status) VALUES($1,$1,$1,$2,\'active\')',[uid,role]);
    await pool.query("INSERT INTO user_sessions(id,uid,token_hash,expires_at) VALUES($1,$1,$1,now()+interval '1 hour')",[uid]);
    tokens[key]=await signSession({uid,sid:uid},{secret,type:'access'});
   }
-  // Наблюдателю вкладка запрещена, мастеру разрешены чтение и запись.
-  for(const [role,action,allowed] of [['viewer','tab_chat',false],['viewer','chat_write',false],['master','tab_chat',true],['master','chat_write',true]])
+  // Наблюдателю вкладка запрещена, мастеру разрешены чтение и запись, а
+  // «читателю» — только чтение (как у роли viewer в миграции 049).
+  for(const [role,action,allowed] of [['viewer','tab_chat',false],['viewer','chat_write',false],['master','tab_chat',true],['master','chat_write',true],['reader','tab_chat',true],['reader','chat_write',false]])
    await pool.query('INSERT INTO role_permissions(role,action,allowed) VALUES($1,$2,$3) ON CONFLICT(role,action) DO UPDATE SET allowed=EXCLUDED.allowed',[role,action,allowed]);
 
   const serverDirectory=fileURLToPath(new URL('..',import.meta.url));
@@ -85,6 +101,17 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   assert.match(asAttachment.headers.get('content-disposition'),/^attachment;/);
   // Наблюдатель без tab_chat не читает и файл.
   assert.equal((await api('viewer','GET','/api/v1/chat/files/'+attachmentId)).status,403);
+
+  // 3.1. Право записи проверяется до чтения тела. Иначе отказ приходил бы уже
+  // после того, как байты легли на диск: читатель без chat_write мог бы
+  // забивать диск мусором, на который никто не ссылается.
+  // Содержимое отличается от уже загруженного: иначе дедупликация по sha256
+  // спрятала бы новый файл за существующим.
+  const deniedData=Buffer.from('отказ без права записи в чат');
+  const beforeUpload=await filesSnapshot(filesRoot);
+  const denied=await upload('reader',{'X-Chat-File-Id':'att_http_denied','X-Chat-File-Name':'denied.bin','X-Chat-File-Mime':'application/octet-stream','X-Chat-File-Bytes':String(deniedData.length)},[deniedData]);
+  assert.equal(denied.status,403,denied.text);
+  assert.deepEqual(await filesSnapshot(filesRoot),beforeUpload,'отказ без права записи не должен оставлять файл на диске');
 
   // 4. Отправка сообщения с вложением и чтение ленты.
   const sent=await api('master','POST','/api/v1/chat/messages',{id:messageId,text:'  привет  ',attachments:[{id:attachmentId,name:'фото.png',mime:'image/png',bytes:data.length,sha256}]});

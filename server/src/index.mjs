@@ -29,7 +29,7 @@ import {submitArchive} from './archive-store.mjs';
 import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
-import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile} from './chat-store.mjs';
+import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite} from './chat-store.mjs';
 import {writeChatFile,openChatFile,removeChatFile} from './chat-files.mjs';
 import {normalizeChatFile} from './chat-rules.mjs';
 import {pushConfigured,pushPublicKey,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
@@ -487,6 +487,8 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // Проверяем заголовки до чтения тела: неверный запрос не должен
       // заставить сервер принять 50 МБ в никуда.
       const declared=normalizeChatFile({id:String(req.headers['x-chat-file-id']||''),name,mime:String(req.headers['x-chat-file-mime']||''),bytes:Number(req.headers['x-chat-file-bytes'])});
+      // Право записи — до чтения тела: отказ не должен оставлять файл на диске.
+      await assertChatWrite(pool,uid);
       const saved=await writeChatFile(req,{bytes:declared.bytes});
       const file=await registerChatFile(pool,uid,{...declared,sha256:saved.sha256});
       return send(res,200,file);

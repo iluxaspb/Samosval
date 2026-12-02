@@ -123,6 +123,14 @@ export async function postChat(pool,uid,input){
   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
 }
 
+// Право на загрузку проверяется до чтения тела: иначе отказ приходит уже
+// после того, как байты легли на диск, и читатель без chat_write мог бы
+// забивать диск файлами, на которые никто не ссылается.
+export async function assertChatWrite(pool,uid){
+  await serviceActor(pool,uid,'chat_write',{lock:false});
+  return true;
+}
+
 // Регистрация загруженного файла. Строка живёт без сообщения, пока клиент не
 // отправит его: GET /api/v1/chat/files/<id> уже может отдать файл.
 export async function registerChatFile(pool,uid,input){
