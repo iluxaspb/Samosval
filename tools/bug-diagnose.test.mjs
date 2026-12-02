@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractKeywords, parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
-  formatStep, channelLabel, formatReport, buildMarkdown,
+  formatStep, channelLabel, formatReport, buildMarkdown, stepGroup, saveResult,
 } from './bug-diagnose.mjs';
 
 test('слова для поиска: длиннее 4 букв, без стоп-слов, без повторов, не больше 6', () => {
@@ -197,4 +197,299 @@ test('файл жалоб: пустая база и молчащая служб�
   assert.equal((md.match(/_пока пусто_/g) || []).length, 6);
   const stale = buildMarkdown({reports: [], worker: {last_run_at: '2026-12-01T17:00:00Z'}, now: new Date('2026-12-01T18:00:00Z')});
   assert.match(stale, /служба проверки: молчит с 01\.12 20:00/);
+});
+
+// ───────────────────── склейка похожих жалоб на фейковой базе ─────────────────────
+// Настоящая база не нужна: проверяем, какие запросы делает шаг склейки и что
+// попадает в группу. Фейковый клиент узнаёт запрос по образцу SQL, а не по
+// порядку вызовов — так тест не сломается от лишнего служебного запроса.
+function cmpReports(a, b) {
+  const diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+  if (diff) return diff;
+  return String(a.report_id) <= String(b.report_id) ? -1 : 1;
+}
+
+function makeDb({reports = [], groups = []} = {}) {
+  const reportRows = new Map(reports.map((row) => [row.report_id, {...row}]));
+  const groupRows = new Map(groups.map((row) => [row.group_id, {...row}]));
+  const calls = [];
+
+  const numberIn = (row) => [...reportRows.values()]
+    .filter((other) => other.workspace_id === row.workspace_id && cmpReports(other, row) <= 0).length;
+
+  const client = {
+    calls,
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (/^(BEGIN|COMMIT|SAVEPOINT|RELEASE|ROLLBACK)/.test(text)) return {rows: [], rowCount: 0};
+
+      // Отбор похожих: неархивные проверенные и новые жалобы этого пространства,
+      // кроме самой жалобы. Группу не фильтруем — пусть код сам проверяет, что
+      // она открыта (это и есть предмет теста).
+      if (text.includes('LEFT JOIN bug_groups g')) {
+        const [workspace, selfId] = params;
+        const rows = [...reportRows.values()]
+          .filter((row) => row.workspace_id === workspace && row.report_id !== selfId)
+          .filter((row) => ['checked', 'new'].includes(row.status))
+          .sort(cmpReports)
+          .map((row) => {
+            const group = row.group_id ? groupRows.get(row.group_id) : null;
+            return {
+              ...row,
+              number: numberIn(row),
+              group_status: group?.status ?? null,
+              group_lead_report_id: group?.lead_report_id ?? null,
+            };
+          });
+        return {rows, rowCount: rows.length};
+      }
+
+      if (text.startsWith('SELECT lead_report_id, status FROM bug_groups')) {
+        const [workspace, groupId] = params;
+        const group = groupRows.get(groupId);
+        const rows = group && group.workspace_id === workspace
+          ? [{lead_report_id: group.lead_report_id, status: group.status}] : [];
+        return {rows, rowCount: rows.length};
+      }
+
+      if (text.startsWith('INSERT INTO bug_groups')) {
+        const [workspace, groupId, leadId] = params;
+        if (!groupRows.has(groupId)) {
+          groupRows.set(groupId, {workspace_id: workspace, group_id: groupId, lead_report_id: leadId, status: 'open'});
+        }
+        return {rows: [], rowCount: 1};
+      }
+
+      if (text.startsWith('UPDATE bug_groups SET updated_at')) {
+        const [, groupId] = params;
+        const group = groupRows.get(groupId);
+        if (group) group.updated_at = 'now';
+        return {rows: [], rowCount: group ? 1 : 0};
+      }
+
+      if (text.startsWith('UPDATE bug_reports SET group_id')) {
+        const [workspace, reportId, groupId] = params;
+        const row = reportRows.get(reportId);
+        if (row && row.workspace_id === workspace) row.group_id = groupId;
+        return {rows: [], rowCount: row ? 1 : 0};
+      }
+
+      if (text.startsWith('UPDATE bug_reports SET duplicate_of')) {
+        const [, reportId, leadId] = params;
+        const row = reportRows.get(reportId);
+        if (row) row.duplicate_of = leadId;
+        return {rows: [], rowCount: row ? 1 : 0};
+      }
+
+      if (text.startsWith("UPDATE bug_reports SET status='checked'")) {
+        const [, reportId, severity, value, diagnosisJson] = params;
+        const row = reportRows.get(reportId);
+        if (row) {
+          row.status = 'checked';
+          row.severity = severity;
+          row.value_score = value;
+          row.diagnosis = JSON.parse(diagnosisJson);
+        }
+        return {rows: [], rowCount: row ? 1 : 0};
+      }
+
+      // Шаги, DELETE и отметка о живости службы на исход теста не влияют.
+      return {rows: [], rowCount: 0};
+    },
+    release() {},
+  };
+
+  return {client, calls, reports: reportRows, groups: groupRows};
+}
+
+const groupReport = (over = {}) => ({
+  workspace_id: 'ws',
+  report_id: 'r1',
+  number: 1,
+  status: 'checked',
+  screen: 'line',
+  screen_title: 'Линия',
+  category: 'bug',
+  severity: 'medium',
+  message: 'при закрытии смены не сохраняется табель рейсов на линии',
+  expected: '',
+  tech: {},
+  diagnosis: {verdict: 'confirmed', cause: 'не сохраняется', files: ['working-test/source/line.js']},
+  created_at: '2026-12-01T17:00:00Z',
+  group_id: null,
+  duplicate_of: null,
+  ...over,
+});
+
+// Диагноз проверяемой жалобы: место в коде нужно склейке, чтобы решить, что
+// это одна задача.
+const selfDiagnosis = (over = {}) => ({
+  verdict: 'confirmed', severity: 'medium', value: 3, cause: 'не сохраняется',
+  next_step: 'проверить сохранение', files: ['working-test/source/line.js'],
+  steps: [], ...over,
+});
+
+const askSame = () => async () => '{"same":true,"why":"общее место в коде"}';
+
+test('склейка: две похожие жалобы — одна группа, ведущая более старая', async () => {
+  const older = groupReport({report_id: 'r1', number: 1});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [older, self]});
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askSame()});
+
+  assert.equal(step.ok, true);
+  assert.equal(step.detail, 'вместе с №1');
+  const groupId = db.reports.get('r1').group_id;
+  assert.ok(groupId, 'у старой жалобы появилась группа');
+  assert.equal(db.reports.get('r2').group_id, groupId, 'обе жалобы в одной группе');
+  assert.equal(db.groups.size, 1);
+  const group = [...db.groups.values()][0];
+  assert.equal(group.lead_report_id, 'r1', 'ведущая — более старая жалоба');
+  assert.equal(group.status, 'open');
+});
+
+test('склейка: битый ответ модели — группы нет, но проверка всё равно «проверено»', async () => {
+  const older = groupReport({report_id: 'r1', number: 1});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [older, self]});
+  const pool = {async connect() { return db.client; }};
+  const steps = [];
+  const diagnosis = selfDiagnosis();
+
+  await saveResult(pool, 'ws', self, steps, diagnosis, {ask: async () => 'мусор'});
+
+  const step = steps.find((row) => row.stage === 'склейка');
+  assert.equal(step.ok, false);
+  assert.match(step.detail, /склейка не удалась/);
+  assert.equal(db.reports.get('r1').group_id, null);
+  assert.equal(db.reports.get('r2').group_id, null);
+  assert.equal(db.groups.size, 0);
+  assert.equal(db.reports.get('r2').status, 'checked', 'сбой склейки не отменяет проверку');
+  assert.equal(diagnosis.steps.at(-1).stage, 'склейка', 'шаг попал в журнал диагноза');
+});
+
+test('склейка: критическая жалоба и предложение не склеиваются, модель не спрашиваем', async () => {
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', category: 'critical',
+    created_at: '2026-12-01T18:00:00Z'});
+  const other = groupReport({report_id: 'r1', number: 1, category: 'suggestion'});
+  const db = makeDb({reports: [self, other]});
+  let asked = 0;
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {
+    ask: async () => { asked += 1; return '{"same":true,"why":"x"}'; },
+  });
+
+  assert.equal(asked, 0, 'при явном отказе модель не спрашивают');
+  assert.equal(step.ok, false);
+  assert.equal(step.detail, 'похожих не нашлось');
+  assert.equal(db.reports.get('r1').group_id, null);
+  assert.equal(db.reports.get('r2').group_id, null);
+});
+
+test('склейка: почти дословный дубль — duplicate_of ведущей, обе в одной группе', async () => {
+  const message = 'при закрытии смены не сохраняется табель рейсов на линии';
+  const older = groupReport({report_id: 'r1', number: 1, message});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', message: `${message}!`,
+    created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [older, self]});
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askSame()});
+
+  assert.equal(step.ok, true);
+  assert.equal(db.reports.get('r2').duplicate_of, 'r1', 'дубль ссылается на ведущую');
+  assert.equal(db.reports.get('r1').group_id, db.reports.get('r2').group_id);
+});
+
+test('склейка: жалоба из закрытой группы не пополняется', async () => {
+  const fixed = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r0', status: 'fixed'};
+  const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1'});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [fixed]});
+  let asked = 0;
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {
+    ask: async () => { asked += 1; return '{"same":true,"why":"x"}'; },
+  });
+
+  assert.equal(asked, 0);
+  assert.equal(step.ok, false);
+  assert.equal(db.reports.get('r2').group_id, null);
+  assert.equal(db.reports.get('r1').group_id, 'g1', 'состав закрытой группы не меняется');
+  assert.equal(db.groups.get('g1').status, 'fixed');
+});
+
+test('склейка: жалоба входит в уже открытую группу, ведущая не меняется', async () => {
+  const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r0', status: 'open'};
+  const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1'});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [open]});
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askSame()});
+
+  assert.equal(step.ok, true);
+  assert.equal(db.reports.get('r2').group_id, 'g1');
+  assert.equal(db.groups.size, 1, 'второй группы не создаём');
+  assert.equal(db.groups.get('g1').lead_report_id, 'r0');
+});
+
+// Миграция 044 могла ещё не выполниться, либо база моргнула: падение SQL в
+// склейке не должно отменять проверку — жалоба сохраняется отдельной.
+test('склейка: упавший SQL не отменяет проверку', async () => {
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [self, groupReport({report_id: 'r1', number: 1})]});
+  const broken = {
+    calls: [],
+    async query(sql, params = []) {
+      if (sql.includes('bug_groups')) throw new Error('relation "bug_groups" does not exist');
+      return db.client.query(sql, params);
+    },
+    release() {},
+  };
+  const pool = {async connect() { return broken; }};
+  const steps = [];
+  const diagnosis = selfDiagnosis();
+
+  await saveResult(pool, 'ws', self, steps, diagnosis, {ask: askSame()});
+
+  const step = steps.find((row) => row.stage === 'склейка');
+  assert.equal(step.ok, false);
+  assert.match(step.detail, /склейка не удалась: relation "bug_groups"/);
+  assert.equal(db.reports.get('r2').status, 'checked', 'проверка всё равно сохранилась');
+  assert.equal(db.reports.get('r2').group_id, null);
+});
+
+// Место в коде сохраняется в диагнозе: без него склейка сравнивала бы только
+// текст, а «одна ли это задача» решается по общему файлу.
+test('диагноз хранит найденные файлы для склейки', async () => {
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new'});
+  const db = makeDb({reports: [self]});
+  const pool = {async connect() { return db.client; }};
+  const diagnosis = selfDiagnosis({files: ['working-test/source/line.js']});
+
+  await saveResult(pool, 'ws', self, [], diagnosis, {group: false});
+
+  assert.deepEqual(db.reports.get('r2').diagnosis.files, ['working-test/source/line.js']);
+  assert.deepEqual(diagnosis.files, ['working-test/source/line.js']);
+});
+
+// Потолок вопросов модели: ответ идёт до 30 с, и очередь из десятков жалоб не
+// должна держать транзакцию минутами. Остальные жалобы останутся отдельными.
+test('склейка: не больше шести вопросов модели за проход', async () => {
+  const others = Array.from({length: 9}, (_, i) => groupReport({
+    report_id: `r${i + 1}`, number: i + 1, created_at: `2026-12-01T1${i}:00:00Z`,
+  }));
+  const self = groupReport({report_id: 'r20', number: 20, status: 'new', created_at: '2026-12-02T10:00:00Z'});
+  const db = makeDb({reports: [...others, self]});
+  let asked = 0;
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {
+    ask: async () => { asked += 1; return '{"same":true,"why":"общее место в коде"}'; },
+  });
+
+  assert.equal(asked, 6, 'девятая жалоба очереди вопросов уже не получает');
+  assert.equal(step.ok, true);
+  assert.equal(step.detail.split('№').length - 1, 6, 'вместе с шестью жалобами');
+  assert.equal(db.groups.size, 1, 'все вошедшие — в одной группе');
 });

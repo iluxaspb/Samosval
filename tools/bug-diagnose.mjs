@@ -19,12 +19,17 @@
 
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {readFile, writeFile, rename, mkdir, readdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+
+// Склейка похожих жалоб — чистые функции отдельного модуля: базы и сети там
+// нет, поэтому решение «одна ли это задача» проверяется тестами отдельно от
+// службы. Здесь остаётся только обвязка: кого сравнить и куда записать.
+import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOverlap} from './bug-groups.mjs';
 
 const run = promisify(execFile);
 
@@ -539,6 +544,153 @@ async function askGateway(messages, maxTokens = 1200, timeoutMs = 60000) {
   return body?.choices?.[0]?.message?.content || '';
 }
 
+// ───────────────────────── склейка похожих жалоб ─────────────────────────
+
+// Сколько раз за проход можно спросить модель «одна ли это задача». Ответ
+// модели ждёт до 30 с, поэтому без потолка большая очередь держала бы
+// транзакцию минутами.
+const GROUP_ASK_LIMIT = 6;
+
+// Кого сравниваем: неархивные жалобы этого пространства, которые уже прошли
+// или ещё ждут проверку. Номер считаем тем же подзапросом, что и в остальном
+// файле, — иначе в шаге склейки были бы чужие номера.
+const GROUP_CANDIDATES_SQL = `SELECT r.report_id, r.screen, r.screen_title, r.message, r.expected, r.tech,
+        r.category, r.severity, r.diagnosis, r.created_at, r.group_id,
+        g.status AS group_status, g.lead_report_id AS group_lead_report_id,
+        (SELECT count(*)::int FROM bug_reports x
+          WHERE x.workspace_id=r.workspace_id AND (x.created_at, x.report_id) <= (r.created_at, r.report_id)) AS number
+   FROM bug_reports r
+   LEFT JOIN bug_groups g ON g.workspace_id=r.workspace_id AND g.group_id=r.group_id
+  WHERE r.workspace_id=$1 AND r.report_id<>$2
+    AND r.status IN ('checked','new')
+    AND (r.group_id IS NULL OR g.status='open')
+  ORDER BY r.created_at ASC, r.report_id ASC`;
+
+// Открытая группа самой жалобы: если её уже зафиксировали («На анализ» или
+// «Запустить»), состав менять нельзя — жалоба начнёт новую группу.
+async function openGroupOf(client, workspace, groupId) {
+  if (!groupId) return null;
+  const {rows} = await client.query(
+    'SELECT lead_report_id, status FROM bug_groups WHERE workspace_id=$1 AND group_id=$2',
+    [workspace, groupId],
+  );
+  const row = rows[0];
+  return row?.status === 'open' ? {group_id: groupId, lead_report_id: row.lead_report_id} : null;
+}
+
+// Более старая из двух жалоб: она и становится ведущей группы. При равном
+// времени решает report_id — так выбор не зависит от порядка строк в базе.
+function olderOf(a, b) {
+  const at = time(a?.created_at);
+  const bt = time(b?.created_at);
+  if (at !== bt) return at <= bt ? a : b;
+  return String(a?.report_id || '') <= String(b?.report_id || '') ? a : b;
+}
+
+// Может ли вторая жалоба войти в группу первой. Две разные открытые группы не
+// сливаем: иначе состав уже начатой задачи поменялся бы незаметно.
+function canJoin(current, other) {
+  if (!other?.group_id) return true;
+  if (other.group_status !== 'open') return false;
+  return !current || other.group_id === current.group_id;
+}
+
+// Порядок сравнения: сначала жалобы с общим местом в коде (самые вероятные),
+// потом по времени. Так при потолке вопросов модель спрашивают о тех, с кем
+// склейка правдоподобнее, а не о случайных первых.
+function likelyFirst(self, rows) {
+  const rank = (row) => (filesOverlap(self, row) ? 0 : 1);
+  return [...rows].sort((a, b) => rank(a) - rank(b) || time(a.created_at) - time(b.created_at));
+}
+
+// Записать обе жалобы в группу и, если текст почти дословный, пометить дубль.
+// Возвращает группу, чтобы следующие жалобы входили уже в неё же.
+async function enterGroup(client, workspace, self, other, current) {
+  let group;
+  if (current && other.group_id === current.group_id) {
+    group = current;
+  } else if (other.group_id && other.group_status === 'open') {
+    // У второй жалобы уже есть открытая группа — вступаем в неё, ведущая
+    // остаётся прежней: её карточку владелец уже видит.
+    group = {group_id: other.group_id, lead_report_id: other.group_lead_report_id || other.report_id};
+  } else if (current) {
+    group = current;
+  } else {
+    const lead = olderOf(self, other);
+    group = {group_id: `grp_${randomUUID()}`, lead_report_id: lead.report_id};
+    await client.query(
+      `INSERT INTO bug_groups(workspace_id, group_id, lead_report_id, status)
+       VALUES ($1,$2,$3,'open') ON CONFLICT (workspace_id, group_id) DO NOTHING`,
+      [workspace, group.group_id, group.lead_report_id],
+    );
+  }
+  await client.query('UPDATE bug_groups SET updated_at=now() WHERE workspace_id=$1 AND group_id=$2',
+    [workspace, group.group_id]);
+  for (const reportId of [self.report_id, other.report_id]) {
+    await client.query(
+      'UPDATE bug_reports SET group_id=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
+      [workspace, reportId, group.group_id],
+    );
+  }
+  // Дубль — более новая из двух: ведущая остаётся главной карточкой группы.
+  if (isNearDuplicate(self, other)) {
+    const duplicate = olderOf(self, other) === self ? other : self;
+    await client.query(
+      'UPDATE bug_reports SET duplicate_of=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
+      [workspace, duplicate.report_id, group.lead_report_id],
+    );
+  }
+  return group;
+}
+
+// Проход склейки внутри транзакции сохранения результата. Ошибка любого рода
+// (модель, битый ответ, SQL) не должна отменять проверку: возвращаем шаг с
+// ok:false и оставляем жалобу отдельной. SAVEPOINT нужен потому, что ошибка
+// SQL обрывает транзакцию целиком — откат к точке возвращает её в рабочее
+// состояние.
+export async function stepGroup(report, diagnosis, client, workspace, {ask = askGateway} = {}) {
+  const self = {...report, diagnosis};
+  try {
+    await client.query('SAVEPOINT bug_group');
+    const step = await groupWithOthers(self, client, workspace, ask);
+    await client.query('RELEASE SAVEPOINT bug_group');
+    return step;
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT bug_group').catch(() => {});
+    return {stage: 'склейка', ok: false, detail: `склейка не удалась: ${firstLine(error)}`};
+  }
+}
+
+async function groupWithOthers(self, client, workspace, ask) {
+  let current = await openGroupOf(client, workspace, self.group_id);
+  const {rows} = await client.query(GROUP_CANDIDATES_SQL, [workspace, self.report_id]);
+  const joined = [];
+  let asked = 0;
+  for (const other of likelyFirst(self, rows)) {
+    if (!canJoin(current, other)) continue;
+    // Дешёвый отбор без модели: другой экран, другая важность или нет общих
+    // признаков — вопрос не задаём вовсе.
+    if (!groupCandidate(self, other).ok) continue;
+    // Потолок вопросов: очередь из десятков жалоб не должна держать транзакцию
+    // минутами. Оставшиеся не вошли — значит останутся отдельными, как при
+    // «не успели склеить».
+    if (asked >= GROUP_ASK_LIMIT) break;
+    asked += 1;
+    const answer = parseGroupAnswer(await ask(groupPrompt(self, other), 400, 30000));
+    // Битый ответ — это сбой, а не «нет»: бросаем наверх, чтобы откатиться к
+    // точке сохранения и оставить жалобу отдельной (а не склеить наугад).
+    if (answer.why === 'ответ не разобрался') throw new Error('ответ модели не разобрался');
+    if (!answer.same) continue;
+    current = await enterGroup(client, workspace, self, other, current);
+    self.group_id = current.group_id;
+    if (!joined.includes(other.number)) joined.push(other.number);
+  }
+  if (joined.length) {
+    return {stage: 'склейка', ok: true, detail: `вместе с ${joined.map((n) => `№${n}`).join(', ')}`};
+  }
+  return {stage: 'склейка', ok: false, detail: 'похожих не нашлось'};
+}
+
 // Короткая сортировка по категориям ДО полной проверки: иначе критичную
 // жалобу не отличить от предложения, пока она не проверена, и «критичные
 // первыми» превратилось бы в пустые слова. Запрос дешёвый (мало токенов),
@@ -623,6 +775,9 @@ async function runChecks(report) {
     value: answer?.value ?? 0,
     cause: answer?.cause || 'нейросеть не дала ответа',
     next_step: answer?.next_step || 'разобрать жалобу вручную',
+    // Найденные места в коде храним отдельным полем: по ним склейка понимает,
+    // что две жалобы про одно и то же, не перечитывая текст шага «код».
+    files: Array.isArray(files) ? files : [],
     steps: steps.map(({stage, detail, ok}) => ({stage, detail, ok})),
     checkedAt: new Date().toISOString(),
     source: 'bug-diagnose',
@@ -717,7 +872,7 @@ async function claimReport(pool, workspace) {
     await client.query('BEGIN');
     const {rows} = await client.query(
       `SELECT report_id, uid, author_name, author_role, referrer_name, screen, screen_title,
-              message, expected, tech, version, build, channel, status, category, created_at
+              message, expected, tech, version, build, channel, status, category, created_at, group_id
        FROM bug_reports
        WHERE workspace_id=$1 AND status='new'
        ORDER BY CASE WHEN category='critical' THEN 0 ELSE 1 END, created_at ASC, report_id ASC
@@ -767,10 +922,20 @@ async function heartbeat(pool, workspace, note, reportId = null) {
   );
 }
 
-async function saveResult(pool, workspace, report, steps, diagnosis) {
+// Сохранение результата одной транзакцией: шаги, вердикт и склейка с похожими
+// жалобами. Склейка идёт здесь, а не в runChecks, потому что ей нужен client
+// этой же транзакции — отдельное соединение могло бы записать группу, а
+// результат проверки потерять.
+export async function saveResult(pool, workspace, report, steps, diagnosis, {group = true, ask = askGateway} = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (group) {
+      const step = await stepGroup(report, diagnosis, client, workspace, {ask});
+      steps.push(step);
+      if (Array.isArray(diagnosis.steps)) diagnosis.steps.push({stage: step.stage, detail: step.detail, ok: step.ok});
+      log(formatStep(step));
+    }
     await client.query('DELETE FROM bug_report_steps WHERE workspace_id=$1 AND report_id=$2', [workspace, report.report_id]);
     for (let i = 0; i < steps.length; i += 1) {
       await client.query(
