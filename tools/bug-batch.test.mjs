@@ -457,6 +457,27 @@ test('интегратор: зелёный прогон вливает зада�
   assert.equal(closed.params[2], true, 'все задачи закрыты — итерация закончена');
 });
 
+test('интегратор: влитая итерация ставит уведомление «обновление готово»', async () => {
+  const rows = [doneRow({group_id: 'grp_1'})];
+  const pool = fakePool(sql => {
+    if (sql.includes('FROM bug_batches')) return [{status: 'running', number: '2'}];
+    if (sql.includes('FROM bug_reports b')) return rows;
+    if (sql.includes('INSERT INTO bug_push_outbox')) return [{event_key: 'batch:bat_1'}];
+    return [];
+  });
+  const {run} = stubStep(() => ({ok: true}));
+  const result = await integrateBatch(pool, 'main_workspace', 'bat_1', {run, repo: '/tmp/fake-repo'});
+  assert.deepEqual(result, {merged: 1, failed: 0, skipped: 0});
+  const push = pool.calls.find(call => call.sql.includes('INSERT INTO bug_push_outbox'));
+  assert.ok(push, 'уведомление о готовности не поставлено');
+  assert.equal(push.params[1], 'batch:bat_1', 'ключ события — итерация, повтор не задвоит');
+  assert.equal(push.params[2], 'Обновление готово');
+  assert.match(push.params[3], /Итерация №2: исправлено жалоб 1/);
+  const event = pool.calls.find(call => call.sql.includes('INSERT INTO bug_events'));
+  assert.ok(event, 'строка в ленте «Ход работы» не записана');
+  assert.equal(event.params[4], 'release_ready', 'вид события — обновление готово');
+});
+
 test('интегратор: красная ветка не останавливает остальные', async () => {
   const bad = doneRow({group_id: 'grp_bad'});
   const good = doneRow({group_id: 'grp_good'});

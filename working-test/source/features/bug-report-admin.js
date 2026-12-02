@@ -52,6 +52,16 @@
   const BATCH_TASK_LABELS = Object.freeze({
     running: 'агент работает', queued: 'в очереди', waiting: 'ждёт', done: 'готово', failed: 'сбой'
   });
+  // Виды событий ленты «Ход работы» по-русски (задача 2026-12-02, часть 3):
+  // разбор подтвердил ошибку — «нужно обновление»; итерация влита — «обновление
+  // готово». Машинные коды остаются в данных, подпись видит владелец.
+  const EVENT_KIND_LABELS = Object.freeze({
+    release_needed: 'нужно обновление',
+    release_ready: 'обновление готово'
+  });
+  function eventKindLabel(kind) {
+    return EVENT_KIND_LABELS[String(kind || '')] || '';
+  }
 
   let timer = null;
   let badgeTimer = null;
@@ -1385,6 +1395,9 @@
     newOperationId: newOperationId,
     // Лента итераций: по ней проверяется, что владелец видит склейку жалоб и
     // задачи пачки (юнит-тест рисует её без DOM).
-    batchesHtml: batchesHtml
+    batchesHtml: batchesHtml,
+    // Подпись вида события ленты по-русски (часть 3): «нужно обновление»,
+    // «обновление готово». Пустая строка — вид без своей подписи.
+    eventKindLabel: eventKindLabel
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,6 +1,6 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
-  'db-test-manifest', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
+  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-push', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
+  'db-test-manifest', 'error-sink', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
   'maintenance-parallel-shifts',

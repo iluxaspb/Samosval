@@ -7,11 +7,15 @@
 
 /* Кнопка стоит над нижним меню (56 px) и не перекрывает карточки линии.
    Слой выше табеля: у .tn-app тоже 10050, а табель вставляется в страницу
-   позже и закрывал кнопку целиком (жалоба владельца 02.12.2026). */
+   позже и закрывал кнопку целиком (жалоба владельца 02.12.2026).
+   Плавающая иконка чата (features/chat-bubble.js, 48 px) по умолчанию стоит
+   в правом нижнем углу над меню и с 1.17.30 перекрывала 🐞. Поэтому кнопка
+   поднята ровно на её высоту с зазором: два круга стоят друг над другом и
+   оба нажимаются, а не спорят за одно место. */
 .bug-report-fab {
   position: fixed;
   right: 10px;
-  bottom: calc(56px + 12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(56px + 12px + 48px + 8px + env(safe-area-inset-bottom, 0px));
   z-index: 10060;
   width: 44px;
   height: 44px;
@@ -31,6 +35,29 @@
 }
 .bug-report-fab[hidden] { display: none !important; }
 .bug-report-fab:active { transform: scale(0.94); }
+
+/* Бейдж на кнопке 🐞 (задача 2026-12-02, часть 4): 16 px, в правом верхнем
+   углу кнопки. Саму иконку не закрывает — сдвинут за край и не ловит нажатия
+   (pointer-events: none), поэтому открыть окно жалобы он не мешает. Цвета
+   только из темы: фон — статусная опасность, текст — основной цвет темы. */
+.bug-report-fab-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid var(--card);
+  background: var(--danger);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+.bug-report-fab-badge[hidden] { display: none !important; }
 
 /* Открыт табель: его нижняя строка состояния (46 px) и свои вкладки (38 px)
    лежат в тех же 100 px над меню, поэтому кнопка поднимается выше них —
@@ -101,8 +128,10 @@ body.tabel-open .bug-report-fab {
 .bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
 .bug-report-tech input { width: 18px; height: 18px; accent-color: var(--primary); }
 .bug-report-hint { font-size: 11px; line-height: 1.35; color: var(--muted); }
-/* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна. */
-.bug-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна.
+   У администратора кнопок три (добавилась «Жалобы»), поэтому строка умеет
+   переноситься на узком экране — окно 340 px минус отступы. */
+.bug-report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bug-report-actions .btn { flex: 0 0 auto; min-width: 88px; min-height: 44px; padding: 0 14px; }
 /* Третья кнопка окна ошибки — «Отправить разработчику» (договор п. 1.1). */
 .error-panel .error-panel-send { flex-shrink: 0; }
@@ -292,6 +321,19 @@ body.tabel-open .bug-report-fab {
 .bug-event__head { display: flex; gap: 8px; align-items: baseline; }
 .bug-event__time { flex: 0 0 auto; font-weight: 700; color: var(--muted); }
 .bug-event__title { flex: 1 1 auto; min-width: 0; }
+/* Подпись вида события («нужно обновление», «обновление готово»): маленькая
+   пилюля на фоне карточки, чтобы не спорить с самим заголовком события. */
+.bug-event__kind {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .bug-event__detail { margin-top: 2px; color: var(--muted); white-space: pre-wrap; }
 .bug-admin-item {
   background: var(--bg);

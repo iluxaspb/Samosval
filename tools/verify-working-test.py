@@ -445,6 +445,22 @@ ALLOWED_NEW_FILES = {
     # Симлинк на общий node_modules для локальных прогонов серверных тестов:
     # шаблон node_modules/ ловит только настоящие каталоги.
     '.gitignore',
+    # Автоловля ошибок, уведомление о выпуске и счётчик задач на кнопке 🐞
+    # (задача 2026-12-02). Новые файлы: миграция 051 (отпечатки ошибок и очередь
+    # push), серверный sink ошибок, очередь уведомлений, их юнит-корни и
+    # браузерная проверка. Изменённые серверные и служебные файлы: правка
+    # маршрутов, ленты событий, разборщика и интегратора пачек, реестра
+    # миграций и двух тестов реестра/обнаружения корней.
+    'server/sql/051_errors_and_push.sql',
+    'server/src/error-sink.mjs',
+    'server/src/bug-push.mjs',
+    'server/tests/error-sink.test.mjs',
+    'server/tests/bug-push.test.mjs',
+    'server/tests/db-test-manifest.mjs',
+    'server/tests/db-test-discovery.test.mjs',
+    'server/scripts/isolated-db/legacy-guards.mjs',
+    'server/package.json',
+    'tests/global/bug-auto-errors-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

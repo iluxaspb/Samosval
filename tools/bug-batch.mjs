@@ -31,6 +31,12 @@ import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 
 import {createSession, promptSession, workTask, reportBrief, oc as realOc} from './bug-work.mjs';
+// Уведомление «обновление готово» (задача 2026-12-02, часть 3): после вливания
+// итерации владельцу уходит push и строка в ленте «Ход работы». Ключ события
+// `batch:<id>` не даёт интегратору, который повторил проход, отправить второе
+// уведомление.
+import {queueBugPush} from '../server/src/bug-push.mjs';
+import {recordBugEvent} from '../server/src/bug-events.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const API_CONTAINER = 'samosval-api-working-test';
@@ -488,6 +494,38 @@ export async function integrateBatch(pool, workspace, batchId, {repo = null, run
     [workspace, batchId, busy.length === 0, note],
   );
   log(`итог вливания итерации ${batchId}: влито ${merged.length}, сбой ${failed.length}, пропущено ${skipped}`);
+  // Обновление готово: хотя бы одна задача влилась — владельцу нужен выпуск.
+  // Считаем исправленные жалобы по влитым задачам, а не по всей итерации:
+  // упавшая задача в выпуск не входит.
+  if (merged.length) {
+    const fixed = tasks
+      .filter(task => merged.includes(task.key))
+      .reduce((sum, task) => sum + task.reportIds.length, 0);
+    const lead = tasks.find(task => merged.includes(task.key));
+    const first = lead && lead.reports[0];
+    try {
+      const queued = await queueBugPush(pool, {
+        eventKey: `batch:${batchId}`,
+        title: 'Обновление готово',
+        body: `Итерация №${batch.number}: исправлено жалоб ${fixed}, нужно выпустить`,
+        workspaceId: workspace,
+      });
+      if (queued.queued && first) {
+        await recordBugEvent(pool, {
+          workspaceId: workspace,
+          reportId: first.report_id,
+          reportNumber: first.number,
+          reportTitle: String(first.message || '').slice(0, 60),
+          kind: 'release_ready',
+          title: `Итерация №${batch.number}: обновление готово к выпуску`,
+          detail: `исправлено жалоб: ${fixed}`,
+        });
+      }
+    } catch (error) {
+      // Уведомление не должно отменять уже сделанное вливание.
+      log(`итерация ${batchId}: уведомление о готовности не поставлено (${firstLine(error)})`);
+    }
+  }
   return {merged: merged.length, failed: failed.length, skipped};
 }
 

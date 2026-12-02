@@ -726,6 +726,66 @@ test('склейка: одиночная жалоба — события grouped
   assert.equal(eventRows(db.calls).length, 0);
 });
 
+// ───────────────────── уведомление о выпуске (задача 2026-12-02) ─────────────────────
+// Подтверждённая ошибка без новой сборки не исправится: решение кладётся в
+// очередь push и в ленту «Ход работы» одним событием release_needed.
+
+function outboxClient(db, {queued = true} = {}) {
+  const pushes = [];
+  return {
+    pushes,
+    async query(sql, params = []) {
+      if (sql.includes('INSERT INTO bug_push_outbox')) {
+        pushes.push(params);
+        return {rows: queued ? [{event_key: params[1]}] : [], rowCount: queued ? 1 : 0};
+      }
+      return db.client.query(sql, params);
+    },
+    release() {}
+  };
+}
+
+test('выпуск: подтверждённая ошибка ставит push и событие release_needed', async () => {
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new'});
+  const db = makeDb({reports: [self]});
+  const client = outboxClient(db);
+  await saveResult({async connect() { return client; }}, 'ws', self, [], selfDiagnosis(), {group: false});
+
+  assert.equal(client.pushes.length, 1, 'событие очереди поставлено один раз');
+  const [workspace, key, title, body] = client.pushes[0];
+  assert.equal(workspace, 'ws');
+  assert.equal(key, 'report:r2', 'ключ события — жалоба, повтор разбора не задвоит');
+  assert.equal(title, 'Нужно обновление');
+  assert.match(body, /^Жалоба №2: /, 'в тексте номер и суть жалобы');
+
+  const events = eventRows(db.calls);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'release_needed');
+  assert.equal(events[0].reportId, 'r2');
+  assert.match(events[0].title, /нужно обновление/);
+});
+
+test('выпуск: повторный разбор той же жалобы не ставит второе уведомление', async () => {
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new'});
+  const db = makeDb({reports: [self]});
+  // Очередь уже знает ключ: ON CONFLICT DO NOTHING не вернул строку.
+  const client = outboxClient(db, {queued: false});
+  await saveResult({async connect() { return client; }}, 'ws', self, [], selfDiagnosis(), {group: false});
+
+  assert.equal(client.pushes.length, 1, 'попытка была');
+  assert.equal(eventRows(db.calls).length, 0, 'второй строки в ленте нет');
+});
+
+test('выпуск: неуверенный вердикт уведомления не даёт', async () => {
+  const self = groupReport({report_id: 'r3', number: 3, status: 'new'});
+  const db = makeDb({reports: [self]});
+  const client = outboxClient(db);
+  await saveResult({async connect() { return client; }}, 'ws', self, [], selfDiagnosis({verdict: 'unclear'}), {group: false});
+
+  assert.equal(client.pushes.length, 0);
+  assert.equal(eventRows(db.calls).length, 0);
+});
+
 test('вердикт группы: упавший SQL обновления вердикта не отменяет склейку', async () => {
   const older = groupReport({report_id: 'r1', number: 1});
   const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});

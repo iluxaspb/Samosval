@@ -69,11 +69,16 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 133 = 132 + the chat file storage unit root (каталог CHAT_FILES_DIR).
   // 134 = 133 + the Web Push unit root (VAPID из env/файла, без сети).
   // 135 = 134 + the chat HTTP root (маршруты /api/v1/chat на живом сервере).
-  assert.equal(discovery.roots.length, 135);
+  // 137 = 135 + the server error sink unit root (миграция 051: автоловля
+  // ошибок сервера) and the release-push outbox unit root (очередь уведомлений
+  // «нужно выпустить обновление»). Оба корня чистые: сеть и база подменены.
+  assert.equal(discovery.roots.length, 137);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-push.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/error-sink.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-push.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-http.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));

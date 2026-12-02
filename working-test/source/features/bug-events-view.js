@@ -15,7 +15,9 @@
   const LIMIT = 100;
   // «Выпуски» — всё, что относится к публикации; «ошибки» — только провалы.
   const RELEASE_KINDS = Object.freeze([
-    'release_requested', 'release_waiting', 'release_building', 'released', 'release_failed'
+    'release_requested', 'release_waiting', 'release_building', 'released', 'release_failed',
+    // «Нужно обновление» и «обновление готово» — тоже про выпуск (часть 3).
+    'release_needed', 'release_ready'
   ]);
   const ERROR_KINDS = Object.freeze(['release_failed', 'failed']);
   const FILTERS = Object.freeze([
@@ -59,10 +61,18 @@
   function rowHtml(event) {
     const title = String(event && event.title || 'Событие');
     const detail = event && event.detail ? String(event.detail) : '';
+    // Подпись вида события по-русски берётся из админки жалоб, если она
+    // загружена: «нужно обновление» / «обновление готово» (часть 3).
+    let kindLabel = '';
+    try {
+      const admin = root.SamosvalBugAdmin;
+      if (admin && typeof admin.eventKindLabel === 'function') kindLabel = admin.eventKindLabel(kindOf(event));
+    } catch (error) { kindLabel = ''; }
     return '<div class="bug-event">' +
       '<div class="bug-event__head">' +
       '<span class="bug-event__time">' + hhmm(timeOf(event && event.at)) + '</span>' +
       '<span class="bug-event__title">' + esc(title) + '</span>' +
+      (kindLabel ? '<span class="bug-event__kind">' + esc(kindLabel) + '</span>' : '') +
       '</div>' +
       (detail ? '<div class="bug-event__detail">' + esc(detail) + '</div>' : '') +
       '</div>';

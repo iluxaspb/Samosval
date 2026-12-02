@@ -1579,11 +1579,15 @@ body.lobby-back-open .tn-app {
 
 /* Кнопка стоит над нижним меню (56 px) и не перекрывает карточки линии.
    Слой выше табеля: у .tn-app тоже 10050, а табель вставляется в страницу
-   позже и закрывал кнопку целиком (жалоба владельца 02.12.2026). */
+   позже и закрывал кнопку целиком (жалоба владельца 02.12.2026).
+   Плавающая иконка чата (features/chat-bubble.js, 48 px) по умолчанию стоит
+   в правом нижнем углу над меню и с 1.17.30 перекрывала 🐞. Поэтому кнопка
+   поднята ровно на её высоту с зазором: два круга стоят друг над другом и
+   оба нажимаются, а не спорят за одно место. */
 .bug-report-fab {
   position: fixed;
   right: 10px;
-  bottom: calc(56px + 12px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(56px + 12px + 48px + 8px + env(safe-area-inset-bottom, 0px));
   z-index: 10060;
   width: 44px;
   height: 44px;
@@ -1603,6 +1607,29 @@ body.lobby-back-open .tn-app {
 }
 .bug-report-fab[hidden] { display: none !important; }
 .bug-report-fab:active { transform: scale(0.94); }
+
+/* Бейдж на кнопке 🐞 (задача 2026-12-02, часть 4): 16 px, в правом верхнем
+   углу кнопки. Саму иконку не закрывает — сдвинут за край и не ловит нажатия
+   (pointer-events: none), поэтому открыть окно жалобы он не мешает. Цвета
+   только из темы: фон — статусная опасность, текст — основной цвет темы. */
+.bug-report-fab-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid var(--card);
+  background: var(--danger);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+.bug-report-fab-badge[hidden] { display: none !important; }
 
 /* Открыт табель: его нижняя строка состояния (46 px) и свои вкладки (38 px)
    лежат в тех же 100 px над меню, поэтому кнопка поднимается выше них —
@@ -1673,8 +1700,10 @@ body.tabel-open .bug-report-fab {
 .bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
 .bug-report-tech input { width: 18px; height: 18px; accent-color: var(--primary); }
 .bug-report-hint { font-size: 11px; line-height: 1.35; color: var(--muted); }
-/* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна. */
-.bug-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна.
+   У администратора кнопок три (добавилась «Жалобы»), поэтому строка умеет
+   переноситься на узком экране — окно 340 px минус отступы. */
+.bug-report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bug-report-actions .btn { flex: 0 0 auto; min-width: 88px; min-height: 44px; padding: 0 14px; }
 /* Третья кнопка окна ошибки — «Отправить разработчику» (договор п. 1.1). */
 .error-panel .error-panel-send { flex-shrink: 0; }
@@ -1864,6 +1893,19 @@ body.tabel-open .bug-report-fab {
 .bug-event__head { display: flex; gap: 8px; align-items: baseline; }
 .bug-event__time { flex: 0 0 auto; font-weight: 700; color: var(--muted); }
 .bug-event__title { flex: 1 1 auto; min-width: 0; }
+/* Подпись вида события («нужно обновление», «обновление готово»): маленькая
+   пилюля на фоне карточки, чтобы не спорить с самим заголовком события. */
+.bug-event__kind {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .bug-event__detail { margin-top: 2px; color: var(--muted); white-space: pre-wrap; }
 .bug-admin-item {
   background: var(--bg);
@@ -2055,7 +2097,65 @@ body.tabel-open .bug-report-fab {
 </style>
   <meta name="test-data-provider" content="firebase">
   <meta name="working-test-version" content="1.17.30">
-  <meta name="working-test-build" content="c932ed872c09e562">
+  <meta name="working-test-build" content="a557b6038c7d7b43">
+  <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
+       Страница приходит по сети (network-first), поэтому этот кусок всегда
+       свежий, а код приложения может быть ещё старым из кэша. Браузер не
+       всегда включает новый service worker сам: он остаётся в waiting, и
+       человек видит новый номер версии со старыми стилями. Поэтому страница
+       сама просит ожидающий воркер включиться; он проверяет свою целостность
+       и делает skipWaiting, дальше controllerchange и перезагрузка. -->
+  <script>
+  (function () {
+    'use strict';
+    if (!/^https?:$/.test(location.protocol) || !/\/index-working-test\.html$/.test(location.pathname)) return;
+    if (!('serviceWorker' in navigator)) return;
+    function apply(worker, version) {
+      return new Promise(function (resolve) {
+        var channel = new MessageChannel(), finished = false;
+        var timer = setTimeout(function () { if (!finished) { finished = true; resolve(null); } }, 4000);
+        channel.port1.onmessage = function (event) {
+          if (finished) return;
+          finished = true; clearTimeout(timer); resolve(event.data || null);
+        };
+        try { worker.postMessage({ type: 'WORKING_TEST_PWA_APPLY', version: version }, [channel.port2]); }
+        catch (_) { finished = true; clearTimeout(timer); resolve(null); }
+      });
+    }
+    function publishedBuild() {
+      return fetch('./version.json?cb=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) { return /^[a-f0-9]{16}$/.test((data && data.build) || '') ? data.build : ''; })
+        .catch(function () { return ''; });
+    }
+    var busy = false, lastAsked = '';
+    var pageBuild = ((document.querySelector('meta[name="working-test-build"]') || {}).content) || '';
+    function enableDownloadedBuild() {
+      if (busy || document.hidden || !navigator.onLine) return;
+      busy = true;
+      navigator.serviceWorker.getRegistration()
+        .then(function (registration) {
+          if (!registration) return null;
+          var waiting = registration.waiting;
+          if (waiting) return publishedBuild().then(function (build) { return build ? apply(waiting, build) : null; });
+          // Ничего не скачано: сравниваем опубликованную сборку с той, что
+          // открыта, и просим браузер проверить сайт. Так выпуск подхватывается
+          // за считанные секунды, а не после закрытия приложения.
+          return publishedBuild().then(function (build) {
+            if (!build || build === pageBuild || build === lastAsked) return null;
+            lastAsked = build;
+            return registration.update().catch(function () {});
+          });
+        })
+        .catch(function () {})
+        .then(function () { busy = false; });
+    }
+    setInterval(enableDownloadedBuild, 5000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) enableDownloadedBuild(); });
+    window.addEventListener('online', enableDownloadedBuild);
+    enableDownloadedBuild();
+  })();
+  </script>
 </head>
 <body>
 
@@ -2654,31 +2754,31 @@ body.tabel-open .bug-report-fab {
 </nav>
 
 <script id="tabel-plugin" src="./working-test/tabel/plugin.js"></script>
-<script src="./working-test/build/c932ed872c09e562/core.js"></script>
-<script id="test-auto-backup" src="./working-test/build/c932ed872c09e562/auto-backup.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/core.js"></script>
+<script id="test-auto-backup" src="./working-test/build/a557b6038c7d7b43/auto-backup.js"></script>
 
-<script src="./working-test/build/c932ed872c09e562/history-recorder.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/history-recorder.js"></script>
 <!-- === BAKED PATCHES: слой патчей удалён в 1.7.10, живой функционал перенесён в features/ === -->
-<script src="./working-test/build/c932ed872c09e562/undo-redo.js"></script>
-<script src="./working-test/build/c932ed872c09e562/analytics-v2.js"></script>
-<script src="./working-test/build/c932ed872c09e562/reset-hold.js"></script>
-<script src="./working-test/build/c932ed872c09e562/pretty-confirm.js"></script>
-<script src="./working-test/build/c932ed872c09e562/ticker-name.js"></script>
-<script src="./working-test/build/c932ed872c09e562/nav-sort.js"></script>
-<script src="./working-test/build/c932ed872c09e562/fix-log-delete.js"></script>
-<script src="./working-test/build/c932ed872c09e562/anim-speeds.js"></script>
-<script src="./working-test/build/c932ed872c09e562/direction-ui.js"></script>
-<script src="./working-test/build/c932ed872c09e562/admin-compact.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/undo-redo.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/analytics-v2.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/reset-hold.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/pretty-confirm.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/ticker-name.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/nav-sort.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/fix-log-delete.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/anim-speeds.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/direction-ui.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/admin-compact.js"></script>
 
 <!-- Test-only reversible line card stacking fix -->
-<script src="./working-test/build/c932ed872c09e562/line-card-layers.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/line-card-layers.js"></script>
 
 
 
-<script src="./working-test/build/c932ed872c09e562/closed-shift-duplicates.js"></script>
-<script src="./working-test/build/c932ed872c09e562/paper-viewer.js"></script>
-<script src="./working-test/build/c932ed872c09e562/gai-report-toggle.js"></script>
-<script src="./working-test/build/c932ed872c09e562/trip-analytics.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/closed-shift-duplicates.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/paper-viewer.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/gai-report-toggle.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/trip-analytics.js"></script>
 
 
   <style id="offline-load-solo-style">
@@ -2691,13 +2791,13 @@ body.tabel-open .bug-report-fab {
       animation: offlineLoadSoloFly 1.05s cubic-bezier(.4,0,.2,1) both !important;
     }
   </style>
-<script src="./working-test/build/c932ed872c09e562/offline-feedback.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/offline-feedback.js"></script>
 
-<script src="./working-test/build/c932ed872c09e562/release-history.js"></script>
-<script src="./working-test/build/c932ed872c09e562/confirm-bridge.js"></script>
-<script src="./working-test/build/c932ed872c09e562/debug-accounts.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/release-history.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/confirm-bridge.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/debug-accounts.js"></script>
 <!-- MAX PLATE PNG PATCH START -->
-<script src="./working-test/build/c932ed872c09e562/reset-settings.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/reset-settings.js"></script>
 <!-- MAX PLATE PNG PATCH END -->
 <style id="game-coins-style">
 .game-preview-settings{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}.game-preview-settings>label{display:block;font-size:13px;font-weight:700;margin-bottom:8px}.game-preview-settings select{margin-bottom:8px;font-size:13px}.game-preview-settings>button{width:100%}
@@ -2763,19 +2863,19 @@ body.game-coin-feedback #toast{visibility:hidden}
 @media(prefers-reduced-motion:reduce){#game-wallet.game-wallet-hit{animation:none;background:#854d0e;box-shadow:0 0 8px #fbbf2466}#game-wallet.game-wallet-hit::after,.game-wallet-burst{display:none}}
 .game-ledger{border-top:1px solid var(--border);padding-top:12px;margin:14px 0}.game-ledger-scroll{max-height:48vh;overflow:auto;border:1px solid var(--border);border-radius:10px}.game-ledger-table{width:100%;border-collapse:collapse;font-size:12px;white-space:normal}.game-ledger-table th,.game-ledger-table td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}.game-ledger-table th{position:sticky;top:0;background:var(--card);z-index:1}.game-ledger-table td:first-child{white-space:nowrap}.game-ledger-table .positive,.game-ledger-table .negative{color:var(--text);font-weight:800;white-space:nowrap}.game-ledger-admin,.game-ledger-award{display:grid;gap:8px;margin:10px 0}.game-ledger-award{padding:12px;border:1px solid var(--border);border-radius:10px}.game-ledger select{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)}.game-ledger-award .form-control{min-height:40px}
 </style>
-<script id="game-coins-v2" src="./working-test/build/c932ed872c09e562/game-coins-v2.js"></script>
+<script id="game-coins-v2" src="./working-test/build/a557b6038c7d7b43/game-coins-v2.js"></script>
 
 
 <style id="road-shop-style">
 #road-shop-dialog{margin:auto;width:min(820px,calc(100vw - 20px));max-height:90dvh;overflow:auto;border:1px solid var(--border);border-radius:18px;padding:20px;background:var(--card);color:var(--text)}#road-shop-dialog::backdrop{background:#020617b8}#road-shop-dialog .shop-head{display:flex;align-items:center;justify-content:space-between;gap:10px}#road-shop-dialog button{cursor:pointer;min-height:40px}#road-shop-dialog .btn-primary{background:var(--primary);color:#fff}#road-shop-dialog button:disabled{opacity:.5;cursor:not-allowed}#road-shop-dialog .shop-close{font-size:22px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;width:40px}#road-shop-dialog .shop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.shop-theme-card{border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0}.shop-theme-card h4{margin:10px 0 5px}.shop-theme-card p{font-size:12px;color:var(--muted);line-height:1.5;min-height:36px}.shop-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.shop-actions button{flex:1}.shop-theme-sample{padding:12px;border-radius:10px;background:var(--sample-bg);color:var(--sample-text);border:1px solid var(--sample-border)}.shop-theme-sample .sample-card{padding:9px;margin:8px 0;background:var(--sample-card);border:1px solid var(--sample-border);border-radius:var(--sample-radius)}.shop-theme-sample .sample-btn{display:inline-block;padding:7px 9px;border-radius:var(--sample-radius);background:var(--sample-primary);color:#fff;font-size:11px;border:var(--sample-edge) solid var(--sample-border);box-shadow:var(--sample-shadow)}.shop-theme-sample small{font-size:11px}.shop-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.shop-toolbar button[aria-pressed="true"]{outline:2px solid var(--warning)}.shop-preview-tools{border:1px dashed var(--warning);border-radius:12px;padding:12px;margin-top:12px}.shop-preview-tools select{max-width:100%;margin:8px 0}#road-shop-status{font-size:13px;line-height:1.5;margin:10px 0}#road-shop-entry{width:100%;margin-bottom:12px}.shop-balance{font-size:14px;line-height:1.7;margin:10px 0}.shop-hint{font-size:12px;line-height:1.5;color:var(--muted)}
 @media(max-width:520px){#road-shop-dialog{padding:14px}#road-shop-dialog .shop-grid{grid-template-columns:1fr}}
 </style>
-<script id="road-shop-v1" src="./working-test/build/c932ed872c09e562/road-shop-v1.js"></script>
+<script id="road-shop-v1" src="./working-test/build/a557b6038c7d7b43/road-shop-v1.js"></script>
 
 <style id="road-jokes-style">
 #road-joke-toast{position:fixed;right:12px;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:80;width:min(380px,calc(100vw - 24px));max-height:55dvh;overflow:auto;padding:16px;background:var(--card);color:var(--text);border:1px solid var(--warning);border-radius:16px;box-shadow:0 8px 28px #0005}#road-joke-toast[hidden]{display:none}#road-joke-toast p{white-space:pre-line;line-height:1.5;margin:12px 0;font-size:14px}#road-joke-toast .road-joke-actions{display:flex;gap:8px;flex-wrap:wrap}#road-joke-toast button{min-height:40px;cursor:pointer}#road-joke-toast small,#road-joke-toast a{font-size:11px;color:var(--muted)}#road-joke-toast .road-joke-close{float:right;border:0;background:transparent;color:var(--text);font-size:20px;width:36px}#road-joke-settings select{max-width:100%;margin-top:8px}#road-joke-settings p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}
 </style>
-<script id="road-jokes-v1" src="./working-test/build/c932ed872c09e562/road-jokes-v1.js"></script>
+<script id="road-jokes-v1" src="./working-test/build/a557b6038c7d7b43/road-jokes-v1.js"></script>
 
 <style id="road-season-effects-style">
 #road-season-layer{position:fixed;inset:0;width:100vw;height:100dvh;z-index:70;overflow:hidden;pointer-events:none!important;user-select:none;contain:strict}
@@ -2787,7 +2887,7 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
 .road-season-setting{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}.road-season-setting .settings-row{gap:12px}.road-season-setting p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}.road-season-setting label[for]{font-weight:700;font-size:13px}
 @media print{#road-season-layer,.season-snow-cap{display:none!important}}
 </style>
-<script id="road-season-effects-v1" src="./working-test/build/c932ed872c09e562/road-season-effects-v1.js"></script>
+<script id="road-season-effects-v1" src="./working-test/build/a557b6038c7d7b43/road-season-effects-v1.js"></script>
 <style id="road-arcade-style">
 #arcade-entry{height:28px;min-height:28px;padding:0 6px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--text);font-size:16px;flex-shrink:0;cursor:pointer}
 #arcade-dialog{margin:auto;width:min(1000px,calc(100vw - 16px));max-height:94dvh;padding:18px;border:1px solid #536989;border-radius:20px;background:var(--bg);color:var(--text);overflow:auto}#arcade-dialog::backdrop{background:#030b18ba}#arcade-dialog button{cursor:pointer}#arcade-dialog button:disabled{cursor:not-allowed;opacity:.5}.arcade-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.arcade-head h2{font-size:20px}.arcade-close{border:0;border-radius:9px;background:var(--border);color:var(--text);width:40px;height:40px;font-size:24px}.arcade-tabs,.arcade-tools{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.arcade-tabs button,.arcade-tools button,.arcade-start{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:10px;padding:10px 13px;min-height:42px}.arcade-tabs button[aria-pressed=true]{border-color:#fbbf24;color:#fbbf24}.arcade-note{font-size:12px;line-height:1.55;color:var(--muted);margin:8px 0}.arcade-balance{font-size:13px;display:flex;gap:12px;flex-wrap:wrap}.arcade-balance b{color:#fcd34d}.arcade-status{min-height:22px;font-size:13px;margin:10px 0;color:#fcd34d}.arcade-hub{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}.arcade-game-card{border:1px solid var(--border);border-radius:16px;padding:18px;background:var(--card)}.arcade-game-card h3{margin:10px 0}.arcade-game-card .game-emoji{font-size:45px}.arcade-start{background:#274e70;font-weight:700}.arcade-rules{border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12px;line-height:1.6;margin:12px 0}.arcade-rules summary{cursor:pointer;font-weight:700}
@@ -3003,14 +3103,14 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
   .dino-field{min-height:0;max-height:none;flex:1 1 auto;height:calc(100dvh - 210px)}
 }
 </style>
-<script id="road-arcade-core" src="./working-test/build/c932ed872c09e562/road-arcade-core.js"></script>
-<script id="road-arcade-runtime" src="./working-test/build/c932ed872c09e562/road-arcade-runtime.js"></script>
-<script id="road-arcade-ui" src="./working-test/build/c932ed872c09e562/road-arcade-ui.js"></script>
+<script id="road-arcade-core" src="./working-test/build/a557b6038c7d7b43/road-arcade-core.js"></script>
+<script id="road-arcade-runtime" src="./working-test/build/a557b6038c7d7b43/road-arcade-runtime.js"></script>
+<script id="road-arcade-ui" src="./working-test/build/a557b6038c7d7b43/road-arcade-ui.js"></script>
 
 <!-- Global interface haptics; legacy truck action haptics remain unchanged. -->
-<script id="global-interface-haptics" src="./working-test/build/c932ed872c09e562/global-interface-haptics.js"></script>
+<script id="global-interface-haptics" src="./working-test/build/a557b6038c7d7b43/global-interface-haptics.js"></script>
 <!-- Test-only, stand-alone Timesheet module. The production HTML is not modified. -->
-<script src="./working-test/build/c932ed872c09e562/working-test-release.js"></script>
+<script src="./working-test/build/a557b6038c7d7b43/working-test-release.js"></script>
 <!-- Общий чат: стили, вкладка и лента, подписка на уведомления. -->
 <style id="chat-style">/* Вкладка «Чат»: лента, пузыри сообщений, вложения и поле ввода.
 
@@ -3396,20 +3496,20 @@ textarea.chat-text {
 }
 .chat-bubble-count[hidden] { display: none; }
 </style>
-<script id="test-chat" src="./working-test/build/c932ed872c09e562/chat.js"></script>
-<script id="test-chat-push" src="./working-test/build/c932ed872c09e562/chat-push.js"></script>
+<script id="test-chat" src="./working-test/build/a557b6038c7d7b43/chat.js"></script>
+<script id="test-chat-push" src="./working-test/build/a557b6038c7d7b43/chat-push.js"></script>
 <!-- Плавающая иконка чата: перетаскивание, позиция и счётчик непрочитанных
      (docs/superpowers/specs/2026-12-02-chat-bubble-design.md). -->
-<script id="test-chat-bubble" src="./working-test/build/c932ed872c09e562/chat-bubble.js"></script>
+<script id="test-chat-bubble" src="./working-test/build/a557b6038c7d7b43/chat-bubble.js"></script>
 <!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
      окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
      жалоб включаются только в тестовом канале. -->
-<script id="test-bug-report" src="./working-test/build/c932ed872c09e562/bug-report.js"></script>
-<script id="test-bug-report-admin" src="./working-test/build/c932ed872c09e562/bug-report-admin.js"></script>
+<script id="test-bug-report" src="./working-test/build/a557b6038c7d7b43/bug-report.js"></script>
+<script id="test-bug-report-admin" src="./working-test/build/a557b6038c7d7b43/bug-report-admin.js"></script>
 <!-- Лента «Ход работы» в админке жалоб: отдельный экран со всеми событиями. -->
-<script id="test-bug-events-view" src="./working-test/build/c932ed872c09e562/bug-events-view.js"></script>
+<script id="test-bug-events-view" src="./working-test/build/a557b6038c7d7b43/bug-events-view.js"></script>
 <script id="test-pwa" src="./working-test/src/pwa.js"></script>
-<script id="test-settings-hub" src="./working-test/build/c932ed872c09e562/settings-hub.js"></script>
+<script id="test-settings-hub" src="./working-test/build/a557b6038c7d7b43/settings-hub.js"></script>
 <!-- Shared paper viewer is installed with Summary. -->
 </body>
 </html>

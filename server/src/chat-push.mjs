@@ -95,7 +95,11 @@ const payloadOf=(title,body)=>({title,body:body.length>160?body.slice(0,157)+'�
 // идёт только код (endpoint и ключи — не для логов).
 // `send` — точка подмены для тестов: по умолчанию настоящий web-push, а тест
 // может изобразить ответ push-сервиса (например, 410 Gone) без сети.
-async function deliver(pool,rows,payload,{send=sendNotification}={}){
+// Экспорт нужен очереди уведомлений о выпуске (server/src/bug-push.mjs): она
+// шлёт те же push-сообщения по тем же подпискам, но адресатам-администраторам
+// и со своим текстом. Логика доставки, срока жизни и мёртвых подписок должна
+// остаться одна, иначе правила разъедутся между чатом и жалобами.
+export async function deliver(pool,rows,payload,{send=sendNotification}={}){
   if(!pushConfigured()||!rows.length)return {sent:0,failed:0,removed:0};
   const keys=vapidKeys(),vapidDetails={subject:subject(),publicKey:keys.publicKey,privateKey:keys.privateKey};
   let sent=0,failed=0,removed=0;
