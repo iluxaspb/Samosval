@@ -15,7 +15,7 @@ const unitFiles = [
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-events', 'bug-events-schema', 'bug-store-events', 'change-feed-db', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -117,6 +117,14 @@ const consumersByFile = {
   "bug-events-schema": [
     "tests/bug-events-schema.test.mjs:db-env",
     "tests/bug-events-schema.test.mjs:pg"
+  ],
+  "bug-group-actions": [
+    "tests/bug-group-actions.test.mjs:db-env",
+    "tests/bug-group-actions.test.mjs:pg"
+  ],
+  "bug-groups-schema": [
+    "tests/bug-groups-schema.test.mjs:db-env",
+    "tests/bug-groups-schema.test.mjs:pg"
   ],
   "bug-store-events": [
     "tests/bug-store-events.test.mjs:db-env",

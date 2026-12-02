@@ -19,6 +19,17 @@ const NUMBER_OF='(SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.work
 const NUMBER_QUERY=`SELECT count(*) AS n FROM bug_reports n JOIN bug_reports b
   ON b.workspace_id=n.workspace_id AND b.report_id=$2
   WHERE n.workspace_id=$1 AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)`;
+// Номера пачкой: действие над группой не должно делать запрос на каждого
+// участника — в событии и в ответе владельцу нужны номера, а не reportId.
+const reportNumbers=async(client,ids)=>{
+  if(!ids.length)return [];
+  const rows=(await client.query(
+    `SELECT b.report_id,(SELECT count(*)::int FROM bug_reports n
+       WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b WHERE b.workspace_id=$1 AND b.report_id=ANY($2::text[])`,[WS,ids])).rows;
+  const byId=new Map(rows.map(row=>[row.report_id,Number(row.number)]));
+  return ids.map(id=>byId.get(id));
+};
 // Поля строки отдаются как в базе (`author_name`, `created_at`, …): так их ждёт
 // Честное состояние выпуска (решение владельца 02.12.2026). Нажатие кнопки
 // «Выпустить» — это только просьба: публикацию выполняет служба на хосте
@@ -52,6 +63,8 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   archived_at:row.archived_at?new Date(row.archived_at).getTime():null,archived_by:row.archived_by||null,
   archived_by_name:row.archived_by_name||null,archived_reason:row.archived_reason||null,
   archive_note:row.archive_note||null,
+  // Группа жалоб (миграция 044): одна тема по одному экрану.
+  group_id:row.group_id||null,
   created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()});
 
 export async function submitBugReport(pool,uid,input){
@@ -112,6 +125,17 @@ export async function submitBugReport(pool,uid,input){
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Вердикт группы для карточки: поля как у diagnosis жалобы плюс общий итог по
+// всем текстам. `texts` — рабочий материал склейки: карточка берёт тексты из
+// members, поэтому в список их не отдаём и не гоняем на каждый ответ лишнее.
+const VERDICT_FIELDS=['category','severity','cause','next_step','summary','at'];
+const groupVerdict=verdict=>{
+  if(!verdict||typeof verdict!=='object')return null;
+  const picked=Object.fromEntries(VERDICT_FIELDS.filter(field=>field in verdict).map(field=>[field,verdict[field]]));
+  // Вердикт из одних текстов карточке показать нечего — значит вывода нет.
+  return Object.keys(picked).length?picked:null;
+};
+
 export async function readBugReports(pool,uid,query={}){
   const status=typeof query.status==='string'?query.status.trim():'';
   // 'archive' — отдельный вид списка: закрытые жалобы, которые можно вернуть
@@ -147,6 +171,61 @@ export async function readBugReports(pool,uid,query={}){
       const list=stepMap.get(step.report_id)||[];
       list.push({stage:step.stage,detail:step.detail,ok:step.ok===null?null:step.ok===true,at:new Date(step.at).getTime()});
       stepMap.set(step.report_id,list);
+    }
+    // Состав групп для карточки: «№4 · вместе с №2, №5». Берём только живых
+    // участников — архивные в подписи не нужны, они уже не в работе.
+    const groupIds=[...new Set(rows.map(row=>row.group_id).filter(Boolean))];
+    const groupMembers=new Map();
+    if(groupIds.length){
+      // Одним запросом берём и номера соседей, и весь состав карточки: два
+      // прохода по тем же строкам стоили бы лишнего чтения на каждый список.
+      const members=(await client.query(
+        `SELECT b.report_id,b.group_id,b.author_name,b.message,b.expected,b.status,b.category,b.severity,
+                (SELECT count(*)::int FROM bug_reports n
+                   WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number,
+                -- Номер дубля ищем по всей таблице, включая архив: ссылка может
+                -- вести на жалобу, которой в живых уже нет. NULLIF(…,0) — ноль
+                -- строк значит битую ссылку, и номера у неё нет.
+                NULLIF((SELECT count(*)::int FROM bug_reports n JOIN bug_reports d
+                          ON d.workspace_id=n.workspace_id AND d.report_id=b.duplicate_of
+                         WHERE n.workspace_id=b.workspace_id
+                           AND (n.created_at,n.report_id)<=(d.created_at,d.report_id)),0) AS duplicate_of_number
+           FROM bug_reports b
+          WHERE b.workspace_id=$1 AND b.group_id=ANY($2::text[])
+            AND b.archived_at IS NULL AND NOT (b.status=ANY($3::text[]))
+          ORDER BY b.created_at,b.report_id`,[WS,groupIds,ARCHIVE_STATUSES])).rows;
+      for(const member of members){
+        const list=groupMembers.get(member.group_id)||[];
+        list.push(member);
+        groupMembers.set(member.group_id,list);
+      }
+    }
+    // Карточка группы: одна тема — одна карточка, поэтому фронтенду нужен весь
+    // живой состав, ведущая жалоба и общий вердикт. Собираем заранее, чтобы в
+    // ответе у каждой жалобы был один и тот же объект группы.
+    const groupViews=new Map();
+    if(groupIds.length){
+      const groups=(await client.query(
+        'SELECT group_id,status,lead_report_id,verdict FROM bug_groups WHERE workspace_id=$1 AND group_id=ANY($2::text[])',
+        [WS,groupIds])).rows;
+      const byGroup=new Map(groups.map(group=>[group.group_id,group]));
+      for(const groupId of groupIds){
+        const group=byGroup.get(groupId)||null,members=groupMembers.get(groupId)||[];
+        // Ведущая — самая старая жалоба группы. Если она ушла в архив, карточку
+        // ведёт самый старый живой участник: показывать номер архивной значило
+        // бы открывать карточку на записи, которой в работе нет.
+        const lead=members.find(member=>member.report_id===group?.lead_report_id)||members[0]||null;
+        groupViews.set(groupId,{group_id:groupId,
+          // Строки группы нет — состав ещё открыт: так карточка не соврёт о
+          // «закрытой» теме, которой никто не закрывал.
+          status:group?.status||'open',
+          lead_number:lead?Number(lead.number):null,
+          verdict:groupVerdict(group?.verdict),
+          members:members.map(member=>({number:Number(member.number),author_name:member.author_name,
+            message:member.message,expected:member.expected,category:member.category||null,
+            severity:member.severity,status:member.status,
+            duplicate_of_number:member.duplicate_of_number===null?null:Number(member.duplicate_of_number)}))});
+      }
     }
     const countRows=(await client.query('SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY status',[WS])).rows;
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
@@ -197,7 +276,13 @@ export async function readBugReports(pool,uid,query={}){
     }
     await client.query('COMMIT');
     return {format:'samosval-bugs',version:1,source:'ubuntu',worker,counts,categories,
-      reports:rows.map(row=>({...reportRow(row),number:Number(row.number),steps:stepMap.get(row.report_id)||[]})),
+      reports:rows.map(row=>({...reportRow(row),number:Number(row.number),
+        // Остальные живые участники группы — для подписи «вместе с №2, №5».
+        group_numbers:(groupMembers.get(row.group_id)||[]).filter(member=>member.report_id!==row.report_id).map(member=>Number(member.number)),
+        // Полная группа — только у жалобы с группой. У одиночной поля нет
+        // совсем: её карточка должна выглядеть как раньше.
+        ...(row.group_id&&groupViews.has(row.group_id)?{group:groupViews.get(row.group_id)}:{}),
+        steps:stepMap.get(row.report_id)||[]})),
       stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),released:Number(totals.released),
              working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),authors,fixers}};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
@@ -223,6 +308,20 @@ export async function bugOperation(pool,uid,input){
     // «выпустить», пока её не вернули. Старые статусы (fixed/rejected/duplicate)
     // тоже считаются архивом: это записи прошлых выпусков.
     const archived=Boolean(target.archived_at)||ARCHIVE_STATUSES.includes(target.status);
+    // Группа — одна тема по одному экрану. Действия владельца меняют статус
+    // всем живым участникам сразу: иначе они разъедутся по стадиям, а карточка
+    // группы начнёт врать. Строку группы держим до конца транзакции: пока
+    // действие не завершилось, состав менять нельзя.
+    const group=target.group_id?(await client.query(
+      'SELECT group_id,status FROM bug_groups WHERE workspace_id=$1 AND group_id=$2 FOR UPDATE',[WS,target.group_id])).rows[0]||null:null;
+    const members=group?(await client.query(
+      `SELECT * FROM bug_reports WHERE workspace_id=$1 AND group_id=$2
+        ORDER BY created_at, report_id FOR UPDATE`,[WS,group.group_id])).rows:[target];
+    const isArchived=row=>Boolean(row.archived_at)||ARCHIVE_STATUSES.includes(row.status);
+    // Архивные участники остаются как есть: вернуть их может только «Вернуть».
+    const affected=members.filter(row=>!isArchived(row));
+    const affectedIds=affected.map(row=>row.report_id);
+    const numbers=await reportNumbers(client,affectedIds);
     // Из какого статуса какое действие осмысленно. Проверка на сервере
     // обязательна: старая админка могла остаться открытой на телефоне, а кнопка
     // «Выпустить» на недоделанной жалобе — это публикация пустоты.
@@ -232,19 +331,28 @@ export async function bugOperation(pool,uid,input){
       'bug.rework':['ready'],
       'bug.release':['ready'],
     };
-    if(TRANSITIONS[op.type]){
+    // Все участники должны быть в подходящем статусе: частичное применение
+    // оставило бы группу в разных стадиях. Отказ — до любого UPDATE.
+    const requireStatus=type=>{
       if(archived)throw fail('bug-report-archived',409);
-      if(!TRANSITIONS[op.type].includes(target.status))throw fail('bug-report-wrong-status',409);
-    }
+      if(affected.some(row=>!TRANSITIONS[type].includes(row.status)))throw fail('bug-report-wrong-status',409);
+    };
     const actorName=actor.display_name;
     const nowIso=new Date().toISOString();
     // Одна строка ленты на операцию. Пишется в этой же транзакции: если
     // UPDATE откатится, лента не соврёт о том, чего не случилось.
-    const event=(kind,title,detail=null)=>recordBugEvent(client,{reportId:op.reportId,reportNumber:number,
-      reportTitle:shortMessage(target.message),kind,title,detail,actorUid:uid,actorName});
+    const eventOn=(row,rowNumber,kind,title,detail=null)=>recordBugEvent(client,{reportId:row.report_id,
+      reportNumber:rowNumber,reportTitle:shortMessage(row.message),kind,title,detail,actorUid:uid,actorName});
+    const event=(kind,title,detail=null)=>eventOn(target,number,kind,title,detail);
+    // Одна строка на всю группу: десять участников не должны давать десять
+    // одинаковых строк — иначе лента перестаёт читаться. Номера в заголовке
+    // показывают, кого именно касается действие.
+    const groupTitle=title=>numbers.length>1?`${title} · ${numbers.map(n=>`№${n}`).join(', ')}`:title;
+    const groupInfo=status=>group?{id:group.group_id,status}:null;
     const decision=extra=>({type:op.type,by:uid,byName:actorName,at:nowIso,note:op.note||'',...extra});
     let result;
     if(op.type==='bug.analyze'||op.type==='bug.launch'||op.type==='bug.rework'){
+      requireStatus(op.type);
       // Работу ведёт не сервер, а служба на хосте (tools/bug-work.mjs): она
       // поднимает сессию OpenCode, следит за ней и складывает результат в
       // candidate. Здесь только очередь и намерение — так кнопка не зависит от
@@ -254,22 +362,29 @@ export async function bugOperation(pool,uid,input){
       await client.query(
         `UPDATE bug_reports SET status=$3,work_state='idle',work_note=NULL,updated_at=now(),
                 decision=coalesce(decision,'{}'::jsonb)||$4::jsonb
-          WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,next,JSON.stringify(decision(extra))]);
-      if(op.type==='bug.analyze')await event('analyze','Владелец отправил на анализ');
-      else if(op.type==='bug.launch')await event('launch','Владелец запустил работу');
-      else await event('rework','Возвращено на доработку',op.note||null);
-      result={reportId:op.reportId,status:next};
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [WS,affectedIds,next,JSON.stringify(decision(extra))]);
+      if(op.type==='bug.analyze')await event('analyze',groupTitle('Владелец отправил на анализ'));
+      else if(op.type==='bug.launch')await event('launch',groupTitle('Владелец запустил работу'));
+      else await event('rework',groupTitle('Возвращено на доработку'),op.note||null);
+      // «На анализ» и «Запустить» фиксируют состав: новая похожая жалоба
+      // начнёт свою группу, а не изменит идущую задачу.
+      const fixed=op.type==='bug.analyze'||op.type==='bug.launch';
+      if(group&&fixed)await client.query(
+        "UPDATE bug_groups SET status='fixed',updated_at=now() WHERE workspace_id=$1 AND group_id=$2 AND status='open'",
+        [WS,group.group_id]);
+      result={reportId:op.reportId,status:next,affected:numbers,group:groupInfo(fixed?'fixed':group?.status||null)};
     }else if(op.type==='bug.release'){
+      requireStatus('bug.release');
       // Решение владельца: публикацию выполняет та же служба отдельной сессией
       // (publish.done), чтобы выпуск шёл по правилам проекта, а не «на веру».
       await client.query(
         `UPDATE bug_reports SET status='released',work_state='idle',updated_at=now(),
                 decision=$3::jsonb
-          WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,JSON.stringify(decision({publish:{requested:true,done:false,state:'requested',at:nowIso}}))]);
-      await event('release_requested','Выпуск запрошен');
-      result={reportId:op.reportId,status:'released'};
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [WS,affectedIds,JSON.stringify(decision({publish:{requested:true,done:false,state:'requested',at:nowIso}}))]);
+      await event('release_requested',groupTitle('Выпуск запрошен'));
+      result={reportId:op.reportId,status:'released',affected:numbers,group:groupInfo(group?.status||null)};
     }else if(op.type==='bug.done'||op.type==='bug.reject'){
       // «Сделано» и «Отклонить» уводят жалобу с глаз в архив. Прежний статус
       // запоминаем: в течение 7 дней запись можно вернуть туда же.
@@ -277,15 +392,22 @@ export async function bugOperation(pool,uid,input){
       const reason=op.type==='bug.done'?'done':'rejected';
       // Сессию, которая ещё работает, останавливает служба: у неё есть доступ к
       // OpenCode. Сервер только просит — work_state='stopping'.
-      const stop=target.work_state==='running';
+      const stop=affected.some(row=>row.work_state==='running');
+      // prev_status берём из самой строки: у участников группы он свой.
       await client.query(
-        `UPDATE bug_reports SET status='archived',prev_status=$3,archived_at=now(),archived_by=$4,
-                archived_by_name=$5,archived_reason=$6,archive_note=$7,work_state=$8,updated_at=now(),
-                decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
-          WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,target.status,uid,actorName,reason,op.note||'',stop?'stopping':'idle',JSON.stringify(decision())]);
-      await event('archived',op.type==='bug.done'?'В архив: сделано':'В архив: отклонено',op.note||null);
-      result={reportId:op.reportId,status:'archived',reason,stopped:stop};
+        `UPDATE bug_reports SET status='archived',prev_status=status,archived_at=now(),archived_by=$3,
+                archived_by_name=$4,archived_reason=$5,archive_note=$6,
+                work_state=CASE WHEN work_state='running' THEN 'stopping' ELSE 'idle' END,updated_at=now(),
+                decision=coalesce(decision,'{}'::jsonb)||$7::jsonb
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [WS,affectedIds,uid,actorName,reason,op.note||'',JSON.stringify(decision())]);
+      await event('archived',groupTitle(op.type==='bug.done'?'В архив: сделано':'В архив: отклонено'),op.note||null);
+      // Живых участников не осталось — группа закрыта: новая похожая жалоба
+      // не должна входить в архивную группу и наследовать её вердикт.
+      if(group)await client.query(
+        "UPDATE bug_groups SET status='closed',updated_at=now() WHERE workspace_id=$1 AND group_id=$2 AND status<>'closed'",
+        [WS,group.group_id]);
+      result={reportId:op.reportId,status:'archived',reason,stopped:stop,affected:numbers,group:groupInfo(group?'closed':null)};
     }else if(op.type==='bug.duplicate'){
       if(archived)throw fail('bug-report-archived',409);
       // Админка показывает номер жалобы, а не reportId, поэтому ссылка может
@@ -301,16 +423,44 @@ export async function bugOperation(pool,uid,input){
         duplicateOf=ref.report_id;
       }
       if(duplicateOf===op.reportId)throw fail('invalid-bug-operation');
+      // Дубль не может быть участником той же группы: мы бы закрыли жалобу
+      // ссылкой на неё саму.
+      if(affectedIds.includes(duplicateOf))throw fail('invalid-bug-operation');
       const duplicateNumber=Number((await client.query(NUMBER_QUERY,[WS,duplicateOf])).rows[0].n);
-      const stop=target.work_state==='running';
+      const stop=affected.some(row=>row.work_state==='running');
       await client.query(
-        `UPDATE bug_reports SET status='archived',prev_status=$3,archived_at=now(),archived_by=$4,
-                archived_by_name=$5,archived_reason='duplicate',archive_note=$6,duplicate_of=$7,
-                work_state=$8,updated_at=now(),decision=coalesce(decision,'{}'::jsonb)||$9::jsonb
-          WHERE workspace_id=$1 AND report_id=$2`,
-        [WS,op.reportId,target.status,uid,actorName,op.note||'',duplicateOf,stop?'stopping':'idle',JSON.stringify(decision({duplicateOf}))]);
-      await event('archived',`В архив: дубль №${duplicateNumber}`,op.note||null);
-      result={reportId:op.reportId,status:'archived',reason:'duplicate',duplicateOf,stopped:stop};
+        `UPDATE bug_reports SET status='archived',prev_status=status,archived_at=now(),archived_by=$3,
+                archived_by_name=$4,archived_reason='duplicate',archive_note=$5,duplicate_of=$6,
+                work_state=CASE WHEN work_state='running' THEN 'stopping' ELSE 'idle' END,updated_at=now(),
+                decision=coalesce(decision,'{}'::jsonb)||$7::jsonb
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [WS,affectedIds,uid,actorName,op.note||'',duplicateOf,JSON.stringify(decision({duplicateOf}))]);
+      await event('archived',groupTitle(`В архив: дубль №${duplicateNumber}`),op.note||null);
+      if(group)await client.query(
+        "UPDATE bug_groups SET status='closed',updated_at=now() WHERE workspace_id=$1 AND group_id=$2 AND status<>'closed'",
+        [WS,group.group_id]);
+      result={reportId:op.reportId,status:'archived',reason:'duplicate',duplicateOf,stopped:stop,
+        affected:numbers,group:groupInfo(group?'closed':null)};
+    }else if(op.type==='bug.split'){
+      // Разделение возвращает каждой жалобе отдельную жизнь: машина иногда
+      // ошибается, и отменить её ошибку владелец должен уметь сам. Вердикты
+      // жалоб и общий вердикт группы остаются: делим состав, а не вывод.
+      if(!group)throw fail('bug-report-not-grouped',409);
+      if(archived)throw fail('bug-report-archived',409);
+      const allNumbers=await reportNumbers(client,members.map(row=>row.report_id));
+      await client.query('UPDATE bug_reports SET group_id=NULL,updated_at=now() WHERE workspace_id=$1 AND group_id=$2',
+        [WS,group.group_id]);
+      await client.query("UPDATE bug_groups SET status='closed',updated_at=now() WHERE workspace_id=$1 AND group_id=$2",
+        [WS,group.group_id]);
+      // Здесь событие пишется каждому: после разделения у жалобы своя жизнь, и
+      // в её ленте должно быть видно, почему она больше не вместе с другими.
+      for(const [i,row] of members.entries()){
+        const others=allNumbers.filter((_,j)=>j!==i).map(n=>`№${n}`).join(', ');
+        await eventOn(row,allNumbers[i],'split',others
+          ?`Разделено: №${allNumbers[i]} больше не вместе с ${others}`
+          :`Разделено: №${allNumbers[i]} — снова отдельно`);
+      }
+      result={reportId:op.reportId,status:target.status,affected:allNumbers,group:groupInfo('closed')};
     }else if(op.type==='bug.restore'){
       // Возврат из архива: только 7 дней, дальше запись удаляется службой и
       // восстанавливать нечего — текст остаётся в общем файле жалоб.

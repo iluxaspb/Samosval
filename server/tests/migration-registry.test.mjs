@@ -111,10 +111,10 @@ const registry = pool => pool
 test('apply-migrations: применяет все файлы sql/ на пустой базе, пишет sha256 и повторяется как no-op', { skip: bootstrapUrl ? false : 'SAMOSVAL_TEST_BOOTSTRAP_URL (или TEST_DATABASE_URL) не задан' }, async () => {
   await withScratchDatabase(async ({ name, pool }) => {
     // 018 применим только в базе резерва samosval_working_test_reserve (guard имени БД).
-    // 42 файла в sql/ минус 018 = 41 применяемая миграция (последняя — 044).
+    // 43 файла в sql/ минус 018 = 42 применяемые миграции (последняя — 045, группы жалоб).
     const options = optionsFor(name);
     const first = await applyMigrations(pool, options);
-    assert.equal(first.length, 41, `ожидали 41 миграцию (42 файла минус 018), применено ${first.length}`);
+    assert.equal(first.length, 42, `ожидали 42 миграции (43 файла минус 018), применено ${first.length}`);
     assert.ok(first.every(r => r.status === 'applied'));
 
     // Реестр заполнен целиком, чексуммы — sha256 реальных файлов.

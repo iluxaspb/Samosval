@@ -26,16 +26,18 @@ const definitions = {
   '039_bug_reports.sql': ['4544d4ff71126de3608fbdb4b787c02ec66b571c96efd907444f6d84e5aae90c', "current_database()<>'samosval_test_clean'"],
   // 040 — категории жалоб, тот жеguard из 039: две тестовые базы.
   '040_bug_categories.sql': ['f46bff6c6ea7491ec7b77503f389a6353154c3f448572aa97d6dbb407f8aa1bb', "current_database()<>'samosval_test_clean'"],
-  // 041 — путь работы по жалобе; тот же guard из 039.
+  // 041–043 — путь работы по жалобе, лента событий и текущий шаг; тот же
+  // guard из 039.
   '041_bug_workflow.sql': ['0e4c4c6686a40cfec21fc4794299f138a71bfdd96858491f21f88eeaf496843a', "current_database()<>'samosval_test_clean'"],
-  // 042 — лента событий жалобы; тот же guard из 039.
   '042_bug_events.sql': ['aeab974780f89c19d23aeef122bd555f2274b80d45e3cff57bcd09241238ac9e', "current_database()<>'samosval_test_clean'"],
-  // 043 — текущий шаг работы по жалобе; тот же guard из 039.
   '043_bug_work_stage.sql': ['f6645134f2918b552a29aea49ba160b30e8e4917ed08a7e0c0421e45f720bb97', "current_database()<>'samosval_test_clean'"],
   // 044 — администратор может быть участником смены; тот же guard из 039.
   // (Готовился как 042, но 042/043 заняли миграции ленты событий и шага работы;
   // дубль номера ломал реестр миграций — см. docs/opyt-oshibok.md.)
   '044_admin_shift_member.sql': ['a1be3e55a50704b17c5587a060bcb4a89e8f9ae6004f358067b3a1c2beaf95df', "current_database()<>'samosval_test_clean'"],
+  // 045 — группы жалоб. Номер сдвинут на 045: 044 уже занят сменой администратора,
+  // дубль номера ломает реестр миграций (тот же урок, что и с 044).
+  '045_bug_groups.sql': ['d31ebba50c8c72f7cf001b4bc05c4faf2698ead88283073c59d7c0e6d9b02d83', "current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

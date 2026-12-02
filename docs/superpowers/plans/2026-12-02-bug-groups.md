@@ -30,7 +30,7 @@
 ### Задача 1: Хранение групп
 
 **Файлы:**
-- Создать: `server/sql/044_bug_groups.sql`
+- Создать: `server/sql/045_bug_groups.sql`
 - Создать: `server/tests/bug-groups-schema.test.mjs`
 
 **Что нужно:**

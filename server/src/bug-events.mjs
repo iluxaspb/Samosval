@@ -4,7 +4,11 @@ const WS=process.env.WORKSPACE_ID||'main_workspace';
 // нему, поэтому опечатка в kind должна падать сразу, а не молча оседать в
 // базе строкой, которую никто не покажет.
 export const EVENT_KINDS=['created','checked','analyze','analysis','launch','stage','ready','rework',
-  'release_requested','release_waiting','release_building','released','release_failed','failed','archived','restored'];
+  'release_requested','release_waiting','release_building','released','release_failed','failed','archived','restored',
+  // «Разделить»: жалоба больше не в группе, у неё снова своя жизнь.
+  'split',
+  // Жалоба вошла в общую задачу с другой: склейка видна в ленте «Ход работы».
+  'grouped'];
 const profile=async(client,uid)=>(await client.query('SELECT uid,role,status,profile FROM app_users WHERE uid=$1',[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 const text=value=>typeof value==='string'?value.trim():'';
