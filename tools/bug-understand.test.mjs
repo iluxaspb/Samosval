@@ -66,6 +66,31 @@ test('closePrompt: даёт выбранные элементы и их наст
   assert.ok(user.includes('essence'));
 });
 
+// Комментарий владельца (решение владельца 02.12.2026): служба перечитывает
+// жалобу с его учётом, поэтому он обязан попасть в оба прохода понимания.
+test('промпты обоих проходов подставляют комментарии владельца', () => {
+  const withNotes = report({notes: [
+    {at: '2026-12-02T08:00:00.000Z', by: 'Илья', text: 'Счётчик должен считать людей, а не сессии'},
+    {text: 'И подпись под счётчиком'},
+  ]});
+  for (const messages of [sightsPrompt(withNotes, card), closePrompt(withNotes, [card[0]])]) {
+    const user = messages[1].content;
+    assert.ok(user.includes('Комментарии владельца:'), 'блок комментариев есть в промпте');
+    assert.ok(user.includes('Счётчик должен считать людей, а не сессии'), 'первый комментарий подставлен');
+    assert.ok(user.includes('И подпись под счётчиком'), 'второй комментарий подставлен');
+    // Место блока — сразу после «что написал» и «что ожидал».
+    assert.ok(user.indexOf('Комментарии владельца:') > user.indexOf('Что ожидал:'),
+      'комментарии идут после ожидания');
+  }
+  // Пустой список ничего не добавляет: лишний заголовок только путал бы модель.
+  for (const messages of [sightsPrompt(report(), card), closePrompt(report(), [card[0]])]) {
+    assert.ok(!messages[1].content.includes('Комментарии владельца:'), 'без комментариев блока нет');
+  }
+  // Мусор в notes не ломает промпт: пустые записи просто пропускаются.
+  const junk = report({notes: [{text: '   '}, null, 'строка', {text: 'нормальный'}]});
+  assert.ok(sightsPrompt(junk, card)[1].content.includes('- нормальный'));
+});
+
 test('parseClose: нормальный ответ, файлы и элемент из белого списка', () => {
   const raw = JSON.stringify({
     element: 'presence-online-counter',

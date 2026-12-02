@@ -8,7 +8,9 @@ export const EVENT_KINDS=['created','checked','analyze','analysis','launch','sta
   // «Разделить»: жалоба больше не в группе, у неё снова своя жизнь.
   'split',
   // Жалоба вошла в общую задачу с другой: склейка видна в ленте «Ход работы».
-  'grouped'];
+  'grouped',
+  // Комментарий владельца: он же повод перечитать жалобу заново.
+  'comment'];
 const profile=async(client,uid)=>(await client.query('SELECT uid,role,status,profile FROM app_users WHERE uid=$1',[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 const text=value=>typeof value==='string'?value.trim():'';

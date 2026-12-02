@@ -1260,7 +1260,7 @@ async function mullChecked(pool, workspace, map) {
   const {rows} = await pool.query(
     `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
             r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.category, r.severity,
-            r.diagnosis, r.created_at, r.group_id,
+            r.diagnosis, r.created_at, r.group_id, r.notes,
             (SELECT count(*)::int FROM bug_reports x
               WHERE x.workspace_id=r.workspace_id AND (x.created_at, x.report_id) <= (r.created_at, r.report_id)) AS number
        FROM bug_reports r

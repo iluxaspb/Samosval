@@ -33,7 +33,8 @@
   // (server/src/bug-store.mjs): админка только не показывает лишних кнопок.
   const ACTIONS = Object.freeze({
     analyze: 'На анализ', launch: 'Запустить', release: 'Выпустить', rework: 'Доработать',
-    done: '✓ Сделано', reject: 'Отклонить', duplicate: 'Дубль', restore: 'Вернуть', rescore: 'Ценность'
+    done: '✓ Сделано', comment: '💬 Изменить', reject: 'Отклонить', duplicate: 'Дубль',
+    restore: 'Вернуть', rescore: 'Ценность'
   });
   const VERDICT_LABELS = Object.freeze({
     confirmed: 'подтверждается', likely: 'скорее да', unclear: 'непонятно', not_reproduced: 'не повторилось'
@@ -122,6 +123,8 @@
         author: String(member.author_name || ''),
         message: String(member.message || ''),
         expected: String(member.expected || ''),
+        // Комментарии владельца у каждого участника свои (миграция 047).
+        notes: Array.isArray(member.notes) ? member.notes : [],
         duplicate: Number(member.duplicate_of_number) > 0 ? Number(member.duplicate_of_number) : 0
       }))
       .sort((a, b) => a.number - b.number);
@@ -398,6 +401,7 @@
         '<div class="bug-admin-meta"><b>' + esc(label) + '</b></div>' +
         (member.message ? '<div class="bug-admin-text">' + esc(member.message) + '</div>' : '') +
         (member.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(member.expected) + '</div>' : '') +
+        notesHtml(member) +
         '</div>';
     }).join('') + '</div>';
   }
@@ -588,6 +592,11 @@
     } else if (kind === 'done') {
       runLabel = '✓ Сделано';
       fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Комментарий (необязательно)" maxlength="1000">';
+    } else if (kind === 'comment') {
+      // Комментарий владельца (решение владельца 02.12.2026): служба заново
+      // разбирает жалобу с его учётом, поэтому поле обязательное.
+      runLabel = 'Сохранить';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Что изменить или добавить (служба перечитает жалобу)" maxlength="1000">';
     } else if (kind === 'reject') {
       runLabel = 'Отклонить';
       fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему не будем делать (обязательно)" maxlength="1000">';
@@ -597,9 +606,11 @@
     }
     // Что именно произойдёт — прямо над кнопкой: закрытие уводит жалобу из
     // списка в архив на 7 дней, и это должно быть понятно до нажатия.
-    const hint = kind === 'done' || kind === 'reject' || kind === 'duplicate'
-      ? '<div class="bug-admin-hint">Жалоба уйдёт из списка в архив. Вернуть можно 7 дней.</div>'
-      : '';
+    const hint = kind === 'comment'
+      ? '<div class="bug-admin-hint">Служба заново разберёт жалобу с учётом комментария.</div>'
+      : kind === 'done' || kind === 'reject' || kind === 'duplicate'
+        ? '<div class="bug-admin-hint">Жалоба уйдёт из списка в архив. Вернуть можно 7 дней.</div>'
+        : '';
     return '<div class="bug-admin-editor">' + hint + valueButtons + fieldHtml +
       '<div class="bug-admin-actions">' +
       '<button type="button" class="btn btn-quick btn-small" data-bug-run="' + esc(kind) + '" data-bug-id="' + esc(id) + '">' + esc(runLabel) + '</button>' +
@@ -633,6 +644,7 @@
       parts.push(button('analyze', ACTIONS.analyze));
       parts.push(button('launch', ACTIONS.launch, 'btn-quick'));
     }
+    parts.push(button('comment', ACTIONS.comment));
     parts.push(button('done', ACTIONS.done));
     parts.push(button('reject', ACTIONS.reject));
     if (['new', 'checking', 'checked'].includes(status)) {
@@ -662,6 +674,22 @@
       return 'выпускается';
     }
     return STATUS_LABELS[status] || status;
+  }
+
+  // Комментарии владельца к жалобе (решение владельца 02.12.2026). Пишутся
+  // кнопкой «💬 Изменить»: время, автор и текст. Служба перечитывает жалобу с
+  // их учётом, поэтому они лежат прямо в карточке, а не только в ленте.
+  function notesHtml(report) {
+    const notes = Array.isArray(report && report.notes) ? report.notes : [];
+    const rows = notes.map(note => {
+      if (!note || typeof note !== 'object' || !note.text) return '';
+      const who = String(note.by || '');
+      return '<div class="bug-admin-member">' +
+        '<div class="bug-admin-meta"><b>💬 ' + esc(dateTime(timeOf(note.at))) + (who ? ' · ' + esc(who) : '') + '</b></div>' +
+        '<div class="bug-admin-text">' + esc(note.text) + '</div>' +
+        '</div>';
+    }).join('');
+    return rows ? '<div class="bug-admin-notes">' + rows + '</div>' : '';
   }
 
   function itemHtml(report) {
@@ -707,7 +735,8 @@
         decisionHtml(report) +
         '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
         '<div class="bug-admin-text">' + esc(message) + '</div>' +
-        (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '');
+        (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
+        notesHtml(report);
     const body =
       '<div class="bug-admin-item__body">' +
       main +
@@ -842,6 +871,14 @@
       const text = kind === 'rework' ? 'Вернуть жалобу в работу с замечанием?' : 'Закрыть жалобу и убрать в архив?';
       if (!(await ask(text + (note ? '\n' + note : '')))) return;
       await operation('bug.' + kind, { reportId: id, note: note });
+      return;
+    }
+    // Комментарий владельца: служба заново разберёт жалобу с его учётом.
+    // Пустое поле не отправляем — разбирать нечего.
+    if (kind === 'comment') {
+      const note = fieldValue('note');
+      if (!note) { fail('Напишите, что изменить или добавить'); return; }
+      await operation('bug.comment', { reportId: id, note: note }, 'Комментарий сохранён');
       return;
     }
     if (kind === 'duplicate') {

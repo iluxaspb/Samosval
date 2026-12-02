@@ -53,7 +53,6 @@
 }
 .tn header,
 .tn nav,
-.tn footer,
 .tn-tools,
 .tn-grid-tools {
   display: flex;
@@ -98,47 +97,69 @@
 .tn [role="alert"]:empty {
   display: none;
 }
-.tn-status {
-  min-height: 24px;
-  border-top: 1px solid #ddd;
-  flex-shrink: 0;
-  font-size: 10px;
-  padding: 2px 6px;
-  justify-content: flex-end;
-}
-.tn-status span {
-  flex: 1;
+/* Строка о проблеме — в самом верху экрана, одна строка 14 px, и только когда
+   проблема действительно есть (решение владельца 02.12.2026). Когда всё в
+   порядке, элемента нет: место не занимает и глаза не мозолит.
+   Селектор с p — чтобы общий .tn p { line-height: 1.4 } не растягивал строку. */
+.tn p.tn-status-line {
+  height: 14px;
+  line-height: 14px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-}
-.tn-status button {
-  min-height: 24px;
-  padding: 2px 5px;
-  font-size: 11px;
-}
-/* Строка о проблеме — в самом верху экрана, 14 px, и только когда проблема
-   действительно есть (решение владельца 02.12.2026). Когда всё в порядке,
-   элемента нет: место не занимает и глаза не мозолит. */
-.tn-alert {
-  order: 0;
-  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
   margin: 0;
-  padding: 3px 8px;
-  font-size: 14px;
-  line-height: 1.25;
-  color: #7a4b00;
+  flex-shrink: 0;
+  font-size: 11px;
   background: #fff4d6;
+  color: #7a4b00;
   border-bottom: 1px solid #f0d79a;
-  overflow-wrap: anywhere;
 }
-.tn-alert.is-error {
+.tn-status-line.is-error {
   color: #a82020;
   background: #fdeaea;
   border-bottom-color: #f3b7b7;
 }
-.tn-alert[hidden] {
+.tn-status-line[hidden] {
   display: none !important;
+}
+.tn-status-track {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+.tn-status-move {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 28px;
+  white-space: nowrap;
+}
+.tn-status-text {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-block;
+}
+.tn-status-line.is-marquee .tn-status-move {
+  animation: tn-status-marquee 18s linear infinite;
+}
+@keyframes tn-status-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tn-status-line.is-marquee .tn-status-move {
+    animation: none;
+  }
 }
 .tn h3 {
   font-size: 15px;
@@ -587,9 +608,6 @@ dialog.tn footer {
   background: #f8fafd;
   order: 5;
 }
-.tn-app > .tn-status {
-  order: 6;
-}
 .tn-table .tn-sheets {
   height: 26px;
   min-height: 26px;
@@ -896,11 +914,6 @@ dialog.tn-five-dialog {
 }
 
 /* 3.4.34: the primary navigation is the bottom row; categories stay above it. */
-.tn-app > .tn-status {
-  order: 4;
-  min-height: 22px;
-  max-height: 26px;
-}
 .tn-app > nav {
   order: 5;
   min-height: 38px;
@@ -1045,7 +1058,6 @@ dialog.tn :is(button, input, select, textarea) {
   :is(
     nav,
     .tn-header,
-    .tn-status,
     .tn-grid-tools,
     .tn-formula,
     .tn-sheets,
@@ -1093,8 +1105,6 @@ dialog.tn :is(header, footer) {
 
 /* Isolate from the host's global nav {position:fixed;height:64px}. */
 .tn-app > nav {position:static!important;inset:auto!important;height:38px!important;flex:0 0 38px!important;z-index:auto!important;}
-.tn-app > .tn-status {max-height:none;min-height:26px;height:auto;flex:0 0 auto;}
-.tn-alert {white-space:normal;overflow:visible;overflow-wrap:anywhere;font-size:14px;line-height:1.25;}
 .tn-app main {min-height:0!important;}
 
 .tn-conflict-dialog {width:min(760px,96vw);}

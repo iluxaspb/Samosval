@@ -62,6 +62,9 @@ BASE = {
 # Ждёт решения: работа закончена, шаг — «тесты».
 READY = dict(BASE, report_id='bug_' + 'a1' * 16, number=5, status='ready',
              message='Кнопка режима таблицы не переключает вид',
+             # Комментарий владельца (миграция 047): карточка обязана его показать.
+             notes=[{'at': '2026-12-02T03:10:00Z', 'by': 'Илья Игоревич',
+                     'text': 'Хочу, чтобы строка состояния была снизу, а не сверху'}],
              work_state='done', work_note='исправление готово, ждёт решения владельца',
              work_stage='tests', publish={'state': 'none', 'version': None, 'build': None,
                                           'reason': None, 'at': None},
@@ -322,6 +325,29 @@ def main():
         page.wait_for_timeout(900)
         assert len(list_gets) > before, 'возврат на вкладку не загрузил список сразу'
         print('OK   скрытая вкладка молчит, возврат на вкладку грузит сразу')
+
+        # 10. «💬 Изменить»: комментарий владельца виден и уходит операцией.
+        text = open_card('Кнопка режима таблицы')
+        assert 'Хочу, чтобы строка состояния была снизу, а не сверху' in text, \
+            'сохранённый комментарий владельца не показан: ' + text[:600]
+        assert 'Илья Игоревич' in text, 'у комментария нет автора: ' + text[:600]
+        comment_button = page.locator('#bugAdminRoot [data-bug-action="comment"]')
+        assert comment_button.count() >= 1, 'нет кнопки «💬 Изменить»'
+        assert 'Изменить' in comment_button.first.inner_text(), comment_button.first.inner_text()
+        operations.clear()
+        comment_button.first.click()
+        page.wait_for_selector('#bugAdminRoot [data-bug-field="note"]', timeout=3000)
+        page.fill('#bugAdminRoot [data-bug-field="note"]', 'Хочу, чтобы строка состояния была снизу')
+        page.click('#bugAdminRoot [data-bug-run="comment"]')
+        deadline = time.monotonic() + 5
+        while not operations and time.monotonic() < deadline:
+            page.wait_for_timeout(100)
+        assert operations, '«Изменить» не отправило операцию'
+        sent = operations[0]
+        assert sent.get('type') == 'bug.comment', sent
+        assert sent.get('note') == 'Хочу, чтобы строка состояния была снизу', sent
+        assert sent.get('reportId') == READY['report_id'], sent
+        print('OK   «💬 Изменить»: комментарий показан и уходит операцией bug.comment')
 
         page.screenshot(path=str(SHOTS / 'bug-admin-transparency.png'), full_page=True)
 

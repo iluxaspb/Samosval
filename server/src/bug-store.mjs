@@ -65,6 +65,9 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   archive_note:row.archive_note||null,
   // Группа жалоб (миграция 044): одна тема по одному экрану.
   group_id:row.group_id||null,
+  // Комментарии владельца (миграция 047): массив {at,by,text}. Пустой список,
+  // а не null: карточка не должна проверять наличие поля.
+  notes:Array.isArray(row.notes)?row.notes:[],
   created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()});
 
 export async function submitBugReport(pool,uid,input){
@@ -180,7 +183,7 @@ export async function readBugReports(pool,uid,query={}){
       // Одним запросом берём и номера соседей, и весь состав карточки: два
       // прохода по тем же строкам стоили бы лишнего чтения на каждый список.
       const members=(await client.query(
-        `SELECT b.report_id,b.group_id,b.author_name,b.message,b.expected,b.status,b.category,b.severity,
+        `SELECT b.report_id,b.group_id,b.author_name,b.message,b.expected,b.status,b.category,b.severity,b.notes,
                 (SELECT count(*)::int FROM bug_reports n
                    WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number,
                 -- Номер дубля ищем по всей таблице, включая архив: ссылка может
@@ -224,6 +227,9 @@ export async function readBugReports(pool,uid,query={}){
           members:members.map(member=>({number:Number(member.number),author_name:member.author_name,
             message:member.message,expected:member.expected,category:member.category||null,
             severity:member.severity,status:member.status,
+            // Комментарии владельца у каждого участника свои: карточка группы
+            // показывает их под текстом той жалобы, к которой они написаны.
+            notes:Array.isArray(member.notes)?member.notes:[],
             duplicate_of_number:member.duplicate_of_number===null?null:Number(member.duplicate_of_number)}))});
       }
     }
@@ -408,6 +414,26 @@ export async function bugOperation(pool,uid,input){
         "UPDATE bug_groups SET status='closed',updated_at=now() WHERE workspace_id=$1 AND group_id=$2 AND status<>'closed'",
         [WS,group.group_id]);
       result={reportId:op.reportId,status:'archived',reason,stopped:stop,affected:numbers,group:groupInfo(group?'closed':null)};
+    }else if(op.type==='bug.comment'){
+      // Комментарий владельца к одной жалобе (решение владельца 02.12.2026):
+      // «что изменить или добавить». Применяется только к этой карточке, а не
+      // ко всей группе: замечание относится к конкретной формулировке.
+      if(archived)throw fail('bug-report-archived',409);
+      // Работающую сессию останавливает служба — так же, как при закрытии.
+      // Понимание сбрасывается в null: условие отбора в mullChecked
+      // (`diagnosis->'understanding' IS NULL`) снова сработает, и служба
+      // перечитает жалобу с учётом комментария. Статус «проверена» возвращает
+      // её в обычную очередь разбора.
+      await client.query(
+        `UPDATE bug_reports SET status='checked',updated_at=now(),
+                work_state=CASE WHEN work_state='running' THEN 'stopping' ELSE 'idle' END,
+                notes=coalesce(notes,'[]'::jsonb)||jsonb_build_array(
+                  jsonb_build_object('at',$3::text,'by',$4::text,'text',$5::text)),
+                diagnosis=jsonb_set(coalesce(diagnosis,'{}'::jsonb),'{understanding}','null'::jsonb)
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [WS,op.reportId,nowIso,actorName,op.note]);
+      await eventOn(target,number,'comment','Комментарий владельца',op.note);
+      result={reportId:op.reportId,status:'checked',reanalysis:true,number};
     }else if(op.type==='bug.duplicate'){
       if(archived)throw fail('bug-report-archived',409);
       // Админка показывает номер жалобы, а не reportId, поэтому ссылка может

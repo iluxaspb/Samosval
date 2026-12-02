@@ -292,6 +292,28 @@ test('критические действия идут через окно по�
   assert.match(adminSource, /appConfirm|showConfirmModal/, 'окно подтверждения проекта');
 });
 
+// Решение владельца 02.12.2026 (задача №3): к каждой неархивной жалобе можно
+// добавить комментарий «что изменить или добавить». Служба перечитывает
+// жалобу с его учётом, а сам комментарий остаётся в карточке.
+test('пункт «💬 Изменить»: форма, операция bug.comment и показ комментариев', () => {
+  assert.ok(adminSource.includes("comment: '💬 Изменить'"), 'подпись кнопки «💬 Изменить»');
+  assert.match(adminSource, /button\('comment', ACTIONS\.comment\)/, 'кнопка есть на неархивной карточке');
+  assert.match(adminSource, /kind === 'comment'/, 'у действия своя форма');
+  assert.match(adminSource, /data-bug-field="note"/, 'поле комментария');
+  assert.match(adminSource, /Что изменить или добавить \(служба перечитает жалобу\)/, 'подсказка в поле');
+  assert.match(adminSource, /maxlength="1000"/, 'предел 1000 знаков, как у сервера');
+  assert.match(adminSource, /Служба заново разберёт жалобу с учётом комментария/, 'владельцу сказано, что будет');
+  assert.match(adminSource, /operation\('bug\.comment', \{ reportId: id, note: note \}/,
+    'операция уходит с type bug.comment и текстом из поля');
+  assert.match(adminSource, /if \(!note\) \{ fail\('Напишите, что изменить или добавить'\)/,
+    'пустой комментарий не отправляется');
+  // Сохранённые комментарии видны в карточке: время, автор и текст.
+  assert.match(adminSource, /function notesHtml\(/, 'отдельный блок комментариев');
+  assert.match(adminSource, /Array\.isArray\(report && report\.notes\)/, 'читает report.notes');
+  assert.match(adminSource, /notesHtml\(report\)/, 'блок вставлен под текстом жалобы');
+  assert.match(adminSource, /💬 ' \+ esc\(dateTime\(timeOf\(note\.at\)\)\)/, 'время комментария');
+});
+
 test('вкладка «🐞 Жалобы» есть в админке и включает модуль разбора', () => {
   assert.match(shell, /switchAdminTab\('bugs', this\)/, 'кнопка вкладки');
   assert.match(shell, /🐞 Жалобы/, 'подпись вкладки');

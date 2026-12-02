@@ -250,6 +250,10 @@ function reportBrief(report) {
     `Что не так: ${report.message}`,
   ];
   if (report.expected) lines.push(`Что ожидалось: ${report.expected}`);
+  // Комментарии владельца (миграция 047): исполнитель обязан их видеть — по ним
+  // служба перечитывает жалобу. Пустой список строку не добавляет.
+  const notes = Array.isArray(report.notes) ? report.notes.filter(note => note && note.text) : [];
+  if (notes.length) lines.push('Комментарии владельца: ' + notes.map(note => String(note.text)).join(' | '));
   const diagnosis = report.diagnosis || {};
   if (diagnosis.verdict) lines.push(`Вердикт автопроверки: ${diagnosis.verdict}; причина: ${diagnosis.cause || '—'}; следующий шаг: ${diagnosis.next_step || '—'}`);
   const tech = report.tech || {};
@@ -383,7 +387,7 @@ function publishDecision(report, patch) {
 async function pickReport(pool, workspace, statuses) {
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
-            b.message, b.expected, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
+            b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
             b.work_session_id, b.work_state, b.work_stage,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number

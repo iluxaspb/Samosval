@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.18'
+REQUIRED_VERSION = '1.17.19'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -352,6 +352,12 @@ ALLOWED_NEW_FILES = {
     'working-test/source/core/52-lobby-settings.test.mjs',
     'working-test/source/core/53-lobby-routes.js',
     'working-test/source/core/53-lobby-routes.test.mjs',
+    # 1.17.19: строка состояния табеля (жалоба №3) и комментарий владельца к
+    # жалобе — миграция 047, операция bug.comment и её серверный тест. Файлы
+    # working-test/ разрешены префиксом, здесь только серверные.
+    'server/sql/047_bug_owner_notes.sql',
+    'server/tests/bug-comment.test.mjs',
+    'server/src/bug-events.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

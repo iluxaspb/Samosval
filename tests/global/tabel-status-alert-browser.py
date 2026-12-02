@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Живая проверка строки состояния табеля (жалоба владельца 02.12.2026).
+"""Живая проверка строки состояния табеля (жалоба №3, 02.12.2026).
 
-Строка «Убунту подключён · очередь пуста · локально 0 · конфликты 0» убрана из
-низа. При порядке её нет вовсе; настоящая проблема показывается строкой 14 px в
-самом верху экрана. Проверяем на настоящей странице в Chromium 393×852.
+Требование владельца: нижней строки «Убунту подключён · очередь пуста · локально 0
+· конфликты 0» нет совсем; состояние показывается одной строкой 14 px в самом
+верху табеля, текст в ней бежит, как на вкладке «Линия». Кнопки «↻» и «Конфликты»
+переехали из низа в шапку табеля. Проверяем на настоящей странице в Chromium
+393×852.
 """
 import http.server
 import threading
@@ -40,6 +42,11 @@ MOUNT = """async () => {
   await entry.open(host).catch(() => {});
 }"""
 
+# Длинная проблема — ровно та, что владелец видел на пол-экрана. Теперь она
+# обязана уместиться в одну строку 14 px и бежать.
+LONG_PROBLEM = ('Ошибка отправки · Убунту: сервер вернул 500 · Нет сети — данные '
+                'сохраняются на устройстве · Ждёт отправки: 12 · Конфликтов: 2')
+
 
 def main():
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -71,42 +78,61 @@ def main():
         page.evaluate(MOUNT)
         page.wait_for_selector('.tn-app', timeout=15000)
 
-        # 1. При порядке строки нет вовсе.
-        hidden = page.evaluate("() => { const a = document.querySelector('.tn-app [data-status]');"
-                               " return a ? {hidden: a.hidden, text: a.textContent.trim(),"
-                               " box: a.getBoundingClientRect().height} : null; }")
-        assert hidden and hidden['hidden'] is True, f'строка состояния не скрыта: {hidden}'
-        assert hidden['text'] == '', f'при порядке остался текст: {hidden["text"]!r}'
-        assert hidden['box'] == 0, f'скрытая строка занимает {hidden["box"]} px'
+        # 1. Нижней панели с текстом статуса больше нет вовсе.
+        footer = page.evaluate("() => { const f = document.querySelector('.tn-app > .tn-status');"
+                               " return f ? f.innerText.trim() : null; }")
+        assert footer is None, f'нижняя панель осталась: {footer!r}'
+        print('OK   нижней строки состояния нет')
+
+        # 2. Кнопки «↻» и «Конфликты» теперь в шапке.
+        header = page.evaluate("""() => {
+          const h = document.querySelector('.tn-app > .tn-header');
+          if (!h) return null;
+          return {sync: !!h.querySelector('[data-action="sync"]'),
+                  conflicts: !!h.querySelector('[data-action="conflicts"]')};
+        }""")
+        assert header and header['sync'], 'в шапке нет кнопки синхронизации'
+        assert header['conflicts'], 'в шапке нет кнопки «Конфликты»'
+        print('OK   кнопки «↻» и «Конфликты» в шапке табеля')
+
+        # 3. При порядке строки нет и места она не занимает.
+        clean = page.evaluate("() => { const a = document.querySelector('.tn-app [data-status]');"
+                              " return a ? {hidden: a.hidden, box: a.getBoundingClientRect().height} : null; }")
+        assert clean and clean['hidden'] is True, f'строка состояния не скрыта: {clean}'
+        assert clean['box'] == 0, f'скрытая строка занимает {clean["box"]} px'
         print('OK   при порядке строки нет и она не занимает места')
-
-        # 2. Внизу табеля текста статуса не осталось.
-        footer_text = page.evaluate("() => { const f = document.querySelector('.tn-app > .tn-status');"
-                                    " return f ? f.innerText.trim() : null; }")
-        assert 'очередь' not in (footer_text or ''), f'внизу осталась строка: {footer_text!r}'
-        print(f'OK   внизу только кнопки: {footer_text!r}')
-
         page.screenshot(path=str(SHOTS / 'tabel-status-clean.png'))
 
-        # 3. Как выглядит настоящая проблема: строку включаем руками — сама
-        # логика «когда показывать» проверена юнит-тестом (9/9).
-        page.evaluate("""() => {
+        # 4. Настоящая проблема: одна строка 14 px в самом верху, текст бежит.
+        page.evaluate("""(text) => {
           const a = document.querySelector('.tn-app [data-status]');
-          a.textContent = 'Ошибка отправки · Убунту: сервер вернул 500';
-          a.hidden = false; a.classList.add('is-error');
-        }""")
+          a.hidden = false;
+          a.classList.add('is-error', 'is-marquee');
+          a.innerHTML = '<span class="tn-status-track"><span class="tn-status-move">' +
+            '<span class="tn-status-text"></span><span class="tn-status-text" aria-hidden="true"></span>' +
+            '</span></span>';
+          a.querySelectorAll('.tn-status-text').forEach(node => { node.textContent = text; });
+        }""", LONG_PROBLEM)
         info = page.evaluate("""() => {
           const a = document.querySelector('.tn-app [data-status]');
           const header = document.querySelector('.tn-app > .tn-header');
+          const move = a.querySelector('.tn-status-move');
           const r = a.getBoundingClientRect(); const h = header.getBoundingClientRect();
-          return {top: r.top, height: r.height, font: getComputedStyle(a).fontSize,
-                  beforeHeader: r.top < h.top, appTop: document.querySelector('.tn-app').getBoundingClientRect().top};
+          const style = getComputedStyle(a);
+          return {top: r.top, height: r.height, appTop: document.querySelector('.tn-app').getBoundingClientRect().top,
+                  beforeHeader: r.top < h.top, font: style.fontSize, overflow: style.overflow,
+                  nowrap: style.whiteSpace, scrollHeight: a.scrollHeight,
+                  animation: getComputedStyle(move).animationName};
         }""")
         assert info['height'] > 0, 'строка проблемы не показалась'
-        assert info['font'] == '14px', f'шрифт строки {info["font"]}, ожидался 14px'
+        assert abs(info['height'] - 14) <= 1, f'высота строки {info["height"]} px, ожидалось 14 px'
+        assert info['font'] == '11px', f'шрифт строки {info["font"]}, ожидался 11px'
+        assert info['overflow'] == 'hidden' and info['nowrap'] == 'nowrap', f'текст не в одну строку: {info}'
+        assert info['scrollHeight'] <= 16, f'строка выросла до {info["scrollHeight"]} px — это не одна строка'
         assert info['beforeHeader'], 'строка стоит не над шапкой'
         assert abs(info['top'] - info['appTop']) < 2, f'строка не в самом верху: {info}'
-        print(f'OK   проблема показана строкой {info["font"]} в самом верху (y={info["top"]:.0f})')
+        assert info['animation'] != 'none', f'текст не бежит: animation={info["animation"]}'
+        print(f'OK   проблема — одна строка 14 px, шрифт {info["font"]}, текст бежит ({info["animation"]})')
         page.screenshot(path=str(SHOTS / 'tabel-status-problem.png'))
 
         assert not errors, f'ошибки страницы: {errors[:3]}'

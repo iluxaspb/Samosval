@@ -28,6 +28,7 @@ export const OPERATIONS=Object.freeze([
   'bug.rework',    // вернуть на доработку с замечанием владельца
   'bug.release',   // владелец разрешил публикацию
   'bug.done',      // закрыть: вопрос решён, жалоба в архив
+  'bug.comment',   // комментарий владельца: служба перечитывает жалобу заново
   'bug.reject',    // не баг / не будем делать — в архив
   'bug.duplicate', // дубль другой жалобы — в архив
   'bug.split',     // разделить группу: каждая жалоба снова сама по себе
@@ -141,7 +142,9 @@ export function normalizeBugOperation(input){
     const note=(raw||'').trim();
     // Предел совпадает с полем ввода в админке (maxlength=1000).
     if(note.length>1000)throw fail('invalid-bug-operation');
-    if(input.type==='bug.reject'&&!note)throw fail('invalid-bug-operation');
+    // «Не баг» без причины ничего не объясняет, а комментарий владельца без
+    // текста нечего разбирать: у обоих действий note обязателен.
+    if((input.type==='bug.reject'||input.type==='bug.comment')&&!note)throw fail('invalid-bug-operation');
     op.note=note;
   }
   if(input.type==='bug.duplicate'){

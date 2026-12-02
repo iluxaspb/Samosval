@@ -395,8 +395,9 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
   // «Убунту подключён · очередь пуста · локально 0 · конфликты 0» ничего не
   // сообщает, но занимает место внизу. Когда всё в порядке, строки нет вовсе.
   // Если есть настоящая проблема (ошибка отправки, нет сети, конфликты,
-  // неотправленные записи), она показывается одной короткой строкой 14 px в
-  // самом верху экрана — там её видно, и она не мешает работе.
+  // неотправленные записи), она показывается одной строкой 14 px в самом
+  // верху экрана — там её видно, и она не мешает работе. Длинный текст едет
+  // бегущей строкой, как в шапке «Линии».
   s.status = () => {
     const target = root.querySelector("[data-status]");
     if (!target) return;
@@ -415,8 +416,19 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
       if (conflicts) notes.push("Конфликтов: " + conflicts);
       if (queued) notes.push("Ждёт отправки: " + queued);
     }
-    target.textContent = notes.join(" · ");
-    target.hidden = notes.length === 0;
+    const text = notes.join(" · ");
+    // Бегущая строка — только длинным сообщениям (порог как на «Линии»):
+    // короткое стоит на месте и читается целиком, длинное едет двумя
+    // одинаковыми копиями, поэтому стык незаметен.
+    const marquee = text.length > 40;
+    if (target.dataset.text !== text) {
+      target.dataset.text = text;
+      target.innerHTML = text
+        ? `<span class="tn-status-track"><span class="tn-status-move"><span class="tn-status-text">${esc(text)}</span>${marquee ? `<span class="tn-status-text" aria-hidden="true">${esc(text)}</span>` : ""}</span></span>`
+        : "";
+    }
+    target.hidden = !text;
+    target.classList.toggle("is-marquee", marquee);
     target.classList.toggle("is-error", Boolean(problem) && Boolean(s.remote));
   };
   s.store.listeners.add(s.status);
@@ -791,14 +803,16 @@ async function render(s) {
       navViewsNow[0]?.[0];
     if (fallback) s.view = fallback;
   }
-  s.root.innerHTML = `<p class="tn-alert" data-status role="status" hidden></p><header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}</header><nav>${navViewsNow
+  s.root.innerHTML = `<p class="tn-status-line" data-status role="status" hidden></p><header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}${btn("↻", "sync", 'aria-label="Синхронизировать"')}${btn("Конфликты", "conflicts")}</header><nav>${navViewsNow
     .map(([id, label]) =>
       btn(label, "view", `data-view="${id}" aria-pressed="${s.view === id}"`),
     )
     .join(
       "",
-    )}</nav><p role="alert"></p><main></main><footer class="tn-status">${btn("↻", "sync", 'aria-label="Синхронизировать"')}${btn("Конфликты", "conflicts")}</footer>`;
-  s.root.querySelector(".tn-status").before(s.root.querySelector("nav"));
+    )}</nav><p role="alert"></p><main></main>`;
+  // Нижней строки состояния больше нет; меню остаётся последним в разметке
+  // (на экране его место по-прежнему задаёт flex-order).
+  s.root.append(s.root.querySelector("nav"));
   // Кнопка «Закрыть табель» убрана из шапки: выход — через нижнюю панель приложения.
   // Если кнопка когда-нибудь вернётся, обработчик не должен падать.
   const exitBtn = s.root.querySelector("[data-action=exit]");

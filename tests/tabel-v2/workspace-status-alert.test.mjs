@@ -1,10 +1,11 @@
 // Строка состояния табеля — только по нужде (решение владельца 02.12.2026).
 //
 // Раньше внизу всегда висела строка «Убунту подключён · очередь пуста ·
-// локально 0 · конфликты 0»: она ничего не сообщала и занимала место. Теперь
-// при порядке элемента нет вовсе, а настоящая проблема (ошибка отправки, нет
-// сети, конфликты, неотправленные записи) показывается одной строкой 14 px в
-// самом верху экрана.
+// локально 0 · конфликты 0»: она ничего не сообщала и занимала место. Потом её
+// данные перенесли наверх, но строка росла в многострочный блок на пол-экрана.
+// Теперь нижней строки нет вовсе, а настоящая проблема (ошибка отправки, нет
+// сети, конфликты, неотправленные записи) показывается ОДНОЙ строкой 14 px в
+// самом верху экрана и едет бегущей строкой, как в шапке «Линии».
 //
 // Запуск: node --test tests/tabel-v2/workspace-status-alert.test.mjs
 import { test } from 'node:test';
@@ -15,6 +16,7 @@ import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, '..', '..', 'working-test', 'tabel-v2', 'workspace.mjs'), 'utf8');
+const css = readFileSync(join(here, '..', '..', 'working-test', 'tabel-v2', 'workspace.css'), 'utf8');
 
 // Берём настоящую функцию из исходника, а не копию: копия разошлась бы с кодом.
 function statusArrow() {
@@ -32,11 +34,14 @@ function statusArrow() {
   throw new Error('не найден конец s.status');
 }
 
+// Заглушка строки: у настоящего элемента есть dataset, innerHTML, hidden и
+// classList. Текст читаем из dataset.text — так s.status() запоминает его,
+// чтобы не перезапускать анимацию на каждой перерисовке.
 function makeStatus(overrides = {}) {
   const arrow = statusArrow();
   // eslint-disable-next-line no-new-func
-  const build = new Function('s', 'root', 'providerLabel', 'session', 'navigator', 'return ' + arrow + ';');
-  const target = { textContent: '', hidden: false, classes: new Set(), classList: null };
+  const build = new Function('s', 'root', 'providerLabel', 'session', 'navigator', 'esc', 'return ' + arrow + ';');
+  const target = { dataset: {}, hidden: false, innerHTML: '', classes: new Set(), classList: null };
   target.classList = {
     toggle(name, on) { if (on) target.classes.add(name); else target.classes.delete(name); },
     contains(name) { return target.classes.has(name); },
@@ -52,8 +57,12 @@ function makeStatus(overrides = {}) {
     },
   };
   const root = { querySelector: selector => (selector === '[data-status]' ? target : null) };
-  const fn = build(s, root, () => 'Убунту', { provider: 'ubuntu' }, { onLine: overrides.onLine !== false });
+  const esc = value => String(value == null ? '' : value)
+    .replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const fn = build(s, root, () => 'Убунту', { provider: 'ubuntu' }, { onLine: overrides.onLine !== false }, esc);
   fn();
+  // Для проверок удобен «видимый текст»: он лежит в dataset.text.
+  target.textContent = target.dataset.text || '';
   return target;
 }
 
@@ -61,6 +70,7 @@ test('порядок: при порядке строки нет вовсе', () 
   const status = makeStatus();
   assert.equal(status.hidden, true, 'при порядке элемент должен быть скрыт');
   assert.equal(status.textContent, '', 'при порядке текст пустой — без «подключён · очередь пуста»');
+  assert.equal(status.innerHTML, '', 'скрытая строка не держит разметку');
 });
 
 test('ошибка отправки: строка видна и выделена как ошибка', () => {
@@ -105,21 +115,37 @@ test('ошибка важнее предупреждений: она перва�
   assert.match(status.textContent, /^Ошибка отправки/);
 });
 
+// Длинное сообщение не растягивает строку: оно едет бегущей строкой двумя
+// одинаковыми копиями (стык незаметен). Короткое стоит на месте.
+test('длинное сообщение едет бегущей строкой, короткое стоит', () => {
+  const long = makeStatus({ uploadError: 'сервер вернул 500, повторяем отправку уже несколько минут подряд' });
+  assert.equal(long.classList.contains('is-marquee'), true, 'длинное сообщение должно бежать');
+  assert.equal((long.innerHTML.match(/tn-status-text/g) || []).length, 2, 'у бегущей строки две копии текста');
+
+  const short = makeStatus({ uploadError: 'boom' });
+  assert.equal(short.classList.contains('is-marquee'), false, 'короткое сообщение стоит на месте');
+  assert.equal((short.innerHTML.match(/tn-status-text/g) || []).length, 1, 'у стоящего сообщения одна копия');
+});
+
 // Разметка: строка стоит в самом верху и до шапки, а внизу её больше нет.
 test('разметка: строка проблемы — первый элемент табеля, до шапки', () => {
   const root = source.indexOf('s.root.innerHTML = `');
   assert.ok(root > 0, 'не найден рендер табеля');
   const markup = source.slice(root, source.indexOf('`;', root));
-  const alert = markup.indexOf('class="tn-alert" data-status');
+  const line = markup.indexOf('class="tn-status-line" data-status');
   const header = markup.indexOf('<header class="tn-header');
-  assert.ok(alert > 0, 'в разметке нет строки проблемы .tn-alert');
-  assert.ok(header > alert, 'строка проблемы должна стоять до шапки — в самом верху');
-  assert.doesNotMatch(markup, /tn-status"><span data-status/, 'внизу табеля не должно остаться строки состояния');
+  assert.ok(line > 0, 'в разметке нет строки проблемы .tn-status-line');
+  assert.ok(header > line, 'строка проблемы должна стоять до шапки — в самом верху');
+  assert.doesNotMatch(markup, /<footer class="tn-status"/, 'нижней строки состояния быть не должно');
 });
 
-test('стиль: 14 px и скрытие без места', () => {
-  const css = readFileSync(join(here, '..', '..', 'working-test', 'tabel-v2', 'workspace.css'), 'utf8');
-  const block = css.slice(css.indexOf('.tn-alert {'), css.indexOf('.tn-alert {') + 400);
-  assert.match(block, /font-size:\s*14px/, 'строка проблемы — 14 px');
-  assert.match(css, /\.tn-alert\[hidden\]\s*\{\s*display:\s*none !important/, 'скрытая строка не занимает место');
+test('стиль: одна строка 14 px, скрытие без места и бегущий текст', () => {
+  const start = css.indexOf('.tn p.tn-status-line {');
+  assert.ok(start >= 0, 'нет правила .tn p.tn-status-line');
+  const block = css.slice(start, css.indexOf('}', start));
+  assert.match(block, /height:\s*14px/, 'строка проблемы — 14 px');
+  assert.match(block, /overflow:\s*hidden/, 'лишнее не должно вылезать за строку');
+  assert.match(block, /white-space:\s*nowrap/, 'строка обязана оставаться одной строкой');
+  assert.match(css, /\.tn-status-line\[hidden\]\s*\{\s*display:\s*none !important/, 'скрытая строка не занимает место');
+  assert.match(css, /\.tn-status-line\.is-marquee \.tn-status-move\s*\{\s*animation:/, 'длинный текст должен бежать');
 });

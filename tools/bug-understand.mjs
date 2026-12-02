@@ -76,6 +76,16 @@ export function parseJsonAnswer(raw) {
   }
 }
 
+// Комментарии владельца к жалобе (миграция 047): «что изменить или добавить».
+// Служба обязана их учитывать — иначе повторный разбор был бы бессмысленным.
+// Пустой список ничего в промпт не добавляет.
+function describeNotes(report) {
+  const notes = Array.isArray(report?.notes) ? report.notes : [];
+  const texts = notes.map((note) => shortText(note?.text, 1000)).filter(Boolean);
+  if (!texts.length) return '';
+  return `Комментарии владельца:\n${texts.map((text) => `- ${text}`).join('\n')}`;
+}
+
 // Текст жалобы для промпта: человеку важно «что увидел» и «что ожидал», плюс
 // экран и роль — по ним модель понимает контекст, но экран не решает за неё.
 function describeReport(report) {
@@ -83,6 +93,7 @@ function describeReport(report) {
   return [
     `Что написал человек: ${shortText(report?.message, 1500)}`,
     report?.expected ? `Что ожидал: ${shortText(report.expected, 800)}` : '',
+    describeNotes(report),
     `Экран, с которого отправлено: ${report?.screen_title || report?.screen || '—'} (подсказка, а не ограничение)`,
     `Роль автора: ${report?.author_role || tech.role || '—'}`,
   ].filter(Boolean).join('\n');

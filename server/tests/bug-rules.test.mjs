@@ -165,6 +165,14 @@ test('admin operations normalize by type and refuse out-of-range values',()=>{
   // Отказ без причины не принимаем: «не баг» без объяснения ничего не сообщает.
   assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID}),{code:'invalid-bug-operation'});
   assert.throws(()=>normalizeBugOperation({id:'rej',type:'bug.reject',reportId:ID,note:'   '}),{code:'invalid-bug-operation'});
+  // Комментарий владельца (решение владельца 02.12.2026): служба перечитывает
+  // жалобу с его учётом, поэтому пустой текст не принимаем, предел тот же — 1000.
+  assert.deepEqual(normalizeBugOperation({id:'op6',type:'bug.comment',reportId:ID,note:'  добавь подпись  '}),
+    {id:'op6',type:'bug.comment',reportId:ID,note:'добавь подпись'});
+  assert.throws(()=>normalizeBugOperation({id:'op6',type:'bug.comment',reportId:ID}),{code:'invalid-bug-operation'});
+  assert.throws(()=>normalizeBugOperation({id:'op6',type:'bug.comment',reportId:ID,note:'   '}),{code:'invalid-bug-operation'});
+  assert.equal(normalizeBugOperation({id:'op6',type:'bug.comment',reportId:ID,note:'x'.repeat(1000)}).note.length,1000);
+  assert.throws(()=>normalizeBugOperation({id:'op6',type:'bug.comment',reportId:ID,note:'x'.repeat(1001)}),{code:'invalid-bug-operation'});
   for(const duplicateOf of [ID,'нет','0','12x',undefined])
     assert.throws(()=>normalizeBugOperation({id:'dup',type:'bug.duplicate',reportId:ID,duplicateOf}),{code:'invalid-bug-operation'});
   assert.throws(()=>normalizeBugOperation(null),{code:'invalid-bug-operation'});
