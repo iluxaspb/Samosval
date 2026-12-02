@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
-  reportBrief, pickReport, pollRunning,
+  reportBrief, pickReport, pollRunning, ownerQuestion, waitOwner, analysisTask, workTask, publishTask, createSession,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -431,4 +431,138 @@ test('задача исполнителю: комментарии владель
   const junk = reportBrief({...base, notes: [null, {text: '  '}, 'строка', {text: 'нормальный'}]});
   assert.match(junk, /Комментарии владельца: нормальный/);
   assert.doesNotMatch(junk, /строка/);
+});
+
+// ─────────────── вопросы человеку запрещены (решение владельца 02.12.2026) ───────────────
+// Служба жалоб запускает агента, когда владельца может не быть в OpenCode.
+// Окно-опросник в этом случае никто не увидит, и задача повиснет навсегда.
+// Поэтому вопрос — только блоком в конце ответа, а решения — в админке.
+
+const QUESTION_BLOCK = 'НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА:';
+
+test('вопрос владельцу: блока нет — null', () => {
+  assert.equal(ownerQuestion('Готово, всё поправил.'), null);
+  assert.equal(ownerQuestion(''), null);
+  assert.equal(ownerQuestion(null), null);
+  // Пустая метка без вопроса не должна превращать работу в «ждёт решения».
+  assert.equal(ownerQuestion(`Работа сделана.\n${QUESTION_BLOCK}`), null);
+});
+
+test('вопрос владельцу: вопрос и варианты разбираются', () => {
+  const text = [
+    'Поправил сетку.',
+    '',
+    `${QUESTION_BLOCK} удалить старый фильтр совсем или оставить как есть? | варианты: удалить; оставить`,
+  ].join('\n');
+  const parsed = ownerQuestion(text);
+  assert.ok(parsed, 'блок не разобран');
+  assert.equal(parsed.question, 'удалить старый фильтр совсем или оставить как есть?');
+  assert.deepEqual(parsed.options, ['удалить', 'оставить']);
+});
+
+test('вопрос владельцу: вариантов нет — пустой список, а не мусор', () => {
+  const parsed = ownerQuestion(`Итог.\n\n${QUESTION_BLOCK} переносить данные на новую базу?`);
+  assert.equal(parsed.question, 'переносить данные на новую базу?');
+  assert.deepEqual(parsed.options, []);
+});
+
+test('вопрос владельцу: жирный шрифт и метка отдельной строкой не мешают', () => {
+  const bold = ownerQuestion('Готово.\n**НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА:** менять ли версию?');
+  assert.equal(bold.question, 'менять ли версию?');
+  const apart = ownerQuestion(`Готово.\n${QUESTION_BLOCK}\nменять ли версию? | варианты: да; нет`);
+  assert.equal(apart.question, 'менять ли версию?');
+  assert.deepEqual(apart.options, ['да', 'нет']);
+});
+
+test('вопрос владельцу: берётся последний блок, а не черновик', () => {
+  const text = `${QUESTION_BLOCK} старый вопрос | варианты: a\nПередумал.\n${QUESTION_BLOCK} новый вопрос | варианты: b; c`;
+  const parsed = ownerQuestion(text);
+  assert.equal(parsed.question, 'новый вопрос');
+  assert.deepEqual(parsed.options, ['b', 'c']);
+});
+
+// Правило обязано быть в КАЖДОЙ из трёх задач службы: разбор, работа, выпуск.
+// Забыть его в одной задаче — значит получить висящую сессию именно там.
+test('тексты задач: правило «не спрашивать» есть у разбора, работы и выпуска', () => {
+  const report = {number: 1, category: 'bug', screen: 'grid', screen_title: 'Таблица',
+    author_name: 'Илья', author_role: 'admin', message: 'не открывается таблица'};
+  const tasks = {
+    разбор: analysisTask(report),
+    работа: workTask(report, ''),
+    выпуск: publishTask(report),
+  };
+  for (const [name, text] of Object.entries(tasks)) {
+    assert.match(text, /никогда не задавай вопросов человеку и не вызывай инструмент question/, `нет правила в задаче: ${name}`);
+    assert.ok(text.includes(QUESTION_BLOCK), `нет метки вопроса в задаче: ${name}`);
+    assert.match(text, /\| варианты: /, `нет формата вариантов в задаче: ${name}`);
+  }
+});
+
+// Сессия службы поднимается агентом bug-worker: обычному build окно-опросник
+// разрешено, и владелец снова получил бы вопрос в OpenCode.
+test('сессия службы: агент bug-worker, а не build', async () => {
+  const calls = [];
+  const api = async (method, pathname, body) => {
+    calls.push({method, pathname, body});
+    return {data: {id: 'ses_test'}};
+  };
+  const id = await createSession('Жалоба №4: не открывается таблица', '/tmp/work', api);
+  assert.equal(id, 'ses_test');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].pathname, '/api/session');
+  assert.equal(calls[0].body.agent, 'bug-worker');
+  assert.equal(calls[0].body.location.directory, '/tmp/work');
+});
+
+// Нужен ответ владельца — жалоба не «готово», а «ждёт решения»: комментарий в
+// карточке, состояние idle (служба сама её заново не возьмёт) и строка ленты.
+test('ждёт решения владельца: комментарий, статус ready/idle и событие ленты', async () => {
+  const pool = fakePool();
+  const report = sampleReport({status: 'working', work_state: 'running', work_session_id: 'ses1', number: 7});
+  const text = await waitOwner(pool, 'main_workspace', report, {question: 'менять ли версию?', options: ['да', 'нет']});
+  assert.match(text, /Нужно ваше решение: менять ли версию\? \(варианты: да; нет\)/);
+  const update = pool.calls.find(call => call.sql.includes('UPDATE bug_reports'));
+  assert.ok(update, 'нет записи о решении владельца');
+  assert.match(update.sql, /status='ready'/);
+  assert.match(update.sql, /work_state='idle'/);
+  assert.match(update.sql, /coalesce\(notes,'\[\]'::jsonb\)\|\|jsonb_build_array/);
+  assert.equal(update.params[2], 'ждёт решения владельца');
+  assert.equal(update.params[4], 'Служба');
+  assert.match(update.params[5], /Нужно ваше решение: менять ли версию\?/);
+  const events = eventCalls(pool);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].params[4], 'ready');
+  assert.equal(events[0].params[6], 'Ждёт вашего решения');
+  assert.match(events[0].params[7], /менять ли версию/);
+});
+
+// Итог сессии с вопросом не должен закрывать жалобу как готовую: иначе
+// владелец увидел бы «исправление готово» и не увидел самого вопроса.
+test('итог сессии с вопросом: жалоба ждёт решения, а не «готово»', async () => {
+  const pool = fakePool((sql) => {
+    if (sql.includes('candidate')) {
+      return [sampleReport({report_id: 'r5', status: 'working', work_state: 'running', work_session_id: 'ses1', number: 5})];
+    }
+    return [];
+  });
+  const answer = [
+    'Правку сделал, но нужен ваш выбор.',
+    '```json',
+    '{"summary":"правка готова","files":["a.js"],"tests":["юнит: зелёные"]}',
+    '```',
+    `${QUESTION_BLOCK} удалить старый фильтр? | варианты: удалить; оставить`,
+  ].join('\n');
+  const state = async () => ({outcome: null, busy: false, cost: 0});
+  const messages = async () => [{type: 'assistant', content: [{type: 'text', text: answer}]}];
+  await pollRunning(pool, 'main_workspace', {state, messages});
+  const update = pool.calls.find(call => call.sql.includes('UPDATE bug_reports'));
+  assert.ok(update, 'жалоба не обновлена');
+  assert.match(update.sql, /status='ready'/);
+  assert.match(update.sql, /work_state='idle'/);
+  assert.equal(update.params[2], 'ждёт решения владельца');
+  const events = eventCalls(pool);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].params[6], 'Ждёт вашего решения');
+  // Готового кандидата при вопросе не пишем: работа не принята.
+  assert.equal(pool.calls.filter(call => /candidate=\$5::jsonb/.test(call.sql)).length, 0);
 });

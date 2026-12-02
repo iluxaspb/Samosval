@@ -89,7 +89,10 @@ export function publishEvent(report, kind, extra = {}) {
       return {kind, title: `Шаг: ${label}`, detail: null};
     }
     case 'ready':
-      return {kind, title: `Готово, ждёт решения: №${number}`, detail: data.summary || null};
+      // Заголовок можно подменить: вопрос владельцу — это не «готово», а «ждёт
+      // вашего решения» (решение владельца 02.12.2026, служба жалоб). Строка
+      // вопроса идёт в подробности события, как и краткий итог работы.
+      return {kind, title: data.title || `Готово, ждёт решения: №${number}`, detail: data.detail || data.summary || null};
     case 'release_building':
       return {kind, title: `Собираю выпуск: №${number}`, detail: null};
     case 'released':
