@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.13'
+REQUIRED_VERSION = '1.17.14'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -180,6 +180,15 @@ ALLOWED_NEW_FILES = {
     'tools/systemd/samosval-bug-work.timer',
     'tests/tabel-v2/workspace-status-alert.test.mjs',
     'tests/global/tabel-status-alert-browser.py',
+    # Жалоба №4 (02.12.2026): переключатель «только числа / полный вид» в строке
+    # импорта, экспорта и PDF — проверка исходника и браузерная проверка канала.
+    'tests/tabel-v2/table-mode-toggle.test.mjs',
+    'tests/tabel-v2/table-mode-toggle-browser.py',
+    # Жалоба №2 (02.12.2026): администратор не мог войти в чужую смену —
+    # миграция 042 пропускает admin в участники, маршрут чтения сменных прав
+    # отвечает без тела, и тест HTTP-контракта закрепляет оба случая.
+    'server/sql/042_admin_shift_member.sql',
+    'server/tests/v2-router.test.mjs',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

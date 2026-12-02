@@ -56,7 +56,7 @@ export async function mount(s, host) {
     suggestions = host.querySelector(".tn-formula-suggestions");
   const transferTools=document.createElement('div');
   transferTools.className='tn-transfer-tools';
-  transferTools.innerHTML=btn('Импорт Excel','import-excel')+btn('Экспорт Excel','export-excel')+btn('Поделиться PDF','pdf');
+  transferTools.innerHTML=btn('Импорт Excel','import-excel')+btn('Экспорт Excel','export-excel')+btn('Поделиться PDF','pdf')+btn('Вид: числа','table-mode','style="margin-left:auto" aria-pressed="true" title="Режим таблицы: только числа / полный вид"');
   host.querySelector('.tn-grid-tools').after(transferTools);
   const onlineUsers=document.createElement('div');onlineUsers.className='tn-presence';onlineUsers.setAttribute('aria-label','Пользователи этого листа');
   transferTools.after(onlineUsers);
@@ -65,6 +65,22 @@ export async function mount(s, host) {
   onlineUsers.after(numericActions);
   const numericFill=numericActions.querySelector('[data-action=numeric-autofill]');
   numericFill.onclick=()=>queue(()=>fill(selected,end));
+  // Режим таблицы переключается тут же, рядом с импортом и PDF: «только
+  // числа» — быстрый ввод часов, «полный вид» — формулы и оформление.
+  // Настройка общая для объекта и хранится в config.tableMode; право — как
+  // у окна настроек (settings.edit), проверяем каждый раз, а не один раз при
+  // открытии: права могут поменяться на ходу.
+  const modeButton=transferTools.querySelector('[data-action=table-mode]');
+  const modeAllowed=()=>{try{s.require('settings','edit');return true;}catch{return false;}};
+  modeButton.onclick=async()=>{
+    try{
+      s.require('settings','edit');
+      const c=s.config(),base=s.store.get(s.key('config'));
+      c.tableMode=c.tableMode==='full'?'simple':'full';
+      await s.saveConfig(c,base);
+      draw();
+    }catch(e){error(e);}
+  };
   let others=[],presenceError='',lastPresence='';
   const actor=s.host.session();
   function paintPresence(){
@@ -532,6 +548,11 @@ export async function mount(s, host) {
     const previousScroll = { top: scroll.scrollTop, left: scroll.scrollLeft };
     host.classList.toggle("tn-simple-table", simple());
     dock.hidden = simple();
+    modeButton.hidden = sheetId !== "linked" || !modeAllowed();
+    // Надпись называет текущий режим, а не действие: так видно, в каком
+    // состоянии таблица сейчас, без догадок по цвету кнопки.
+    modeButton.textContent = simple() ? "Вид: числа" : "Вид: полный";
+    modeButton.setAttribute("aria-pressed", String(simple()));
     for (const action of ["format", "menu"])
       host.querySelector(`[data-action=${action}]`).hidden = simple();
     host.querySelector(".tn-cell-tools").hidden = simple();
