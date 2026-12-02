@@ -134,6 +134,47 @@ test('окно ошибки шлёт ту же жалобу с kind=error и б�
   assert.match(lineUi, /sendBtn\.hidden = !allowed/, 'без права 🐞 кнопки нет');
 });
 
+// Жалоба №12 (решение владельца 02.12.2026): окно «Сообщить об ошибке» должно
+// быть маленьким, в одну строчку, с одним чекбоксом техданных, кнопкой
+// «Закрыть» сверху и маленькими «Отмена»/«Отправить» внизу. Поля «Что вы
+// ожидали?» больше нет: в договоре оно осталось только у сервера и уходит
+// пустым. Окно двигается за заголовок, чтобы, пока рассказываешь, видеть экран.
+test('окно жалобы компактное: одна строка, чекбокс, «Закрыть» сверху', () => {
+  assert.match(reportSource, /data-bug-message/, 'поле «Что вы делали и что пошло не так» осталось');
+  assert.doesNotMatch(reportSource, /data-bug-expected/, 'поля «Что вы ожидали?» больше нет');
+  assert.doesNotMatch(reportSource, /Как должно было быть/, 'подсказки второго поля больше нет');
+  assert.match(reportSource, /data-bug-tech checked> Приложить технические данные/, 'один чекбокс техданных');
+  assert.match(reportSource, /data-bug-cancel>Закрыть</, 'кнопка «Закрыть» сверху');
+  assert.match(reportSource, /data-bug-cancel>Отмена</, 'кнопка «Отмена» внизу');
+  assert.match(reportSource, /data-bug-send>Отправить</, 'кнопка «Отправить» внизу');
+  // Ожидание остаётся в теле жалобы (договор п. 5): в окне поля нет, уходит пусто.
+  assert.match(reportSource, /expected: expected,/, 'поле expected по-прежнему в теле жалобы');
+});
+
+test('окно жалобы двигается за заголовок и не затемняет экран', () => {
+  assert.match(reportSource, /data-bug-drag/, 'заголовок — ручка перетаскивания');
+  assert.match(reportSource, /addEventListener\('pointerdown', startDrag\)/, 'перетаскивание начинается по нажатию');
+  assert.match(reportSource, /setPointerCapture\(event\.pointerId\)/, 'палец не теряет окно при быстром движении');
+  assert.match(reportSource, /dialog\.style\.left = /, 'окно двигается по горизонтали');
+  assert.match(reportSource, /dialog\.style\.top = /, 'окно двигается по вертикали');
+  assert.match(reportSource, /dialog\.show\(\)/, 'окно не модальное — экран за ним виден и живой');
+  assert.doesNotMatch(reportSource, /showModal\(/, 'модального затемнения больше нет');
+  assert.match(reportSource, /addEventListener\('keydown',[\s\S]{0,120}Escape/, 'Esc по-прежнему закрывает окно');
+  const head = /\.bug-report-head\s*\{([^}]*)\}/.exec(css);
+  assert.ok(head, 'стиль заголовка окна');
+  assert.match(head[1], /cursor:\s*move/, 'за заголовок берутся как за ручку');
+  assert.match(head[1], /touch-action:\s*none/, 'на телефоне движение окна не превращается в прокрутку');
+  const dialogRule = /\.bug-report-dialog\s*\{([^}]*)\}/.exec(css);
+  assert.ok(dialogRule, 'стиль окна');
+  assert.match(dialogRule[1], /position:\s*fixed/, 'окно плавает поверх экрана');
+  assert.match(dialogRule[1], /z-index:\s*\d+/, 'окно выше кнопки 🐞');
+  assert.match(dialogRule[1], /width:\s*min\(100% - 16px, 3\d\dpx\)/, 'окно узкое, а не во весь экран');
+  assert.doesNotMatch(css, /\.bug-report-dialog::backdrop/, 'экран не затемняется');
+  const actions = /\.bug-report-actions\s*\.btn\s*\{([^}]*)\}/.exec(css);
+  assert.ok(actions, 'стиль нижних кнопок');
+  assert.match(actions[1], /flex:\s*0 0 auto/, 'кнопки маленькие, а не во всю ширину');
+});
+
 // ---------- личное право ----------
 
 function permissionSandbox(overrides) {

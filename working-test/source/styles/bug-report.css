@@ -40,37 +40,70 @@ body.tabel-open .bug-report-fab {
   bottom: calc(56px + 38px + 46px + 10px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Окно жалобы: обычный <dialog>, чтобы браузер сам держал верхний слой. */
+/* Окно жалобы — маленькая плавающая карточка (жалоба №12, решение владельца
+   02.12.2026). Оно не модальное и без затемнения: человек разговаривает и
+   смотрит, что происходит на экране, а карточку двигает за заголовок.
+   z-index выше кнопки 🐞 (10060), иначе карточка ушла бы под неё. */
 .bug-report-dialog {
-  width: min(100% - 16px, 420px);
-  max-height: 90dvh;
-  margin: auto;
+  position: fixed;
+  left: 8px;
+  top: 64px;
+  z-index: 10070;
+  width: min(100% - 16px, 340px);
+  max-height: calc(100dvh - 16px);
+  margin: 0;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--card);
   color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   overflow: auto;
 }
-.bug-report-dialog::backdrop { background: rgba(3, 11, 24, 0.72); }
-.bug-report-form { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
-.bug-report-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.bug-report-title { font-size: 15px; font-weight: 700; }
-.bug-report-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-/* textarea.form-control по умолчанию моноширинная и высотой 200 px — здесь
-   короткое поле под текст жалобы. */
-.bug-report-field textarea.form-control {
-  min-height: 78px;
+.bug-report-dialog.is-dragging { box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
+.bug-report-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+/* Заголовок — ручка перетаскивания: cursor move и touch-action none, иначе на
+   телефоне движение окна превращалось бы в прокрутку страницы. */
+.bug-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bug-report-title { font-size: 13px; font-weight: 700; }
+.bug-report-close {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Поле жалобы — одна строка: окно маленькое и не закрывает экран. Длинный
+   текст можно растянуть за нижний угол (resize: vertical). */
+.bug-report-message.form-control {
+  min-height: 36px;
+  height: 36px;
+  padding: 7px 8px;
   font-family: inherit;
   font-size: 14px;
   line-height: 1.35;
   resize: vertical;
 }
-.bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
 .bug-report-tech input { width: 18px; height: 18px; accent-color: var(--primary); }
 .bug-report-hint { font-size: 11px; line-height: 1.35; color: var(--muted); }
-.bug-report-actions { display: flex; gap: 8px; }
-.bug-report-actions .btn { flex: 1; min-height: 44px; }
+/* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна. */
+.bug-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.bug-report-actions .btn { flex: 0 0 auto; min-width: 88px; min-height: 44px; padding: 0 14px; }
 /* Третья кнопка окна ошибки — «Отправить разработчику» (договор п. 1.1). */
 .error-panel .error-panel-send { flex-shrink: 0; }
 

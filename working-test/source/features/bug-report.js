@@ -16,6 +16,8 @@
   const QUEUE_MAX = 20;
   const MESSAGE_MIN = 5;
   const MESSAGE_MAX = 4000;
+  // Предел поля «ожидание» остался в договоре с сервером (п. 1): самого поля в
+  // окне больше нет (жалоба №12), оно уходит пустым.
   const EXPECTED_MAX = 2000;
   const CONSOLE_KEEP = 40;
   const NET_KEEP = 20;
@@ -24,16 +26,18 @@
   // Без ответа сервера вместо кода стоит «нет ответа» — это тоже жалоба.
   const NET_LINE = /^([A-Z]+)\s+(\S+)\s+→\s+(нет ответа|\d+)\s+·\s+(\d+)\s*мс/;
 
+  // Окно жалобы — маленькая плавающая карточка (жалоба №12, решение владельца
+  // 02.12.2026): заголовок с «Закрыть», одно поле в одну строку, один чекбокс
+  // техданных и две маленькие кнопки внизу. Поля «Что вы ожидали?» больше нет:
+  // в договоре с сервером оно осталось и уходит пустым.
   const DIALOG_HTML = [
     '<form class="bug-report-form" novalidate>',
-    '<div class="bug-report-head"><span class="bug-report-title">🐞 Сообщить об ошибке</span>',
-    '<button type="button" class="btn-del" data-bug-cancel aria-label="Закрыть">✕</button></div>',
-    '<label class="bug-report-field">Что не так? <span class="bug-report-hint">обязательно, от 5 символов</span>',
-    '<textarea class="form-control" data-bug-message maxlength="' + MESSAGE_MAX + '" placeholder="Что вы делали и что пошло не так"></textarea></label>',
-    '<label class="bug-report-field">Что вы ожидали? <span class="bug-report-hint">необязательно</span>',
-    '<textarea class="form-control" data-bug-expected maxlength="' + EXPECTED_MAX + '" placeholder="Как должно было быть"></textarea></label>',
+    '<div class="bug-report-head" data-bug-drag>',
+    '<span class="bug-report-title">🐞 Сообщить об ошибке</span>',
+    '<button type="button" class="bug-report-close" data-bug-cancel>Закрыть</button></div>',
+    '<textarea class="form-control bug-report-message" data-bug-message rows="1" maxlength="' + MESSAGE_MAX + '"',
+    ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-tech checked> Приложить технические данные</label>',
-    '<p class="bug-report-hint">Экран, версия и последние ошибки уйдут вместе с жалобой. Пароли и токены в журнал не попадают.</p>',
     '<div class="bug-report-actions">',
     '<button type="button" class="btn btn-secondary" data-bug-cancel>Отмена</button>',
     '<button type="button" class="btn btn-quick" data-bug-send>Отправить</button>',
@@ -46,6 +50,8 @@
   let flushing = false;
   let button = null;
   let dialog = null;
+  // Перетаскивание окна за заголовок: сдвиг от угла окна в момент нажатия.
+  let drag = null;
 
   // ===================== мелкие помощники =====================
 
@@ -323,6 +329,51 @@
 
   // ===================== окно =====================
 
+  function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  // Окно жалобы двигается за заголовок: человек разговаривает и смотрит, что
+  // происходит на экране, поэтому карточку можно сдвинуть в сторону. Позиция
+  // держится в пределах окна браузера — утащить карточку за край нельзя.
+  function startDrag(event) {
+    if (!dialog || !event) return;
+    if (Number(event.button) > 0) return;
+    const target = event.target;
+    if (target && typeof target.closest === 'function' && target.closest('button')) return;
+    const rect = dialog.getBoundingClientRect();
+    drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, w: rect.width, h: rect.height };
+    dialog.classList.add('is-dragging');
+    try { dialog.setPointerCapture(event.pointerId); } catch (error) { /* без захвата тоже тянется */ }
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+  }
+
+  function moveDrag(event) {
+    if (!drag || !dialog || !event) return;
+    const maxX = Math.max(0, (Number(root.innerWidth) || 0) - drag.w);
+    const maxY = Math.max(0, (Number(root.innerHeight) || 0) - drag.h);
+    dialog.style.left = Math.round(clamp(event.clientX - drag.dx, 0, maxX)) + 'px';
+    dialog.style.top = Math.round(clamp(event.clientY - drag.dy, 0, maxY)) + 'px';
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    if (dialog) dialog.classList.remove('is-dragging');
+  }
+
+  // При открытии окно снова встаёт по центру сверху: там оно не закрывает
+  // главное, а дальше человек сам двигает его, куда удобно.
+  function placeDialog() {
+    if (!dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const width = Number(root.innerWidth) || 0;
+    const left = Math.max(8, Math.round((width - rect.width) / 2));
+    dialog.style.margin = '0';
+    dialog.style.left = left + 'px';
+    dialog.style.top = '64px';
+  }
+
   function ensureDialog() {
     if (dialog) return dialog;
     dialog = document.createElement('dialog');
@@ -335,9 +386,19 @@
       if (target.closest('[data-bug-send]')) { void submit(); return; }
       if (target.closest('[data-bug-cancel]')) { dialog.close(); return; }
     });
-    // Esc закрывает окно сам (так работает <dialog>), но следующий показ должен
-    // получить новый номер жалобы.
-    dialog.addEventListener('close', () => { reportId = ''; });
+    // Заголовок — ручка: тянем окно мышью или пальцем. Захват указателя на
+    // самом окне держит движение, даже если палец ушёл за его край.
+    const head = dialog.querySelector('[data-bug-drag]');
+    if (head) head.addEventListener('pointerdown', startDrag);
+    dialog.addEventListener('pointermove', moveDrag);
+    dialog.addEventListener('pointerup', endDrag);
+    dialog.addEventListener('pointercancel', endDrag);
+    // Окно не модальное (show), поэтому Esc браузер сам не обрабатывает.
+    dialog.addEventListener('keydown', event => {
+      if (event && event.key === 'Escape') { dialog.close(); }
+    });
+    // Esc закрывает окно, но следующий показ должен получить новый номер жалобы.
+    dialog.addEventListener('close', () => { reportId = ''; endDrag(); });
     document.body.append(dialog);
     return dialog;
   }
@@ -350,25 +411,33 @@
   function openDialog() {
     if (typeof canBugReport === 'function' && !canBugReport()) { fail('Вам не выдано право сообщать об ошибках'); return; }
     ensureDialog();
+    // Окно не модальное: экран за ним виден и живой — можно смотреть, что
+    // происходит, пока рассказываешь о проблеме. Повторное нажатие 🐞 не
+    // открывает второе окно, а возвращает к уже открытому.
+    if (dialog.open) {
+      const opened = field('[data-bug-message]');
+      if (opened && typeof opened.focus === 'function') { try { opened.focus(); } catch (error) { /* фокус не критичен */ } }
+      return;
+    }
     reportId = newReportId();
     const message = field('[data-bug-message]');
-    const expected = field('[data-bug-expected]');
     const tech = field('[data-bug-tech]');
     if (message) message.value = '';
-    if (expected) expected.value = '';
     if (tech) tech.checked = true;
-    if (typeof dialog.showModal === 'function') { try { dialog.showModal(); } catch (error) { dialog.setAttribute('open', ''); } }
+    if (typeof dialog.show === 'function') { try { dialog.show(); } catch (error) { dialog.setAttribute('open', ''); } }
     else dialog.setAttribute('open', '');
+    placeDialog();
     if (message && typeof message.focus === 'function') { try { message.focus(); } catch (error) { /* фокус не критичен */ } }
   }
 
   async function submit() {
     if (sending) return;
     const messageNode = field('[data-bug-message]');
-    const expectedNode = field('[data-bug-expected]');
     const techNode = field('[data-bug-tech]');
     const message = String(messageNode && messageNode.value || '').trim();
-    const expected = String(expectedNode && expectedNode.value || '').trim().slice(0, EXPECTED_MAX);
+    // Поля «Что вы ожидали?» в окне больше нет (жалоба №12): договор с сервером
+    // оставляет это поле, поэтому оно уходит пустым.
+    const expected = '';
     if (message.length < MESSAGE_MIN) { fail('Опишите, что не так (не короче 5 символов)'); return; }
     if (message.length > MESSAGE_MAX) { fail('Слишком длинный текст жалобы'); return; }
     const payload = {

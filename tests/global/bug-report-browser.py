@@ -2,11 +2,11 @@
 """Браузерная проверка жалоб об ошибке (кнопка 🐞, договор docs/bug-report-20261201.md).
 
 Проверяем собранную страницу канала (index-working-test.html) в Chromium
-393×852: кнопка видна администратору, окно открывается, жалоба уходит тем
-телом, которое ждёт сервер (экран, версия, сборка, журнал), без сети жалоба
-ложится в очередь телефона, в окне ошибки есть «Отправить разработчику», а
-раздел админки «🐞 Жалобы» показывает состояние службы, счётчики, категорию,
-вердикт и шаги проверки.
+393×852: кнопка видна администратору, окно открывается маленьким и двигается
+за заголовок (жалоба №12), жалоба уходит тем телом, которое ждёт сервер
+(экран, версия, сборка, журнал), без сети жалоба ложится в очередь телефона, в
+окне ошибки есть «Отправить разработчику», а раздел админки «🐞 Жалобы»
+показывает состояние службы, счётчики, категорию, вердикт и шаги проверки.
 
 Сеть подменена: настоящий сервер не нужен, все запросы к /api/v1/bugs
 перехватываются. Снимки — /tmp/opencode/shots/.
@@ -160,18 +160,44 @@ def main():
         page.evaluate(SETUP)
         page.wait_for_function("() => !document.getElementById('bugReportButton').hidden")
 
-        # 1. Кнопка 🐞 видна администратору и открывает окно.
+        # 1. Кнопка 🐞 видна администратору и открывает окно. Жалоба №12:
+        # окно маленькое, в одну строку, без поля «Что вы ожидали?», с
+        # «Закрыть» сверху и «Отмена»/«Отправить» внизу.
         page.click('#bugReportButton')
         page.wait_for_selector('.bug-report-form')
         assert page.locator('[data-bug-message]').is_visible(), 'поле «Что не так?» не видно'
-        assert page.locator('[data-bug-expected]').is_visible(), 'поле «Что вы ожидали?» не видно'
+        assert page.locator('[data-bug-expected]').count() == 0, 'поле «Что вы ожидали?» осталось в окне'
         assert page.locator('[data-bug-tech]').is_checked(), 'галочка техданных не включена по умолчанию'
+        assert page.locator('.bug-report-head [data-bug-cancel]').inner_text().strip() == 'Закрыть', \
+            'сверху нет кнопки «Закрыть»'
+        assert page.locator('.bug-report-actions [data-bug-send]').inner_text().strip() == 'Отправить', \
+            'внизу нет кнопки «Отправить»'
+        # Окно не модальное: экран за ним виден и живой, а не затемнён.
+        assert not page.evaluate("() => document.querySelector('.bug-report-dialog').matches(':modal')"), \
+            'окно модальное — экран затемнён и не виден'
+        dialog_box = page.locator('.bug-report-dialog').bounding_box()
+        assert dialog_box['width'] <= 360, f'окно слишком широкое: {dialog_box["width"]}'
+        assert dialog_box['height'] <= 240, f'окно слишком высокое: {dialog_box["height"]}'
         page.screenshot(path=str(SHOTS / 'bug-report-dialog.png'))
-        print('OK   кнопка 🐞 открывает окно с двумя полями и галочкой техданных')
+        print(f'OK   кнопка 🐞 открывает маленькое окно {round(dialog_box["width"])}×'
+              f'{round(dialog_box["height"])}: одна строка, чекбокс, «Закрыть» сверху')
+
+        # 1.1. Окно двигается за заголовок — чтобы, пока говоришь, видеть экран.
+        head = page.locator('.bug-report-head').bounding_box()
+        page.mouse.move(head['x'] + 40, head['y'] + head['height'] / 2)
+        page.mouse.down()
+        page.mouse.move(head['x'] + 40, head['y'] + head['height'] / 2 + 120, steps=10)
+        page.mouse.up()
+        moved = page.locator('.bug-report-dialog').bounding_box()
+        assert moved['y'] - dialog_box['y'] > 80, \
+            f'окно не сдвинулось за заголовок: было y={round(dialog_box["y"])}, стало y={round(moved["y"])}'
+        assert abs(moved['x'] - dialog_box['x']) < 2, 'окно уехало вбок при движении вниз'
+        assert abs(moved['width'] - dialog_box['width']) < 2, 'окно изменило ширину при перетаскивании'
+        page.screenshot(path=str(SHOTS / 'bug-report-dialog-moved.png'))
+        print(f'OK   окно двигается за заголовок: y {round(dialog_box["y"])} → {round(moved["y"])}')
 
         # 2. Отправка: тело жалобы такое, какого ждёт сервер.
         page.fill('[data-bug-message]', 'Не сохраняется погрузка на линии')
-        page.fill('[data-bug-expected]', 'Должна пройти')
         page.click('[data-bug-send]')
         # Ждём, пока окно закроется: отправка асинхронная, и без ожидания
         # следующее открытие наткнулось бы на ещё идущую отправку.
@@ -182,7 +208,9 @@ def main():
         assert body['kind'] == 'complaint'
         assert body['screen'] == 'line', body['screen']
         assert body['message'] == 'Не сохраняется погрузка на линии'
-        assert body['expected'] == 'Должна пройти'
+        # Поля «Что вы ожидали?» в окне больше нет: договор с сервером оставляет
+        # поле, поэтому оно уходит пустым.
+        assert body['expected'] == '', body['expected']
         tech = body['tech']
         assert tech['version'] == RELEASE_VERSION, tech.get('version')
         assert tech['build'] and len(tech['build']) == 16, tech.get('build')
