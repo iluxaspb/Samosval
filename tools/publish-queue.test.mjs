@@ -91,10 +91,12 @@ test('valid lock owned by a live PID remains in place', async t => {
   const workerCode = `import {open} from 'node:fs/promises'; const h=await open(process.argv[1],'wx'); await h.writeFile(JSON.stringify({pid:process.pid,started:process.argv[2],token:'live'})); await h.close(); await new Promise(r=>setTimeout(r,3000));`;
   const worker = spawn(process.execPath, ['--input-type=module', '-e', workerCode, lockPath, 'unknown']);
   t.after(() => worker.kill('SIGTERM'));
+  let owner;
   for (let attempt = 0; attempt < 100; attempt++) {
-    try { await stat(lockPath); break; } catch { await new Promise(resolve => setTimeout(resolve, 10)); }
+    try { owner = JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8')); break; }
+    catch { await new Promise(resolve => setTimeout(resolve, 10)); }
   }
-  const owner = JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8'));
+  assert.ok(owner, 'worker must finish writing lock metadata');
   const procStat = await (await import('node:fs/promises')).readFile(`/proc/${owner.pid}/stat`, 'utf8');
   const started = procStat.slice(procStat.lastIndexOf(')') + 2).split(' ')[19];
   await (await import('node:fs/promises')).writeFile(lockPath, JSON.stringify({ ...owner, started }));
