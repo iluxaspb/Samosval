@@ -140,6 +140,21 @@ export async function chatFileUnused(pool,sha256){
   return (await pool.query('SELECT 1 FROM chat_attachments WHERE workspace_id=$1 AND sha256=$2 LIMIT 1',[WS,sha256])).rowCount===0;
 }
 
+// Уборка «зависших» вложений: человек выбрал файл, приложение закрылось, и
+// строка осталась без сообщения. Файл такой никому не показать, но он занимает
+// до 50 МБ. Убираем только то, что не отправлено и лежит дольше срока —
+// историю чата уборка не касается (решение владельца 02.12.2026: историю
+// чистит он сам).
+export async function staleChatAttachments(pool,{olderThanHours=168,limit=200}={}){
+  const hours=Number.isInteger(olderThanHours)&&olderThanHours>0?olderThanHours:168;
+  return (await pool.query(
+    `SELECT attachment_id,sha256 FROM chat_attachments
+      WHERE workspace_id=$1 AND message_id IS NULL
+        AND created_at < now() - ($2::int * interval '1 hour')
+      LIMIT $3`,
+    [WS,hours,limit])).rows;
+}
+
 // Регистрация загруженного файла. Строка живёт без сообщения, пока клиент не
 // отправит его: GET /api/v1/chat/files/<id> уже может отдать файл.
 export async function registerChatFile(pool,uid,input){

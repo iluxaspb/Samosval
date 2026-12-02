@@ -29,7 +29,7 @@ import {submitArchive} from './archive-store.mjs';
 import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
-import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused} from './chat-store.mjs';
+import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused,staleChatAttachments} from './chat-store.mjs';
 import {writeChatFile,openChatFile,removeChatFile} from './chat-files.mjs';
 import {normalizeChatFile} from './chat-rules.mjs';
 import {pushConfigured,pushPublicKey,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
@@ -528,6 +528,12 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
         'Cache-Control':'private, max-age=86400',
         'Content-Disposition':disposition+"; filename*=UTF-8''"+encodeURIComponent(meta.name),
       });
+      file.stream.on('error',error=>{
+        // Чтение упало уже после заголовков ответа: без обработчика это
+        // необработанная ошибка процесса. Обрываем ответ, клиент повторит.
+        console.error('[chat-api] file stream failed',error?.code||error?.name||'unknown');
+        res.destroy();
+      });
       file.stream.pipe(res);
       return;
     }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] download failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
@@ -742,10 +748,24 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
 const port=Number(process.env.PORT||8080);
 server.listen(port,'0.0.0.0',()=>console.info(`Samosval TEST API listening on ${port}`));
 let notificationBusy=false;const notificationTimer=setInterval(async()=>{if(notificationBusy)return;notificationBusy=true;try{await deliverNotification(pool);}catch(e){console.error('[notification-worker] failed',e?.code||e?.name||'unknown');}finally{notificationBusy=false;}},2000);
+// Уборка вложений, которые загрузили, но так и не отправили (человек закрыл
+// приложение). Раз в час, не чаще двухсот файлов за проход. Историю чата это
+// не трогает: удаляются только строки без сообщения старше недели.
+let chatSweepBusy=false;const chatSweepTimer=setInterval(async()=>{
+  if(chatSweepBusy)return;chatSweepBusy=true;
+  try{
+    for(const row of await staleChatAttachments(pool)){
+      const removed=(await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2 AND message_id IS NULL',[process.env.WORKSPACE_ID||'main_workspace',row.attachment_id])).rowCount;
+      if(removed&&await chatFileUnused(pool,row.sha256))await removeChatFile(row.sha256);
+    }
+  }catch(e){console.error('[chat-sweep] failed',e?.code||e?.name||'unknown');}
+  finally{chatSweepBusy=false;}
+},60*60*1000);
+if(typeof chatSweepTimer.unref==='function')chatSweepTimer.unref();
 let stopping=false;
 async function shutdown(){
   if(stopping)return;
-  stopping=true;clearInterval(notificationTimer);
+  stopping=true;clearInterval(notificationTimer);clearInterval(chatSweepTimer);
   changeHub.close();
   server.close();
   try{await pool.end();}finally{process.exit(0);}

@@ -40,6 +40,9 @@
   let pollTimer = 0;
   let pendingFiles = [];   // выбранные файлы, ещё не загруженные
   let staged = [];         // уже загруженные вложения (после сбоя отправки)
+  // Один id на все попытки отправки: если сервер записал сообщение, а ответ
+  // не дошёл, повтор с тем же id вернёт уже созданное, а не создаст дубль.
+  let draftId = '';
   const blobs = new Map(); // id вложения → objectURL превью
 
   // ===================== мелкие помощники =====================
@@ -672,7 +675,9 @@
       }
       setProgress(-1, '');
       const payload = {
-        id: 'msg_' + uuid().replace(/-/g, ''),
+        // id сохраняется между попытками: повтор после потерянного ответа
+        // возвращает уже записанное сообщение, а не создаёт дубль.
+        id: draftId || (draftId = 'msg_' + uuid().replace(/-/g, '')),
         text: body,
         attachments: staged.map(item => ({
           id: item.id, name: item.name, mime: item.mime, bytes: item.bytes, sha256: item.sha256
@@ -694,6 +699,7 @@
       autoGrow();
       staged = [];
       pendingFiles = [];
+      draftId = '';
       paintStaged();
       setStatus('');
       refresh();
@@ -857,7 +863,7 @@
     if (sendButton) sendButton.addEventListener('click', send);
     if (refreshButton) refreshButton.addEventListener('click', () => { refresh(); });
     if (notify) notify.addEventListener('click', onNotify);
-    if (area) area.addEventListener('input', autoGrow);
+    if (area) area.addEventListener('input', () => { draftId = ''; autoGrow(); });
     document.addEventListener('wt-chat-push-state', paintPush);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && shown) { paintChrome(); refresh(); markRead(); }

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
-import {readChat,postChat,deleteChat,markChatRead} from '../src/chat-store.mjs';
+import {readChat,postChat,deleteChat,markChatRead,staleChatAttachments} from '../src/chat-store.mjs';
 import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Хранилище общего чата на живой базе: отправка, идемпотентный повтор,
 // непрочитанное, права и удаление вместе с вложениями.
@@ -15,6 +15,9 @@ test('chat-store: отправка, повтор без дубля, непроч
  const adminUid=rid('chat_admin'),viewerUid=rid('chat_viewer');
  const adminName='Админ Чата',viewerName='Наблюдатель Чата';
  const messageId=rid('msg'),attachmentId=rid('cf'),sha='b'.repeat(64),microId=rid('msg_micro');
+ // Строки уборки объявлены до try: их удаляет finally, а область видимости
+ // const внутри try до finally не доходит.
+ const orphanId=rid('cf_orphan'),freshId=rid('cf_fresh');
  try{
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",[adminUid,adminUid+'@test.local',adminName]);
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'viewer','active')",[viewerUid,viewerUid+'@test.local',viewerName]);
@@ -82,9 +85,21 @@ test('chat-store: отправка, повтор без дубля, непроч
   assert.equal(removed.deleted,true);
   assert.deepEqual(removed.files,[sha]);
   assert.equal((await pool.query('SELECT count(*) AS n FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId])).rows[0].n,'0');
+
+  // 8. Уборка «зависших» вложений: загруженный, но не отправленный файл старше
+  // недели попадает в список, свежий и уже отправленный — нет. Историю чата
+  // уборка не трогает.
+  await pool.query(`INSERT INTO chat_attachments(workspace_id,attachment_id,name,mime,bytes,sha256,created_at)
+    VALUES($1,$2,'old.bin','application/octet-stream',10,$3,now()-interval '8 days'),
+          ($1,$4,'new.bin','application/octet-stream',10,$5,now())`,[ws,orphanId,'c'.repeat(64),freshId,'d'.repeat(64)]);
+  const stale=await staleChatAttachments(pool,{olderThanHours:168});
+  const staleIds=stale.map(row=>row.attachment_id);
+  assert.ok(staleIds.includes(orphanId),'неотправленный файл старше недели должен убираться');
+  assert.ok(!staleIds.includes(freshId),'свежий файл убирать нельзя');
+  assert.ok(!staleIds.includes(attachmentId),'отправленный файл уборка не трогает');
  }finally{
   await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',[ws,[messageId,microId]]);
-  await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId]);
+  await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=ANY($2::text[])',[ws,[attachmentId,orphanId,freshId]]);
   await pool.query('DELETE FROM chat_reads WHERE workspace_id=$1 AND uid=ANY($2::text[])',[ws,[adminUid,viewerUid]]);
   await pool.query('DELETE FROM app_users WHERE uid=ANY($1::text[])',[[adminUid,viewerUid]]);
   await pool.end();
