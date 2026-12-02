@@ -31,7 +31,7 @@ import { startShiftOperation } from './shift-start.mjs';
 import { readCatalog, submitControl } from './control-store.mjs';
 import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
-import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
+import {submitBugReport,readBugReports,readBatches,readPlan,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
 import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused,staleChatAttachments} from './chat-store.mjs';
@@ -433,6 +433,14 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readBatches(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
     catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] batches failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // План на будущее (договор §9): один растущий список пунктов пожеланий.
+  // Только администратор — это проверяет сам readPlan, чтобы правило не
+  // разъехалось между маршрутом и модулем.
+  if(path==='/api/v1/bugs/plan'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await readPlan(pool,uid));}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] plan failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Общий чат бригады (спецификация 2026-12-02). Чтение — право tab_chat,
   // отправка — chat_write; проверяет само хранилище, чтобы правило не
