@@ -64,7 +64,17 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 130 = 128 + the owner-comment root (миграция 047: комментарий владельца к
   // жалобе) and the batch-iteration root (миграция 048: срез, лента итераций,
   // аренда файлов). Оба добавлены вместе с записями в реестре.
-  assert.equal(discovery.roots.length, 130);
+  // 132 = 130 + the chat rules unit root and the chat store db root
+  // (миграция 049: общий чат бригады).
+  // 133 = 132 + the chat file storage unit root (каталог CHAT_FILES_DIR).
+  // 134 = 133 + the Web Push unit root (VAPID из env/файла, без сети).
+  // 135 = 134 + the chat HTTP root (маршруты /api/v1/chat на живом сервере).
+  assert.equal(discovery.roots.length, 135);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-push.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-http.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));

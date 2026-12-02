@@ -113,7 +113,7 @@ function makeLobby(role, overrides) {
     hasPermission: () => true,
     now: () => 1700000000000,
     online: () => true,
-    onSection: () => {}
+    onSection: typeof opts.onSection === 'function' ? opts.onSection : () => {}
   });
   return { lobby, mount, headerMount, returnMount };
 }
@@ -144,6 +144,7 @@ test('каждая плитка открывает свой экран, возв
       settings: () => calls.push('settings'),
       admin: () => calls.push('admin'),
       online: () => calls.push('online'),
+      chat: () => calls.push('chat'),
       start: () => calls.push('start'),
       manage: () => calls.push('manage'),
       requests: () => calls.push('requests')
@@ -152,7 +153,7 @@ test('каждая плитка открывает свой экран, возв
   const expected = {
     games: 'games', timesheet_history: 'tabel', directories: 'archive',
     history: 'history', settings: 'settings', admin: 'admin', online: 'online',
-    start: 'start', manage: 'manage', requests: 'requests'
+    chat: 'chat', start: 'start', manage: 'manage', requests: 'requests'
   };
   for (const [id, marker] of Object.entries(expected)) {
     calls.length = 0;
@@ -160,17 +161,18 @@ test('каждая плитка открывает свой экран, возв
     assert.equal(result.ok, true, 'открылся экран: ' + id);
     assert.deepEqual(calls, [marker], 'ровно свой экран: ' + id);
   }
-  // «Чат · скоро»: никуда не ведёт и говорит об этом.
+  // «Чат» больше не обещание: выпуск 1.17.24 ведёт плитку прямо во вкладку.
+  // Без обработчика раздел честно отвечает «недоступно», а не «скоро».
   const notes = [];
-  const soon = routesApi.createLobbyRoutes({
+  const noHandler = routesApi.createLobbyRoutes({
     handlers: {}, notify: (message, isError) => notes.push({ message, isError })
   });
-  const chat = soon.open('chat');
+  const chat = noHandler.open('chat');
   assert.equal(chat.ok, false);
-  assert.equal(chat.code, 'coming-soon');
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].isError, false);
-  assert.match(notes[0].message, /разработке/);
+  assert.equal(chat.code, 'unavailable');
+  assert.equal(notes.length, 0);
+  assert.equal(routesApi.routeOf('chat').kind, 'tab');
+  assert.equal(routesApi.routeOf('chat').tab, 'chat');
   assert.ok(lobby);
 });
 
@@ -203,6 +205,7 @@ for (const role of ROLES) {
     lobby.lobby.start();
     const screen = lobby.lobby.render();
     const ids = byClass(screen, 'lobby-section-btn').map(node => node.dataset.section);
+    // «Чат» и «Кто онлайн» — не кнопки разделов, а плитки действий.
     const expected = sectionsFor(role).filter(id => id !== 'online' && id !== 'chat');
     assert.deepEqual(ids, expected, 'плитки роли совпадают с её набором');
 
@@ -263,14 +266,22 @@ test('в лобби «Линия» и рейсы недоступны, оста�
   assert.equal(lobby.lobby.blocksTab('line'), false);
 });
 
-test('чат помечен «скоро» и нажимать его нечего', async () => {
+test('плитка чата открывает вкладку, а не обещает «скоро»', async () => {
   const lobby = makeLobby('lopater');
   await lobby.lobby.refresh();
   const screen = lobby.lobby.render();
   const chat = byClass(screen, 'lobby-action').find(node => node.dataset.action === 'lobby-chat');
   assert.ok(chat, 'плитка чата есть');
-  assert.equal(chat.disabled, true);
-  assert.match(chat.textContent, /скоро/);
+  assert.notEqual(chat.disabled, true, 'плитка нажимается');
+  assert.doesNotMatch(chat.textContent, /скоро/);
+  // Нажатие уводит в раздел «Чат» через общий обработчик разделов.
+  const opened = [];
+  const withSection = makeLobby('lopater', { onSection: (id) => opened.push(id) });
+  await withSection.lobby.refresh();
+  const tile = byClass(withSection.lobby.render(), 'lobby-action')
+    .find(node => node.dataset.action === 'lobby-chat');
+  tile.dispatch('click', { preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(opened, ['chat'], 'плитка ведёт во вкладку «Чат»');
 });
 
 test('настройка может выдать раздел без права и отменить его обратно', async () => {

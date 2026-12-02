@@ -263,7 +263,7 @@ test('список смен не пришёл — лобби всё равно �
 
 // ---------- действия по правам ----------
 
-test('админ видит все действия, чат — плитка «скоро» и некликабельна', () => {
+test('админ видит все действия, чат — рабочая плитка раздела', () => {
   const h = makeHarness({
     user: { uid: 'u_admin', displayName: 'Админ', role: 'admin', status: 'active' },
     rights: { start_shift: true }
@@ -273,9 +273,8 @@ test('админ видит все действия, чат — плитка «�
   assert.equal(actionIds(h.mount).join(','), 'start,manage,online,chat');
   const chat = byAction(h.mount, 'lobby-chat');
   assert.equal(chat.length, 1);
-  assert.equal(chat[0].disabled, true, 'чат некликабелен');
-  assert.equal(chat[0].getAttribute('aria-disabled'), 'true');
-  assert.equal(byClass(chat[0], 'lobby-action-note')[0].textContent, 'скоро');
+  assert.notEqual(chat[0].disabled, true, 'чат нажимается');
+  assert.equal(byClass(chat[0], 'lobby-action-note').length, 0, 'обещания «скоро» больше нет');
 });
 
 test('без права start_shift и без своей смены «Открыть смену» и «Мои смены» нет', () => {
@@ -383,12 +382,13 @@ for (const status of ['pending', 'disabled']) {
   });
 }
 
-test('пока права на чат в матрице нет, плитка «Чат · скоро» видна активным', () => {
+test('наблюдатель видит плитку чата и может читать ленту', () => {
   const h = makeHarness({ user: { uid: 'u_me', displayName: 'Иван', role: 'viewer', status: 'active' } });
   h.lobby.start();
   h.lobby.setShifts([DAY]);
   assert.equal(actionIds(h.mount).includes('chat'), true);
-  assert.equal(byAction(h.mount, 'lobby-chat')[0].disabled, true);
+  assert.notEqual(byAction(h.mount, 'lobby-chat')[0].disabled, true,
+    'право писать проверяет сама вкладка, а не плитка');
 });
 
 test('активный пользователь без права на чат: плитки чата нет', () => {

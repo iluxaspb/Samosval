@@ -2054,8 +2054,8 @@ body.tabel-open .bug-report-fab {
 }
 </style>
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.17.24">
-  <meta name="working-test-build" content="58332d35bb430123">
+  <meta name="working-test-version" content="1.17.30">
+  <meta name="working-test-build" content="ed401dc530087633">
   <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
        Страница приходит по сети (network-first), поэтому этот кусок всегда
        свежий, а код приложения может быть ещё старым из кэша. Браузер не
@@ -2120,7 +2120,7 @@ body.tabel-open .bug-report-fab {
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.24</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.30</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -2207,7 +2207,7 @@ body.tabel-open .bug-report-fab {
          нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
          «Диагностика» (решение владельца 01.12.2026). -->
     <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.24</span>
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.30</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
       <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>
@@ -2360,6 +2360,33 @@ body.tabel-open .bug-report-fab {
     </div>
     <div class="section-title">📝 Журнал действий (Аудит)</div>
     <div id="auditLogContainer"></div>
+  </div>
+
+  <!-- Общий чат бригады (docs/superpowers/specs/2026-12-02-chat-design.md):
+       лента, текст и файлы. Содержимое рисует features/chat.js, стили —
+       styles/chat.css, подписка на уведомления — features/chat-push.js. -->
+  <div id="tab-chat" class="tab-content">
+    <div class="chat-head">
+      <div class="section-title">💬 Чат</div>
+      <div class="chat-head-actions">
+        <button class="btn btn-secondary btn-small" id="chatNotify" type="button" title="Уведомления">🔔</button>
+        <button class="btn btn-secondary btn-small" id="chatRefresh" type="button" title="Обновить ленту">↻</button>
+      </div>
+    </div>
+    <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
+    <div id="chatMessages" class="chat-feed"></div>
+    <div id="chatComposer" class="chat-composer">
+      <div id="chatAttachList" class="chat-attach-list"></div>
+      <div id="chatProgress" class="chat-progress" hidden><div id="chatProgressBar" class="chat-progress-bar"></div></div>
+      <div id="chatProgressText" class="chat-progress-text" hidden></div>
+      <div class="chat-input-row">
+        <button class="chat-icon-btn" id="chatAttach" type="button" title="Прикрепить файл" aria-label="Прикрепить файл">📎</button>
+        <input type="file" id="chatFileInput" multiple hidden>
+        <textarea id="chatText" class="form-control chat-text" rows="1" maxlength="4000" placeholder="Сообщение…" aria-label="Сообщение"></textarea>
+        <button class="btn btn-quick chat-send" id="chatSend" type="button" title="Отправить">➤</button>
+      </div>
+    </div>
+    <div id="chatReadOnly" class="chat-readonly" hidden>Только чтение: писать в чат могут все, кроме наблюдателя.</div>
   </div>
 
   <div id="tab-admin" class="tab-content">
@@ -2679,36 +2706,37 @@ body.tabel-open .bug-report-fab {
   <button class="nav-btn" id="nav-archive" onclick="switchTab('archive', this)"><span class="nav-icon">🗄</span><span class="nav-text">Архив</span></button>
   <button class="nav-btn" id="nav-trucks" onclick="switchTab('trucks', this)"><span class="nav-icon">⚙️</span><span class="nav-text">База</span></button>
   <button class="nav-btn" id="nav-analytics" onclick="switchTab('analytics', this)"><span class="nav-icon">📈</span><span class="nav-text">Аналитика</span></button>
+  <button class="nav-btn" id="nav-chat" onclick="switchTab('chat', this)"><span class="nav-icon">💬</span><span class="nav-text">Чат</span><span id="navChatBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-admin" onclick="switchTab('admin', this)" style="display:none;"><span class="nav-icon">👑</span><span class="nav-text">Админ</span><span id="navAdminBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-backup" onclick="switchTab('backup', this)"><span class="nav-icon">☁️</span><span class="nav-text">Резерв</span></button>
 </nav>
 
 <script id="tabel-plugin" src="./working-test/tabel/plugin.js"></script>
-<script src="./working-test/build/58332d35bb430123/core.js"></script>
-<script id="test-auto-backup" src="./working-test/build/58332d35bb430123/auto-backup.js"></script>
+<script src="./working-test/build/ed401dc530087633/core.js"></script>
+<script id="test-auto-backup" src="./working-test/build/ed401dc530087633/auto-backup.js"></script>
 
-<script src="./working-test/build/58332d35bb430123/history-recorder.js"></script>
+<script src="./working-test/build/ed401dc530087633/history-recorder.js"></script>
 <!-- === BAKED PATCHES: слой патчей удалён в 1.7.10, живой функционал перенесён в features/ === -->
-<script src="./working-test/build/58332d35bb430123/undo-redo.js"></script>
-<script src="./working-test/build/58332d35bb430123/analytics-v2.js"></script>
-<script src="./working-test/build/58332d35bb430123/reset-hold.js"></script>
-<script src="./working-test/build/58332d35bb430123/pretty-confirm.js"></script>
-<script src="./working-test/build/58332d35bb430123/ticker-name.js"></script>
-<script src="./working-test/build/58332d35bb430123/nav-sort.js"></script>
-<script src="./working-test/build/58332d35bb430123/fix-log-delete.js"></script>
-<script src="./working-test/build/58332d35bb430123/anim-speeds.js"></script>
-<script src="./working-test/build/58332d35bb430123/direction-ui.js"></script>
-<script src="./working-test/build/58332d35bb430123/admin-compact.js"></script>
+<script src="./working-test/build/ed401dc530087633/undo-redo.js"></script>
+<script src="./working-test/build/ed401dc530087633/analytics-v2.js"></script>
+<script src="./working-test/build/ed401dc530087633/reset-hold.js"></script>
+<script src="./working-test/build/ed401dc530087633/pretty-confirm.js"></script>
+<script src="./working-test/build/ed401dc530087633/ticker-name.js"></script>
+<script src="./working-test/build/ed401dc530087633/nav-sort.js"></script>
+<script src="./working-test/build/ed401dc530087633/fix-log-delete.js"></script>
+<script src="./working-test/build/ed401dc530087633/anim-speeds.js"></script>
+<script src="./working-test/build/ed401dc530087633/direction-ui.js"></script>
+<script src="./working-test/build/ed401dc530087633/admin-compact.js"></script>
 
 <!-- Test-only reversible line card stacking fix -->
-<script src="./working-test/build/58332d35bb430123/line-card-layers.js"></script>
+<script src="./working-test/build/ed401dc530087633/line-card-layers.js"></script>
 
 
 
-<script src="./working-test/build/58332d35bb430123/closed-shift-duplicates.js"></script>
-<script src="./working-test/build/58332d35bb430123/paper-viewer.js"></script>
-<script src="./working-test/build/58332d35bb430123/gai-report-toggle.js"></script>
-<script src="./working-test/build/58332d35bb430123/trip-analytics.js"></script>
+<script src="./working-test/build/ed401dc530087633/closed-shift-duplicates.js"></script>
+<script src="./working-test/build/ed401dc530087633/paper-viewer.js"></script>
+<script src="./working-test/build/ed401dc530087633/gai-report-toggle.js"></script>
+<script src="./working-test/build/ed401dc530087633/trip-analytics.js"></script>
 
 
   <style id="offline-load-solo-style">
@@ -2721,13 +2749,13 @@ body.tabel-open .bug-report-fab {
       animation: offlineLoadSoloFly 1.05s cubic-bezier(.4,0,.2,1) both !important;
     }
   </style>
-<script src="./working-test/build/58332d35bb430123/offline-feedback.js"></script>
+<script src="./working-test/build/ed401dc530087633/offline-feedback.js"></script>
 
-<script src="./working-test/build/58332d35bb430123/release-history.js"></script>
-<script src="./working-test/build/58332d35bb430123/confirm-bridge.js"></script>
-<script src="./working-test/build/58332d35bb430123/debug-accounts.js"></script>
+<script src="./working-test/build/ed401dc530087633/release-history.js"></script>
+<script src="./working-test/build/ed401dc530087633/confirm-bridge.js"></script>
+<script src="./working-test/build/ed401dc530087633/debug-accounts.js"></script>
 <!-- MAX PLATE PNG PATCH START -->
-<script src="./working-test/build/58332d35bb430123/reset-settings.js"></script>
+<script src="./working-test/build/ed401dc530087633/reset-settings.js"></script>
 <!-- MAX PLATE PNG PATCH END -->
 <style id="game-coins-style">
 .game-preview-settings{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}.game-preview-settings>label{display:block;font-size:13px;font-weight:700;margin-bottom:8px}.game-preview-settings select{margin-bottom:8px;font-size:13px}.game-preview-settings>button{width:100%}
@@ -2793,19 +2821,19 @@ body.game-coin-feedback #toast{visibility:hidden}
 @media(prefers-reduced-motion:reduce){#game-wallet.game-wallet-hit{animation:none;background:#854d0e;box-shadow:0 0 8px #fbbf2466}#game-wallet.game-wallet-hit::after,.game-wallet-burst{display:none}}
 .game-ledger{border-top:1px solid var(--border);padding-top:12px;margin:14px 0}.game-ledger-scroll{max-height:48vh;overflow:auto;border:1px solid var(--border);border-radius:10px}.game-ledger-table{width:100%;border-collapse:collapse;font-size:12px;white-space:normal}.game-ledger-table th,.game-ledger-table td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}.game-ledger-table th{position:sticky;top:0;background:var(--card);z-index:1}.game-ledger-table td:first-child{white-space:nowrap}.game-ledger-table .positive,.game-ledger-table .negative{color:var(--text);font-weight:800;white-space:nowrap}.game-ledger-admin,.game-ledger-award{display:grid;gap:8px;margin:10px 0}.game-ledger-award{padding:12px;border:1px solid var(--border);border-radius:10px}.game-ledger select{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)}.game-ledger-award .form-control{min-height:40px}
 </style>
-<script id="game-coins-v2" src="./working-test/build/58332d35bb430123/game-coins-v2.js"></script>
+<script id="game-coins-v2" src="./working-test/build/ed401dc530087633/game-coins-v2.js"></script>
 
 
 <style id="road-shop-style">
 #road-shop-dialog{margin:auto;width:min(820px,calc(100vw - 20px));max-height:90dvh;overflow:auto;border:1px solid var(--border);border-radius:18px;padding:20px;background:var(--card);color:var(--text)}#road-shop-dialog::backdrop{background:#020617b8}#road-shop-dialog .shop-head{display:flex;align-items:center;justify-content:space-between;gap:10px}#road-shop-dialog button{cursor:pointer;min-height:40px}#road-shop-dialog .btn-primary{background:var(--primary);color:#fff}#road-shop-dialog button:disabled{opacity:.5;cursor:not-allowed}#road-shop-dialog .shop-close{font-size:22px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;width:40px}#road-shop-dialog .shop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.shop-theme-card{border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0}.shop-theme-card h4{margin:10px 0 5px}.shop-theme-card p{font-size:12px;color:var(--muted);line-height:1.5;min-height:36px}.shop-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.shop-actions button{flex:1}.shop-theme-sample{padding:12px;border-radius:10px;background:var(--sample-bg);color:var(--sample-text);border:1px solid var(--sample-border)}.shop-theme-sample .sample-card{padding:9px;margin:8px 0;background:var(--sample-card);border:1px solid var(--sample-border);border-radius:var(--sample-radius)}.shop-theme-sample .sample-btn{display:inline-block;padding:7px 9px;border-radius:var(--sample-radius);background:var(--sample-primary);color:#fff;font-size:11px;border:var(--sample-edge) solid var(--sample-border);box-shadow:var(--sample-shadow)}.shop-theme-sample small{font-size:11px}.shop-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.shop-toolbar button[aria-pressed="true"]{outline:2px solid var(--warning)}.shop-preview-tools{border:1px dashed var(--warning);border-radius:12px;padding:12px;margin-top:12px}.shop-preview-tools select{max-width:100%;margin:8px 0}#road-shop-status{font-size:13px;line-height:1.5;margin:10px 0}#road-shop-entry{width:100%;margin-bottom:12px}.shop-balance{font-size:14px;line-height:1.7;margin:10px 0}.shop-hint{font-size:12px;line-height:1.5;color:var(--muted)}
 @media(max-width:520px){#road-shop-dialog{padding:14px}#road-shop-dialog .shop-grid{grid-template-columns:1fr}}
 </style>
-<script id="road-shop-v1" src="./working-test/build/58332d35bb430123/road-shop-v1.js"></script>
+<script id="road-shop-v1" src="./working-test/build/ed401dc530087633/road-shop-v1.js"></script>
 
 <style id="road-jokes-style">
 #road-joke-toast{position:fixed;right:12px;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:80;width:min(380px,calc(100vw - 24px));max-height:55dvh;overflow:auto;padding:16px;background:var(--card);color:var(--text);border:1px solid var(--warning);border-radius:16px;box-shadow:0 8px 28px #0005}#road-joke-toast[hidden]{display:none}#road-joke-toast p{white-space:pre-line;line-height:1.5;margin:12px 0;font-size:14px}#road-joke-toast .road-joke-actions{display:flex;gap:8px;flex-wrap:wrap}#road-joke-toast button{min-height:40px;cursor:pointer}#road-joke-toast small,#road-joke-toast a{font-size:11px;color:var(--muted)}#road-joke-toast .road-joke-close{float:right;border:0;background:transparent;color:var(--text);font-size:20px;width:36px}#road-joke-settings select{max-width:100%;margin-top:8px}#road-joke-settings p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}
 </style>
-<script id="road-jokes-v1" src="./working-test/build/58332d35bb430123/road-jokes-v1.js"></script>
+<script id="road-jokes-v1" src="./working-test/build/ed401dc530087633/road-jokes-v1.js"></script>
 
 <style id="road-season-effects-style">
 #road-season-layer{position:fixed;inset:0;width:100vw;height:100dvh;z-index:70;overflow:hidden;pointer-events:none!important;user-select:none;contain:strict}
@@ -2817,7 +2845,7 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
 .road-season-setting{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}.road-season-setting .settings-row{gap:12px}.road-season-setting p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}.road-season-setting label[for]{font-weight:700;font-size:13px}
 @media print{#road-season-layer,.season-snow-cap{display:none!important}}
 </style>
-<script id="road-season-effects-v1" src="./working-test/build/58332d35bb430123/road-season-effects-v1.js"></script>
+<script id="road-season-effects-v1" src="./working-test/build/ed401dc530087633/road-season-effects-v1.js"></script>
 <style id="road-arcade-style">
 #arcade-entry{height:28px;min-height:28px;padding:0 6px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--text);font-size:16px;flex-shrink:0;cursor:pointer}
 #arcade-dialog{margin:auto;width:min(1000px,calc(100vw - 16px));max-height:94dvh;padding:18px;border:1px solid #536989;border-radius:20px;background:var(--bg);color:var(--text);overflow:auto}#arcade-dialog::backdrop{background:#030b18ba}#arcade-dialog button{cursor:pointer}#arcade-dialog button:disabled{cursor:not-allowed;opacity:.5}.arcade-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.arcade-head h2{font-size:20px}.arcade-close{border:0;border-radius:9px;background:var(--border);color:var(--text);width:40px;height:40px;font-size:24px}.arcade-tabs,.arcade-tools{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.arcade-tabs button,.arcade-tools button,.arcade-start{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:10px;padding:10px 13px;min-height:42px}.arcade-tabs button[aria-pressed=true]{border-color:#fbbf24;color:#fbbf24}.arcade-note{font-size:12px;line-height:1.55;color:var(--muted);margin:8px 0}.arcade-balance{font-size:13px;display:flex;gap:12px;flex-wrap:wrap}.arcade-balance b{color:#fcd34d}.arcade-status{min-height:22px;font-size:13px;margin:10px 0;color:#fcd34d}.arcade-hub{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}.arcade-game-card{border:1px solid var(--border);border-radius:16px;padding:18px;background:var(--card)}.arcade-game-card h3{margin:10px 0}.arcade-game-card .game-emoji{font-size:45px}.arcade-start{background:#274e70;font-weight:700}.arcade-rules{border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12px;line-height:1.6;margin:12px 0}.arcade-rules summary{cursor:pointer;font-weight:700}
@@ -3033,23 +3061,352 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
   .dino-field{min-height:0;max-height:none;flex:1 1 auto;height:calc(100dvh - 210px)}
 }
 </style>
-<script id="road-arcade-core" src="./working-test/build/58332d35bb430123/road-arcade-core.js"></script>
-<script id="road-arcade-runtime" src="./working-test/build/58332d35bb430123/road-arcade-runtime.js"></script>
-<script id="road-arcade-ui" src="./working-test/build/58332d35bb430123/road-arcade-ui.js"></script>
+<script id="road-arcade-core" src="./working-test/build/ed401dc530087633/road-arcade-core.js"></script>
+<script id="road-arcade-runtime" src="./working-test/build/ed401dc530087633/road-arcade-runtime.js"></script>
+<script id="road-arcade-ui" src="./working-test/build/ed401dc530087633/road-arcade-ui.js"></script>
 
 <!-- Global interface haptics; legacy truck action haptics remain unchanged. -->
-<script id="global-interface-haptics" src="./working-test/build/58332d35bb430123/global-interface-haptics.js"></script>
+<script id="global-interface-haptics" src="./working-test/build/ed401dc530087633/global-interface-haptics.js"></script>
 <!-- Test-only, stand-alone Timesheet module. The production HTML is not modified. -->
-<script src="./working-test/build/58332d35bb430123/working-test-release.js"></script>
+<script src="./working-test/build/ed401dc530087633/working-test-release.js"></script>
+<!-- Общий чат: стили, вкладка и лента, подписка на уведомления. -->
+<style id="chat-style">/* Вкладка «Чат»: лента, пузыри сообщений, вложения и поле ввода.
+
+   Только переменные темы (--bg/--card/--text/--muted/--border/--primary и
+   статусные --success/--warning/--danger), чтобы читалось и в тёмной, и в
+   светлой теме. Компактно: телефон 393×852, лента занимает высоту вкладки,
+   поле ввода прижато к низу, нижнее меню (56 px) не перекрывается. */
+
+/* Вкладка — колонка на всю высоту экрана: от низа шапки до нижнего меню.
+   Высоту шапки знает только браузер (она меняется от темы и строки состояния),
+   поэтому её подставляет chat.js в --chat-top. */
+#tab-chat.active {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 56px;
+  top: var(--chat-top, 90px);
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Полоса открытых смен прижата к низу поверх содержимого (z-index 60), а на
+   обычных вкладках место под неё резервирует body.shift-strip-open через
+   padding. «Чат» — position: fixed, padding тела на него не действует, поэтому
+   полоса перекрывала поле ввода и кнопку «Отправить»: на живом канале 1.17.24
+   при двух открытых сменах нажать «Отправить» было нельзя. Поднимаем вкладку
+   на фактическую высоту полосы (её пишет 43-shift-selector.js). */
+body.shift-strip-open #tab-chat.active {
+  bottom: calc(56px + var(--shift-strip-h, 54px));
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 2px;
+  flex: 0 0 auto;
+}
+.chat-head .section-title { margin: 0; font-size: 15px; }
+.chat-head-actions { display: flex; gap: 6px; }
+.chat-head-actions .btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+  line-height: 1;
+}
+.chat-head-actions .btn:disabled { opacity: 0.5; }
+
+/* Строка состояния: «нет связи», «нет доступа». Высота фиксирована, чтобы
+   лента не прыгала, когда сообщение появляется и исчезает. */
+.chat-status {
+  flex: 0 0 auto;
+  min-height: 14px;
+  padding: 0 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+}
+.chat-status.is-error { color: var(--warning); }
+
+.chat-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 10px;
+}
+
+.chat-empty {
+  margin: 24px 10px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.chat-day {
+  align-self: center;
+  margin: 4px 0 2px;
+  padding: 2px 9px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* Пузырь: свои сообщения справа и с синим оттенком, чужие — слева. */
+.chat-msg {
+  max-width: 84%;
+  align-self: flex-start;
+  padding: 5px 9px 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.chat-msg.is-own {
+  align-self: flex-end;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.chat-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.chat-msg-author {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--text);
+}
+.chat-msg-time { flex: 0 0 auto; }
+.chat-msg-del {
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-msg-del:active { color: var(--danger); }
+
+.chat-msg-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* Превью фото: не больше 220 px, тап открывает полный снимок. */
+.chat-photo {
+  display: inline-flex;
+  max-width: 220px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.chat-photo img {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 8px;
+}
+.chat-photo.is-broken { padding: 8px 10px; }
+
+/* Файл: строка с именем и размером, тап скачивает. */
+.chat-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 260px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-file-size {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* Поле ввода: прижато к низу вкладки, над нижним меню. */
+.chat-composer {
+  flex: 0 0 auto;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.chat-composer[hidden] { display: none; }
+
+.chat-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.chat-icon-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* Поле ввода — одна-две строки, растёт до 96 px. Правило записано как
+   `textarea.chat-text`, иначе его перебивает общий `textarea.form-control`
+   с min-height 200 px. */
+textarea.chat-text {
+  flex: 1 1 auto;
+  min-height: 34px;
+  max-height: 96px;
+  padding: 7px 9px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  resize: none;
+}
+.chat-send {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+/* Выбранные и уже загруженные вложения — компактные «чипы» над полем. */
+.chat-attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+.chat-attach-list:empty { display: none; }
+.chat-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+.chat-chip.is-ready { border-color: var(--success); }
+.chat-chip-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-chip-size { color: var(--muted); font-size: 10.5px; }
+.chat-chip button {
+  padding: 0 3px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Полоса прогресса загрузки файла. */
+.chat-progress {
+  height: 4px;
+  margin-bottom: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.chat-progress-bar {
+  width: 0;
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.15s linear;
+}
+.chat-progress-text {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* Наблюдателю поле ввода не показываем — только эту строку. */
+.chat-readonly {
+  flex: 0 0 auto;
+  padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.chat-readonly[hidden] { display: none; }
+
+/* На маленьком экране шапка вкладки ещё компактнее. */
+@media (max-width: 410px) {
+  .chat-head { padding: 4px 8px 0; }
+  .chat-head-actions .btn { padding: 4px 7px; font-size: 11px; }
+  .chat-feed { padding: 4px 8px 8px; }
+  .chat-msg { max-width: 88%; }
+}
+</style>
+<script id="test-chat" src="./working-test/build/ed401dc530087633/chat.js"></script>
+<script id="test-chat-push" src="./working-test/build/ed401dc530087633/chat-push.js"></script>
 <!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
      окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
      жалоб включаются только в тестовом канале. -->
-<script id="test-bug-report" src="./working-test/build/58332d35bb430123/bug-report.js"></script>
-<script id="test-bug-report-admin" src="./working-test/build/58332d35bb430123/bug-report-admin.js"></script>
+<script id="test-bug-report" src="./working-test/build/ed401dc530087633/bug-report.js"></script>
+<script id="test-bug-report-admin" src="./working-test/build/ed401dc530087633/bug-report-admin.js"></script>
 <!-- Лента «Ход работы» в админке жалоб: отдельный экран со всеми событиями. -->
-<script id="test-bug-events-view" src="./working-test/build/58332d35bb430123/bug-events-view.js"></script>
+<script id="test-bug-events-view" src="./working-test/build/ed401dc530087633/bug-events-view.js"></script>
 <script id="test-pwa" src="./working-test/src/pwa.js"></script>
-<script id="test-settings-hub" src="./working-test/build/58332d35bb430123/settings-hub.js"></script>
+<script id="test-settings-hub" src="./working-test/build/ed401dc530087633/settings-hub.js"></script>
 <!-- Shared paper viewer is installed with Summary. -->
 </body>
 </html>

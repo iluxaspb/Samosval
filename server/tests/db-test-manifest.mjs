@@ -1,5 +1,5 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'connection-check', 'control-rules', 'db-test-discovery',
+  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
@@ -15,7 +15,7 @@ const unitFiles = [
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -140,6 +140,26 @@ const consumersByFile = {
   ],
   "bug-publish-state": [],
   "change-feed": [],
+  "chat-files": [],
+  "chat-http": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/chat-http.test.mjs:db-env",
+    "tests/chat-http.test.mjs:http-child",
+    "tests/chat-http.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
+  "chat-push": [],
+  "chat-rules": [],
+  "chat-store": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/chat-store.test.mjs:db-env",
+    "tests/chat-store.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
   "change-feed-db": [
     "scripts/apply-migrations.mjs:pg",
     "tests/change-feed-db.test.mjs:db-env",
@@ -571,7 +591,8 @@ const dbReasons = {
   'v2-line-operations-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for the shift-scoped line operations, object lock and CAS/receipt contract on the S25 baseline',
   'v2-shift-close-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for the two-phase shift close, material marker, archive publication and per-call access on the S25 baseline',
   'v2-shift-read-db': 'Imports pg/apply-migrations and reads TEST_DATABASE_URL for the visible shift list, scoped snapshot and trap B on the S24 baseline',
-  'truck-phone-http': 'Starts the real src/index.mjs API child and imports pg; the child inherits its generated TEST_DATABASE_URL'
+  'truck-phone-http': 'Starts the real src/index.mjs API child and imports pg; the child inherits its generated TEST_DATABASE_URL',
+  'chat-http': 'Starts the real src/index.mjs API child and imports pg; the child inherits its generated TEST_DATABASE_URL and a temporary CHAT_FILES_DIR'
 };
 
 // Per-file wall-clock budget. These legacy roots reset the target and replay the
@@ -656,6 +677,10 @@ const bootstrapEnvByFile = {
   'archive-revisions': ['bootstrap-url'],
   'archive-schema-025': ['bootstrap-url'],
   'change-feed-db': ['bootstrap-url'],
+  // 049 создаёт таблицы чата; на стенде цель клонируется из шаблона S24,
+  // поэтому тесты доводят схему привилегированным bootstrap-соединением.
+  'chat-http': ['bootstrap-url'],
+  'chat-store': ['bootstrap-url'],
   'legacy-shift-resolution': ['bootstrap-url'],
   'parallel-shifts-historicalization': ['bootstrap-url'],
   'parallel-shifts-maintenance-db': ['bootstrap-url', 'runtime-password', 'maintenance-password'],
@@ -701,7 +726,7 @@ const bootstrapEnvByFile = {
 
 // Roots that start the real src/index.mjs child on a fixed port are discovered
 // as indirect-http and need the longer wall-clock budget.
-const httpDbRoots = new Set(['api-pool-resilience', 'truck-phone-http']);
+const httpDbRoots = new Set(['api-pool-resilience', 'truck-phone-http', 'chat-http']);
 
 const dbEntries = dbFiles.map(name => ({
   file: `tests/${name}.test.mjs`,
@@ -744,7 +769,7 @@ migrationsThrough: name === 'v2-shift-members-db' ? 44 : name === 'v2-shift-memb
   fixtures: fixturesByFile[name] ?? [],
   timeoutMs: timeoutsByFile[name] ?? (httpDbRoots.has(name) ? 120_000 : 60_000),
   serial: false,
-  exclusive: name === 'truck-phone-http',
+  exclusive: name === 'truck-phone-http' || name === 'chat-http',
   allowedSkips: []
 }));
 

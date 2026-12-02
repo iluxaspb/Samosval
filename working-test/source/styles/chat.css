@@ -1,0 +1,325 @@
+/* Вкладка «Чат»: лента, пузыри сообщений, вложения и поле ввода.
+
+   Только переменные темы (--bg/--card/--text/--muted/--border/--primary и
+   статусные --success/--warning/--danger), чтобы читалось и в тёмной, и в
+   светлой теме. Компактно: телефон 393×852, лента занимает высоту вкладки,
+   поле ввода прижато к низу, нижнее меню (56 px) не перекрывается. */
+
+/* Вкладка — колонка на всю высоту экрана: от низа шапки до нижнего меню.
+   Высоту шапки знает только браузер (она меняется от темы и строки состояния),
+   поэтому её подставляет chat.js в --chat-top. */
+#tab-chat.active {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 56px;
+  top: var(--chat-top, 90px);
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Полоса открытых смен прижата к низу поверх содержимого (z-index 60), а на
+   обычных вкладках место под неё резервирует body.shift-strip-open через
+   padding. «Чат» — position: fixed, padding тела на него не действует, поэтому
+   полоса перекрывала поле ввода и кнопку «Отправить»: на живом канале 1.17.24
+   при двух открытых сменах нажать «Отправить» было нельзя. Поднимаем вкладку
+   на фактическую высоту полосы (её пишет 43-shift-selector.js). */
+body.shift-strip-open #tab-chat.active {
+  bottom: calc(56px + var(--shift-strip-h, 54px));
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 2px;
+  flex: 0 0 auto;
+}
+.chat-head .section-title { margin: 0; font-size: 15px; }
+.chat-head-actions { display: flex; gap: 6px; }
+.chat-head-actions .btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+  line-height: 1;
+}
+.chat-head-actions .btn:disabled { opacity: 0.5; }
+
+/* Строка состояния: «нет связи», «нет доступа». Высота фиксирована, чтобы
+   лента не прыгала, когда сообщение появляется и исчезает. */
+.chat-status {
+  flex: 0 0 auto;
+  min-height: 14px;
+  padding: 0 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+}
+.chat-status.is-error { color: var(--warning); }
+
+.chat-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 10px;
+}
+
+.chat-empty {
+  margin: 24px 10px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.chat-day {
+  align-self: center;
+  margin: 4px 0 2px;
+  padding: 2px 9px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* Пузырь: свои сообщения справа и с синим оттенком, чужие — слева. */
+.chat-msg {
+  max-width: 84%;
+  align-self: flex-start;
+  padding: 5px 9px 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.chat-msg.is-own {
+  align-self: flex-end;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.chat-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.chat-msg-author {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--text);
+}
+.chat-msg-time { flex: 0 0 auto; }
+.chat-msg-del {
+  margin-left: auto;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.chat-msg-del:active { color: var(--danger); }
+
+.chat-msg-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* Превью фото: не больше 220 px, тап открывает полный снимок. */
+.chat-photo {
+  display: inline-flex;
+  max-width: 220px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.chat-photo img {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 8px;
+}
+.chat-photo.is-broken { padding: 8px 10px; }
+
+/* Файл: строка с именем и размером, тап скачивает. */
+.chat-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 260px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-file-size {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* Поле ввода: прижато к низу вкладки, над нижним меню. */
+.chat-composer {
+  flex: 0 0 auto;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.chat-composer[hidden] { display: none; }
+
+.chat-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.chat-icon-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* Поле ввода — одна-две строки, растёт до 96 px. Правило записано как
+   `textarea.chat-text`, иначе его перебивает общий `textarea.form-control`
+   с min-height 200 px. */
+textarea.chat-text {
+  flex: 1 1 auto;
+  min-height: 34px;
+  max-height: 96px;
+  padding: 7px 9px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  resize: none;
+}
+.chat-send {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+/* Выбранные и уже загруженные вложения — компактные «чипы» над полем. */
+.chat-attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+.chat-attach-list:empty { display: none; }
+.chat-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+}
+.chat-chip.is-ready { border-color: var(--success); }
+.chat-chip-name {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-chip-size { color: var(--muted); font-size: 10.5px; }
+.chat-chip button {
+  padding: 0 3px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Полоса прогресса загрузки файла. */
+.chat-progress {
+  height: 4px;
+  margin-bottom: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.chat-progress-bar {
+  width: 0;
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.15s linear;
+}
+.chat-progress-text {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* Наблюдателю поле ввода не показываем — только эту строку. */
+.chat-readonly {
+  flex: 0 0 auto;
+  padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.chat-readonly[hidden] { display: none; }
+
+/* На маленьком экране шапка вкладки ещё компактнее. */
+@media (max-width: 410px) {
+  .chat-head { padding: 4px 8px 0; }
+  .chat-head-actions .btn { padding: 4px 7px; font-size: 11px; }
+  .chat-feed { padding: 4px 8px 8px; }
+  .chat-msg { max-width: 88%; }
+}

@@ -55,6 +55,8 @@
             return true;
           },
           admin: function () { switchTab('admin', null); return true; },
+          // «Чат» — обычный раздел: лобби уступает экран, назад — «← Лобби».
+          chat: function () { switchTab('chat', null); return true; },
           online: function () {
             if (!onlineScreen) return false;
             onlineScreen.open();

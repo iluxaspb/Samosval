@@ -3,7 +3,7 @@
   window.__navSortV2 = true;
 
   const ORDER_KEY = 'wt_nav_order_v2';
-  const DEFAULT_ORDER = ['nav-line', 'nav-report', 'nav-archive', 'nav-trucks', 'nav-analytics', 'nav-admin', 'nav-backup'];
+  const DEFAULT_ORDER = ['nav-line', 'nav-report', 'nav-archive', 'nav-trucks', 'nav-analytics', 'nav-chat', 'nav-admin', 'nav-backup'];
 
   function getNav() { return document.getElementById('bottomNav'); }
   function getAllBtns() {

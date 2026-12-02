@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.24'
+REQUIRED_VERSION = '1.17.30'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -417,6 +417,34 @@ ALLOWED_NEW_FILES = {
     # проверка в настоящем Chromium: старая сборка открыта, сайт подменяется
     # новой, приложение обязано перейти на неё без действий пользователя.
     'tests/pwa/working-test-auto-apply-browser.py',
+    # 1.17.25: поле ввода чата уходило под полосу открытых смен (найдено на
+    # живом канале 1.17.24: с телефона нельзя было нажать «Отправить»).
+    # Браузерная проверка чата дополнена этим сценарием, модульный тест
+    # раскладки стережёт правило CSS — оба про сам дефект, не про новую функцию.
+    'tests/chat/chat-browser.py',
+    # 1.17.25–1.17.26: описание проекта дополнено тем, как теперь проверяется
+    # раскладка чата (полоса смен и выросшая шапка).
+    'docs/project-context.md',
+    # 1.17.27: уведомления чата на Android не приходили, хотя кнопка показывала
+    # «включено»: подписка на сервере терялась, а клиент её не восстанавливал.
+    # Правка серверной рассылки (removed в ответе, хост push-сервиса в журнале)
+    # и её теста — это исправление дефекта, а не новая функция.
+    'server/src/chat-push.mjs',
+    'server/tests/chat-push.test.mjs',
+    # Миграция «мёртвая подписка»: аддитивная колонка dead_at, чтобы сервер не
+    # прятал отвергнутую подписку, а клиент мог её пересоздать.
+    'server/sql/050_chat_push_dead.sql',
+    'server/tests/migration-registry.test.mjs',
+    # Браузерная проверка чата: ждала несуществующий флаг permsReady и держала
+    # три assert-а в скобках (Python считал их кортежем — проверка не работала).
+    'tests/chat/chat-browser.py',
+    # Тесты хранилища и маршрутов чата теперь доводят схему до 050 и проверяют
+    # регистр миграций с новой записью.
+    'server/tests/chat-store.test.mjs',
+    'server/tests/chat-http.test.mjs',
+    # Симлинк на общий node_modules для локальных прогонов серверных тестов:
+    # шаблон node_modules/ ловит только настоящие каталоги.
+    '.gitignore',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
@@ -691,6 +719,9 @@ def check_modules(entry_text, model, manifest, build_id):
         # Жалобы об ошибке (кнопка 🐞) — решение владельца 01.12.2026: сначала
         # только тестовый канал, в рабочую версию не входят.
         'bug-report-style', 'bug-report', 'bug-report-admin', 'bug-events-view',
+        # Общий чат (решение владельца 02.12.2026): сначала тестовый канал,
+        # в рабочую версию пока не входит.
+        'chat-style', 'chat', 'chat-push',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',
