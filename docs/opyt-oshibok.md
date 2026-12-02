@@ -2181,3 +2181,72 @@ opened_by_uid)`, поэтому честно показывает его и та
 tn-status-marquee`, админка показывает комментарий и отправляет `bug.comment`, карточка
 группы, кнопка 🐞 в табеле, `active-address`, `backend-mode` — OK. Миграция 047 применена
 к `samosval_test_clean`, checksum в `schema_migrations`.
+
+## 132. 02.12.2026: жалобы пачками — итерации, параллельные агенты, лента в админке (выпуск 1.17.20)
+
+**Задача владельца (02.12.2026).** Разбор жалоб не должен ждать по одной:
+понятые жалобы собираются в итерацию раз в 15 минут, внутри итерации задачи идут
+параллельно в отдельных копиях, а владелец в админке одним взглядом видит, что
+склеилось, сколько задач, кто работает и где сейчас срез.
+
+**Что сделано.** Таблица `bug_batches` (миграция 048) и `bug_reports.batch_id`.
+`tools/bug-batch.mjs`: `sliceBatch` (срез только `checked` без итерации; чисто
+критичная пачка идёт без окна отмены), `planTasks`/`leaseTasks` (задачи по
+`group_id`, аренда файлов по `diagnosis.files`, потолок 3), `dispatchBatch`
+(worktree и ветка `bug/<номер>/<key>` на задачу), `integrateBatch` (вливание по
+одной с прогоном тестов и `verify`), `cancelBatch`, `runCycle` (`--cycle`, раз в
+минуту: запуск одной итерации, добор слотов, вливание одной). `tools/bug-slice.mjs`
+— срез по таймеру 15 минут. Админка: лента итераций (`readBatches`,
+`GET /api/v1/bugs/batches`), задачи со склейкой «№4 + №11», живые статусы, кнопки
+«Остановить»/«Добавить срочную» в окне отмены (операции `bug.batchCancel`/
+`bug.batchAdd`).
+
+**Ловушка — выпущенная жалоба перестаёт быть «готовой».** Кнопка «Выпустить»
+ставит `work_state='idle'` (так было и раньше). Интегратор и цикл ждали строго
+`work_state='done'`, поэтому задача с выпущенной жалобой не вливалась, а цикл мог
+поднять по ней второго агента. Готовность теперь считается и по статусу
+`ready`/`released`, а выборка «ещё в работе» эти статусы исключает.
+
+**Ловушка — старый конвейер и пачки.** `tools/bug-work.mjs` поднимал сессию по
+любой жалобе в `analysis`/`working`, включая жалобы итерации: получались две
+сессии на одну задачу — одна в общем каталоге, вторая в worktree. Теперь
+`pickReport`/`nextTask` берут только `batch_id IS NULL`, а `pollRunning` попрежнему
+видит все: иначе сессии итераций не доходили бы до «готово». Исключение одно —
+выпуск (`singlesOnly:false`): кнопка «Выпустить» по пачечной жалобе обязана
+запустить сессию публикации.
+
+**Ловушка — новый серверный тест обязан попасть в реестр изолированных проверок.**
+`server/tests/bug-batch.test.mjs` сначала не был добавлен в
+`server/tests/db-test-manifest.mjs`, и контрактные проверки стенда падали
+«invalid DB test manifest: missing root entry». Тот же пропуск нашёлся у
+`bug-comment.test.mjs`: файл вышел в 1.17.19, а в реестре его не было, поэтому
+стенд краснел ещё до этой задачи. Правило: новый файл в `server/tests/` — это
+строка в `dbFiles` + запись в `consumersByFile` + счётчик корней в
+`db-test-discovery.test.mjs` в том же коммите.
+
+**Ловушка — серверная правка требует нового образа API.** Лента итераций и
+операции пачки живут на сервере: без пересборки `samosval-working-test` старый
+контейнер отдаёт 404 на `/api/v1/bugs/batches`. Порядок прежний: `docker build`,
+`rename` старого в `...-prev-<метка>`, `stop` (иначе порт 18091 занят), `run`
+нового с тем же env-файлом и томом `/secrets:ro`, `/health/ready` = 200.
+
+**Как проверено (1.17.20).** `working-test/source/core/*.test.mjs` 848/848,
+`tests/tabel-v2/*.test.mjs` 207/207, `tools/*.test.mjs` 213/213,
+`server/tests/bug-batch.test.mjs` 9/9 на живой тестовой базе,
+`server/tests/isolated-db-*` + `db-test-manifest` + `db-test-discovery` 43/43;
+`tools/verify-working-test.py` — УСПЕШНО (ветка `release/working-test`, версия
+1.17.20, сборка `00882b96222609b6`). Браузер Chromium 393×852:
+`tests/global/bug-batch-browser.py` (12 проверок по `ui-verification`),
+`bug-report-browser.py`, `bug-admin-transparency-browser.py`,
+`bug-admin-category-colors-browser.py`, `bug-admin-filter-compact-browser.py`,
+`bug-admin-group-stages-browser.py`, `bug-group-card-browser.py`,
+`bug-report-fab-tabel-browser.py`, `tests/tabel-v2/table-mode-toggle-browser.py`,
+`tests/backend-mode/browser.py`, `tests/tabel-v2/active-address-browser.py` — OK.
+`tests/tabel-v2/browser-smoke.cjs` в этом окружении падает на `796 !== 852`
+одинаково на базовом коммите и на выпуске — расхождение Playwright/Chromium, не
+код. Сквозная живая проверка: три пробные жалобы → срез создал итерацию
+(3 жалобы, 3 задачи), dry-запуск арендовал 2 задачи и оставил 1 в очереди
+(общий файл), `readBatches` отдал ленту с номерами и элементами, отмена вернула
+жалобы в очередь; пробные строки удалены. Таймеры `samosval-bug-slice.timer`
+(15 минут) и `samosval-bug-cycle.timer` (1 минута) включены, первый проход —
+«нечего отрезать» / «нечего делать». Рабочая версия и рабочая база не тронуты.
