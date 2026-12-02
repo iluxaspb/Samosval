@@ -522,3 +522,17 @@ body.tabel-open .bug-report-fab {
 @media (max-width: 400px) {
   .bug-admin-stats { grid-template-columns: 1fr 1fr; }
 }
+
+/* Вопрос службы владельцу (жалоба №14, решение владельца 02.12.2026).
+   Показывается первым в карточке и заметно отличается от обычного
+   комментария: это не «к сведению», а то, без чего работа стоит. */
+.bug-admin-question {
+  padding: 8px 10px;
+  border: 1px solid var(--warning);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--card);
+}
+.bug-admin-question__title { font-size: 12px; font-weight: 700; color: var(--warning); }
+.bug-admin-question__text { margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--text); }
+.bug-admin-question__hint { margin-top: 5px; font-size: 11px; color: var(--muted); }
