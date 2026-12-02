@@ -7,7 +7,7 @@
 // вердикт. Результат ложится в базу и в общий файл /home/iluxa/samosval-bugs/reports.md.
 //
 // Режимы:
-//   (без флагов) / --once — один проход: взять одну жалобу 'new', проверить, записать;
+//   (без флагов) / --once — один проход: разобрать новые жалобы пачкой (до 5);
 //   --watch               — то же в цикле каждые 120 с (для ручного запуска);
 //   --report              — только пересобрать reports.md, без проверки жалоб.
 //
@@ -70,6 +70,10 @@ const WATCH_INTERVAL_MS = 120000;
 // Зависшая в 'checking' жалоба старше этого срока считается брошенной упавшим
 // процессом и возвращается в 'new' — иначе она застряла бы навсегда.
 const STALE_CHECKING = '15 minutes';
+// Предел разбора за один проход: таймер идёт раз в 2 минуты, поэтому проход
+// не должен тянуться дольше. Не больше 5 жалоб за проход; при ручной проверке
+// предел можно уменьшить переменной окружения.
+const PASS_LIMIT = Number(process.env.SAMOSVAL_BUG_DIAGNOSE_BATCH || 5);
 
 // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
 // OpenCode → решение владельца → выпуск. Старые значения остались ради записей
@@ -1008,7 +1012,9 @@ async function classifyPending(pool, workspace) {
 // транзакции: SKIP LOCKED не даёт двум проходам схватить одну и ту же запись.
 // Пока идёт обдумывание, жалоба не склеивается и не получает вердикт — это и
 // есть буфер: непонятая жалоба никуда не прикрепляется.
-export async function claimReport(pool, workspace) {
+// exclude — жалобы, которые в этом проходе уже упали: их не берём повторно,
+// иначе одна сломанная жалоба крутилась бы до предела прохода.
+export async function claimReport(pool, workspace, {exclude = []} = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -1016,11 +1022,11 @@ export async function claimReport(pool, workspace) {
       `SELECT report_id, uid, author_name, author_role, referrer_name, screen, screen_title,
               message, expected, tech, version, build, channel, status, category, created_at, group_id
        FROM bug_reports
-       WHERE workspace_id=$1 AND status='new'
+       WHERE workspace_id=$1 AND status='new' AND NOT (report_id = ANY($2::text[]))
        ORDER BY CASE WHEN category='critical' THEN 0 ELSE 1 END, created_at ASC, report_id ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
-      [workspace],
+      [workspace, exclude],
     );
     const report = rows[0];
     if (!report) {
@@ -1183,6 +1189,39 @@ async function rebuildReport(pool, workspace) {
 
 // ───────────────────────── проход и режимы ─────────────────────────
 
+// Один проход разбора: берём новые жалобы пачкой, пока они есть и не исчерпан
+// предел. Раньше за проход разбиралась ровно одна жалоба, и очередь из десяти
+// человек ждала десять проходов по две минуты. Теперь проход забирает до
+// PASS_LIMIT жалоб, а файл жалоб пересобирается один раз в конце.
+//
+// Ошибка одной жалобы проход не роняет: жалоба возвращается в очередь
+// (releaseReport), её разберёт следующий проход. Повторно в этом же проходе
+// её не берём (exclude) — иначе упавшая жалоба крутилась бы до предела.
+// Предел считает попытки, а не только успехи: проход ограничен по времени.
+export async function diagnosePass(pool, workspace, {map = null, limit = PASS_LIMIT,
+  claim = claimReport, release = releaseReport, check = runChecks, save = saveResult} = {}) {
+  const failed = [];
+  let checked = 0;
+  let attempts = 0;
+  while (attempts < limit) {
+    const report = await claim(pool, workspace, {exclude: failed});
+    if (!report) break;
+    attempts += 1;
+    log(`проверяю жалобу №${report.number} (экран ${report.screen || '—'}, роль ${report.author_role || '—'})`);
+    try {
+      const {steps, diagnosis, mulls} = await check(report, map);
+      await save(pool, workspace, report, steps, diagnosis, {map, mulls});
+      checked += 1;
+      log(`жалоба №${report.number}: ${diagnosis.verdict}, ценность ${diagnosis.value}`);
+    } catch (error) {
+      failed.push(report.report_id);
+      await release(pool, workspace, report.report_id).catch(() => {});
+      log(`жалоба №${report.number} не разобралась: ${firstLine(error)}`);
+    }
+  }
+  return {checked, failed: failed.length};
+}
+
 async function runOnce({reportOnly = false} = {}) {
   const conn = await readConnection();
   const {Pool} = await loadPg();
@@ -1211,10 +1250,14 @@ async function runOnce({reportOnly = false} = {}) {
     // Сначала короткая сортировка новых жалоб по категориям, потом проверка:
     // критичная жалоба должна проверяться первой, а не той, что пришла раньше.
     await classifyPending(pool, conn.workspace);
-    const report = await claimReport(pool, conn.workspace);
-    if (!report) {
-      // Новых жалоб нет — добираем понимание у старых «проверено» без него.
+    // Разбор пачкой: за проход — до PASS_LIMIT жалоб, а не одна.
+    const {checked, failed} = await diagnosePass(pool, conn.workspace, {map});
+    if (!checked && !failed) {
+      // Новых жалоб нет — добираем понимание у старых «проверено».
       // Так жалобы, проверенные до перехода на карту, тоже начинают склеиваться.
+      // Доразбор идёт по одной за проход, а не пачкой: один разбор — это два
+      // запроса к модели по 30–60 с, и пачка из пяти растянула бы проход
+      // заметно дольше интервала таймера.
       const mulled = await mullChecked(pool, conn.workspace, map).catch((error) => {
         log(`доразбор старых жалоб не удался: ${firstLine(error)}`);
         return 0;
@@ -1227,23 +1270,21 @@ async function runOnce({reportOnly = false} = {}) {
       log('новых жалоб нет');
       return {ok: true, checked: 0};
     }
-    log(`проверяю жалобу №${report.number} (экран ${report.screen || '—'}, роль ${report.author_role || '—'})`);
-    const {steps, diagnosis, mulls} = await runChecks(report, map);
-    try {
-      await saveResult(pool, conn.workspace, report, steps, diagnosis, {map, mulls});
-    } catch (error) {
-      await releaseReport(pool, conn.workspace, report.report_id).catch(() => {});
-      throw new Error(`не удалось сохранить результат проверки: ${firstLine(error)}`);
+    if (!checked) {
+      // Взятые жалобы упали: сохранять нечего, но и «новых жалоб нет» писать
+      // нельзя — в журнале живости должна быть честная причина.
+      await heartbeat(pool, conn.workspace, 'жалобы не разобрались');
+      return {ok: true, checked: 0};
     }
-    log(`жалоба №${report.number}: ${diagnosis.verdict}, ценность ${diagnosis.value}`);
 
-    // Пересборка файла не должна считаться частью проверки: жалоба уже сохранена.
+    // Пересборка файла не должна считаться частью проверки: жалобы уже
+    // сохранены. Файл собираем один раз за проход, а не после каждой жалобы.
     try {
       await rebuildReport(pool, conn.workspace);
     } catch (error) {
       log(`файл жалоб не пересобрался: ${firstLine(error)}`);
     }
-    return {ok: true, checked: 1};
+    return {ok: true, checked};
   } finally {
     await pool.end().catch(() => {});
   }

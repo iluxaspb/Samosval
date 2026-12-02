@@ -63,7 +63,8 @@ function parseDockerEnv(list) {
   return out;
 }
 
-async function readConnection() {
+// Подключение к базе — общее для служб пачек и среза (tools/bug-slice.mjs).
+export async function readConnection() {
   const {stdout} = await run('docker', ['inspect', '-f', '{{json .Config.Env}}', API_CONTAINER], {timeout: 15000});
   const env = parseDockerEnv(JSON.parse(stdout));
   for (const key of ['POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD']) {
@@ -83,7 +84,7 @@ async function readConnection() {
 }
 
 // pg берём из server/node_modules — новых зависимостей не ставим.
-async function loadPg() {
+export async function loadPg() {
   const require = createRequire(path.join(REPO, 'server', 'package.json'));
   const mod = await import(pathToFileURL(require.resolve('pg')).href);
   return mod.default || mod;
