@@ -662,6 +662,9 @@ def check_modules(entry_text, model, manifest, build_id):
         # Жалобы об ошибке (кнопка 🐞) — решение владельца 01.12.2026: сначала
         # только тестовый канал, в рабочую версию не входят.
         'bug-report-style', 'bug-report', 'bug-report-admin', 'bug-events-view',
+        # Общий чат (решение владельца 02.12.2026): сначала тестовый канал,
+        # в рабочую версию пока не входит.
+        'chat-style', 'chat', 'chat-push',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

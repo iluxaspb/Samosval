@@ -403,6 +403,22 @@
       ]
     },
     {
+      "name": "chat-style",
+      "kind": "style",
+      "attributes": " id=\"chat-style\"",
+      "sources": [
+        "styles/chat.css"
+      ]
+    },
+    {
+      "name": "chat",
+      "kind": "script",
+      "attributes": " id=\"test-chat\"",
+      "sources": [
+        "features/chat.js"
+      ]
+    },
+    {
       "name": "bug-report",
       "kind": "script",
       "attributes": " id=\"test-bug-report\"",

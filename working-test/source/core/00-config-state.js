@@ -266,15 +266,17 @@ const firebaseConfig = {
     viewer: { label: 'Наблюдатель', short: 'НАБЛЮД.', icon: '👁', color: 'viewer' }
   };
 
-  const ALL_TABS = ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'backup', 'admin'];
-  const TAB_LABELS = { timesheet: 'Табель', line: 'Линия', report: 'Сводка', archive: 'Архив', trucks: 'База', analytics: 'Аналитика', backup: 'Резерв', admin: 'Админ' };
+  const ALL_TABS = ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'chat', 'backup', 'admin'];
+  const TAB_LABELS = { timesheet: 'Табель', line: 'Линия', report: 'Сводка', archive: 'Архив', trucks: 'База', analytics: 'Аналитика', chat: 'Чат', backup: 'Резерв', admin: 'Админ' };
 
   const ALL_ACTIONS = [
     'timesheet_edit', 'timesheet_manage', 'timesheet_export',
     'start_shift', 'close_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action',
     'view_truck_phone', 'call_truck_phone', 'add_truck_phone',
     'edit_logs', 'manage_trucks', 'manage_objects', 'archive_edit', 'archive_delete', 'import_backup',
-    'view_card_stats', 'view_header', 'undo_any', 'view_gai_report', 'view_reis_in_ticker'
+    'view_card_stats', 'view_header', 'undo_any', 'view_gai_report', 'view_reis_in_ticker',
+    // Общий чат: видимость вкладки — в списке вкладок, право писать — здесь.
+    'chat_write'
   ];
   const ACTION_LABELS = {
     timesheet_edit: 'Табель: часы и материалы', timesheet_manage: 'Табель: справочники и экипажи', timesheet_export: 'Табель: выгрузка CSV',
@@ -285,7 +287,8 @@ const firebaseConfig = {
     edit_logs: 'Редактировать рейсы', manage_trucks: 'Управлять базой самосвалов', manage_objects: 'Управлять базой объектов',
     archive_edit: 'Редактировать архив', archive_delete: 'Удалять из архива', import_backup: 'Импорт бэкапа',
     view_card_stats: 'Показывать рейсы/объем на карточках', view_header: 'Показывать верхнюю панель (шапку)',
-    view_gai_report: 'Показывать отчет ГАИ', view_reis_in_ticker: 'Показывать № рейса в статус-баре'
+    view_gai_report: 'Показывать отчет ГАИ', view_reis_in_ticker: 'Показывать № рейса в статус-баре',
+    chat_write: 'Писать в чат'
   };
 
   ALL_ACTIONS.push('history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any');
@@ -296,11 +299,12 @@ const firebaseConfig = {
   Object.assign(ACTION_LABELS,{"tabel_tab_shift": "Табель: Смена", "tabel_tab_table": "Табель: Таблица", "tabel_tab_request": "Табель: Заявки", "tabel_tab_catalog": "Табель: Справочник", "tabel_tab_history": "Табель: История"});
   const DEFAULT_PERMISSIONS = {
     // Старший прораб: все права прораба плюс сброс таймера ходки.
-    senior_foreman: { tabs: ['line', 'report', 'archive', 'trucks', 'analytics', 'backup'], actions: ['start_shift', 'close_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'undo_any', 'edit_logs', 'manage_trucks', 'manage_objects', 'archive_edit', 'archive_delete', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker'] },
-    foreman: { tabs: ['line', 'report', 'archive', 'trucks', 'analytics', 'backup'], actions: ['start_shift', 'close_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'undo_any', 'edit_logs', 'manage_trucks', 'manage_objects', 'archive_edit', 'archive_delete', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker'] },
-    master: { tabs: ['line', 'report', 'archive', 'analytics'], actions: ['start_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker'] },
-    lopater: { tabs: ['line', 'report'], actions: ['action_arrive', 'action_load', 'undo_action', 'view_card_stats', 'view_header'] },
-    viewer: { tabs: ['line', 'report', 'archive', 'analytics'], actions: ['view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker'] }
+    senior_foreman: { tabs: ['line', 'report', 'archive', 'trucks', 'analytics', 'chat', 'backup'], actions: ['start_shift', 'close_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'undo_any', 'edit_logs', 'manage_trucks', 'manage_objects', 'archive_edit', 'archive_delete', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker', 'chat_write'] },
+    foreman: { tabs: ['line', 'report', 'archive', 'trucks', 'analytics', 'chat', 'backup'], actions: ['start_shift', 'close_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'undo_any', 'edit_logs', 'manage_trucks', 'manage_objects', 'archive_edit', 'archive_delete', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker', 'chat_write'] },
+    master: { tabs: ['line', 'report', 'archive', 'analytics', 'chat'], actions: ['start_shift', 'edit_line', 'action_arrive', 'action_load', 'action_ttn', 'action_no_return', 'line_timer_reset', 'undo_action', 'view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker', 'chat_write'] },
+    lopater: { tabs: ['line', 'report', 'chat'], actions: ['action_arrive', 'action_load', 'undo_action', 'view_card_stats', 'view_header', 'chat_write'] },
+    // Наблюдатель видит чат, но писать не может (решение владельца 02.12.2026).
+    viewer: { tabs: ['line', 'report', 'archive', 'analytics', 'chat'], actions: ['view_card_stats', 'view_header', 'view_gai_report', 'view_reis_in_ticker'] }
   };
 
   // Если приложение открыто с домена Ubuntu — API по тому же origin:

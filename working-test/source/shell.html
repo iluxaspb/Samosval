@@ -280,6 +280,33 @@
     <div id="auditLogContainer"></div>
   </div>
 
+  <!-- Общий чат бригады (docs/superpowers/specs/2026-12-02-chat-design.md):
+       лента, текст и файлы. Содержимое рисует features/chat.js, стили —
+       styles/chat.css, подписка на уведомления — features/chat-push.js. -->
+  <div id="tab-chat" class="tab-content">
+    <div class="chat-head">
+      <div class="section-title">💬 Чат</div>
+      <div class="chat-head-actions">
+        <button class="btn btn-secondary btn-small" id="chatNotify" type="button" title="Уведомления">🔔</button>
+        <button class="btn btn-secondary btn-small" id="chatRefresh" type="button" title="Обновить ленту">↻</button>
+      </div>
+    </div>
+    <div id="chatStatus" class="chat-status" role="status" aria-live="polite"></div>
+    <div id="chatMessages" class="chat-feed"></div>
+    <div id="chatComposer" class="chat-composer">
+      <div id="chatAttachList" class="chat-attach-list"></div>
+      <div id="chatProgress" class="chat-progress" hidden><div id="chatProgressBar" class="chat-progress-bar"></div></div>
+      <div id="chatProgressText" class="chat-progress-text" hidden></div>
+      <div class="chat-input-row">
+        <button class="chat-icon-btn" id="chatAttach" type="button" title="Прикрепить файл" aria-label="Прикрепить файл">📎</button>
+        <input type="file" id="chatFileInput" multiple hidden>
+        <textarea id="chatText" class="form-control chat-text" rows="1" maxlength="4000" placeholder="Сообщение…" aria-label="Сообщение"></textarea>
+        <button class="btn btn-quick chat-send" id="chatSend" type="button" title="Отправить">➤</button>
+      </div>
+    </div>
+    <div id="chatReadOnly" class="chat-readonly" hidden>Только чтение: писать в чат могут все, кроме наблюдателя.</div>
+  </div>
+
   <div id="tab-admin" class="tab-content">
     <div class="section-title">👑 Админ-панель</div>
     <div class="admin-tabs">
@@ -597,6 +624,7 @@
   <button class="nav-btn" id="nav-archive" onclick="switchTab('archive', this)"><span class="nav-icon">🗄</span><span class="nav-text">Архив</span></button>
   <button class="nav-btn" id="nav-trucks" onclick="switchTab('trucks', this)"><span class="nav-icon">⚙️</span><span class="nav-text">База</span></button>
   <button class="nav-btn" id="nav-analytics" onclick="switchTab('analytics', this)"><span class="nav-icon">📈</span><span class="nav-text">Аналитика</span></button>
+  <button class="nav-btn" id="nav-chat" onclick="switchTab('chat', this)"><span class="nav-icon">💬</span><span class="nav-text">Чат</span><span id="navChatBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-admin" onclick="switchTab('admin', this)" style="display:none;"><span class="nav-icon">👑</span><span class="nav-text">Админ</span><span id="navAdminBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-backup" onclick="switchTab('backup', this)"><span class="nav-icon">☁️</span><span class="nav-text">Резерв</span></button>
 </nav>
@@ -659,6 +687,9 @@
 <!-- TEST-MODULE:global-interface-haptics -->
 <!-- Test-only, stand-alone Timesheet module. The production HTML is not modified. -->
 <!-- TEST-MODULE:working-test-release -->
+<!-- Общий чат: стили, вкладка и лента. Подписка на уведомления — задача 6. -->
+<!-- TEST-MODULE:chat-style -->
+<!-- TEST-MODULE:chat -->
 <!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
      окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
      жалоб включаются только в тестовом канале. -->
