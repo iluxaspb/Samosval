@@ -37,16 +37,29 @@ FIX = """(() => {
   return true;
 })()"""
 
-READ = """() => [...document.querySelectorAll('.truck-card')].map(card => {
+READ = """() => {
+  // Считаем накопленную прозрачность по всем родителям: затемнённый контейнер
+  // гасит надпись так же, как затемнённая сама надпись, а яркость ребёнка
+  // прозрачность родителя не исправляет (жалоба №15).
+  const effective = el => {
+    if (!el) return null;
+    let o = 1;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      o *= parseFloat(getComputedStyle(n).opacity || '1');
+    }
+    return Math.round(o * 1000) / 1000;
+  };
+  const opacity=el=>el?getComputedStyle(el).opacity:null;
+  return [...document.querySelectorAll('.truck-card')].map(card => {
   const box=card.getBoundingClientRect();
   const mark=card.querySelector('.absent-mark');
-  const opacity=el=>el?getComputedStyle(el).opacity:null;
   return {
     id: card.dataset.truckId,
     faded: card.classList.contains('faded'),
     height: Math.round(box.height),
     mark: mark?mark.textContent.trim():'',
     markOpacity: opacity(mark),
+    markEffective: effective(mark),
     markColor: mark?getComputedStyle(mark).color:null,
     brandOpacity: opacity(card.querySelector('.truck-brand')),
     infoOpacity: opacity(card.querySelector('.truck-info')),
@@ -55,7 +68,8 @@ READ = """() => [...document.querySelectorAll('.truck-card')].map(card => {
     identOverflow: card.querySelector('.truck-identity')
       ? card.querySelector('.truck-identity').scrollHeight - card.querySelector('.truck-identity').clientHeight : 0
   };
-})"""
+  });
+}"""
 
 
 def main():
@@ -98,6 +112,9 @@ def main():
                     failures.append("надпись отсутствия: " + repr(absent.get("mark")))
                 if absent.get("markOpacity") != "1":
                     failures.append("надпись «Больше не приедет» затемнена: " + repr(absent.get("markOpacity")))
+                if absent.get("markEffective") != 1:
+                    failures.append("надпись «Больше не приедет» бледная из-за родителя: "
+                                    + repr(absent.get("markEffective")))
                 if absent.get("noReturnOpacity") != "1":
                     failures.append("нажатая кнопка «не приедет» затемнена: " + repr(absent.get("noReturnOpacity")))
                 if absent.get("brandOpacity") in (None, "1"):
@@ -112,6 +129,9 @@ def main():
                     failures.append("надпись ТТН: " + repr(ttn.get("mark")))
                 if ttn.get("markOpacity") != "1":
                     failures.append("надпись «ТТН забрал» затемнена: " + repr(ttn.get("markOpacity")))
+                if ttn.get("markEffective") != 1:
+                    failures.append("надпись «ТТН забрал» бледная из-за родителя: "
+                                    + repr(ttn.get("markEffective")))
                 if ttn.get("ttnOpacity") != "1":
                     failures.append("кнопка ТТН затемнена: " + repr(ttn.get("ttnOpacity")))
 

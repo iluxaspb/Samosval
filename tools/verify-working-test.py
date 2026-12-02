@@ -476,6 +476,10 @@ ALLOWED_NEW_FILES = {
     'server/scripts/prepare-test-refresh.mjs',
     'server/tests/refresh-source.test.mjs',
     'tests/tabel-v2/store-rebase-after-restore.test.mjs',
+    # Жалоба №15 (02.12.2026): надпись «ТТН забрал» на карточке гасла вместе с
+    # контейнером. Проверка считает накопленную прозрачность по родителям, а не
+    # только собственную прозрачность надписи.
+    'tests/direction/card-dim-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
