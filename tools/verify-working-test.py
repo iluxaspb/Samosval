@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.46'
+REQUIRED_VERSION = '1.17.47'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -493,6 +493,13 @@ ALLOWED_NEW_FILES = {
     # контейнером. Проверка считает накопленную прозрачность по родителям, а не
     # только собственную прозрачность надписи.
     'tests/direction/card-dim-browser.py',
+    # 1.17.47: значок push-уведомления — белый силуэт самосвала на прозрачном
+    # фоне вместо цветной иконки (Android превращал её в белый квадрат).
+    # Значок рисуется одной командой из общей формы: SVG для сайта и PNG
+    # (96/192/512) для телефона не могут разойтись.
+    'tools/make-push-badge-icon.py',
+    'tests/pwa/push-badge-browser.py',
+    '.github/workflows/working-test-browser-acceptance.yml',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
