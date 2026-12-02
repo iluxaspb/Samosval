@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   normalizeText, textSimilarity, isNearDuplicate, severityCompatible,
   filesOverlap, groupCandidate, parseGroupAnswer, groupPrompt,
+  groupVerdictPrompt, parseGroupVerdict, verdictNeedsRefresh,
 } from './bug-groups.mjs';
 
 // Жалоба в том виде, в каком её видит склейка: экран, категория, важность,
@@ -162,4 +163,94 @@ test('groupPrompt: два сообщения, оба текста жалоб и 
   assert.match(messages[1].content, /текст второй жалобы/);
   assert.match(messages[1].content, /"same"/);
   assert.match(messages[1].content, /Линия/);
+});
+
+// ───────────────────── один общий вердикт на группу ─────────────────────
+// Решение владельца 02.12.2026: вывод по группе выносится один раз по всем
+// текстам вместе. Разбор ответа терпимый, как у «одна ли это задача»: мусор не
+// должен попадать в базу и не должен менять прежний вердикт.
+
+test('parseGroupVerdict: нормальный ответ модели', () => {
+  const answer = parseGroupVerdict(JSON.stringify({
+    category: 'bug', severity: 'high', cause: 'смена не сохраняется',
+    next_step: 'проверить сохранение', summary: 'табель теряется при закрытии',
+  }));
+  assert.deepEqual(answer, {
+    category: 'bug', severity: 'high', cause: 'смена не сохраняется',
+    next_step: 'проверить сохранение', summary: 'табель теряется при закрытии',
+  });
+});
+
+test('parseGroupVerdict: JSON в ```json-блоке и в тексте разбирается', () => {
+  const body = '{"category":"suggestion","severity":"low","cause":"x","next_step":"y","summary":"z"}';
+  assert.equal(parseGroupVerdict('```json\n' + body + '\n```').category, 'suggestion');
+  assert.equal(parseGroupVerdict('Вот ответ: ' + body + ' — готово').severity, 'low');
+});
+
+test('parseGroupVerdict: мусор и пустая строка — null', () => {
+  for (const raw of ['мусор', '', null, undefined, '{битый json', '{"category":"bug"}']) {
+    assert.equal(parseGroupVerdict(raw), null, String(raw));
+  }
+});
+
+test('parseGroupVerdict: недопустимые category или severity — null', () => {
+  const base = {category: 'bug', severity: 'medium', cause: 'x', next_step: 'y', summary: 'z'};
+  assert.equal(parseGroupVerdict(JSON.stringify({...base, category: 'feature'})), null);
+  assert.equal(parseGroupVerdict(JSON.stringify({...base, category: 'БАГ'})), null);
+  assert.equal(parseGroupVerdict(JSON.stringify({...base, severity: 'apocalypse'})), null);
+  assert.equal(parseGroupVerdict(JSON.stringify({...base, severity: 5})), null);
+});
+
+test('parseGroupVerdict: длинные строки обрезаны до 400 символов', () => {
+  const answer = parseGroupVerdict(JSON.stringify({
+    category: 'bug', severity: 'medium',
+    cause: 'а'.repeat(500), next_step: 'б'.repeat(500), summary: 'в'.repeat(500),
+  }));
+  assert.equal(answer.cause.length, 400);
+  assert.equal(answer.next_step.length, 400);
+  assert.equal(answer.summary.length, 400);
+});
+
+test('verdictNeedsRefresh: вердикта нет или в нём нет текстов — пересчёт', () => {
+  const members = [{message: 'смена не сохраняется'}];
+  assert.equal(verdictNeedsRefresh(members, null), true);
+  assert.equal(verdictNeedsRefresh(members, {}), true);
+  assert.equal(verdictNeedsRefresh(members, {category: 'bug', texts: []}), true);
+});
+
+test('verdictNeedsRefresh: все тексты уже учтены — пересчёт не нужен', () => {
+  const first = 'при закрытии смены не сохраняется табель рейсов на линии';
+  const second = 'стрелка периода не двигается на таблице';
+  const verdict = {texts: [normalizeText(first), normalizeText(second)]};
+  assert.equal(verdictNeedsRefresh([{message: first}, {message: second}], verdict), false);
+  // Дубль (тот же текст с лишним знаком) тоже ничего нового не добавляет.
+  assert.equal(verdictNeedsRefresh([{message: `${first}!`}], verdict), false);
+});
+
+test('verdictNeedsRefresh: новый текст в группе — пересчёт', () => {
+  const known = 'при закрытии смены не сохраняется табель рейсов на линии';
+  const verdict = {texts: [normalizeText(known)]};
+  assert.equal(verdictNeedsRefresh([{message: known}, {message: 'цвет текста слишком бледный'}], verdict), true);
+});
+
+test('groupVerdictPrompt: два сообщения, все тексты и требование JSON', () => {
+  const messages = groupVerdictPrompt([
+    {number: 1, author_name: 'Иван', message: 'первый текст жалобы', expected: 'ждал сохранения', screen: 'line', category: 'bug'},
+    {number: 2, author_name: 'Пётр', message: 'второй текст жалобы', expected: '', screen: 'line', category: 'bug'},
+  ]);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'system');
+  assert.match(messages[0].content, /Ты помощник по разбору жалоб/);
+  assert.match(messages[0].content, /JSON-объект/);
+  assert.equal(messages[1].role, 'user');
+  assert.match(messages[1].content, /первый текст жалобы/);
+  assert.match(messages[1].content, /второй текст жалобы/);
+  assert.match(messages[1].content, /Иван/);
+  assert.match(messages[1].content, /ждал сохранения/);
+  assert.match(messages[1].content, /Линия/);
+  assert.match(messages[1].content, /"category":"bug\|suggestion\|critical"/);
+  assert.match(messages[1].content, /"severity":"low\|medium\|high"/);
+  assert.match(messages[1].content, /"cause"/);
+  assert.match(messages[1].content, /"next_step"/);
+  assert.match(messages[1].content, /"summary"/);
 });

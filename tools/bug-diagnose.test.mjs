@@ -6,6 +6,7 @@ import {
   extractKeywords, parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
   formatStep, channelLabel, formatReport, buildMarkdown, stepGroup, saveResult,
 } from './bug-diagnose.mjs';
+import {normalizeText} from './bug-groups.mjs';
 
 test('слова для поиска: длиннее 4 букв, без стоп-слов, без повторов, не больше 6', () => {
   const text = 'Нажал кнопку «Погрузка», а пишет, что уже отмечено. Погрузка не прошла, ошибка ERROR';
@@ -251,6 +252,34 @@ function makeDb({reports = [], groups = []} = {}) {
         const rows = group && group.workspace_id === workspace
           ? [{lead_report_id: group.lead_report_id, status: group.status}] : [];
         return {rows, rowCount: rows.length};
+      }
+
+      // Общий вердикт группы: читаем прежний вывод (с блокировкой строки) и
+      // участников, чтобы понять, добавила ли новая жалоба что-то новое.
+      if (text.startsWith('SELECT verdict FROM bug_groups')) {
+        const [workspace, groupId] = params;
+        const group = groupRows.get(groupId);
+        const rows = group && group.workspace_id === workspace
+          ? [{verdict: group.verdict ?? null}] : [];
+        return {rows, rowCount: rows.length};
+      }
+
+      if (text.startsWith('SELECT r.report_id, r.message')) {
+        const [workspace, groupId] = params;
+        const rows = [...reportRows.values()]
+          .filter((row) => row.workspace_id === workspace && row.group_id === groupId && row.archived_at == null)
+          .sort(cmpReports)
+          .map((row) => ({...row, number: numberIn(row)}));
+        return {rows, rowCount: rows.length};
+      }
+
+      if (text.startsWith('UPDATE bug_groups SET verdict')) {
+        const [workspace, groupId, verdictJson] = params;
+        const group = groupRows.get(groupId);
+        if (!group || group.workspace_id !== workspace) return {rows: [], rowCount: 0};
+        group.verdict = JSON.parse(verdictJson);
+        group.updated_at = 'now';
+        return {rows: [], rowCount: 1};
       }
 
       if (text.startsWith('INSERT INTO bug_groups')) {
@@ -506,6 +535,8 @@ test('диагноз хранит найденные файлы для скле�
 
 // Потолок вопросов модели: ответ идёт до 30 с, и очередь из десятков жалоб не
 // должна держать транзакцию минутами. Остальные жалобы останутся отдельными.
+// Вопрос про вердикт группы считаем отдельно: он задаётся не больше одного
+// раза на каждое вступление, а не в общий потолок сравнений.
 test('склейка: не больше шести вопросов модели за проход', async () => {
   const others = Array.from({length: 9}, (_, i) => groupReport({
     report_id: `r${i + 1}`, number: i + 1, created_at: `2026-12-01T1${i}:00:00Z`,
@@ -513,13 +544,141 @@ test('склейка: не больше шести вопросов модели
   const self = groupReport({report_id: 'r20', number: 20, status: 'new', created_at: '2026-12-02T10:00:00Z'});
   const db = makeDb({reports: [...others, self]});
   let asked = 0;
+  let verdictAsked = 0;
 
   const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {
-    ask: async () => { asked += 1; return '{"same":true,"why":"общее место в коде"}'; },
+    ask: async (messages) => {
+      if (!messages[1].content.includes('"same"')) {
+        verdictAsked += 1;
+        return groupVerdictJson();
+      }
+      asked += 1;
+      return '{"same":true,"why":"общее место в коде"}';
+    },
   });
 
   assert.equal(asked, 6, 'девятая жалоба очереди вопросов уже не получает');
+  assert.equal(verdictAsked, 1, 'тексты у всех одинаковые — вердикт пересчитан один раз');
   assert.equal(step.ok, true);
   assert.equal(step.detail.split('№').length - 1, 6, 'вместе с шестью жалобами');
   assert.equal(db.groups.size, 1, 'все вошедшие — в одной группе');
+});
+
+// ───────────────────── один общий вердикт на группу ─────────────────────
+// Решение владельца 02.12.2026: вывод по группе выносится один раз по всем
+// текстам вместе, а не по каждой жалобе. Ошибка вердикта не отменяет склейку:
+// это разные шаги, и жалоба уже в группе.
+
+const groupVerdictJson = (over = {}) => JSON.stringify({
+  category: 'bug', severity: 'medium', cause: 'смена не сохраняется',
+  next_step: 'проверить сохранение', summary: 'табель теряется при закрытии',
+  ...over,
+});
+
+// Ответ на вопрос «одна ли это задача» и на вопрос про вердикт — разные
+// запросы; тест различает их по требованию `"same"` в тексте.
+const askWithVerdict = (verdictRaw, counts = {}) => async (messages) => {
+  if (messages[1].content.includes('"same"')) return '{"same":true,"why":"общее место в коде"}';
+  counts.verdict = (counts.verdict || 0) + 1;
+  return verdictRaw;
+};
+
+test('вердикт группы: после склейки появляется общий вывод с учтёнными текстами', async () => {
+  const older = groupReport({report_id: 'r1', number: 1});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [older, self]});
+  const counts = {};
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askWithVerdict(groupVerdictJson(), counts)});
+
+  assert.equal(step.ok, true);
+  assert.equal(counts.verdict, 1, 'вердикт спросили один раз');
+  const group = [...db.groups.values()][0];
+  assert.equal(group.verdict.category, 'bug');
+  assert.equal(group.verdict.severity, 'medium');
+  assert.equal(group.verdict.cause, 'смена не сохраняется');
+  assert.equal(group.verdict.summary, 'табель теряется при закрытии');
+  // Учтённые тексты хранятся нормализованными: по ним решается, нужен ли
+  // пересчёт при следующей жалобе.
+  assert.deepEqual(group.verdict.texts, [normalizeText(older.message), normalizeText(self.message)]);
+  assert.equal(typeof group.verdict.at, 'string', 'время выноса вердикта сохранено');
+});
+
+test('вердикт группы: жалоба-дубль не пересчитывает вердикт', async () => {
+  const message = 'при закрытии смены не сохраняется табель рейсов на линии';
+  const verdict = {
+    category: 'bug', severity: 'medium', cause: 'прежняя причина', next_step: 'y',
+    summary: 'z', texts: [normalizeText(message)], at: '2026-12-01T17:30:00.000Z',
+  };
+  const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r1', status: 'open', verdict};
+  const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1', message});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', message: `${message}!`,
+    created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [open]});
+  const counts = {verdict: 0};
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askWithVerdict(groupVerdictJson(), counts)});
+
+  assert.equal(step.ok, true);
+  assert.equal(db.reports.get('r2').group_id, 'g1');
+  assert.equal(counts.verdict, 0, 'тот же текст — вердикт не пересчитываем');
+  assert.equal(db.groups.get('g1').verdict.cause, 'прежняя причина');
+});
+
+test('вердикт группы: новая жалоба с новым текстом — пересчёт', async () => {
+  const verdict = {
+    category: 'bug', severity: 'medium', cause: 'прежняя причина', next_step: 'y',
+    summary: 'z', texts: [normalizeText('совсем другой текст')], at: '2026-12-01T17:30:00.000Z',
+  };
+  const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r1', status: 'open', verdict};
+  const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1'});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [open]});
+  const counts = {};
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askWithVerdict(groupVerdictJson(), counts)});
+
+  assert.equal(step.ok, true);
+  assert.equal(counts.verdict, 1, 'новый текст — один пересчёт');
+  assert.equal(db.groups.get('g1').verdict.cause, 'смена не сохраняется');
+  assert.equal(db.groups.get('g1').verdict.texts.length, 2, 'в вердикте оба текста группы');
+});
+
+test('вердикт группы: битый ответ модели — вердикт прежний, склейка успешна', async () => {
+  const verdict = {
+    category: 'bug', severity: 'medium', cause: 'прежняя причина', next_step: 'y',
+    summary: 'z', texts: [normalizeText('совсем другой текст')], at: '2026-12-01T17:30:00.000Z',
+  };
+  const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r1', status: 'open', verdict};
+  const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1'});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [open]});
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askWithVerdict('мусор')});
+
+  assert.equal(step.ok, true, 'битый вердикт — не ошибка склейки');
+  assert.equal(db.reports.get('r2').group_id, 'g1', 'жалоба всё равно в группе');
+  assert.equal(db.groups.get('g1').verdict.cause, 'прежняя причина', 'вердикт не подменён мусором');
+});
+
+test('вердикт группы: упавший SQL обновления вердикта не отменяет склейку', async () => {
+  const older = groupReport({report_id: 'r1', number: 1});
+  const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
+  const db = makeDb({reports: [older, self]});
+  const flaky = {
+    async query(sql, params = []) {
+      if (sql.replace(/\s+/g, ' ').trim().startsWith('UPDATE bug_groups SET verdict')) {
+        throw new Error('column "verdict" does not exist');
+      }
+      return db.client.query(sql, params);
+    },
+    release() {},
+  };
+
+  const step = await stepGroup(self, selfDiagnosis(), flaky, 'ws', {ask: askWithVerdict(groupVerdictJson())});
+
+  assert.equal(step.ok, true, 'ошибка вердикта не отменяет склейку');
+  assert.equal(db.reports.get('r2').group_id, db.reports.get('r1').group_id, 'обе жалобы в одной группе');
+  const group = [...db.groups.values()][0];
+  assert.equal(group.verdict, undefined, 'вердикт не записан, но группа цела');
 });

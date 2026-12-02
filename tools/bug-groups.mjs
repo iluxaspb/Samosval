@@ -187,3 +187,95 @@ export function groupPrompt(report, other) {
     {role: 'user', content: user},
   ];
 }
+
+// ───────────────────── один общий вердикт на группу ─────────────────────
+// Решение владельца 02.12.2026: у группы жалоб один общий вывод — что общего,
+// в чём причина, что делать. По каждой жалобе отдельно его не выносят, иначе
+// карточка группы начнёт врать, а модель будет отвечать на один и тот же
+// вопрос по кругу.
+
+const VERDICT_CATEGORIES = ['bug', 'suggestion', 'critical'];
+const VERDICT_SEVERITIES = ['low', 'medium', 'high'];
+// Длинный текст модели в базе не нужен: карточка показывает одну-две фразы.
+const VERDICT_LIMIT = 400;
+// Тот же порог «почти дословно», что у дубля: если все тексты группы уже
+// учтены, новый запрос к модели ничего не добавит.
+const VERDICT_TEXT_THRESHOLD = 0.85;
+
+// Одна жалоба в тексте общего вердикта: номер, автор, экран, категория, текст
+// и «что ожидал». Прошлый вердикт отдельной жалобы сюда не берём: общий вывод
+// выносят по первичным текстам, а не по прежним догадкам модели.
+function describeMember(member, index) {
+  const screen = member?.screen_title || SCREEN_LABELS[member?.screen] || member?.screen || '—';
+  const category = CATEGORY_LABELS[member?.category] || 'не определена';
+  return [
+    `Жалоба ${index}: №${member?.number ?? '?'} · автор: ${shortText(member?.author_name, 80) || '—'} · экран: ${screen} · категория: ${category}`,
+    `Что написал человек: ${shortText(member?.message, 1200)}`,
+    member?.expected ? `Что ожидал: ${shortText(member.expected, 600)}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+// Вопрос модели по всей группе сразу. Ответ — строго один JSON-объект, чтобы
+// его можно было разобрать без догадок и не записать в базу мусор.
+export function groupVerdictPrompt(members) {
+  const list = Array.isArray(members) ? members : [];
+  const user = [
+    `Жалобы на приложение «Самосвал» (учёт рейсов самосвалов на стройке), склеенные в одну задачу: ${list.length}.`,
+    'Нужен один общий вывод по всей группе: что у них общего, в чём причина и что делать.',
+    '',
+    list.map((member, index) => describeMember(member, index + 1)).join('\n\n'),
+    '',
+    'category и severity — по самой важной жалобе группы: critical и high, если смена встала или данные теряются.',
+    'summary — одна фраза для карточки группы: о чём задача целиком.',
+    'Ответь строго одним JSON-объектом без пояснений:',
+    '{"category":"bug|suggestion|critical","severity":"low|medium|high","cause":"...","next_step":"...","summary":"..."}',
+  ].join('\n');
+
+  return [
+    {role: 'system', content: 'Ты помощник по разбору жалоб на приложение «Самосвал». По текстам всей группы выносишь один общий вывод и отвечаешь строго одним JSON-объектом по заданной схеме, без markdown и пояснений.'},
+    {role: 'user', content: user},
+  ];
+}
+
+// Ответ модели про общий вердикт. Всё, что не разобралось (мусор, нет объекта,
+// category или severity не из списка), считается отсутствием ответа: прежний
+// вердикт группы остаётся, а мусор в базу не попадает.
+export function parseGroupVerdict(raw) {
+  const text = String(raw ?? '');
+  const bare = text.replace(/```[a-zA-Z]*\s*/g, '').replace(/```/g, '');
+  const start = bare.indexOf('{');
+  let data = null;
+  if (start >= 0) {
+    const end = findJsonEnd(bare, start);
+    if (end > start) {
+      try { data = JSON.parse(bare.slice(start, end + 1)); } catch { data = null; }
+    }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const category = typeof data.category === 'string' ? data.category : '';
+  const severity = typeof data.severity === 'string' ? data.severity : '';
+  if (!VERDICT_CATEGORIES.includes(category) || !VERDICT_SEVERITIES.includes(severity)) return null;
+  return {
+    category,
+    severity,
+    cause: shortText(data.cause, VERDICT_LIMIT),
+    next_step: shortText(data.next_step, VERDICT_LIMIT),
+    summary: shortText(data.summary, VERDICT_LIMIT),
+  };
+}
+
+// Нужен ли пересчёт общего вердикта: сравниваем текущие тексты участников с
+// уже учтёнными (verdict.texts). Вердикта нет или в нём нет текстов — считаем,
+// что нужен: иначе группа навсегда осталась бы без вывода.
+export function verdictNeedsRefresh(members, verdict) {
+  const known = Array.isArray(verdict?.texts)
+    ? verdict.texts.filter((text) => typeof text === 'string' && text)
+    : [];
+  if (!known.length) return true;
+  const texts = (Array.isArray(members) ? members : [])
+    .map((member) => normalizeText(member?.message))
+    .filter(Boolean);
+  if (!texts.length) return true;
+  // Пересчёт нужен, если хоть один текущий текст не совпал ни с одним учтённым.
+  return texts.some((text) => !known.some((seen) => textSimilarity(text, seen) >= VERDICT_TEXT_THRESHOLD));
+}

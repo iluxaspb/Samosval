@@ -29,7 +29,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 // Склейка похожих жалоб — чистые функции отдельного модуля: базы и сети там
 // нет, поэтому решение «одна ли это задача» проверяется тестами отдельно от
 // службы. Здесь остаётся только обвязка: кого сравнить и куда записать.
-import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOverlap} from './bug-groups.mjs';
+import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOverlap,
+  groupVerdictPrompt, parseGroupVerdict, verdictNeedsRefresh, normalizeText} from './bug-groups.mjs';
 
 const run = promisify(execFile);
 
@@ -603,9 +604,51 @@ function likelyFirst(self, rows) {
   return [...rows].sort((a, b) => rank(a) - rank(b) || time(a.created_at) - time(b.created_at));
 }
 
+// Участники группы для общего вердикта: только неархивные жалобы. Номер
+// считаем тем же подзапросом, что и в остальном файле, — иначе в вердикте
+// группы были бы чужие номера.
+const GROUP_MEMBERS_SQL = `SELECT r.report_id, r.message, r.expected, r.screen, r.screen_title,
+        r.author_name, r.category, r.severity,
+        (SELECT count(*)::int FROM bug_reports x
+          WHERE x.workspace_id=r.workspace_id AND (x.created_at, x.report_id) <= (r.created_at, r.report_id)) AS number
+   FROM bug_reports r
+  WHERE r.workspace_id=$1 AND r.group_id=$2 AND r.archived_at IS NULL
+  ORDER BY r.created_at ASC, r.report_id ASC`;
+
+// Потолок одного запроса вердикта: ответ короткий (пять полей), но модель
+// может думать до 30 с — дольше держать транзакцию нельзя.
+const GROUP_VERDICT_TOKENS = 500;
+const GROUP_VERDICT_TIMEOUT_MS = 30000;
+
+// Общий вердикт группы (решение владельца 02.12.2026). Один запрос на всё
+// вступление: если жалоба ничего нового не добавила (дубль), модель не
+// спрашиваем вовсе. Битый ответ — не ошибка: прежний вердикт остаётся.
+async function refreshGroupVerdict(client, workspace, groupId, ask) {
+  const current = (await client.query(
+    'SELECT verdict FROM bug_groups WHERE workspace_id=$1 AND group_id=$2 FOR UPDATE',
+    [workspace, groupId],
+  )).rows[0]?.verdict ?? null;
+  const {rows: members} = await client.query(GROUP_MEMBERS_SQL, [workspace, groupId]);
+  if (!verdictNeedsRefresh(members, current)) return null;
+  const parsed = parseGroupVerdict(await ask(groupVerdictPrompt(members), GROUP_VERDICT_TOKENS, GROUP_VERDICT_TIMEOUT_MS));
+  if (!parsed) return null;
+  // texts — нормализованные тексты участников: по ним следующий проход решит,
+  // нужен ли пересчёт. at — когда вывод вынесен, чтобы карточка не врала.
+  const verdict = {
+    ...parsed,
+    texts: members.map((member) => normalizeText(member.message)).filter(Boolean),
+    at: new Date().toISOString(),
+  };
+  await client.query(
+    'UPDATE bug_groups SET verdict=$3::jsonb, updated_at=now() WHERE workspace_id=$1 AND group_id=$2',
+    [workspace, groupId, JSON.stringify(verdict)],
+  );
+  return verdict;
+}
+
 // Записать обе жалобы в группу и, если текст почти дословный, пометить дубль.
 // Возвращает группу, чтобы следующие жалобы входили уже в неё же.
-async function enterGroup(client, workspace, self, other, current) {
+async function enterGroup(client, workspace, self, other, current, ask) {
   let group;
   if (current && other.group_id === current.group_id) {
     group = current;
@@ -652,6 +695,16 @@ async function enterGroup(client, workspace, self, other, current) {
       [workspace, duplicate.report_id, group.lead_report_id],
     );
   }
+  // Общий вердикт обновляем после того, как состав и ведущая уже записаны.
+  // Свой SAVEPOINT: упавший запрос к модели или SQL вердикта не должен
+  // отменять склейку — жалоба уже в группе, а вердикт можно вынести позже.
+  try {
+    await client.query('SAVEPOINT bug_group_verdict');
+    await refreshGroupVerdict(client, workspace, group.group_id, ask);
+    await client.query('RELEASE SAVEPOINT bug_group_verdict');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT bug_group_verdict').catch(() => {});
+  }
   return group;
 }
 
@@ -693,7 +746,7 @@ async function groupWithOthers(self, client, workspace, ask) {
     // точке сохранения и оставить жалобу отдельной (а не склеить наугад).
     if (answer.why === 'ответ не разобрался') throw new Error('ответ модели не разобрался');
     if (!answer.same) continue;
-    current = await enterGroup(client, workspace, self, other, current);
+    current = await enterGroup(client, workspace, self, other, current, ask);
     self.group_id = current.group_id;
     if (!joined.includes(other.number)) joined.push(other.number);
   }
