@@ -1,9 +1,14 @@
-// Общий чат бригады: вкладка, лента, отправка текста и файлов.
+// Общий чат бригады: лента, отправка текста и файлов.
+//
+// Сам чат — окно поверх текущего экрана (features/chat-window.js): вылетает из
+// плавающей иконки и сворачивается обратно. Здесь живёт только содержимое —
+// лента, поле ввода и сеть. Окно сообщает о своём состоянии событием
+// wt-chat-window, лента по нему включает и выключает опрос.
 //
 // Договор с сервером — docs/superpowers/specs/2026-12-02-chat-design.md:
 // один общий чат, до 5 вложений в сообщении, файл до 50 МБ. Чтение — только
 // опросом раз в 3 секунды (никакого второго источника правды), и только когда
-// вкладка «Чат» открыта и приложение на экране. Push-подписка живёт отдельно
+// окно чата открыто и приложение на экране. Push-подписка живёт отдельно
 // в features/chat-push.js: здесь только кнопка «🔔» и её подпись.
 //
 // Права как у остальных вкладок: видимость — hasTabAccess('chat'), запись —
@@ -822,21 +827,23 @@
     return 'Уведомления не включились';
   }
 
-  // ===================== открытие вкладки =====================
+  // ===================== открытие окна =====================
 
-  function open() {
-    if (!hasAccess()) { setStatus('Нет доступа к чату', true); stop(); return; }
+  // Окно чата — features/chat-window.js. Спрашиваем его при каждом открытии,
+  // а не при загрузке: порядок модулей в сборке может отличаться.
+  function windowApi() {
+    const api = root.wtChatWindow;
+    return api && typeof api.open === 'function' && typeof api.close === 'function' ? api : null;
+  }
+
+  // Показать ленту и включить опрос. Это прежнее тело open() без проверки прав:
+  // показом теперь командует окно, а лента отвечает на его событие.
+  function show() {
     shown = true;
     paintChrome();
     watchChrome();
     paintPermission();
     paintPush();
-    // Нижнее меню прокручивается: после «Аналитики» кнопка «Чат» может уехать
-    // за край — подводим её к центру, чтобы человек видел, где он.
-    const button = byId('nav-chat');
-    if (button && typeof button.scrollIntoView === 'function') {
-      try { button.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (error) { /* не критично */ }
-    }
     if (root.wtChatPush && typeof root.wtChatPush.probe === 'function') {
       Promise.resolve(root.wtChatPush.probe()).then(paintPush).catch(() => paintPush());
     }
@@ -844,17 +851,49 @@
     refresh();
   }
 
+  // Открыть чат: теперь это окно поверх текущего экрана, а не вкладка. Ленту
+  // включит событие wt-chat-window. Без модуля окна (старая сборка) остаётся
+  // прежнее поведение — показываем вкладку с лентой сами.
+  function open() {
+    if (!hasAccess()) { setStatus('Нет доступа к чату', true); stop(); return; }
+    const api = windowApi();
+    if (api) { api.open(); return; }
+    show();
+  }
+
+  // Закрыть чат тем же способом, каким его открыли.
+  function close() {
+    const api = windowApi();
+    if (api) api.close();
+    else leave();
+  }
+
   function leave() {
     shown = false;
     stop();
   }
 
-  // Вкладка «Чат» открывается тем же switchTab, что и остальные. Обёртка не
-  // меняет его поведение: после штатной работы просим чат загрузить ленту.
+  // Окно открылось или свернулось — включаем или выключаем ленту. Пока окно
+  // открыто, #tab-chat помечен active, поэтому опрос tick() продолжается.
+  function onWindowEvent(event) {
+    const detail = event && event.detail;
+    if (detail && detail.open) show();
+    else leave();
+  }
+
+  // Кнопки «Чат» в нижнем меню больше нет, но открыть чат по-прежнему просят
+  // через switchTab('chat') — так делает иконка. Это имя перехватываем и
+  // вкладку не переключаем: иначе текущий экран под окном погаснет. Остальные
+  // имена идут как раньше. Без модуля окна оставляем прежний порядок: сначала
+  // штатный switchTab (он и откроет вкладку), потом лента.
   function hookSwitch() {
     const original = root.switchTab;
     if (typeof original !== 'function' || original.__chatHooked) return;
-    const wrapped = function (name, button) {
+    const wrapped = function (name) {
+      if (name === 'chat' && windowApi()) {
+        try { open(); } catch (error) { console.warn('[chat] окно', error && error.message); }
+        return;
+      }
       const result = original.apply(this, arguments);
       try {
         if (name === 'chat') open();
@@ -867,18 +906,18 @@
   }
 
   // Уведомление нажали в системном списке: сервис-воркер просит открыть чат.
+  // Идём через switchTab: он проверяет права и загрузку прав, а дальше обёртка
+  // выше открывает окно.
   function onServiceMessage(event) {
     const data = event && event.data;
     if (!data || data.type !== 'open-chat') return;
     try {
-      if (typeof root.switchTab === 'function') {
-        root.switchTab('chat', byId('nav-chat'));
-      }
-    } catch (error) { /* вкладка откроется кнопкой */ }
+      if (typeof root.switchTab === 'function') root.switchTab('chat');
+    } catch (error) { /* откроется иконкой */ }
   }
 
   // Один запрос при старте: счётчик непрочитанного на кнопке и публичный ключ
-  // push нужны раньше, чем человек откроет вкладку. Это не опрос — один раз.
+  // push нужны раньше, чем человек откроет чат. Это не опрос — один раз.
   async function prime() {
     if (!hasAccess() || shown || readMark) return;
     try {
@@ -922,6 +961,7 @@
     if (notify) notify.addEventListener('click', onNotify);
     if (area) area.addEventListener('input', () => { draftId = ''; autoGrow(); });
     document.addEventListener('wt-chat-push-state', paintPush);
+    document.addEventListener('wt-chat-window', onWindowEvent);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && shown) { paintChrome(); refresh(); markRead(); }
     });
@@ -939,12 +979,13 @@
     paintStaged();
     prime();
     if (root.location && root.location.hash === '#chat' && hasAccess()) {
-      try { root.switchTab('chat', byId('nav-chat')); } catch (error) { /* откроется кнопкой */ }
+      try { open(); } catch (error) { /* откроется иконкой */ }
     }
   });
 
   root.wtChat = {
     render: open,
+    close: close,
     refresh: refresh,
     setUnread: setUnread,
     unread: unreadNow
