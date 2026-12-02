@@ -39,13 +39,17 @@ test('service worker: общий дедлайн установки заканч�
   assert.match(sw, /caches\.delete\(CACHE\)/, 'при сбое установки неполный кэш обязан удаляться');
 });
 
-test('waitForVerifiedBuild принимает полный воркер по фактической версии (обе копии)', () => {
-  // С 1.8.4 ожидание сборки на странице не нужно: SW сам делает skipWaiting
-  // сразу после SHA-проверки файлов, страница только реагирует на
-  // controllerchange. Проверяем, что мёртвый код пути ручного APPLY удалён.
+test('страница сама включает уже скачанную сборку, но не ждёт её вручную (обе копии)', () => {
+  // С 1.8.4 страница не скачивает сборку сама и не ждёт её (waitForVerifiedBuild
+  // удалён). Но браузер не всегда активирует новый воркер после skipWaiting в
+  // install: он оставался в waiting, а приложение работало на старом кэше
+  // (жалоба №13, 02.12.2026). Поэтому страница просит ожидающий воркер
+  // включиться сообщением APPLY и больше ничего у него не выпрашивает.
   for (const pwa of [sourcePwa, buildPwa]) {
     assert.doesNotMatch(pwa, /function\s+waitForVerifiedBuild/, 'ручное ожидание сборки удалено из пути обновления');
-    assert.doesNotMatch(pwa, /TEST_PWA_APPLY|WORKING_TEST_PWA_APPLY/, 'страница не должна применять сборку вручную (APPLY остаётся только у страницы восстановления)');
+    assert.match(pwa, /async function applyWaitingUpdate/, 'страница обязана включать уже скачанный воркер');
+    assert.match(pwa, /TEST_PWA_APPLY/, 'включение происходит сообщением APPLY');
+    assert.doesNotMatch(pwa, /TEST_PWA_APPLY[\s\S]{0,400}await cache|function\s+downloadBuild/, 'страница не скачивает сборку вручную');
   }
 });
 

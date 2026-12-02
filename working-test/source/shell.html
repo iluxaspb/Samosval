@@ -30,15 +30,73 @@
   <!-- Кнопка 🐞, окно жалобы и админский раздел «Жалобы». -->
   <!-- TEST-MODULE:bug-report-style -->
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.17.23">
+  <meta name="working-test-version" content="1.17.24">
   <meta name="working-test-build" content="0000000000000000">
+  <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
+       Страница приходит по сети (network-first), поэтому этот кусок всегда
+       свежий, а код приложения может быть ещё старым из кэша. Браузер не
+       всегда включает новый service worker сам: он остаётся в waiting, и
+       человек видит новый номер версии со старыми стилями. Поэтому страница
+       сама просит ожидающий воркер включиться; он проверяет свою целостность
+       и делает skipWaiting, дальше controllerchange и перезагрузка. -->
+  <script>
+  (function () {
+    'use strict';
+    if (!/^https?:$/.test(location.protocol) || !/\/index-working-test\.html$/.test(location.pathname)) return;
+    if (!('serviceWorker' in navigator)) return;
+    function apply(worker, version) {
+      return new Promise(function (resolve) {
+        var channel = new MessageChannel(), finished = false;
+        var timer = setTimeout(function () { if (!finished) { finished = true; resolve(null); } }, 4000);
+        channel.port1.onmessage = function (event) {
+          if (finished) return;
+          finished = true; clearTimeout(timer); resolve(event.data || null);
+        };
+        try { worker.postMessage({ type: 'WORKING_TEST_PWA_APPLY', version: version }, [channel.port2]); }
+        catch (_) { finished = true; clearTimeout(timer); resolve(null); }
+      });
+    }
+    function publishedBuild() {
+      return fetch('./version.json?cb=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) { return /^[a-f0-9]{16}$/.test((data && data.build) || '') ? data.build : ''; })
+        .catch(function () { return ''; });
+    }
+    var busy = false, lastAsked = '';
+    var pageBuild = ((document.querySelector('meta[name="working-test-build"]') || {}).content) || '';
+    function enableDownloadedBuild() {
+      if (busy || document.hidden || !navigator.onLine) return;
+      busy = true;
+      navigator.serviceWorker.getRegistration()
+        .then(function (registration) {
+          if (!registration) return null;
+          var waiting = registration.waiting;
+          if (waiting) return publishedBuild().then(function (build) { return build ? apply(waiting, build) : null; });
+          // Ничего не скачано: сравниваем опубликованную сборку с той, что
+          // открыта, и просим браузер проверить сайт. Так выпуск подхватывается
+          // за считанные секунды, а не после закрытия приложения.
+          return publishedBuild().then(function (build) {
+            if (!build || build === pageBuild || build === lastAsked) return null;
+            lastAsked = build;
+            return registration.update().catch(function () {});
+          });
+        })
+        .catch(function () {})
+        .then(function () { busy = false; });
+    }
+    setInterval(enableDownloadedBuild, 5000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) enableDownloadedBuild(); });
+    window.addEventListener('online', enableDownloadedBuild);
+    enableDownloadedBuild();
+  })();
+  </script>
 </head>
 <body>
 
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.23</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.24</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -125,7 +183,7 @@
          нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
          «Диагностика» (решение владельца 01.12.2026). -->
     <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.23</span>
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.24</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
       <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>

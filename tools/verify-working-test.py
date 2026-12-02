@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.23'
+REQUIRED_VERSION = '1.17.24'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -413,6 +413,10 @@ ALLOWED_NEW_FILES = {
     'server/sql/047_bug_owner_notes.sql',
     'server/tests/bug-comment.test.mjs',
     'server/src/bug-events.mjs',
+    # 1.17.24: скачанная сборка включается сама (жалоба №13) — браузерная
+    # проверка в настоящем Chromium: старая сборка открыта, сайт подменяется
+    # новой, приложение обязано перейти на неё без действий пользователя.
+    'tests/pwa/working-test-auto-apply-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

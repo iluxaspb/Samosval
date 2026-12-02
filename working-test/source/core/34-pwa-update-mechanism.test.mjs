@@ -128,4 +128,41 @@ test('сборщик: лёгкий файл номера версии version.js
   assert.match(line, /'build':\s*build_id/, 'в version.json должно попасть поле build (16 hex)');
 });
 
+// Регрессия 02.12.2026 (жалоба №13): скачанная сборка оставалась в waiting,
+// страница показывала новый номер версии со старыми стилями. Браузер не всегда
+// включает новый воркер сам, поэтому страница обязана попросить его включиться.
+test('(д) страница сама включает уже скачанную сборку (обе копии pwa.js)', () => {
+  for (const [name, pwa] of [['source', sourcePwa], ['published', buildPwa]]) {
+    assert.match(pwa, /(?:WORKING_)?TEST_PWA_APPLY/, name + ': страница обязана просить ожидающий воркер включиться');
+    const body = pwa.slice(pwa.indexOf('function requestApply'), pwa.indexOf('let updateAttempts=0'));
+    assert.ok(body.length > 200, name + ': не найдены requestApply/applyWaitingUpdate');
+    assert.match(body, /registration\?\.waiting/, name + ': включается именно ожидающий воркер');
+    assert.match(body, /reply\?\.accepted === true/, name + ': включаем только после подтверждения воркера (accepted)');
+    assert.match(body, /waitingVersion && waitingVersion !== build/, name + ': чужую сборку включать нельзя');
+    const auto = pwa.slice(pwa.indexOf('async function autoUpdate'), pwa.indexOf('async function discoverPublishedUpdate'));
+    assert.match(auto, /await applyWaitingUpdate\(published\)/, name + ': автообновление обязано включать скачанное');
+    const resume = pwa.slice(pwa.indexOf('const resume = () =>'), pwa.indexOf('document.addEventListener(\'visibilitychange\''));
+    assert.match(resume, /applyWaitingUpdate\(\)/, name + ': при возврате в приложение тоже включаем скачанное');
+  }
+  // Копии pwa.js обязаны звать воркер одинаковыми именами сообщений: разойдись
+  // они — статус воркера не читается, и обновление молча не применяется.
+  const names = code => [...code.matchAll(/(?:WORKING_)?TEST_PWA_[A-Z]+/g)].map(m => m[0].replace(/^WORKING_/, '')).sort().join(',');
+  assert.equal(names(sourcePwa), names(buildPwa), 'имена сообщений в source и опубликованной копии pwa.js обязаны совпадать');
+  assert.match(names(buildPwa), /TEST_PWA_APPLY/, 'в опубликованной копии нет включения скачанной сборки');
+});
+
+test('(д) в HTML есть встроенное включение сборки: страница приходит по сети и всегда свежая', () => {
+  const inline = shell.slice(shell.indexOf('Включение уже скачанной сборки'), shell.indexOf('</head>'));
+  assert.ok(inline.length > 100, 'в shell.html не найден встроенный скрипт включения сборки');
+  assert.match(inline, /WORKING_TEST_PWA_APPLY/, 'встроенный скрипт обязан просить воркер включиться');
+  assert.match(inline, /version\.json\?cb=/, 'опубликованная сборка читается из version.json по сети');
+  assert.match(inline, /cache: 'no-store'/, 'version.json читается в обход кэша');
+  assert.match(inline, /setInterval\(enableDownloadedBuild/, 'проверка обязана повторяться, пока приложение открыто');
+  assert.match(inline, /registration\.update\(\)/, 'встроенный скрипт обязан сам искать новую сборку');
+  // Сборка переносит этот скрипт в index-working-test.html как есть.
+  const built = read('index-working-test.html');
+  assert.match(built, /WORKING_TEST_PWA_APPLY/, 'в собранной странице нет встроенного включения сборки');
+});
+
 console.log('OK: механизм обновления 1.7.16 (network-first, version.json, принудительное обновление, версия на входе) проверен');
+
