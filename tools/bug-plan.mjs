@@ -31,7 +31,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 // Чистые правила плана — отдельный модуль: заголовок пункта, запись источника
 // и разбор ответа модели проверяются тестами без базы и сети.
 import {planItemTitle, planSourcesEntry, parsePlanAnswer, planPrompt,
-  PLAN_TITLE_MAX, PLAN_DETAIL_MAX} from '../server/src/bug-plan.mjs';
+  planItemStatusFromTask, PLAN_TITLE_MAX, PLAN_DETAIL_MAX} from '../server/src/bug-plan.mjs';
 // Тот же разбор текста, что у склейки жалоб: второй набор правил «похоже или
 // нет» разошёлся бы с первым (docs/opyt-oshibok.md, урок про дубли правил).
 import {normalizeText, textSimilarity} from './bug-groups.mjs';
@@ -227,6 +227,36 @@ export async function readPlanItems(client, workspace = DEFAULT_WORKSPACE) {
   }));
 }
 
+// Статус пункта догоняет статус созданной из него задачи (договор §9):
+// задача дошла до выпуска — пункт «сделано»; задачу отклонили или отменили —
+// пункт снова «записан», чтобы пожелание не пропало и его можно было взять
+// заново. Правило перевода — чистое (planItemStatusFromTask), здесь только
+// отбор того, что действительно надо записать: без изменений UPDATE не нужен.
+// Убранные пункты не трогаем: владелец уже решил, что этого не будет.
+export function planStatusChanges(items) {
+  const changes = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item?.task_report_id || !item?.task_status) continue;
+    if (item.status === 'dropped') continue;
+    const next = planItemStatusFromTask(item.task_status);
+    if (next !== item.status) changes.push({item_id: item.item_id, number: item.number, status: next});
+  }
+  return changes;
+}
+
+// Запись догоняющих статусов: один UPDATE на пункт, в той же транзакции, что и
+// вливание сообщений. Ошибка здесь не должна останавливать проход — пункт
+// поправится на следующем, а сообщения важнее.
+export async function syncPlanStatuses(client, workspace = DEFAULT_WORKSPACE, items) {
+  const changes = planStatusChanges(items);
+  for (const change of changes) {
+    await client.query(
+      'UPDATE bug_plan_items SET status=$3, updated_at=now() WHERE workspace_id=$1 AND item_id=$2 AND status<>$3',
+      [workspace, change.item_id, change.status]);
+  }
+  return changes;
+}
+
 // Строка пункта для консоли: «1. Липкая шапка — записан · 2 сообщения».
 function listLine(item) {
   const status = STATUS_LABELS[item.status] || item.status;
@@ -390,10 +420,32 @@ async function askGateway(items, report) {
 
 // ───────────────────────── проходы ─────────────────────────
 
+// Догоняем статусы пунктов по их задачам: раз в проход, даже если новых
+// сообщений нет — иначе «сделано» появилось бы только после следующего
+// пожелания. Ошибка не останавливает проход: сообщения важнее.
+async function syncStatuses(pool, workspace) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const items = await readPlanItems(client, workspace);
+    const changes = await syncPlanStatuses(client, workspace, items);
+    await client.query('COMMIT');
+    for (const change of changes) log(`пункт ${change.number}: статус ${change.status}`);
+    return changes;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    log(`статусы плана не обновлены: ${firstLine(error)}`);
+    return [];
+  } finally {
+    client.release();
+  }
+}
+
 // Один проход: до PASS_LIMIT сообщений плана. Каждое сообщение — в своей
 // транзакции: падение на одном не откатывает уже влитые.
 export async function runOnce(pool, workspace = DEFAULT_WORKSPACE, {ask = askGateway} = {}) {
   let merged = 0, created = 0;
+  await syncStatuses(pool, workspace);
   for (let i = 0; i < PASS_LIMIT; i += 1) {
     const client = await pool.connect();
     try {

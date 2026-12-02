@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
 import {
-  ingestReport, mergeDecision, planReport, planListText, parsePlanCli,
+  ingestReport, mergeDecision, planReport, planListText, parsePlanCli, planStatusChanges,
 } from './bug-plan.mjs';
 import {planItemTitle} from '../server/src/bug-plan.mjs';
 
@@ -117,4 +118,29 @@ test('команды службы разбираются без сюрпризо
   assert.deepEqual(parsePlanCli(['--start','0']),{error:'номер пункта должен быть целым числом больше нуля'});
   assert.deepEqual(parsePlanCli(['--start']),{error:'после --start нужен номер пункта'});
   assert.deepEqual(parsePlanCli(['--что-то']),{error:'неизвестная команда: --что-то'});
+});
+
+test('статус пункта догоняет статус задачи',()=>{
+  const items=[
+    {item_id:'plan_a',number:1,status:'working',task_report_id:'bug_1',task_status:'released'},
+    {item_id:'plan_b',number:2,status:'working',task_report_id:'bug_2',task_status:'archived'},
+    {item_id:'plan_c',number:3,status:'working',task_report_id:'bug_3',task_status:'checking'},
+    // Убранный пункт не воскресает: владелец уже решил, что этого не будет.
+    {item_id:'plan_d',number:4,status:'dropped',task_report_id:'bug_4',task_status:'released'},
+    // Пункт без задачи не трогаем: догонять нечего.
+    {item_id:'plan_e',number:5,status:'planned'},
+  ];
+  assert.deepEqual(planStatusChanges(items),[
+    {item_id:'plan_a',number:1,status:'done'},
+    {item_id:'plan_b',number:2,status:'planned'},
+  ]);
+});
+
+test('пожелание не берут ни разборщик, ни служба работы',()=>{
+  // Пожелание — не жалоба (договор §9). Если бы эти выборки не исключали
+  // kind='plan', разборщик искал бы причину поломки в «хочу вот так», а
+  // служба работы поднимала бы сессию по пожеланию.
+  const read=name=>readFileSync(new URL(`./${name}`,import.meta.url),'utf8');
+  assert.match(read('bug-work.mjs'),/AND b\.kind<>'plan'/);
+  assert.match(read('bug-diagnose.mjs'),/AND kind<>'plan'/);
 });
