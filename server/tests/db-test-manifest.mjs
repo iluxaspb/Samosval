@@ -15,7 +15,7 @@ const unitFiles = [
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'change-feed-db', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-events', 'bug-events-schema', 'change-feed-db', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -110,6 +110,14 @@ const consumersByFile = {
   ],
   "auth-local": [],
   "bug-rules": [],
+  "bug-events": [
+    "tests/bug-events.test.mjs:db-env",
+    "tests/bug-events.test.mjs:pg"
+  ],
+  "bug-events-schema": [
+    "tests/bug-events-schema.test.mjs:db-env",
+    "tests/bug-events-schema.test.mjs:pg"
+  ],
   "change-feed": [],
   "change-feed-db": [
     "scripts/apply-migrations.mjs:pg",
