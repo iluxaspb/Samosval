@@ -59,7 +59,10 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // миграция 042, шаг 7 плана прозрачности).
   // 127 = 126 + the bug group storage root (миграция 044, склейка жалоб в одну
   // задачу).
-  assert.equal(discovery.roots.length, 127);
+  // 128 = 127 + the bug group actions root (задача 5: действия по всей группе
+  // и «Разделить»).
+  assert.equal(discovery.roots.length, 128);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-groups-schema.test.mjs'));
