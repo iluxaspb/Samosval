@@ -1,11 +1,16 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
 import {readChat,postChat,deleteChat,markChatRead} from '../src/chat-store.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Хранилище общего чата на живой базе: отправка, идемпотентный повтор,
 // непрочитанное, права и удаление вместе с вложениями.
 const rid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 const ws=process.env.WORKSPACE_ID||'main_workspace';
 
 test('chat-store: отправка, повтор без дубля, непрочитанное, права и удаление',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ // На изолированном стенде цель клонируется из шаблона S24, а таблицы чата
+ // появляются только в 049: доводим схему привилегированным соединением,
+ // которое выдаёт стенд (локально с готовой базой шаг пропускается).
+ if(hasPrivilegedSetup())await applyMigrationsThrough(49);
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const adminUid=rid('chat_admin'),viewerUid=rid('chat_viewer');
  const adminName='Админ Чата',viewerName='Наблюдатель Чата';

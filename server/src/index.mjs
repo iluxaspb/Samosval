@@ -29,6 +29,10 @@ import {submitArchive} from './archive-store.mjs';
 import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
+import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile} from './chat-store.mjs';
+import {writeChatFile,openChatFile,removeChatFile} from './chat-files.mjs';
+import {normalizeChatFile} from './chat-rules.mjs';
+import {pushConfigured,pushPublicKey,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
 import {readGames,submitGame,loadGamesSnapshot,gamesText} from './game-store.mjs';
 import {readAuxiliary,submitAuxiliary,loadAuxiliarySnapshot,auxiliaryText} from './auxiliary-store.mjs';
 import {readActor} from './service-command.mjs';
@@ -130,9 +134,11 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     res.setHeader('Access-Control-Allow-Origin',origin);
     res.setHeader('Vary','Origin');
     res.setHeader('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Samosval-Epoch, X-Samosval-Generation, If-None-Match');
+    // Заголовки загрузки файла чата: тело — сырые байты, а имя, тип и размер
+    // приходят отдельно, чтобы сервер не разбирал multipart.
+    res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Samosval-Epoch, X-Samosval-Generation, If-None-Match, X-Chat-File-Id, X-Chat-File-Name, X-Chat-File-Mime, X-Chat-File-Bytes');
     res.setHeader('Access-Control-Max-Age','600');
-    res.setHeader('Access-Control-Expose-Headers','X-Samosval-Epoch, X-Samosval-Generation, ETag');
+    res.setHeader('Access-Control-Expose-Headers','X-Samosval-Epoch, X-Samosval-Generation, ETag, Content-Disposition');
   }
   const requestUrl=new URL(req.url||'/', 'http://localhost');
   const path=requestUrl.pathname;
@@ -422,6 +428,106 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readBatches(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
     catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] batches failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Общий чат бригады (спецификация 2026-12-02). Чтение — право tab_chat,
+  // отправка — chat_write; проверяет само хранилище, чтобы правило не
+  // разъехалось между маршрутом и модулем.
+  if(path==='/api/v1/chat'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      const raw=Number(requestUrl.searchParams.get('limit'));
+      const data=await readChat(pool,uid,{after:requestUrl.searchParams.get('after'),limit:Number.isInteger(raw)?raw:undefined});
+      // Публичный ключ VAPID нужен клиенту для подписки на push. Нет ключей —
+      // null: чат работает, кнопка уведомлений покажет «не настроено».
+      return send(res,200,{...data,pushPublicKey:pushPublicKey()});
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] read failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/chat/messages'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      const message=await postChat(pool,uid,await readJson(req));
+      // Уведомление не задерживает ответ на отправку: рассылка идёт фоном, а
+      // её ошибки уже обработаны внутри deliverChatPush.
+      deliverChatPush(pool,message).catch(()=>{});
+      return send(res,200,{outcome:'confirmed',message});
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] send failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/chat/messages/delete'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      const body=await readJson(req);
+      const result=await deleteChat(pool,uid,body?.id);
+      // Файл убирается с диска, только когда на него больше никто не ссылается:
+      // это уже посчитал deleteChat.
+      for(const sha256 of result.files)await removeChatFile(sha256);
+      return send(res,200,{outcome:'confirmed',deleted:true});
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] delete failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/chat/read'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      const body=await readJson(req);
+      return send(res,200,{outcome:'confirmed',...await markChatRead(pool,uid,body?.at)});
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] read mark failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Загрузка файла: тело — сырые байты, имя/тип/размер в заголовках. Имя
+  // приходит в percent-encoding (в заголовке допустима только latin-1).
+  if(path==='/api/v1/chat/files'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(String(req.headers['content-type']||'').split(';')[0].trim().toLowerCase()!=='application/octet-stream')return send(res,415,{error:'unsupported-media-type'});
+      let name=String(req.headers['x-chat-file-name']||'');
+      try{name=decodeURIComponent(name);}catch{/* оставляем как есть, проверит normalizeChatFile */}
+      // Проверяем заголовки до чтения тела: неверный запрос не должен
+      // заставить сервер принять 50 МБ в никуда.
+      const declared=normalizeChatFile({id:String(req.headers['x-chat-file-id']||''),name,mime:String(req.headers['x-chat-file-mime']||''),bytes:Number(req.headers['x-chat-file-bytes'])});
+      const saved=await writeChatFile(req,{bytes:declared.bytes});
+      const file=await registerChatFile(pool,uid,{...declared,sha256:saved.sha256});
+      return send(res,200,file);
+    }catch(e){
+      if(['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET','ERR_STREAM_DESTROYED'].includes(e?.code))return send(res,400,{error:'incomplete-upload'});
+      const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;
+      if(status===500)console.error('[chat-api] upload failed',e?.code||e?.name||'unknown');
+      return send(res,status,{error:status===500?'server-error':e.code||e.message});
+    }
+  }
+  // Файл отдаётся потоком, без чтения в память. inline — чтобы фото
+  // открывалось в браузере, ?download=1 — чтобы сохранить документ.
+  if(path.startsWith('/api/v1/chat/files/')&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      let id='';
+      try{id=decodeURIComponent(path.slice('/api/v1/chat/files/'.length));}catch{return send(res,400,{error:'invalid-chat-file'});}
+      const meta=await readChatFile(pool,uid,id);
+      const file=await openChatFile(meta.sha256);
+      if(!file)return send(res,404,{error:'chat-file-not-found'});
+      const disposition=requestUrl.searchParams.get('download')==='1'?'attachment':'inline';
+      res.writeHead(200,{
+        'Content-Type':meta.mime,
+        'Content-Length':file.size,
+        // Содержимое адресуется sha256 и не меняется: кэш безопасен.
+        'Cache-Control':'private, max-age=86400',
+        'Content-Disposition':disposition+"; filename*=UTF-8''"+encodeURIComponent(meta.name),
+      });
+      file.stream.pipe(res);
+      return;
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] download failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/chat/push'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      // Без VAPID-ключей чат работает, а уведомления честно выключены.
+      if(!pushConfigured())return send(res,503,{error:'push-disabled'});
+      const body=await readJson(req);
+      if(body?.type==='subscribe')return send(res,200,{outcome:'confirmed',...await subscribePush(pool,uid,body.subscription)});
+      if(body?.type==='unsubscribe')return send(res,200,{outcome:'confirmed',...await unsubscribePush(pool,uid,body.endpoint)});
+      if(body?.type==='test')return send(res,200,{outcome:'confirmed',...await sendTestPush(pool,uid)});
+      return send(res,400,{error:'invalid-chat-push'});
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] push failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/games'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
