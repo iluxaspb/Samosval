@@ -139,7 +139,11 @@
           if (state !== OPEN) return;
           placePanel();
         });
-        headerWatch.observe(header);
+        // Смотрим на внешнюю рамку шапки, а не на содержимое: высота может
+        // вырасти не только от новой строки, но и от padding/рамки — окно
+        // должно уехать вниз в любом случае (по умолчанию ResizeObserver
+        // следит за content-box и такой рост пропустил бы).
+        headerWatch.observe(header, { box: 'border-box' });
         watching = true;
         return;
       } catch (error) {

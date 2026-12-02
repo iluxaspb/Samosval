@@ -32,7 +32,11 @@
      возвращает именно тот экран;
  13. окно подтверждения перекрывает окно чата, Esc при открытом подтверждении
      чат не закрывает; ни одной ошибки страницы (pageerror) и ни одного
-     несобранного модуля.
+     несобранного модуля;
+ 14. сообщение чата (общий #toast) видно поверх окна: в центре тоста верхний
+     элемент — сам тост, а не затемнение окна (правка 1.17.40);
+ 15. окно следует за выросшей шапкой: если #mainHeader стал выше на 40 px,
+     верх панели чата сдвигается вниз на те же ~40 px (правка 1.17.40).
 
 Как устроен стенд:
 
@@ -858,6 +862,84 @@ def main():
             assert not module_failures, 'модули не загрузились: ' + ', '.join(module_failures[:5])
             print('OK 13: подтверждение выше окна чата, Esc его не закрыл; '
                   'ошибок страницы и сборки нет')
+
+            # 14. Сообщение чата видно поверх окна. Пока чат был вкладкой,
+            #     текст вроде «Файл больше 50 МБ» рисовался общим #toast. С
+            #     появлением окна и затемнения тост оказался под завесой и
+            #     выглядел бледным. Теперь он на слое 10075 — выше затемнения
+            #     (10068) и панели (10070), но ниже окон подтверждения (10080).
+            #     Тост намеренно не перехватывает нажатия (pointer-events: none),
+            #     поэтому на время замера включаем попадание и сразу возвращаем
+            #     как было: сами слои от этого не меняются.
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(400)
+            shown = admin_page.evaluate("""() => {
+              if (typeof window.showToastEl !== 'function') return 'нет window.showToastEl';
+              window.showToastEl('Проверка', false);
+              const t = document.getElementById('toast');
+              if (!t) return 'нет #toast';
+              return t.classList.contains('show') ? 'ok' : 'тост не показался';
+            }""")
+            assert shown == 'ok', f'тост не показать: {shown}'
+            # Ждём, пока закончится выезд тоста (0.6 с), иначе его прямоугольник
+            # ещё за верхним краем экрана и elementFromPoint вернул бы null.
+            admin_page.wait_for_timeout(750)
+            toast = admin_page.evaluate("""() => {
+              const t = document.getElementById('toast');
+              const rect = t.getBoundingClientRect();
+              const prev = t.style.pointerEvents;
+              t.style.pointerEvents = 'auto';
+              const hit = document.elementFromPoint(
+                Math.round(rect.left + rect.width / 2),
+                Math.round(rect.top + rect.height / 2));
+              t.style.pointerEvents = prev;
+              return {top: Math.round(rect.top), height: Math.round(rect.height),
+                      hit: hit ? (hit.id || hit.className || hit.tagName) : null,
+                      hitToast: !!(hit && (hit === t || (hit.closest && hit.closest('#toast'))))};
+            }""")
+            admin_page.screenshot(path=str(shots / 'chat-toast.png'))
+            assert toast['height'] > 0 and toast['top'] >= 0, f'тост вне экрана: {toast}'
+            assert toast['hitToast'], f'верхний элемент в центре тоста — не тост: {toast}'
+            print(f"OK 14: тост поверх окна чата — в его центре верхний элемент сам "
+                  f"тост ({toast})")
+
+            # 15. Окно следует за выросшей шапкой. Полоса «Последнее действие»
+            #     появляется внизу #mainHeader и прибавляет 38–66 px. Верх окна
+            #     считается при открытии, поэтому выросшая шапка оказывалась под
+            #     чатом. Теперь chat-window.js следит за #mainHeader через
+            #     ResizeObserver. Здесь шапку растим искусственно на 40 px.
+            def panel_metrics():
+                return admin_page.evaluate("""() => {
+                  const h = document.getElementById('mainHeader');
+                  const p = document.getElementById('chatWindow');
+                  const hb = h.getBoundingClientRect();
+                  return {headerH: Math.round(hb.height),
+                          headerBottom: Math.round(hb.bottom),
+                          panelTop: Math.round(p.getBoundingClientRect().top),
+                          varTop: p.style.getPropertyValue('--chat-window-top').trim()};
+                }""")
+
+            before = panel_metrics()
+            admin_page.evaluate(
+                "() => { document.getElementById('mainHeader').style.paddingBottom = '40px'; }")
+            deadline = time.time() + 2
+            after = panel_metrics()
+            while after['panelTop'] <= before['panelTop'] + 30 and time.time() < deadline:
+                admin_page.wait_for_timeout(100)
+                after = panel_metrics()
+            admin_page.evaluate(
+                "() => { document.getElementById('mainHeader').style.paddingBottom = ''; }")
+            grew = after['panelTop'] - before['panelTop']
+            admin_page.screenshot(path=str(shots / 'chat-follow-header.png'))
+            assert abs(grew - 40) <= 3, \
+                f'окно не сдвинулось за шапкой: {before} → {after} (прирост {grew})'
+            print(f'OK 15: шапка выросла на 40 px — верх окна сдвинулся на {grew} px '
+                  f"({before['panelTop']} → {after['panelTop']})")
+            admin_page.keyboard.press('Escape')
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert not errors, 'ошибки страницы: ' + '; '.join(errors[:5])
+            assert not module_failures, 'модули не загрузились: ' + ', '.join(module_failures[:5])
 
             admin.close()
             viewer.close()

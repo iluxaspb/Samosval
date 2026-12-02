@@ -112,8 +112,9 @@ function stand(options = {}) {
     this.active = false;
     observers.push(this);
   }
-  FakeObserver.prototype.observe = function (target) {
+  FakeObserver.prototype.observe = function (target, options) {
     this.targets.push(target);
+    this.options = options || null;
     this.active = true;
   };
   FakeObserver.prototype.disconnect = function () {
@@ -236,6 +237,12 @@ function stand(options = {}) {
       for (const item of observers) if (item.active) item.callback([{ target: item.targets[0] }], item);
     },
     activeObservers() { return observers.filter(item => item.active).length; },
+    // Параметры наблюдения: окно обязано видеть рост и от padding, и от новой
+    // строки — значит, наблюдает внешнюю рамку, а не только содержимое.
+    observerOptions() {
+      const item = observers.find(entry => entry.active);
+      return item ? item.options : null;
+    },
     // Запасной путь без ResizeObserver: подписки на события окна.
     rootListeners(type) { return (rootListeners[type] || []).length; },
     fireRoot(type, event) { for (const fn of [...(rootListeners[type] || [])]) fn(event || {}); },
@@ -509,6 +516,10 @@ test('шапка выросла при открытом окне — верх о
     // Появилась строка «Последнее действие»: шапка выросла с 90 до 128 px.
     bench.growHeader(128);
 
+    assert.deepEqual(
+      bench.observerOptions(), { box: 'border-box' },
+      'наблюдатель смотрит на внешнюю рамку шапки: рост от padding тоже виден'
+    );
     assert.equal(
       panel.style.getPropertyValue('--chat-window-top'), '136px',
       'верх окна вырос ровно на прирост шапки (128 + 8)'
