@@ -285,7 +285,7 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
   // даже если в ней несколько склеенных жалоб.
   const limit = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : AGENT_CAP;
   const running = tasks.filter(taskRunning);
-  const pending = tasks.filter(task => !taskRunning(task) && !taskClosed(task));
+  const pending = tasks.filter(task => !taskRunning(task) && !taskClosed(task) && !taskReady(task));
   const free = Math.max(0, limit - running.length);
   // Ноль свободных мест — не «потолок по умолчанию»: все ждущие остаются в
   // очереди до следующего прохода (leaseTasks с нулём понял бы его как «не задан»).
@@ -387,9 +387,15 @@ const INTEGRATE_CHECKS = [
   ['python3', ['tools/verify-working-test.py']],
 ];
 
+// Готовые статусы жалобы: отработана и ждёт решения владельца либо уже
+// выпущена. «released» попал сюда потому, что сервер по выпуску сбрасывает
+// work_state в 'idle' — иначе задача итерации навсегда осталась бы «не готовой».
+const DONE_STATUSES = ['ready', 'released'];
+
 // Задача готова к вливанию: все её жалобы отработаны агентом и ждут выпуска.
 function taskReady(task) {
-  return task.reports.every(report => report.work_state === 'done'
+  return task.reports.every(report => (report.work_state === 'done'
+    || DONE_STATUSES.includes(report.status))
     && (report.status === 'ready' || report.status === 'released'));
 }
 
@@ -588,7 +594,8 @@ export async function runCycle(pool, workspace, {
           AND EXISTS (SELECT 1 FROM bug_reports r
                        WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
                          AND r.archived_at IS NULL
-                         AND COALESCE(r.work_state,'idle') NOT IN ('running','done','failed'))
+                         AND COALESCE(r.work_state,'idle') NOT IN ('running','done','failed')
+                         AND r.status NOT IN ('ready','released'))
           AND (SELECT count(DISTINCT COALESCE(NULLIF(btrim(r.group_id),''), r.report_id))
                  FROM bug_reports r
                 WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
@@ -626,7 +633,8 @@ export async function runCycle(pool, workspace, {
           AND NOT EXISTS (SELECT 1 FROM bug_reports r
                            WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
                              AND r.archived_at IS NULL
-                             AND COALESCE(r.work_state,'') NOT IN ('done','failed'))
+                             AND COALESCE(r.work_state,'') NOT IN ('done','failed')
+                             AND r.status NOT IN ('ready','released'))
         ORDER BY b.sliced_at, b.batch_id
         LIMIT 1`,
       [workspace],
