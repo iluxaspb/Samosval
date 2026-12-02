@@ -76,7 +76,17 @@
   // чтобы владелец читал то, что уже загружено, а не пустой экран.
   let offline = false;
   let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null, batches: [], pending: [] };
+  // План на будущее (план 2026-12-02, задача 8): один растущий список пожеланий.
+  // Читается тем же разделом, но живёт отдельной карточкой: в списке жалоб
+  // пожеланий нет вовсе (kind='plan').
+  let plan = { counts: {}, items: [] };
   const expanded = new Set();
+  // Раскрытые пункты плана и свёрнутый хвост «сделано и убрано».
+  const planOpen = new Set();
+  let planDoneOpen = false;
+  let planLoading = false;
+  // Откуда открыта лента «Ход работы»: из плана или из списка жалоб.
+  let eventsFrom = 'list';
   // Раскрытие итераций: последняя (первая в списке) открыта сразу, остальные
   // свёрнуты. Здесь только то, что владелец переключил руками.
   const batchOpen = new Map();
@@ -276,7 +286,10 @@
       const [payload, batches] = await Promise.all([
         api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) +
           '&category=' + encodeURIComponent(categoryFilter) + '&limit=100'),
-        loadBatches()
+        loadBatches(),
+        // Счётчик у кнопки «План на будущее» берётся из самого плана, поэтому
+        // читаем его вместе со списком. Сбой не ломает жалобы: план пустой.
+        loadPlan()
       ]);
       data = {
         worker: payload.worker || null,
@@ -314,6 +327,21 @@
     } catch (error) {
       return { batches: [], pending: [] };
     }
+  }
+
+  // План на будущее: маршрут отдельный, потому что пожелания — не жалобы.
+  // Ошибку не показываем: старый сервер или сбой сети, а список жалоб важнее.
+  async function loadPlan() {
+    try {
+      const payload = await api('GET', '/api/v1/bugs/plan');
+      plan = {
+        counts: payload && payload.counts && typeof payload.counts === 'object' ? payload.counts : {},
+        items: Array.isArray(payload && payload.items) ? payload.items : []
+      };
+    } catch (error) {
+      plan = { counts: {}, items: [] };
+    }
+    return plan;
   }
 
   function hasPainted() {
@@ -499,8 +527,14 @@
     const chip = (key, label, value) => '<button type="button" class="bug-admin-count bug-admin-cat' +
       (key === 'all' ? '' : ' is-' + key) + (categoryFilter === key ? ' is-active' : '') +
       '" data-bug-category="' + esc(key) + '">' + esc(label) + ' · ' + (Number(value) || 0) + '</button>';
+    // «План на будущее» — не фильтр категорий, а отдельный экран: пожелания
+    // в списке жалоб не показываются. Счётчик — сколько пунктов ждут и в работе.
+    const planLive = (Number(plan.counts.planned) || 0) + (Number(plan.counts.working) || 0);
+    const planChip = '<button type="button" class="bug-admin-count bug-admin-cat is-plan"' +
+      ' data-bug-category="plan"' +
+      ' title="Пожелания на будущее: один растущий список">План на будущее · ' + planLive + '</button>';
     return '<div class="bug-admin-counts bug-admin-categories">' + chip('all', 'Все', total) +
-      CATEGORY_ORDER.map(key => chip(key, CATEGORY_LABELS[key], counts[key])).join('') + '</div>';
+      CATEGORY_ORDER.map(key => chip(key, CATEGORY_LABELS[key], counts[key])).join('') + planChip + '</div>';
   }
 
   function techHtml(report) {
@@ -1045,6 +1079,8 @@
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    // Открыт план — рисуем его: опрос обновляет и карточку плана.
+    if (view === 'plan') { paintPlan(); return; }
     // Открыта лента — её рисует bug-events-view.js: опрос списка не должен
     // стирать экран и сбрасывать выбранный фильтр.
     if (view !== 'list') return;
@@ -1079,11 +1115,176 @@
     if (retry) retry.onclick = () => { void load(); };
   }
 
+  // ===================== экран «План на будущее» =====================
+  //
+  // Пожелания копятся в один список: пришло новое — оно либо дополнило пункт,
+  // либо стало новым. Здесь одна карточка на весь план (договор, раздел 9):
+  // номер и краткая формулировка, под ней «экран · просили · сообщений».
+  // Нажатие раскрывает полный текст и исходные сообщения; у пункта без задачи
+  // есть «Приступить» — она создаёт обычную задачу службы жалоб.
+  const PLAN_SCREENS = Object.freeze({
+    line: 'Линия', report: 'Сводка', archive: 'Архив', trucks: 'База',
+    analytics: 'Аналитика', chat: 'Чат', backup: 'Резерв', admin: 'Админ',
+    tabel: 'Табель', server: 'Сервер', other: 'Другое'
+  });
+  const PLAN_LIVE = Object.freeze(['planned', 'working']);
+
+  function messagesWord(count) {
+    const tens = count % 100;
+    const ones = count % 10;
+    if (tens >= 11 && tens <= 14) return 'сообщений';
+    if (ones === 1) return 'сообщение';
+    if (ones >= 2 && ones <= 4) return 'сообщения';
+    return 'сообщений';
+  }
+
+  function planScreen(screen) {
+    const code = String(screen || '');
+    return PLAN_SCREENS[code] || code;
+  }
+
+  // Исходные сообщения пункта: кто, когда и что написал. План только копится,
+  // поэтому старые формулировки не теряются — владелец читает их все.
+  function planSourcesHtml(sources) {
+    return sources.map(source => {
+      if (!source || typeof source !== 'object') return '';
+      const who = String(source.author_name || '').trim() || 'без имени';
+      const number = Number(source.number) > 0 ? '№' + Number(source.number) + ' · ' : '';
+      return '<div class="bug-plan-source">' +
+        '<div class="bug-admin-meta"><b>' + esc(number + who) + '</b> · ' + esc(dateTime(timeOf(source.at))) + '</div>' +
+        '<div class="bug-admin-text">' + esc(String(source.text || '')) + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  function planItemHtml(item, quiet) {
+    const id = String(item && item.item_id || '');
+    const number = Number(item && item.number) || 0;
+    const status = String(item && item.status || 'planned');
+    const title = String(item && item.title || '');
+    const sources = Array.isArray(item && item.sources) ? item.sources : [];
+    const open = planOpen.has(id);
+    const screen = planScreen(item && item.screen);
+    const names = [...new Set(sources
+      .map(source => String(source && source.author_name || '').trim())
+      .filter(Boolean))];
+    // Краткая строка под пунктом: где, кто просил и сколько сообщений влилось.
+    const meta = [
+      screen ? 'экран: ' + screen : '',
+      names.length ? 'просили: ' + names.join(', ') : '',
+      sources.length ? sources.length + ' ' + messagesWord(sources.length) : ''
+    ].filter(Boolean).join(' · ');
+    const task = Number(item && item.task_number) > 0 ? '№' + Number(item.task_number) : '';
+    const state = status === 'working' ? 'в работе' + (task ? ' · ' + task : '')
+      : status === 'done' ? 'сделано'
+        : status === 'dropped' ? 'убрано' : '';
+    const head = '<button type="button" class="bug-plan-item__head" data-bug-plan-toggle="' + esc(id) + '"' +
+      ' aria-expanded="' + (open ? 'true' : 'false') + '">' +
+      '<span class="bug-plan-item__num">' + number + '.</span>' +
+      '<span class="bug-plan-item__title">' + esc(title) + '</span>' +
+      (state ? '<span class="bug-plan-item__state">' + esc(state) + '</span>' : '') +
+      '<span class="bug-plan-item__chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+      '</button>';
+    // «Приступить» — только у пункта без задачи: у идущего уже есть своя работа,
+    // второй задачи из того же пункта быть не должно.
+    const action = quiet || status !== 'planned' ? ''
+      : '<div class="bug-plan-item__act">' +
+        '<button type="button" class="btn btn-quick btn-small" data-bug-plan-start="' + esc(id) + '"' +
+        ' data-bug-plan-name="' + esc(title) + '">Приступить</button></div>';
+    const body = '<div class="bug-plan-item__body"' + (open ? '' : ' hidden') + '>' +
+      (item && item.detail ? '<div class="bug-admin-text">' + esc(String(item.detail)) + '</div>' : '') +
+      (task ? '<div class="bug-admin-meta">к задаче ' + esc(task) + '</div>' : '') +
+      (sources.length ? planSourcesHtml(sources) : '<div class="bug-admin-meta">Исходных сообщений нет.</div>') +
+      '</div>';
+    return '<div class="bug-plan-item is-' + esc(status) + '">' +
+      head +
+      (meta ? '<div class="bug-plan-item__meta">' + esc(meta) + '</div>' : '') +
+      action + body +
+      '</div>';
+  }
+
+  // Сделанное и убранное — свёрнутый хвост: план только копится, ничего не
+  // исчезает, но и не мешает читать то, что впереди.
+  function planDoneHtml(items) {
+    if (!items.length) return '';
+    return '<div class="bug-plan-done">' +
+      '<button type="button" class="bug-plan-done__head" data-bug-plan-done="1"' +
+      ' aria-expanded="' + (planDoneOpen ? 'true' : 'false') + '">' +
+      '<span>Сделано и убрано (' + items.length + ')</span>' +
+      '<span aria-hidden="true">' + (planDoneOpen ? '▾' : '▸') + '</span></button>' +
+      '<div class="bug-plan-done__list"' + (planDoneOpen ? '' : ' hidden') + '>' +
+      items.map(item => planItemHtml(item, true)).join('') +
+      '</div></div>';
+  }
+
+  function planHtml(source) {
+    const payload = source && typeof source === 'object' ? source : {};
+    const counts = payload.counts && typeof payload.counts === 'object' ? payload.counts : {};
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const byNumber = (a, b) => (Number(a && a.number) || 0) - (Number(b && b.number) || 0);
+    const live = items.filter(item => PLAN_LIVE.includes(String(item && item.status || 'planned'))).sort(byNumber);
+    const closed = items.filter(item => !PLAN_LIVE.includes(String(item && item.status || 'planned'))).sort(byNumber);
+    const total = live.length + closed.length;
+    const working = Number(counts.working) || 0;
+    const done = Number(counts.done) || 0;
+    return '<div class="bug-plan-card">' +
+      '<div class="bug-plan-head">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-plan-back="1">← Жалобы</button>' +
+      '<span class="bug-plan-title">ПЛАН НА БУДУЩЕЕ</span>' +
+      '</div>' +
+      '<div class="bug-plan-sum">всего ' + total + ' · в работе ' + working + ' · сделано ' + done + '</div>' +
+      (live.length
+        ? live.map(item => planItemHtml(item, false)).join('')
+        : '<div class="bug-admin-note">Пожеланий пока нет. Поставьте галочку «Это не жалоба, а план на будущее» в окне 🐞.</div>') +
+      planDoneHtml(closed) +
+      '</div>';
+  }
+
+  function paintPlan() {
+    const host = document.getElementById('bugAdminRoot');
+    if (!host || view !== 'plan') return;
+    // Пока план не пришёл, честно говорим «загружаю», а не «пожеланий нет»:
+    // иначе первый кадр врёт, что план пуст.
+    const empty = !plan.items.length;
+    const body = empty && planLoading
+      ? '<div class="bug-admin-note">Загружаю план…</div>'
+      : planHtml(plan);
+    host.innerHTML = '<div class="bug-admin">' + barHtml() + body + '</div>';
+    bind(host);
+  }
+
+  // Открыть план: свой экран, как лента «Ход работы». Данные перечитываем
+  // сразу — карточка должна быть свежей, а не с прошлого опроса.
+  function openPlan() {
+    view = 'plan';
+    planLoading = !plan.items.length;
+    paintPlan();
+    void loadPlan().then(() => {
+      planLoading = false;
+      if (view === 'plan') paintPlan();
+    });
+  }
+
+  function closePlan() {
+    view = 'list';
+    void load();
+  }
+
+  // «Приступить»: обычная операция службы жалоб, только адресуется пунктом
+  // плана. Двойное нажатие не создаст вторую задачу — квитанция по id.
+  async function runPlanStart(itemId, title) {
+    if (!itemId) return;
+    const name = title ? '«' + title + '»' : 'пункт плана';
+    if (!(await ask('Приступить к пункту ' + name + '?\nСоздастся обычная задача службы жалоб: разбор → работа → ваше решение о выпуске.'))) return;
+    await operation('plan.start', { itemId: itemId }, 'Взято в работу: ' + (title || 'пункт плана'));
+  }
+
   // ===================== экран «Ход работы» =====================
 
   function openEvents() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    eventsFrom = view;
     const events = root.SamosvalBugEvents;
     if (!events || typeof events.mount !== 'function') return;
     view = 'events';
@@ -1094,6 +1295,13 @@
   }
 
   function closeEvents() {
+    // Из плана лента открывается редко, но «назад» должно возвращать туда,
+    // откуда пришли: иначе владелец теряет карточку плана.
+    if (view === 'events' && eventsFrom === 'plan') {
+      view = 'plan';
+      paintPlan();
+      return;
+    }
     view = 'list';
     void load();
   }
@@ -1176,6 +1384,9 @@
       else if (code === 'bug-batch-closed') fail('Итерация уже закрыта для добавления');
       else if (code === 'bug-batch-not-found') fail('Итерация не найдена — лента обновлена');
       else if (code === 'bug-report-not-ready') fail('Жалоба ещё не проверена или уже в другой итерации');
+      // Пункт плана уже взяли в работу (или он пропал): карточка перечитывается,
+      // второй задачи из того же пункта не будет.
+      else if (String(code || '').startsWith('bug-plan')) fail('Пункт плана уже изменился — карточка обновлена');
       else fail('Не сохранено: ' + (error && error.message ? error.message : 'ошибка'));
       await load();
     }
@@ -1306,8 +1517,29 @@
       const batchAddRun = target.closest('[data-batch-add-run]');
       if (batchAddRun) { void runBatchAdd(batchAddRun.dataset.batchAddRun); return; }
       if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
+      // План на будущее: свой экран, раскрытие пункта, свёрнутый хвост и
+      // «Приступить». Проверяем до общих действий — у плана свои данные.
+      if (target.closest('[data-bug-plan-back]')) { closePlan(); return; }
+      if (target.closest('[data-bug-plan-done]')) { planDoneOpen = !planDoneOpen; paintPlan(); return; }
+      const planToggle = target.closest('[data-bug-plan-toggle]');
+      if (planToggle) {
+        const id = planToggle.dataset.bugPlanToggle;
+        if (planOpen.has(id)) planOpen.delete(id); else planOpen.add(id);
+        paintPlan();
+        return;
+      }
+      const planStart = target.closest('[data-bug-plan-start]');
+      if (planStart) { void runPlanStart(planStart.dataset.bugPlanStart, planStart.dataset.bugPlanName || ''); return; }
       const categoryButton = target.closest('[data-bug-category]');
-      if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
+      if (categoryButton) {
+        const key = categoryButton.dataset.bugCategory || 'all';
+        // «План на будущее» — не фильтр категорий, а отдельная карточка:
+        // в списке жалоб пожеланий нет вовсе.
+        if (key === 'plan') { openPlan(); return; }
+        categoryFilter = key;
+        void load();
+        return;
+      }
       const valueButton = target.closest('[data-bug-value]');
       if (valueButton) { editor.value = Number(valueButton.dataset.bugValue) || 0; paint(); return; }
       const run = target.closest('[data-bug-run]');
@@ -1422,6 +1654,9 @@
     batchesHtml: batchesHtml,
     // Подпись вида события ленты по-русски (часть 3): «нужно обновление»,
     // «обновление готово». Пустая строка — вид без своей подписи.
-    eventKindLabel: eventKindLabel
+    eventKindLabel: eventKindLabel,
+    // Карточка плана: юнит-тест рисует её без DOM и проверяет нумерацию,
+    // «в работе · №14» и свёрнутый хвост сделанного.
+    planHtml: planHtml
   });
 })(typeof window !== 'undefined' ? window : globalThis);

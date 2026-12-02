@@ -814,3 +814,59 @@ test('план без сети ждёт в той же очереди и ухо�
   assert.equal(requests.length, 0, 'сам по себе fitBody ничего не отправляет');
 });
 
+test('в админке есть отдельная категория «План на будущее»', () => {
+  assert.match(adminSource, /data-bug-category="plan"/, 'кнопка-категория плана');
+  assert.match(adminSource, /План на будущее/, 'подпись кнопки');
+  assert.match(adminSource, /plan\.start/, 'кнопка «Приступить» шлёт операцию плана');
+  assert.match(adminSource, /\/api\/v1\/bugs\/plan/, 'план читается своим маршрутом');
+});
+
+test('карточка плана: нумерация, «в работе · №14» и кнопка «Приступить»', () => {
+  const html = admin.SamosvalBugAdmin.planHtml({
+    counts: { planned: 2, working: 1, done: 1, dropped: 0 },
+    items: [
+      { item_id: 'plan_' + '1'.repeat(32), number: 1, title: 'Липкая шапка в табеле',
+        detail: 'Шапка должна оставаться на месте при прокрутке', screen: 'tabel',
+        status: 'planned', sources: [
+          { number: 3, author_name: 'Илья', text: 'Хочу липкую шапку', at: Date.parse('2026-12-02T10:00:00') },
+          { number: 4, author_name: 'Пётр', text: 'Шапка уезжает', at: Date.parse('2026-12-02T11:00:00') }
+        ] },
+      { item_id: 'plan_' + '2'.repeat(32), number: 2, title: 'Печать листка после смены',
+        detail: '', screen: 'line', status: 'working', task_report_id: 'bug_' + 'f'.repeat(32),
+        task_number: 14, task_status: 'working', sources: [] },
+      { item_id: 'plan_' + '3'.repeat(32), number: 3, title: 'Своя иконка на iPhone',
+        detail: '', screen: 'line', status: 'done', task_number: 9, sources: [] }
+    ]
+  });
+  assert.match(html, /ПЛАН НА БУДУЩЕЕ/, 'заголовок карточки');
+  assert.match(html, /1\./, 'пункт под номером 1');
+  assert.match(html, /Липкая шапка в табеле/, 'краткая формулировка пункта');
+  assert.match(html, /экран: Табель/, 'экран по-русски, а не кодом');
+  assert.match(html, /просили: Илья, Пётр/, 'кто просил — по именам');
+  assert.match(html, /2 сообщения/, 'сколько сообщений влилось');
+  assert.match(html, /Приступить/, 'у пункта без задачи есть кнопка');
+  assert.match(html, /в работе · №14/, 'у пункта с задачей виден её номер');
+  assert.match(html, /data-bug-plan-start="plan_/, 'кнопка знает свой пункт');
+  assert.doesNotMatch(html, /data-bug-plan-start="plan_2/, 'у пункта в работе кнопки нет');
+  assert.match(html, /Сделано и убрано \(1\)/, 'сделанное свёрнуто в отдельный блок');
+  assert.match(html, /Шапка должна оставаться на месте/, 'разворот пункта показывает полный текст');
+  assert.match(html, /Хочу липкую шапку/, 'исходные сообщения доступны');
+});
+
+test('пустой план говорит словами, а не пустым экраном', () => {
+  const html = admin.SamosvalBugAdmin.planHtml({ counts: {}, items: [] });
+  assert.match(html, /ПЛАН НА БУДУЩЕЕ/, 'заголовок остаётся');
+  assert.match(html, /Пока пусто|пожеланий пока нет/i, 'пустой план объяснён');
+});
+
+test('стили карточки плана — на переменных темы', () => {
+  assert.match(css, /\.bug-plan-card/, 'карточка плана');
+  assert.match(css, /\.bug-plan-item/, 'пункт плана');
+  assert.match(css, /\.bug-plan-item\.is-working/, 'пункт в работе выделен');
+  assert.match(css, /\.bug-plan-done/, 'свёрнутый блок сделанного');
+  const item = /\.bug-plan-item\s*\{([^}]*)\}/.exec(css);
+  assert.ok(item, 'правило пункта');
+  assert.match(item[1], /var\(--/, 'цвета из темы');
+  assert.doesNotMatch(css.slice(css.indexOf('.bug-plan-card')), /#[0-9a-fA-F]{3,6}/,
+    'жёстких цветов в стилях плана нет — иначе светлая тема ломается');
+});

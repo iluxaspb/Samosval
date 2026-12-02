@@ -536,3 +536,100 @@ body.tabel-open .bug-report-fab {
 .bug-admin-question__title { font-size: 12px; font-weight: 700; color: var(--warning); }
 .bug-admin-question__text { margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--text); }
 .bug-admin-question__hint { margin-top: 5px; font-size: 11px; color: var(--muted); }
+
+/* ===== План на будущее (план 2026-12-02, задачи 7–8) =====
+   Одна карточка на весь план: пункты плотным списком, номер и краткая
+   формулировка в строку, под ней мелким «экран · просили · сообщений».
+   Пожелание — не жалоба: у пункта нет вердикта и шагов, поэтому и оформление
+   проще. Цвета только из темы: в тёмной теме карточка остаётся читаемой. */
+.bug-plan-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bug-plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bug-plan-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; }
+.bug-plan-sum { font-size: 11px; line-height: 1.35; color: var(--muted); }
+.bug-plan-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+}
+/* Пункт в работе выделен рамкой: видно, что по нему уже есть задача. */
+.bug-plan-item.is-working { border-color: var(--warning); }
+.bug-plan-item.is-done,
+.bug-plan-item.is-dropped { border-style: dashed; }
+.bug-plan-item__head {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bug-plan-item__head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-plan-item__num { flex: 0 0 auto; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bug-plan-item__title { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.bug-plan-item__state { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: var(--warning); white-space: nowrap; }
+.bug-plan-item__chevron { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+/* Строка «экран · просили · сообщений» — мелкая и приглушённая: это справка,
+   а не главное. Числа держатся со словами неразрывным пробелом. */
+.bug-plan-item__meta { padding: 0 10px 6px; font-size: 11px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.bug-plan-item__act { padding: 0 10px 8px; }
+.bug-plan-item__act .btn { min-height: 40px; }
+.bug-plan-item__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.bug-plan-item__body[hidden] { display: none; }
+/* Исходное сообщение — как участник группы жалоб: слева тонкая линия,
+   сверху автор и дата. */
+.bug-plan-source {
+  padding: 6px 8px;
+  border-left: 2px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  background: var(--card);
+}
+.bug-plan-source .bug-admin-meta b { color: var(--text); }
+/* Сделанное и убрано: свёрнутый хвост плана. Пункты внутри — приглушённые,
+   без кнопок: план только копится, но не мешает читать то, что впереди. */
+.bug-plan-done { border-top: 1px solid var(--border); padding-top: 6px; }
+.bug-plan-done__head {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bug-plan-done__head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-plan-done__list { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.bug-plan-done__list[hidden] { display: none; }
+.bug-plan-done .bug-plan-item { background: var(--card); }
+.bug-plan-done .bug-plan-item__title { font-weight: 500; color: var(--muted); }
+.bug-plan-done .bug-plan-item__state { color: var(--muted); }
+/* Кнопка-категория плана: стоит рядом с категориями жалоб, но это отдельный
+   экран. Цвет — как у «предложения»: план и есть пожелания. */
+.bug-admin-cat.is-plan { color: var(--violet); }
