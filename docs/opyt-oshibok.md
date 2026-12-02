@@ -1994,3 +1994,17 @@ DB-прогон) и обновить счётчик в `migration-registry.test.
 `v2-shift-join-db` 13/13, `v2-shift-access` 14/14,
 `working-test/source/core/*.test.mjs` 826 pass, `tests/tabel-v2/*.test.mjs`
 205 pass.
+
+**Выпуск 1.17.16 (итог).** Сборка `44c544736c769f11`, сайт канала `de97c94`.
+Тестовый API пересобран из ветки: образ `samosval-working-test:1.17.16-44c544736c769f11`,
+контейнер `samosval-api-working-test` заменён (старый сохранён как
+`samosval-api-working-test-prev-1.17.13`, остановлен). В базе канала
+`samosval_test_clean` применены миграции 040–044 через `scripts/apply-migrations.mjs`
+(итог: применено 5, пропущено 36), триггер `enforce_shift_member_role` содержит
+`admin`. Резервная копия до выпуска:
+`/home/iluxa/samosval-db-backups/samosval_test_clean-20261202-0400.dump` (40 МБ).
+Живые `version.json` = 1.17.16 / `44c544736c769f11`, `build-manifest.json`
+(канал `working-1.17.16`, 151 ресурс) и `sw-working-test.js` совпали, 151 SHA-256
+сошёлся, страница в Chromium 393×852 открылась без ошибок страницы и запросов.
+`GET /api/v2/shifts/{id}/member-rights` без входа — 401 (маршрут есть, доступ
+закрыт), раньше на этот маршрут шёл 400 invalid-command после входа.
