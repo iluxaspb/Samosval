@@ -9,13 +9,16 @@
 
   1. вход в приложение и открытие чата нажатием на плавающую иконку: окно,
      лента и поле ввода на месте;
-  1б. полоса открытых смен под окном не перекрывает поле ввода и «Отправить»;
+  1б. окно лежит поверх полосы открытых смен: поле ввода, текст и «Отправить»
+     целиком внутри панели и кликабельны;
   1в. выросшая шапка не накрывает заголовок окна чата;
   2. отправка текста — сообщение появляется в ленте и есть на сервере;
   3. отправка PNG — превью в ленте, файл скачивается с сервера байт в байт;
   4. файл 52 428 801 байт — понятная ошибка, на диске сервера мусора не остаётся;
-  5. второй пользователь-наблюдатель — цифра непрочитанного на иконке, нет поля
-     ввода, сервер отвечает 403 на попытку отправки;
+  5. второй пользователь-наблюдатель — точная цифра непрочитанного на иконке,
+     нет поля ввода, сервер отвечает 403 на попытку отправки;
+  5б. новое сообщение при закрытом окне растит цифру на иконке без открытия
+     чата, а автору своё сообщение счётчик не увеличивает;
   6. удаление своего сообщения через окно подтверждения;
   7. нет связи с API — понятная ошибка и сохранённый текст в поле ввода;
   8. плавающая иконка чата видна на «Линии», перетаскивается и запоминает
@@ -411,14 +414,14 @@ def main():
             admin_page.screenshot(path=str(shots / 'chat-window.png'))
             print('OK 1: вход и окно чата открылись нажатием на иконку')
 
-            # 1б. Полоса открытых смен не перекрывает поле ввода. На живом
-            # канале 1.17.24 при двух открытых сменах полоса (fixed, ~53 px над
-            # нижним меню) накрывала кнопку «Отправить» — отправлять было нельзя.
-            # Теперь окно чата лежит поверх полосы (слой 10070 против 10060),
-            # поэтому проверяем не «до какого пикселя», а что поле ввода, текст и
-            # кнопка целиком внутри панели и в этих точках на экране именно они.
-            # Стенд полосу сам не рисует, состояние задаётся явно: класс и высоту
-            # пишет 43-shift-selector.js, здесь они те же.
+            # 1б. Поле ввода целиком внутри окна и кликабельно. На живом канале
+            # 1.17.24 полоса открытых смен (fixed, ~53 px над нижним меню)
+            # накрывала кнопку «Отправить» — отправлять было нельзя. Теперь окно
+            # чата лежит поверх полосы (слой 10070 против 10060), поэтому
+            # проверяем не «до какого пикселя», а что поле ввода, текст и кнопка
+            # целиком внутри панели и в их центрах на экране именно они.
+            # Состояние «две смены открыты» задаётся явно, как его пишет
+            # 43-shift-selector.js: полоса не должна вернуть старый дефект.
             strip = admin_page.evaluate("""() => {
               document.body.classList.add('shift-strip-open');
               document.body.style.setProperty('--shift-strip-h', '53px');
@@ -446,8 +449,8 @@ def main():
             assert strip['composerInside'] and strip['textInside'] and strip['sendInside'], \
                 f'поле ввода вылезло за пределы окна: {strip}'
             assert strip['textHit'] and strip['sendHit'], \
-                f'поле ввода или «Отправить» накрыты полосой смен: {strip}'
-            print(f'OK 1б: полоса смен под окном, поле ввода целиком в окне ({strip})')
+                f'поле ввода или «Отправить» не кликаются: {strip}'
+            print(f'OK 1б: поле ввода целиком в окне и кликабельно, полоса смен под ним ({strip})')
 
             # 1в. Бегущая строка «Последнее действие» появляется уже после
             # открытия окна и растит шапку на 38–66 px. Панель окна стоит выше
@@ -545,7 +548,8 @@ def main():
                 assert after == before, f'на диске появился мусор: {set(after) - set(before)}'
             print(f'OK 4: {OVER_LIMIT} Б отклонены ({status}), мусора на диске нет')
 
-            # 5. Наблюдатель: точка непрочитанного, нет поля ввода, 403 на отправку.
+            # 5. Наблюдатель: точная цифра непрочитанного, нет поля ввода,
+            #    403 на отправку.
             viewer = browser.new_context(viewport={'width': 393, 'height': 852},
                                          is_mobile=True, has_touch=True,
                                          ignore_https_errors=True)
@@ -554,12 +558,18 @@ def main():
             login(viewer_page, args.viewer_email, args.viewer_password)
             assert wait_until(lambda: viewer_page.locator('#chatBubble').is_visible(), timeout=10), \
                 'наблюдатель не видит плавающую иконку чата'
-            # Непрочитанное у наблюдателя теперь цифра на самой иконке.
+            # Непрочитанное у наблюдателя — цифра на самой иконке. Сверяем её с
+            # сервером: сколько чужих сообщений после отметки прочтения, столько
+            # и должно быть на иконке (цифра — не «сколько-то», а точное число).
             badge = viewer_page.locator('#chatBubbleCount')
             assert wait_until(lambda: badge.is_visible(), timeout=20), \
                 'нет цифры непрочитанного на иконке у наблюдателя'
             number = badge.inner_text().strip()
-            assert number.isdigit() and int(number) >= 1, f'на иконке не число: {number!r}'
+            expected = api.chat(viewer_token)['unread']
+            assert number.isdigit(), f'на иконке не число: {number!r}'
+            assert int(number) == expected, \
+                f'на иконке {number}, а сервер считает {expected} непрочитанных'
+            assert expected >= 1, 'у наблюдателя нет непрочитанных — проверять нечего'
             viewer_page.screenshot(path=str(shots / 'chat-viewer-badge.png'))
             viewer_page.locator('#chatBubble').click()
             viewer_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
@@ -572,7 +582,44 @@ def main():
                                  {'id': 'msg_qa_viewer_denied', 'text': 'нельзя'})
             assert status == 403, f'наблюдателю разрешили писать: HTTP {status}'
             viewer_page.screenshot(path=str(shots / 'chat-viewer.png'))
-            print(f'OK 5: наблюдатель — цифра {number} на иконке, только чтение, сервер 403')
+            print(f'OK 5: наблюдатель — цифра {number} на иконке (как на сервере), '
+                  'только чтение, сервер 403')
+
+            # 5б. Живая цифра: новое сообщение при закрытом окне растит счётчик
+            #     на иконке, окно при этом не открывается. Пишет админ через API
+            #     (наблюдателю сервер писать не даёт — это проверено выше), а
+            #     смотрит наблюдатель: своё сообщение автору счётчик не растит,
+            #     сервер считает только чужие (chat-store.mjs: author_uid<>uid).
+            #     Окно наблюдателя сворачиваем — иначе иконки на экране нет.
+            viewer_page.click('#chatCollapse')
+            viewer_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert wait_until(lambda: not badge.is_visible()), 'цифра не погасла после прочтения'
+            if viewer_page.evaluate("() => document.visibilityState") != 'visible':
+                viewer_page.bring_to_front()
+            # Сколько непрочитанных у наблюдателя сейчас: открытое окно отметило
+            # всё прочитанным, поэтому ждём ноль и от него считаем прирост.
+            assert wait_until(lambda: api.chat(viewer_token)['unread'] == 0, timeout=15), \
+                'после прочтения на сервере остались непрочитанные'
+            before_fresh = api.chat(viewer_token)['unread']
+            fresh = 'Новое для иконки ' + stamp
+            status, body = api.call(admin_token, 'POST', '/api/v1/chat/messages',
+                                    {'id': 'msg_qa_bubble_' + stamp, 'text': fresh})
+            assert status == 200, f'админ не отправил сообщение: HTTP {status} {body[:200]!r}'
+            assert wait_until(lambda: badge.is_visible(), timeout=35), \
+                'цифра на иконке не выросла от нового сообщения'
+            grown_number = badge.inner_text().strip()
+            assert grown_number.isdigit() and int(grown_number) == before_fresh + 1, \
+                f'на иконке {grown_number!r}, ждали {before_fresh + 1}'
+            assert not viewer_page.locator('#chatWindow').is_visible(), \
+                'окно чата открылось само — цифру проверяли при закрытом окне'
+            # У автора своё сообщение счётчик не увеличивает — иначе цифра у
+            # админа росла бы от его же отправок и ничего не значила. Смотрим
+            # сервер: у админа непрочитанных нет (своё он прочитал отправкой).
+            assert api.chat(admin_token)['unread'] == 0, \
+                'своё сообщение засчиталось автору как непрочитанное'
+            viewer_page.screenshot(path=str(shots / 'chat-bubble-count.png'))
+            print(f'OK 5б: новое сообщение при закрытом окне — цифра {grown_number} '
+                  'на иконке, окно не открылось, автору счётчик не вырос')
 
             # 6. Удаление своего сообщения через окно подтверждения.
             node = admin_page.locator(f'.chat-msg[data-id="{text_id}"]')
@@ -627,6 +674,11 @@ def main():
                 f'позиция не сохранилась: {saved} / {after_box}'
             admin_page.reload(wait_until='domcontentloaded')
             admin_page.wait_for_selector('#chatBubble', state='visible', timeout=45000)
+            # После перезагрузки права приходят своим запросом: пока их нет,
+            # нажатие иконки только ругается «Подождите, идёт загрузка прав...».
+            admin_page.wait_for_function(
+                "() => document.body && document.body.dataset.permsReady === '1'",
+                timeout=60000)
             restored = admin_page.locator('#chatBubble').bounding_box()
             assert abs(restored['x'] - after_box['x']) <= 2 \
                 and abs(restored['y'] - after_box['y']) <= 2, \
@@ -731,7 +783,23 @@ def main():
             admin_page.locator('#chatBubble').click()
             admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
             admin_page.wait_for_timeout(400)
-            admin_page.mouse.click(6, 20)   # затемнение над шапкой приложения
+            # Кликаем именно по затемнению: точку не зашиваем числом, а ищем,
+            # где elementFromPoint действительно отдаёт .chat-window-backdrop.
+            # Иначе клик мог бы попасть в шапку приложения и ничего не закрыть.
+            shade = admin_page.evaluate("""() => {
+              const panel = document.getElementById('chatWindow').getBoundingClientRect();
+              const points = [[6, 20], [6, 40], [window.innerWidth - 6, 20],
+                              [6, Math.round(panel.bottom + 4)]];
+              for (const [x, y] of points) {
+                const hit = document.elementFromPoint(x, y);
+                if (hit && hit.closest && hit.closest('.chat-window-backdrop')) {
+                  return {x: x, y: y, hit: hit.id || hit.className};
+                }
+              }
+              return null;
+            }""")
+            assert shade, 'не нашлось точки на затемнении позади окна чата'
+            admin_page.mouse.click(shade['x'], shade['y'])
             admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
             assert admin_page.locator('#tab-report').evaluate(
                 "node => node.classList.contains('active')"), \
@@ -755,7 +823,8 @@ def main():
                 "node => node.classList.contains('active')"), \
                 'после Esc «Архив» перестал быть активным'
             admin_page.screenshot(path=str(shots / 'chat-window-archive.png'))
-            print('OK 12: затемнение и Esc закрывают окно, «Сводка» и «Архив» остаются')
+            print('OK 12: затемнение и Esc закрывают окно, «Сводка» и «Архив» остаются '
+                  f"(клик по затемнению в {shade['x']},{shade['y']})")
 
             # 13. Окно подтверждения выше окна чата, а Esc при открытом
             #     подтверждении закрывает только его: чат не должен схлопнуться
