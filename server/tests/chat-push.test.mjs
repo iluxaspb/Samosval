@@ -4,7 +4,7 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generateVAPIDKeys} from 'web-push';
-import {pushConfigured,pushPublicKey,subscribePush,deliverChatPush,sendTestPush} from '../src/chat-push.mjs';
+import {pushConfigured,pushPublicKey,pushDeadFor,subscribePush,deliverChatPush,sendTestPush} from '../src/chat-push.mjs';
 
 // Push без сети: проверяем чтение ключей (env и файл), отказ на неполную
 // подписку и то, что недоступный endpoint считается ошибкой доставки, а не
@@ -48,6 +48,38 @@ test('chat-push: без ключей выключен, с ключами раб�
   assert.equal(result.removed,0);
   // Счётчик неудач увеличивается, но подписка с одной ошибкой не удаляется.
   assert.ok(queries.some(item=>/failures=failures\+1/.test(item.sql)));
+
+  // Отвергнутая подписка (410) НЕ удаляется, а помечается dead_at: по этому
+  // признаку клиент узнаёт о поломке и пересоздаёт подписку. Дефект 1.17.27 —
+  // строка удалялась молча, телефон показывал «включено», уведомлений не было.
+  const deadQueries=[];
+  const deadPool={async query(sql,params){
+    deadQueries.push({sql,params});
+    if(sql.startsWith('SELECT subscription_id'))return {rows:[{subscription_id:'sub_dead',endpoint:'https://push.example/dead',p256dh:'p',auth:'a'}],rowCount:1};
+    return {rows:[],rowCount:1};
+  }};
+  const gone=async()=>{const error=Error('gone');error.statusCode=410;throw error;};
+  const deadResult=await deliverChatPush(deadPool,{authorUid:'admin',authorName:'Админ',body:'текст'},{send:gone});
+  assert.equal(deadResult.removed,1);
+  assert.ok(deadQueries.some(item=>/dead_at=now\(\)/.test(item.sql)),'подписка помечается мёртвой');
+  assert.ok(!deadQueries.some(item=>/^DELETE FROM chat_push_subscriptions/.test(item.sql)),'строку не удаляем');
+
+  // Клиент узнаёт о мёртвой подписке отдельным признаком.
+  const alivePool={async query(sql){
+    return {rows:[],rowCount:sql.includes('dead_at IS NOT NULL')?1:0};
+  }};
+  assert.equal(await pushDeadFor(alivePool,'admin'),true);
+  assert.equal(await pushDeadFor({query:async()=>({rows:[],rowCount:0})},'admin'),false);
+
+  // Успешная доставка снимает признак «мертва» только по last_ok_at/failures.
+  const okQueries=[];
+  const okPool={async query(sql){okQueries.push(sql);
+    if(sql.startsWith('SELECT subscription_id'))return {rows:[{subscription_id:'sub_ok',endpoint:'https://push.example/ok',p256dh:'p',auth:'a'}],rowCount:1};
+    return {rows:[],rowCount:1};
+  }};
+  const okResult=await deliverChatPush(okPool,{authorUid:'admin',authorName:'Админ',body:'текст'},{send:async()=>{}});
+  assert.equal(okResult.sent,1);
+  assert.ok(okQueries.some(sql=>/SET last_ok_at=now\(\),failures=0/.test(sql)));
 
   // Проверочное уведомление отвечает теми же числами, что и рассылка:
   // клиент по removed понимает, что подписка умерла, и включает её заново.

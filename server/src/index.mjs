@@ -32,7 +32,7 @@ import {checkBugBody} from './bug-rules.mjs';
 import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused,staleChatAttachments} from './chat-store.mjs';
 import {writeChatFile,openChatFile,removeChatFile} from './chat-files.mjs';
 import {normalizeChatFile} from './chat-rules.mjs';
-import {pushConfigured,pushPublicKey,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
+import {pushConfigured,pushPublicKey,pushDeadFor,subscribePush,unsubscribePush,deliverChatPush,sendTestPush} from './chat-push.mjs';
 import {readGames,submitGame,loadGamesSnapshot,gamesText} from './game-store.mjs';
 import {readAuxiliary,submitAuxiliary,loadAuxiliarySnapshot,auxiliaryText} from './auxiliary-store.mjs';
 import {readActor} from './service-command.mjs';
@@ -442,7 +442,9 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       const data=await readChat(pool,uid,{after:requestUrl.searchParams.get('after'),limit:Number.isInteger(raw)&&raw>0?raw:undefined});
       // Публичный ключ VAPID нужен клиенту для подписки на push. Нет ключей —
       // null: чат работает, кнопка уведомлений покажет «не настроено».
-      return send(res,200,{...data,pushPublicKey:pushPublicKey()});
+      // pushDead — «твоя подписка отвергнута push-сервисом»: клиент сам
+      // пересоздаст её, иначе уведомления не придут никогда.
+      return send(res,200,{...data,pushPublicKey:pushPublicKey(),pushDead:await pushDeadFor(pool,uid)});
     }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] read failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/chat/messages'&&req.method==='POST'){

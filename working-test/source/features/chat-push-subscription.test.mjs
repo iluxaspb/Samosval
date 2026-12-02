@@ -37,7 +37,7 @@ function bytesOf(base64) {
 }
 
 // Стенд: поддельные navigator/serviceWorker/PushManager/Notification/fetch.
-function stand({ permission = 'granted', existing = null, serverFails = false } = {}) {
+function stand({ permission = 'granted', existing = null, serverFails = false, deadOnServer = false } = {}) {
   const calls = { subscribe: [], unsubscribed: 0, posts: [] };
   let current = existing;
 
@@ -86,7 +86,7 @@ function stand({ permission = 'granted', existing = null, serverFails = false } 
       ok: true,
       status: 200,
       async json() {
-        if (path.startsWith('/api/v1/chat')) return { messages: [], pushPublicKey: SERVER_KEY };
+        if (path.startsWith('/api/v1/chat')) return { messages: [], pushPublicKey: SERVER_KEY, pushDead: deadOnServer };
         return { ok: true };
       },
     };
@@ -193,6 +193,25 @@ test('мёртвую подписку можно пересоздать прин
   assert.equal(dead.unsubscribed, true, 'подписку, на которую push-сервис ответил 410, надо снять');
   assert.equal(bench.calls.subscribe.length, 1, 'и создать новую');
   assert.equal(bench.calls.posts.length, 1, 'новая подписка уходит на сервер');
+});
+
+test('открытие чата пересоздаёт подписку, которую отверг push-сервис', async () => {
+  // Телефон хранит подписку с верным ключом, но сервер сообщает pushDead:
+  // push-сервис ответил на неё 410, и она уже не примет ни одного уведомления.
+  const dead = {
+    endpoint: 'https://push.example/dead-on-server',
+    options: { applicationServerKey: bytesOf(SERVER_KEY) },
+    toJSON() { return { endpoint: 'https://push.example/dead-on-server', keys: { p256dh: 'p', auth: 'a' } }; },
+    async unsubscribe() { this.unsubscribed = true; return true; },
+  };
+  const bench = stand({ existing: dead, deadOnServer: true });
+  const push = load();
+
+  assert.equal(await push.probe(), 'enabled', 'после пересоздания состояние включено');
+  assert.equal(dead.unsubscribed, true, 'мёртвую подписку снимаем без нажатия на 🔔');
+  assert.equal(bench.calls.subscribe.length, 1, 'создаём новую подписку');
+  assert.equal(bench.calls.posts.length, 1, 'и отдаём её серверу');
+  assert.equal(bench.calls.posts[0].subscription.endpoint, 'https://push.example/new-1');
 });
 
 test('без подтверждения сервера состояние «включено» не выставляется', async () => {

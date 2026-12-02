@@ -65,6 +65,8 @@ async function pushActor(pool,uid){
 export async function subscribePush(pool,uid,subscription){
   const sub=normalizeSubscription(subscription);
   await pushActor(pool,uid);
+  // Человек подписался заново — прежние мёртвые подписки больше не нужны.
+  await pool.query('DELETE FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2 AND dead_at IS NOT NULL',[WS,uid]);
   const id='sub_'+createHash('sha256').update(sub.endpoint).digest('hex').slice(0,32);
   await pool.query(
     `INSERT INTO chat_push_subscriptions(subscription_id,workspace_id,uid,endpoint,p256dh,auth)
@@ -91,21 +93,25 @@ const payloadOf=(title,body)=>({title,body:body.length>160?body.slice(0,157)+'�
 // Рассылка одной пачки подписок. Общий предел 5 секунд: push — не повод
 // задерживать ответ на отправку сообщения. Ошибки не пробрасываются, в журнал
 // идёт только код (endpoint и ключи — не для логов).
-async function deliver(pool,rows,payload){
+// `send` — точка подмены для тестов: по умолчанию настоящий web-push, а тест
+// может изобразить ответ push-сервиса (например, 410 Gone) без сети.
+async function deliver(pool,rows,payload,{send=sendNotification}={}){
   if(!pushConfigured()||!rows.length)return {sent:0,failed:0,removed:0};
   const keys=vapidKeys(),vapidDetails={subject:subject(),publicKey:keys.publicKey,privateKey:keys.privateKey};
   let sent=0,failed=0,removed=0;
   const sendOne=async row=>{
     try{
-      await sendNotification(subscriptionOf(row),JSON.stringify(payload),{vapidDetails,TTL:3600,timeout:4000});
+      await send(subscriptionOf(row),JSON.stringify(payload),{vapidDetails,TTL:3600,timeout:4000});
       sent+=1;
       await pool.query('UPDATE chat_push_subscriptions SET last_ok_at=now(),failures=0 WHERE subscription_id=$1',[row.subscription_id]).catch(()=>{});
     }catch(error){
       const status=error?.statusCode;
       if(status===404||status===410){
-        // Браузер отписался или подписка истекла — строка больше не нужна.
+        // Браузер отписался или подписка истекла. Строку НЕ удаляем: по ней
+        // клиент узнаёт, что его подписка мертва, и пересоздаёт её. Иначе
+        // телефон показывает «уведомления включены» и молчит (дефект 1.17.27).
         removed+=1;
-        await pool.query('DELETE FROM chat_push_subscriptions WHERE subscription_id=$1',[row.subscription_id]).catch(()=>{});
+        await pool.query('UPDATE chat_push_subscriptions SET dead_at=now(),failures=failures+1 WHERE subscription_id=$1',[row.subscription_id]).catch(()=>{});
       }else{
         failed+=1;
         await pool.query('UPDATE chat_push_subscriptions SET failures=failures+1 WHERE subscription_id=$1',[row.subscription_id]).catch(()=>{});
@@ -126,27 +132,36 @@ async function deliver(pool,rows,payload){
   return {sent,failed,removed};
 }
 
-export async function deliverChatPush(pool,message){
+// Есть ли у человека подписка, которую push-сервис отверг. Клиент по этому
+// признаку пересоздаёт подписку при открытии чата — без нажатия на 🔔.
+export async function pushDeadFor(pool,uid){
+  try{
+    const result=await pool.query('SELECT 1 FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2 AND dead_at IS NOT NULL LIMIT 1',[WS,uid]);
+    return result.rowCount>0;
+  }catch{return false;}
+}
+
+export async function deliverChatPush(pool,message,options){
   if(!pushConfigured())return {sent:0,failed:0,removed:0};
   try{
     const rows=(await pool.query(
-      'SELECT subscription_id,endpoint,p256dh,auth FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid<>$2',
+      'SELECT subscription_id,endpoint,p256dh,auth FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid<>$2 AND dead_at IS NULL',
       [WS,message.authorUid])).rows;
     const text=typeof message.body==='string'?message.body.trim():'';
     const body=`${message.authorName||'Чат'}: ${text||'файл'}`;
-    return await deliver(pool,rows,payloadOf('Чат',body));
+    return await deliver(pool,rows,payloadOf('Чат',body),options);
   }catch(error){
     console.error('[chat-push] broadcast failed',error?.code||'unknown');
     return {sent:0,failed:0,removed:0};
   }
 }
 
-export async function sendTestPush(pool,uid){
+export async function sendTestPush(pool,uid,options){
   if(!pushConfigured())return {sent:0,failed:0,removed:0};
   const rows=(await pool.query(
-    'SELECT subscription_id,endpoint,p256dh,auth FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2',
+    'SELECT subscription_id,endpoint,p256dh,auth FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2 AND dead_at IS NULL',
     [WS,uid])).rows;
-  const result=await deliver(pool,rows,payloadOf('Чат','Проверка уведомлений'));
+  const result=await deliver(pool,rows,payloadOf('Чат','Проверка уведомлений'),options);
   // removed важен клиенту: подписка могла умереть (410), и тогда «отправлено»
   // без единой доставки — ложь. Клиент по этому полю включает подписку заново.
   return {sent:result.sent,failed:result.failed,removed:result.removed};

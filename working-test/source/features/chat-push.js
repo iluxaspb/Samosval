@@ -13,6 +13,9 @@
   let state = 'default';   // 'enabled'|'denied'|'default'|'unsupported'|'disabled'
   let publicKey = '';
   let keyChecked = false;
+  // Сервер сказал, что подписка этого человека отвергнута push-сервисом
+  // (ответ 410): такую подписку надо пересоздать, а не регистрировать заново.
+  let deadOnServer = false;
 
   function set(value) {
     state = value;
@@ -86,6 +89,7 @@
     if (keyChecked) return publicKey;
     const data = await api('GET', '/api/v1/chat?limit=1');
     publicKey = typeof data.pushPublicKey === 'string' ? data.pushPublicKey : '';
+    deadOnServer = data.pushDead === true;
     keyChecked = true;
     return publicKey;
   }
@@ -138,7 +142,9 @@
       const registration = await root.navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
       if (!subscription || root.Notification.permission !== 'granted') return set('default');
-      if (!sameKey(subscription, key)) return set('default'); // пересоздадим при включении
+      // Подписка с чужим ключом или отвергнутая push-сервисом бесполезна:
+      // пересоздаём её молча (разрешение уже выдано, спрашивать не нужно).
+      if (!sameKey(subscription, key) || deadOnServer) return enable(true);
       // Подписка есть и ключ совпадает — но на сервере строки может уже не быть.
       // Возвращаем её сами, иначе «включено» на телефоне и тишина на сервере.
       try { await register(subscription); } catch (error) { /* нет сети — повторим при следующем открытии */ }
@@ -175,6 +181,8 @@
     }
     try {
       await register(subscription);
+      // Сервер принял подписку — прежний признак «мертва» больше не действует.
+      deadOnServer = false;
     } catch (error) {
       if (error && error.code === 'push-disabled') {
         // Сервер без VAPID-ключей: подписка браузера бесполезна, снимаем её.

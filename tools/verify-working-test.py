@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.28'
+REQUIRED_VERSION = '1.17.29'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -427,6 +427,10 @@ ALLOWED_NEW_FILES = {
     # и её теста — это исправление дефекта, а не новая функция.
     'server/src/chat-push.mjs',
     'server/tests/chat-push.test.mjs',
+    # Миграция «мёртвая подписка»: аддитивная колонка dead_at, чтобы сервер не
+    # прятал отвергнутую подписку, а клиент мог её пересоздать.
+    'server/sql/050_chat_push_dead.sql',
+    'server/tests/migration-registry.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
