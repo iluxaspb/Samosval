@@ -3,26 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  extractKeywords, parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
+  parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
   formatStep, channelLabel, formatReport, buildMarkdown, stepGroup, saveResult,
 } from './bug-diagnose.mjs';
 import {normalizeText} from './bug-groups.mjs';
-
-test('слова для поиска: длиннее 4 букв, без стоп-слов, без повторов, не больше 6', () => {
-  const text = 'Нажал кнопку «Погрузка», а пишет, что уже отмечено. Погрузка не прошла, ошибка ERROR';
-  const words = extractKeywords(text);
-  // Стоп-слова берутся ровно по списку договора; «кнопку» — другая форма и
-  // остаётся в поиске (это не мешает, слово реально встречается в коде).
-  assert.deepEqual(words, ['кнопку', 'погрузка', 'отмечено', 'прошла', 'ошибка', 'error']);
-  assert.equal(words.includes('нажал'), false, 'стоп-слово не должно попадать в поиск');
-  assert.equal(words.includes('пишет'), false);
-  // Ровно 6 слов: седьмое слово уже не берём, иначе git grep начнёт тормозить.
-  assert.equal(extractKeywords('одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать').length, 6);
-  // Четырёхбуквенные слова отбрасываются: ищем только значимые.
-  assert.deepEqual(extractKeywords('тест кода'), []);
-  assert.deepEqual(extractKeywords(''), []);
-  assert.deepEqual(extractKeywords(null), []);
-});
 
 test('ответ нейросети: чистый JSON, ```json-обёртка и текст вокруг разбираются', () => {
   const expected = {verdict: 'confirmed', severity: 'high', value: 4, cause: 'Сломан выбор рейса', next_step: 'Проверить line-store'};
@@ -356,7 +340,7 @@ const groupReport = (over = {}) => ({
   message: 'при закрытии смены не сохраняется табель рейсов на линии',
   expected: '',
   tech: {},
-  diagnosis: {verdict: 'confirmed', cause: 'не сохраняется', files: ['working-test/source/line.js']},
+  diagnosis: {verdict: 'confirmed', cause: 'рейсы пропадают после закрытия смены', files: ['working-test/source/line.js']},
   created_at: '2026-12-01T17:00:00Z',
   group_id: null,
   duplicate_of: null,
@@ -762,4 +746,105 @@ test('вердикт группы: упавший SQL обновления ве�
   assert.equal(db.reports.get('r2').group_id, db.reports.get('r1').group_id, 'обе жалобы в одной группе');
   const group = [...db.groups.values()][0];
   assert.equal(group.verdict, undefined, 'вердикт не записан, но группа цела');
+});
+
+// ───────────────────── буфер обдумывания (статус mulling) ─────────────────────
+// Решение владельца 02.12.2026: пока модель не поняла жалобу, она не
+// прикрепляется к группе и не получает вердикт. Для этого жалоба на время
+// разбора уходит в 'mulling', а брошенные 'mulling'/'checking' возвращаются в
+// очередь — иначе упавший процесс оставил бы её висеть навсегда.
+
+// Небольшая подделка пула: запоминает SQL и позволяет проверить, какой статус
+// выставлен жалобе. Никакой базы — только те строки, что дал тест.
+function bufferPool(rows = []) {
+  const calls = [];
+  const state = new Map(rows.map((row) => [row.report_id, row.status]));
+  const client = {
+    calls,
+    async query(sql, params = []) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      calls.push({sql: text, params});
+      if (text.startsWith('SELECT')) {
+        return {rows: rows.filter((row) => row.status === 'new').slice(0, 1), rowCount: 0};
+      }
+      if (text.startsWith('UPDATE bug_reports SET status=')) {
+        const match = text.match(/SET status='([a-z]+)'/);
+        const next = match ? match[1] : null;
+        const statuses = text.match(/status IN \(([^)]+)\)/);
+        const allowed = statuses ? statuses[1].split(',').map((part) => part.trim().replace(/'/g, '')) : null;
+        // report_id=$2 — обновление одной жалобы; иначе (без условия) — все.
+        const single = text.includes('report_id=$2') ? params[1] : null;
+        let touched = 0;
+        for (const [id, current] of state) {
+          if (single && id !== single) continue;
+          if (allowed && !allowed.includes(current)) continue;
+          state.set(id, next);
+          touched += 1;
+        }
+        return {rows: [], rowCount: touched};
+      }
+      return {rows: [], rowCount: 0};
+    },
+    release() {},
+  };
+  return {pool: {async connect() { return client; }}, client, state, calls};
+}
+
+test('буфер: claimReport берёт новую жалобу и сразу ставит mulling', async () => {
+  const {claimReport} = await import('./bug-diagnose.mjs');
+  const {pool, state, calls} = bufferPool([{report_id: 'r1', status: 'new', category: 'bug'}]);
+
+  const report = await claimReport(pool, 'ws');
+
+  assert.equal(report.report_id, 'r1');
+  assert.equal(state.get('r1'), 'mulling', 'пока идёт разбор — «обдумывается»');
+  const update = calls.find((call) => call.sql.startsWith('UPDATE bug_reports SET status='));
+  assert.ok(update.sql.includes("status='mulling'"));
+});
+
+test('буфер: новых жалоб нет — claimReport возвращает null и не трогает статусы', async () => {
+  const {claimReport} = await import('./bug-diagnose.mjs');
+  const {pool, state, calls} = bufferPool([{report_id: 'r1', status: 'checked'}]);
+
+  const report = await claimReport(pool, 'ws');
+
+  assert.equal(report, null);
+  assert.equal(state.get('r1'), 'checked');
+  assert.equal(calls.some((call) => call.sql.startsWith('UPDATE')), false);
+});
+
+test('буфер: requeueStale возвращает в очередь и mulling, и checking', async () => {
+  const {requeueStale} = await import('./bug-diagnose.mjs');
+  const {pool, state, calls} = bufferPool([
+    {report_id: 'r1', status: 'mulling'},
+    {report_id: 'r2', status: 'checking'},
+    {report_id: 'r3', status: 'checked'},
+  ]);
+  const client = await pool.connect();
+
+  await requeueStale({async query(sql, params) { return client.query(sql, params); }}, 'ws');
+
+  assert.equal(state.get('r1'), 'new', 'брошенное обдумывание вернулось в очередь');
+  assert.equal(state.get('r2'), 'new', 'старое «проверяется» тоже вернулось');
+  assert.equal(state.get('r3'), 'checked', 'проверенные не трогаем');
+  const sql = calls[0].sql;
+  assert.ok(sql.includes("status IN ('mulling','checking')"));
+  assert.ok(sql.includes("interval '15 minutes'"), 'порог зависания не потерян');
+});
+
+test('буфер: releaseReport снимает и mulling, и checking — жалоба не застревает', async () => {
+  const {releaseReport} = await import('./bug-diagnose.mjs');
+  const {pool, state, calls} = bufferPool([
+    {report_id: 'r1', status: 'mulling'},
+    {report_id: 'r2', status: 'checking'},
+    {report_id: 'r3', status: 'checked'},
+  ]);
+  const client = await pool.connect();
+
+  await releaseReport({async query(sql, params) { return client.query(sql, params); }}, 'ws', 'r1');
+
+  assert.equal(state.get('r1'), 'new');
+  assert.equal(state.get('r2'), 'checking', 'чужая жалоба не тронута');
+  assert.equal(state.get('r3'), 'checked');
+  assert.ok(calls[0].sql.includes("status IN ('mulling','checking')"));
 });

@@ -30,7 +30,17 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 // нет, поэтому решение «одна ли это задача» проверяется тестами отдельно от
 // службы. Здесь остаётся только обвязка: кого сравнить и куда записать.
 import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOverlap,
-  groupVerdictPrompt, parseGroupVerdict, verdictNeedsRefresh, normalizeText} from './bug-groups.mjs';
+  groupVerdictPrompt, parseGroupVerdict, verdictNeedsRefresh, normalizeText,
+  reportElement, reportEssence} from './bug-groups.mjs';
+
+// Понимание жалобы по карте приложения (решение владельца 02.12.2026): вместо
+// поиска слов в коде — два прохода модели по карте «что где лежит». Файлы
+// берутся из карты, поэтому большой release-history.js больше не «совпадает
+// со всем подряд».
+import {loadMap, indexMap} from './app-map.mjs';
+import {sightsPrompt, parseSights, closePrompt, parseClose,
+  SIGHTS_TOKENS, SIGHTS_TIMEOUT_MS, CLOSE_TOKENS, CLOSE_TIMEOUT_MS,
+  essenceSimilarity} from './bug-understand.mjs';
 
 // Лента «Ход работы»: склейка должна быть видна владельцу, а не только в шагах
 // проверки. Путь импорта тот же, что у службы работы (tools/bug-work.mjs).
@@ -61,13 +71,10 @@ const WATCH_INTERVAL_MS = 120000;
 // процессом и возвращается в 'new' — иначе она застряла бы навсегда.
 const STALE_CHECKING = '15 minutes';
 
-// Стоп-слова: частые слова жалоб, которые не помогают искать код.
-const STOP_WORDS = new Set(['нажал', 'пишет', 'кнопка', 'страница', 'приложение', 'вместо', 'теперь', 'когда', 'очень', 'чтобы', 'этого']);
-
 // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
 // OpenCode → решение владельца → выпуск. Старые значения остались ради записей
 // прошлых выпусков и в файле показываются как «в архиве».
-export const STATUS_LABELS = {new: 'новая', checking: 'проверяется', checked: 'проверено',
+export const STATUS_LABELS = {new: 'новая', mulling: 'обдумывается', checking: 'проверяется', checked: 'проверено',
   analysis: 'на анализе', working: 'в работе', ready: 'ждёт решения', released: 'выпущено',
   archived: 'в архиве', fixed: 'в архиве', rejected: 'в архиве', duplicate: 'в архиве'};
 export const VERDICT_LABELS = {confirmed: 'подтверждается', likely: 'скорее подтверждается', unclear: 'неясно', not_reproduced: 'не воспроизводится'};
@@ -79,20 +86,6 @@ export const CATEGORY_LABELS = {bug: 'баг', suggestion: 'предложени
 const SCREEN_LABELS = {line: 'Линия', tabel: 'Таблица', lobby: 'Смена', admin: 'Админ', users: 'Юзеры', settings: 'Настройки', reports: 'Сводка'};
 
 // ───────────────────────── чистые функции (их покрывают тесты) ─────────────────────────
-
-// Слова для поиска в коде: только буквы, длиннее 4 букв (то есть от 5), без
-// стоп-слов, без повторов, не больше limit. Порядок — как в тексте жалобы:
-// человек обычно пишет главное слово первым.
-export function extractKeywords(text, limit = 6) {
-  const words = String(text || '').toLowerCase().match(/[a-zа-яё]{5,}/giu) || [];
-  const out = [];
-  for (const word of words) {
-    if (STOP_WORDS.has(word) || out.includes(word)) continue;
-    out.push(word);
-    if (out.length >= limit) break;
-  }
-  return out;
-}
 
 // Ответ нейросети приходит «как получится»: иногда в ```json-обёртке, иногда с
 // пояснением до/после JSON. Поэтому снимаем обёртку, находим первый целый
@@ -281,7 +274,7 @@ export function buildMarkdown({reports = [], worker = null, now = new Date()} = 
   else out.push('- кто находит: пока никто');
 
   const groups = [
-    ['Ждут проверки', rows.filter((r) => ['new', 'checking'].includes(r?.status))],
+    ['Ждут проверки', rows.filter((r) => ['new', 'mulling', 'checking'].includes(r?.status))],
     ['В работе', rows.filter((r) => ['analysis', 'working'].includes(r?.status))],
     ['Проверено', rows.filter((r) => r?.status === 'checked')],
     ['Ждут решения владельца', rows.filter((r) => r?.status === 'ready')],
@@ -440,38 +433,71 @@ async function stepServer() {
   }
 }
 
-async function stepCode(report) {
-  const words = extractKeywords(`${report.message || ''} ${report.expected || ''}`);
-  if (!words.length) return {step: {stage: 'код', ok: false, detail: 'в тексте жалобы нет слов для поиска'}, files: []};
-  const args = ['grep', '-n', '-i', '-F', ...words.flatMap((word) => ['-e', word]), '--', 'working-test/source', 'server/src', 'tools'];
-  let stdout = '';
+// Пас 1 — «прицел»: модель по карте выбирает до трёх вероятных элементов.
+// Карты нет или она пуста — шаг честно говорит об этом, а разбор всё равно
+// пройдёт: жалоба не должна потеряться из-за отсутствия карты.
+async function stepSights(report, map) {
+  const elements = (map?.elements || []);
+  if (!elements.length) return {step: {stage: 'прицел', ok: false, detail: 'карта приложения пуста — разбираю без подсказок'}, candidates: []};
+  let raw = '';
   try {
-    ({stdout} = await run('git', args, {cwd: REPO, timeout: 25000, maxBuffer: 8 << 20}));
+    raw = await askGateway(sightsPrompt(report, elements), SIGHTS_TOKENS, SIGHTS_TIMEOUT_MS);
   } catch (error) {
-    // git grep возвращает 1, когда совпадений нет — это не сбой.
-    if (error?.code === 1) stdout = '';
-    else return {step: {stage: 'код', ok: false, detail: `git grep не выполнился: ${firstLine(error)}`}, files: []};
+    return {step: {stage: 'прицел', ok: false, detail: `модель недоступна: ${firstLine(error)}`}, candidates: [], failed: true};
   }
-  const hits = new Map();
-  for (const line of String(stdout).split('\n')) {
-    if (!line) continue;
-    const file = line.slice(0, line.indexOf(':'));
-    if (!file) continue;
-    hits.set(file, (hits.get(file) || 0) + 1);
-  }
-  if (!hits.size) return {step: {stage: 'код', ok: false, detail: `в коде не найдено: ${words.join(', ')}`}, files: []};
+  const parsed = parseSights(raw, {elementIds: elements.map((element) => element.id)});
+  const names = parsed.candidates.map((candidate) => {
+    const found = elements.find((element) => element.id === candidate.element);
+    return found?.name || candidate.element;
+  });
+  return {
+    step: {
+      stage: 'прицел',
+      ok: names.length > 0,
+      detail: names.length ? `похоже на: ${names.join(', ')}` : 'по карте не узнал, разбираю по экрану',
+    },
+    candidates: parsed.candidates,
+    raw,
+    failed: false,
+  };
+}
 
-  const top = [...hits.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([file]) => file);
-  const described = [];
-  for (const file of top) {
-    let date = '';
-    try {
-      const res = await run('git', ['log', '-1', '--format=%ad', '--date=short', '--', file], {cwd: REPO, timeout: 15000, maxBuffer: 1 << 20});
-      date = String(res.stdout).trim();
-    } catch { date = ''; }
-    described.push(`${file}${date ? ` (последняя правка ${date.slice(8, 10)}.${date.slice(5, 7)})` : ''}`);
+// Пас 2 — «разбор»: по выбранным элементам и их настоящим файлам модель даёт
+// понимание (элемент, файлы, причина, суть, уверенность) и вердикт. Файлы
+// берутся из карты — поиска по словам больше нет.
+async function stepClose(report, candidates, map) {
+  const index = indexMap(map || {elements: []});
+  // Что показываем модели: выбранные прицелом элементы, а если прицел пуст —
+  // элементы экрана, с которого пришла жалоба. Потолок — 6: длинный список
+  // размывает разбор и раздувает запрос.
+  let elements = (candidates || []).map((candidate) => index.element(candidate.element)).filter(Boolean);
+  if (!elements.length) elements = index.byScreen(report.screen);
+  elements = elements.slice(0, 6);
+  const fileSet = [...new Set(elements.flatMap((element) => element.files || []))];
+
+  let raw = '';
+  try {
+    raw = await askGateway(closePrompt(report, elements), CLOSE_TOKENS, CLOSE_TIMEOUT_MS);
+  } catch (error) {
+    return {step: {stage: 'понимание', ok: false, detail: `модель недоступна: ${firstLine(error)}`}, answer: null, raw: '', files: []};
   }
-  return {step: {stage: 'код', ok: true, detail: `в коде найдено: ${described.join(', ')}`}, files: top};
+  const answer = parseClose(raw, {elementIds: elements.map((element) => element.id), fileSet});
+  if (!answer) return {step: {stage: 'понимание', ok: false, detail: 'ответ не разобрался как JSON'}, answer: null, raw, files: []};
+
+  const element = index.element(answer.element);
+  const elementLabel = element?.name ? `«${element.name}»` : 'элемент не определён';
+  const files = answer.files.length ? answer.files : (element?.files || []).slice(0, 2);
+  return {
+    step: {
+      stage: 'понимание',
+      ok: Boolean(answer.element),
+      detail: `${elementLabel}, уверенность ${answer.confidence}` +
+        (files.length ? `; файлы: ${files.join(', ')}` : '; файлы не определены'),
+    },
+    answer,
+    raw,
+    files,
+  };
 }
 
 async function stepTest(files) {
@@ -495,42 +521,6 @@ async function stepTest(files) {
     }
   }
   return {stage: 'тест', ok: allOk, detail: results.join('; ')};
-}
-
-async function stepAi(report, steps) {
-  const tech = report.tech && typeof report.tech === 'object' ? report.tech : {};
-  const consoleTail = (Array.isArray(tech.console) ? tech.console : []).slice(-8)
-    .map((row) => `${row?.s || 'log'}: ${shortText(row?.x, 200)}`);
-  const netTail = (Array.isArray(tech.net) ? tech.net : []).slice(-8)
-    .map((row) => `${row?.m || '?'} ${row?.p || '?'} → ${row?.s ?? '?'} (${row?.ms ?? '?'} мс)`);
-  const user = [
-    'Жалоба пользователя приложения «Самосвал» (учёт рейсов самосвалов на стройке).',
-    `Что не так: ${shortText(report.message, 1500)}`,
-    report.expected ? `Что ожидал: ${shortText(report.expected, 800)}` : '',
-    `Экран: ${report.screen_title || report.screen || '—'}, роль: ${report.author_role || tech.role || '—'}, версия: ${report.version || tech.version || '—'}, сборка: ${report.build || tech.build || '—'}`,
-    `Результаты автопроверки: ${steps.map((s) => `${s.stage} — ${s.ok === true ? 'да' : s.ok === false ? 'нет' : 'не проверялось'} (${s.detail})`).join('; ') || 'нет'}`,
-    consoleTail.length ? `Последние ошибки приложения:\n${consoleTail.join('\n')}` : '',
-    netTail.length ? `Последние запросы к серверу:\n${netTail.join('\n')}` : '',
-    'Оцени жалобу и ответь одним JSON-объектом без пояснений:',
-    '{"category":"bug|suggestion|critical","verdict":"confirmed|likely|unclear|not_reproduced","severity":"low|medium|high","value":0,"cause":"одна-две фразы по-русски","next_step":"что проверить или исправить"}',
-    'category — что это вообще такое: bug — что-то сломалось и работает неправильно; suggestion — всё работает, но человеку нужно иначе (новая кнопка, другой порядок, удобство); critical — не работает совсем: экран не открывается, данные не сохраняются, смена встала.',
-    'value — ценность жалобы для вознаграждения от 0 до 5: 0 — не баг, 5 — серьёзная ошибка, мешающая работе.',
-  ].filter(Boolean).join('\n');
-
-  const messages = [
-    {role: 'system', content: 'Ты помощник по разбору жалоб на приложение «Самосвал». Отвечай строго одним JSON-объектом по заданной схеме, без markdown и пояснений.'},
-    {role: 'user', content: user},
-  ];
-  let content = '';
-  try {
-    content = await askGateway(messages, 1200, 60000);
-  } catch (error) {
-    return {step: {stage: 'нейросеть', ok: false, detail: `запрос к шлюзу не удался: ${firstLine(error)}`}, answer: null};
-  }
-  const answer = parseAiAnswer(content);
-  if (!answer.parsed) return {step: {stage: 'нейросеть', ok: false, detail: 'ответ не разобрался как JSON'}, answer: null};
-  const category = answer.category ? `, категория «${CATEGORY_LABELS[answer.category]}»` : '';
-  return {step: {stage: 'нейросеть', ok: true, detail: `вердикт «${VERDICT_LABELS[answer.verdict]}»${category}, важность ${SEVERITY_LABELS[answer.severity]}, ценность ${answer.value}`}, answer};
 }
 
 // Один запрос к шлюзу Hermes: ключ, модель и температура одинаковые для
@@ -600,11 +590,19 @@ function canJoin(current, other) {
   return !current || other.group_id === current.group_id;
 }
 
-// Порядок сравнения: сначала жалобы с общим местом в коде (самые вероятные),
-// потом по времени. Так при потолке вопросов модель спрашивают о тех, с кем
-// склейка правдоподобнее, а не о случайных первых.
+// Порядок сравнения: сначала жалобы с тем же элементом (самые вероятные), потом
+// с общим местом в коде, потом с похожей сутью, остальные — по времени. Так при
+// потолке вопросов модель спрашивают о тех, с кем склейка правдоподобнее.
 function likelyFirst(self, rows) {
-  const rank = (row) => (filesOverlap(self, row) ? 0 : 1);
+  const selfElement = reportElement(self);
+  const selfEssence = reportEssence(self);
+  const rank = (row) => {
+    const element = reportElement(row);
+    if (selfElement && element && selfElement === element) return 0;
+    if (filesOverlap(self, row)) return 1;
+    if (essenceSimilarity(selfEssence, reportEssence(row)) >= 0.3) return 2;
+    return 3;
+  };
   return [...rows].sort((a, b) => rank(a) - rank(b) || time(a.created_at) - time(b.created_at));
 }
 
@@ -612,7 +610,7 @@ function likelyFirst(self, rows) {
 // считаем тем же подзапросом, что и в остальном файле, — иначе в вердикте
 // группы были бы чужие номера.
 const GROUP_MEMBERS_SQL = `SELECT r.report_id, r.message, r.expected, r.screen, r.screen_title,
-        r.author_name, r.category, r.severity,
+        r.author_name, r.category, r.severity, r.diagnosis,
         (SELECT count(*)::int FROM bug_reports x
           WHERE x.workspace_id=r.workspace_id AND (x.created_at, x.report_id) <= (r.created_at, r.report_id)) AS number
    FROM bug_reports r
@@ -662,7 +660,7 @@ function groupedTitle(number, others) {
 // Событие «жалоба вошла в общую задачу». Автора не заполняем: склейку сделала
 // автопроверка, а не человек. Остальных участников берём из фактического
 // состава группы, а не из пары: к моменту записи жалоба уже в группе.
-async function recordGroupedEvent(client, workspace, self, other, group) {
+async function recordGroupedEvent(client, workspace, self, other, group, elementName) {
   const {rows: members} = await client.query(GROUP_MEMBERS_SQL, [workspace, group.group_id]);
   const others = members.filter((member) => member.report_id !== self.report_id).map((member) => member.number);
   await recordBugEvent(client, {
@@ -672,13 +670,13 @@ async function recordGroupedEvent(client, workspace, self, other, group) {
     reportTitle: String(self.message || '').slice(0, 60),
     kind: 'grouped',
     title: groupedTitle(self.number, others.length ? others : [other.number]),
-    detail: groupCandidate(self, other).why,
+    detail: groupCandidate(self, other, {elementName}).why,
   });
 }
 
 // Записать обе жалобы в группу и, если текст почти дословный, пометить дубль.
 // Возвращает группу, чтобы следующие жалобы входили уже в неё же.
-async function enterGroup(client, workspace, self, other, current, ask) {
+async function enterGroup(client, workspace, self, other, current, ask, elementName) {
   let group;
   if (current && other.group_id === current.group_id) {
     group = current;
@@ -735,7 +733,7 @@ async function enterGroup(client, workspace, self, other, current, ask) {
   if (!selfWasIn) {
     try {
       await client.query('SAVEPOINT bug_group_event');
-      await recordGroupedEvent(client, workspace, self, other, group);
+      await recordGroupedEvent(client, workspace, self, other, group, elementName);
       await client.query('RELEASE SAVEPOINT bug_group_event');
     } catch (error) {
       await client.query('ROLLBACK TO SAVEPOINT bug_group_event').catch(() => {});
@@ -760,11 +758,11 @@ async function enterGroup(client, workspace, self, other, current, ask) {
 // ok:false и оставляем жалобу отдельной. SAVEPOINT нужен потому, что ошибка
 // SQL обрывает транзакцию целиком — откат к точке возвращает её в рабочее
 // состояние.
-export async function stepGroup(report, diagnosis, client, workspace, {ask = askGateway} = {}) {
+export async function stepGroup(report, diagnosis, client, workspace, {ask = askGateway, map = null} = {}) {
   const self = {...report, diagnosis};
   try {
     await client.query('SAVEPOINT bug_group');
-    const step = await groupWithOthers(self, client, workspace, ask);
+    const step = await groupWithOthers(self, client, workspace, ask, map);
     await client.query('RELEASE SAVEPOINT bug_group');
     return step;
   } catch (error) {
@@ -773,16 +771,26 @@ export async function stepGroup(report, diagnosis, client, workspace, {ask = ask
   }
 }
 
-async function groupWithOthers(self, client, workspace, ask) {
+// Человеческое имя элемента карты для шага и события склейки: владелец должен
+// видеть «тот же элемент: «Счётчик „Люди онлайн“»», а не технический id.
+function elementNamer(map) {
+  if (!map?.elements) return undefined;
+  const byId = new Map(map.elements.map((element) => [element.id, element.name]));
+  return (id) => byId.get(id) || '';
+}
+
+async function groupWithOthers(self, client, workspace, ask, map) {
+  const elementName = elementNamer(map);
   let current = await openGroupOf(client, workspace, self.group_id);
   const {rows} = await client.query(GROUP_CANDIDATES_SQL, [workspace, self.report_id]);
   const joined = [];
   let asked = 0;
   for (const other of likelyFirst(self, rows)) {
     if (!canJoin(current, other)) continue;
-    // Дешёвый отбор без модели: другой экран, другая важность или нет общих
-    // признаков — вопрос не задаём вовсе.
-    if (!groupCandidate(self, other).ok) continue;
+    // Дешёвый отбор без модели: разная важность или нет общих признаков —
+    // вопрос не задаём вовсе. Экран в отборе не участвует: жалоба на общий
+    // элемент приходит с той вкладки, где человек был.
+    if (!groupCandidate(self, other, {elementName}).ok) continue;
     // Потолок вопросов: очередь из десятков жалоб не должна держать транзакцию
     // минутами. Оставшиеся не вошли — значит останутся отдельными, как при
     // «не успели склеить».
@@ -793,7 +801,7 @@ async function groupWithOthers(self, client, workspace, ask) {
     // точке сохранения и оставить жалобу отдельной (а не склеить наугад).
     if (answer.why === 'ответ не разобрался') throw new Error('ответ модели не разобрался');
     if (!answer.same) continue;
-    current = await enterGroup(client, workspace, self, other, current, ask);
+    current = await enterGroup(client, workspace, self, other, current, ask, elementName);
     self.group_id = current.group_id;
     if (!joined.includes(other.number)) joined.push(other.number);
   }
@@ -846,8 +854,11 @@ async function fetchJson(url, timeoutMs) {
 
 // Один проход: все шаги идут по порядку, сбой шага не роняет проход —
 // он превращается в шаг с ok=false, потому что проверка обязана закончиться.
-async function runChecks(report) {
+async function runChecks(report, map) {
   const steps = [];
+  // След обдумывания: две попытки (прицел и разбор) с сырыми ответами модели.
+  // Сохраняется в bug_mulls в той же транзакции, что и результат проверки.
+  const mulls = [];
   const push = (step) => { steps.push(step); log(formatStep(step)); return step; };
 
   // Шаг 0 — категория из короткой сортировки (именно она задаёт порядок очереди).
@@ -861,40 +872,56 @@ async function runChecks(report) {
   try { push(await stepBuild(report)); } catch (error) { push({stage: 'сборка', ok: false, detail: `не удалось проверить сборку: ${firstLine(error)}`}); }
   try { push(await stepServer()); } catch (error) { push({stage: 'сервер', ok: false, detail: `не удалось проверить сервер: ${firstLine(error)}`}); }
 
-  let files = [];
+  // Пас 1 — прицел по карте. Пас 2 — разбор по выбранным элементам. Это замена
+  // старому «поиску слов в коде»: файлы теперь приходят из карты, а не из grep.
+  let candidates = [];
   try {
-    const code = await stepCode(report);
-    files = code.files;
-    push(code.step);
-  } catch (error) { push({stage: 'код', ok: false, detail: `поиск в коде не удался: ${firstLine(error)}`}); }
-
-  try { push(await stepTest(files)); } catch (error) { push({stage: 'тест', ok: false, detail: `тест не запустился: ${firstLine(error)}`}); }
+    const sights = await stepSights(report, map);
+    candidates = sights.candidates;
+    push(sights.step);
+    mulls.push({attempt: 1, stage: 'sights', question: 'к каким элементам карты относится жалоба', answer: sights.raw || '', parsed: {candidates}, ok: !sights.failed && candidates.length > 0});
+  } catch (error) { push({stage: 'прицел', ok: false, detail: `прицел не удался: ${firstLine(error)}`}); }
 
   let answer = null;
+  let files = [];
   try {
-    const ai = await stepAi(report, steps);
-    answer = ai.answer;
-    push(ai.step);
-  } catch (error) { push({stage: 'нейросеть', ok: false, detail: `нейросеть недоступна: ${firstLine(error)}`}); }
+    const close = await stepClose(report, candidates, map);
+    answer = close.answer;
+    files = close.files;
+    push(close.step);
+    mulls.push({attempt: 2, stage: 'close', question: 'разбор жалобы по элементам карты', answer: close.raw || '', parsed: answer, ok: Boolean(answer)});
+  } catch (error) { push({stage: 'понимание', ok: false, detail: `разбор не удался: ${firstLine(error)}`}); }
+
+  try { push(await stepTest(files)); } catch (error) { push({stage: 'тест', ok: false, detail: `тест не запустился: ${firstLine(error)}`}); }
 
   const diagnosis = {
     verdict: answer?.verdict || 'unclear',
     severity: answer?.severity || 'low',
-    // Полная проверка видит больше короткой сортировки, поэтому её категория
-    // главнее. Если нейросеть категорию не назвала, остаётся та, что уже
-    // записана при сортировке (или NULL — «не определена»).
+    // Разбор по карте видит больше короткой сортировки, поэтому его категория
+    // главнее. Если модель категорию не назвала, остаётся та, что уже записана
+    // при сортировке (или NULL — «не определена»).
     category: answer?.category || null,
     value: answer?.value ?? 0,
-    cause: answer?.cause || 'нейросеть не дала ответа',
+    cause: answer?.cause || 'модель не дала ответа',
     next_step: answer?.next_step || 'разобрать жалобу вручную',
-    // Найденные места в коде храним отдельным полем: по ним склейка понимает,
-    // что две жалобы про одно и то же, не перечитывая текст шага «код».
+    // Файлы элемента из карты: по ним склейка понимает, что две жалобы про
+    // одно место, и по ним же запускается тест рядом.
     files: Array.isArray(files) ? files : [],
+    // Понимание жалобы: что за элемент, в чём суть, насколько уверена модель.
+    // Именно суть позволяет склеить жалобы, пришедшие с разных экранов.
+    understanding: {
+      element: answer?.element ?? null,
+      // Человеческое название элемента: в карточке владелец должен читать
+      // «Счётчик „Люди онлайн“», а не технический id.
+      name: (answer?.element && indexMap(map || {elements: []}).element(answer.element)?.name) || '',
+      essence: answer?.essence || '',
+      confidence: answer?.confidence ?? 0,
+    },
     steps: steps.map(({stage, detail, ok}) => ({stage, detail, ok})),
     checkedAt: new Date().toISOString(),
     source: 'bug-diagnose',
   };
-  return {steps, diagnosis};
+  return {steps, diagnosis, mulls};
 }
 
 // ───────────────────────── база ─────────────────────────
@@ -926,12 +953,13 @@ async function ensureTables(pool, workspace) {
   await pool.query('SELECT 1 FROM bug_reports WHERE workspace_id=$1 LIMIT 1', [workspace]);
 }
 
-// Брошенные проверки возвращаем в очередь: процесс мог упасть между
-// 'checking' и записью результата.
-async function requeueStale(pool, workspace) {
+// Брошенные проверки возвращаем в очередь: процесс мог упасть между 'mulling'
+// (обдумыванием) и записью результата. Старые 'checking' тоже чиним — записи,
+// начатые до перехода на буфер обдумывания.
+export async function requeueStale(pool, workspace) {
   const {rowCount} = await pool.query(
     `UPDATE bug_reports SET status='new', updated_at=now()
-     WHERE workspace_id=$1 AND status='checking' AND updated_at < now() - interval '${STALE_CHECKING}'`,
+     WHERE workspace_id=$1 AND status IN ('mulling','checking') AND updated_at < now() - interval '${STALE_CHECKING}'`,
     [workspace],
   );
   if (rowCount) log(`вернул в очередь зависших проверок: ${rowCount}`);
@@ -976,9 +1004,11 @@ async function classifyPending(pool, workspace) {
   return done;
 }
 
-// Берём ровно одну жалобу и сразу помечаем 'checking' в той же транзакции:
-// SKIP LOCKED не даёт двум проходам схватить одну и ту же запись.
-async function claimReport(pool, workspace) {
+// Берём ровно одну жалобу и сразу помечаем 'mulling' (обдумывается) в той же
+// транзакции: SKIP LOCKED не даёт двум проходам схватить одну и ту же запись.
+// Пока идёт обдумывание, жалоба не склеивается и не получает вердикт — это и
+// есть буфер: непонятая жалоба никуда не прикрепляется.
+export async function claimReport(pool, workspace) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -998,7 +1028,7 @@ async function claimReport(pool, workspace) {
       return null;
     }
     await client.query(
-      `UPDATE bug_reports SET status='checking', updated_at=now() WHERE workspace_id=$1 AND report_id=$2`,
+      `UPDATE bug_reports SET status='mulling', updated_at=now() WHERE workspace_id=$1 AND report_id=$2`,
       [workspace, report.report_id],
     );
     // Номер для человека («Жалоба №12») считаем на стороне базы: JS-Date
@@ -1038,12 +1068,29 @@ async function heartbeat(pool, workspace, note, reportId = null) {
 // жалобами. Склейка идёт здесь, а не в runChecks, потому что ей нужен client
 // этой же транзакции — отдельное соединение могло бы записать группу, а
 // результат проверки потерять.
-export async function saveResult(pool, workspace, report, steps, diagnosis, {group = true, ask = askGateway} = {}) {
+export async function saveResult(pool, workspace, report, steps, diagnosis, {group = true, ask = askGateway, map = null, mulls = []} = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // След обдумывания пишется в той же транзакции, что и результат: буфер не
+    // должен оторваться от вывода. Старые попытки этой жалобы заменяем — след
+    // не растёт с каждым перезапуском.
+    if (mulls.length) {
+      await client.query('DELETE FROM bug_mulls WHERE workspace_id=$1 AND report_id=$2', [workspace, report.report_id]);
+      for (const mull of mulls) {
+        await client.query(
+          `INSERT INTO bug_mulls(workspace_id, report_id, attempt, stage, question, answer, parsed, ok)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           ON CONFLICT (workspace_id, report_id, attempt) DO UPDATE
+             SET stage=EXCLUDED.stage, question=EXCLUDED.question, answer=EXCLUDED.answer,
+                 parsed=EXCLUDED.parsed, ok=EXCLUDED.ok, created_at=now()`,
+          [workspace, report.report_id, mull.attempt, mull.stage, mull.question,
+            mull.answer || null, mull.parsed ? JSON.stringify(mull.parsed) : null, mull.ok === true],
+        );
+      }
+    }
     if (group) {
-      const step = await stepGroup(report, diagnosis, client, workspace, {ask});
+      const step = await stepGroup(report, diagnosis, client, workspace, {ask, map});
       steps.push(step);
       if (Array.isArray(diagnosis.steps)) diagnosis.steps.push({stage: step.stage, detail: step.detail, ok: step.ok});
       log(formatStep(step));
@@ -1078,9 +1125,9 @@ export async function saveResult(pool, workspace, report, steps, diagnosis, {gro
 // сохранить не успели), эта функция возвращает её в 'new'. Если же процесс
 // убили посреди прохода и откатить не успели, жалобу подберёт requeueStale
 // через 15 минут — поэтому брошенных проверок не остаётся.
-async function releaseReport(pool, workspace, reportId) {
+export async function releaseReport(pool, workspace, reportId) {
   await pool.query(
-    `UPDATE bug_reports SET status='new', updated_at=now() WHERE workspace_id=$1 AND report_id=$2 AND status='checking'`,
+    `UPDATE bug_reports SET status='new', updated_at=now() WHERE workspace_id=$1 AND report_id=$2 AND status IN ('mulling','checking')`,
     [workspace, reportId],
   );
 }
@@ -1156,19 +1203,34 @@ async function runOnce({reportOnly = false} = {}) {
       return {ok: true, checked: 0};
     }
     await requeueStale(pool, conn.workspace);
+    // Карта приложения читается из рабочей копии: служба понимает жалобы на том
+    // коде, который лежит рядом. Нет карты — работаем без подсказок, но честно
+    // пишем об этом в журнал.
+    const map = await loadMap().catch(() => null);
+    if (!map) log('карта приложения не найдена — разбор пойдёт без подсказок');
     // Сначала короткая сортировка новых жалоб по категориям, потом проверка:
     // критичная жалоба должна проверяться первой, а не той, что пришла раньше.
     await classifyPending(pool, conn.workspace);
     const report = await claimReport(pool, conn.workspace);
     if (!report) {
+      // Новых жалоб нет — добираем понимание у старых «проверено» без него.
+      // Так жалобы, проверенные до перехода на карту, тоже начинают склеиваться.
+      const mulled = await mullChecked(pool, conn.workspace, map).catch((error) => {
+        log(`доразбор старых жалоб не удался: ${firstLine(error)}`);
+        return 0;
+      });
+      if (mulled) {
+        await rebuildReport(pool, conn.workspace).catch(() => {});
+        return {ok: true, checked: 0, mulled};
+      }
       await heartbeat(pool, conn.workspace, 'новых жалоб нет');
       log('новых жалоб нет');
       return {ok: true, checked: 0};
     }
     log(`проверяю жалобу №${report.number} (экран ${report.screen || '—'}, роль ${report.author_role || '—'})`);
-    const {steps, diagnosis} = await runChecks(report);
+    const {steps, diagnosis, mulls} = await runChecks(report, map);
     try {
-      await saveResult(pool, conn.workspace, report, steps, diagnosis);
+      await saveResult(pool, conn.workspace, report, steps, diagnosis, {map, mulls});
     } catch (error) {
       await releaseReport(pool, conn.workspace, report.report_id).catch(() => {});
       throw new Error(`не удалось сохранить результат проверки: ${firstLine(error)}`);
@@ -1185,6 +1247,92 @@ async function runOnce({reportOnly = false} = {}) {
   } finally {
     await pool.end().catch(() => {});
   }
+}
+
+// Доразбор старых жалоб (решение владельца 02.12.2026). Жалобы, проверенные до
+// перехода на карту, не имеют понимания и поэтому не склеиваются: три жалобы про
+// счётчик онлайн так и остались раздельными. Здесь по одной за проход им
+// добавляется понимание, после чего обычная склейка решает, одна ли это задача.
+// Берём только «проверено»: работу, анализ и выпуск не трогаем — там уже идёт
+// дело, и менять состав нельзя.
+async function mullChecked(pool, workspace, map) {
+  if (!map?.elements?.length) return 0;
+  const {rows} = await pool.query(
+    `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
+            r.message, r.expected, r.tech, r.version, r.build, r.channel, r.status, r.category, r.severity,
+            r.diagnosis, r.created_at, r.group_id,
+            (SELECT count(*)::int FROM bug_reports x
+              WHERE x.workspace_id=r.workspace_id AND (x.created_at, x.report_id) <= (r.created_at, r.report_id)) AS number
+       FROM bug_reports r
+      WHERE r.workspace_id=$1 AND r.status='checked' AND r.diagnosis IS NOT NULL
+        AND (r.diagnosis->'understanding') IS NULL
+      ORDER BY r.created_at ASC, r.report_id ASC
+      LIMIT 1`,
+    [workspace],
+  );
+  const report = rows[0];
+  if (!report) return 0;
+
+  const sights = await stepSights(report, map);
+  const close = await stepClose(report, sights.candidates, map);
+  const answer = close.answer;
+  // Неудачу тоже помечаем: иначе жалоба без понимания выбиралась бы каждым
+  // проходом и вечно занимала очередь. Владелец видит честное «не понял».
+  const understanding = answer
+    ? {element: answer.element ?? null,
+        name: (answer.element && indexMap(map).element(answer.element)?.name) || '',
+        essence: answer.essence || '', confidence: answer.confidence ?? 0}
+    : {element: null, essence: '', confidence: 0, failed: true};
+  const diagnosis = {
+    ...(report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {}),
+    files: answer ? close.files : ((report.diagnosis?.files) || []),
+    understanding,
+  };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM bug_mulls WHERE workspace_id=$1 AND report_id=$2', [workspace, report.report_id]);
+    const mulls = [
+      {attempt: 1, stage: 'sights', question: 'к каким элементам карты относится жалоба', answer: sights.raw || '', parsed: {candidates: sights.candidates}, ok: !sights.failed && sights.candidates.length > 0},
+      {attempt: 2, stage: 'close', question: 'разбор жалобы по элементам карты', answer: close.raw || '', parsed: answer, ok: Boolean(answer)},
+    ];
+    for (const mull of mulls) {
+      await client.query(
+        `INSERT INTO bug_mulls(workspace_id, report_id, attempt, stage, question, answer, parsed, ok)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [workspace, report.report_id, mull.attempt, mull.stage, mull.question,
+          mull.answer || null, mull.parsed ? JSON.stringify(mull.parsed) : null, mull.ok === true],
+      );
+    }
+    await client.query(
+      'UPDATE bug_reports SET diagnosis=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
+      [workspace, report.report_id, JSON.stringify(diagnosis)],
+    );
+    // Шаги понимания дописываем в конец: прежние проверки не переписываем —
+    // владелец видит и старый разбор, и новый.
+    for (const step of [sights.step, close.step]) {
+      await client.query(
+        `INSERT INTO bug_report_steps(workspace_id, report_id, step_no, stage, detail, ok)
+         VALUES ($1,$2,(SELECT COALESCE(MAX(step_no),0)+1 FROM bug_report_steps WHERE workspace_id=$1 AND report_id=$2),$3,$4,$5)`,
+        [workspace, report.report_id, step.stage, step.detail, step.ok],
+      );
+    }
+    const step = await stepGroup(report, diagnosis, client, workspace, {map});
+    await client.query(
+      `INSERT INTO bug_report_steps(workspace_id, report_id, step_no, stage, detail, ok)
+       VALUES ($1,$2,(SELECT COALESCE(MAX(step_no),0)+1 FROM bug_report_steps WHERE workspace_id=$1 AND report_id=$2),$3,$4,$5)`,
+      [workspace, report.report_id, step.stage, step.detail, step.ok],
+    );
+    await client.query('COMMIT');
+    log(`жалоба №${report.number}: доразобрана по карте (${understanding.element || 'элемент не определён'}), ${formatStep(step)}`);
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  return 1;
 }
 
 function log(message) {

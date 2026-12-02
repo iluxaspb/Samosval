@@ -21,7 +21,7 @@ def body(module):
 def build():
     spec=json.loads((APP/'modules.json').read_text())
     inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
-    inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest']
+    inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
     inputs += sorted(p for d in ('tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file())
     build_id=sha(b''.join(str(p.relative_to(ROOT)).encode()+p.read_bytes() for p in inputs))[:16]
     out=APP/'build'/build_id; out.mkdir(parents=True,exist_ok=True)
@@ -35,7 +35,7 @@ def build():
             tag='<script'+module.get('attributes','')+' src="./working-test/build/'+build_id+'/'+name+'"></script>'
         html=html.replace('<!-- TEST-MODULE:'+module['name']+' -->',tag)
     (ROOT/'index-working-test.html').write_text(html)
-    assets=[ROOT/'index-working-test.html',ROOT/'manifest-working-test.webmanifest']
+    assets=[ROOT/'index-working-test.html',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
     assets += sorted(p for d in ('src','tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file())
     assets += sorted(out.glob('*.js'))
     assets=list(dict.fromkeys(assets)); records=[{'url':'./'+str(p.relative_to(ROOT)),'sha256':sha(p.read_bytes())} for p in assets]

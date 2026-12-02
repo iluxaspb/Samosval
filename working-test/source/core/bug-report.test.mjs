@@ -192,6 +192,17 @@ test('раздел «Жалобы» читает список и шлёт опе
   assert.match(adminSource, /newOperationId\(\)/, 'id операции на каждое нажатие');
 });
 
+test('карточка показывает, к какому элементу отнесена жалоба и в чём суть', () => {
+  // Понимание по карте приложения (решение владельца 02.12.2026): владелец
+  // видит элемент, суть и уверенность разбора — по ним жалобы с разных
+  // экранов склеиваются в одну задачу.
+  assert.match(adminSource, /verdict\.understanding/, 'карточка читает understanding из диагноза');
+  assert.match(adminSource, /Элемент: /, 'показывает элемент приложения');
+  assert.match(adminSource, /Суть: /, 'показывает суть проблемы');
+  assert.match(adminSource, /Уверенность разбора/, 'показывает уверенность разбора');
+  assert.match(adminSource, /mulling: 'обдумывается'/, 'статус буфера обдумывания виден в админке');
+});
+
 test('id операции — bugop_ и UUID без дефисов', () => {
   assert.match(adminSource, /'bugop_' \+ cryptoApi\.randomUUID\(\)\.replace\(\/-\/g, ''\)/);
   const id = admin.SamosvalBugAdmin.newOperationId();
