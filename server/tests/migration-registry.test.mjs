@@ -111,10 +111,10 @@ const registry = pool => pool
 test('apply-migrations: применяет все файлы sql/ на пустой базе, пишет sha256 и повторяется как no-op', { skip: bootstrapUrl ? false : 'SAMOSVAL_TEST_BOOTSTRAP_URL (или TEST_DATABASE_URL) не задан' }, async () => {
   await withScratchDatabase(async ({ name, pool }) => {
     // 018 применим только в базе резерва samosval_working_test_reserve (guard имени БД).
-    // 38 файлов в sql/ минус 018 = 37 применяемые миграции (последняя — 040).
+    // 42 файла в sql/ минус 018 = 41 применяемая миграция (последняя — 044).
     const options = optionsFor(name);
     const first = await applyMigrations(pool, options);
-    assert.equal(first.length, 37, `ожидали 37 миграций (38 файлов минус 018), применено ${first.length}`);
+    assert.equal(first.length, 41, `ожидали 41 миграцию (42 файла минус 018), применено ${first.length}`);
     assert.ok(first.every(r => r.status === 'applied'));
 
     // Реестр заполнен целиком, чексуммы — sha256 реальных файлов.
@@ -136,6 +136,10 @@ test('apply-migrations: применяет все файлы sql/ на пуст�
     assert.ok(afterFirst.some(row => row.filename === '038_shift_owner_rights.sql'), 'реестр содержит 038_shift_owner_rights.sql');
     assert.ok(afterFirst.some(row => row.filename === '039_bug_reports.sql'), 'реестр содержит 039_bug_reports.sql');
     assert.ok(afterFirst.some(row => row.filename === '040_bug_categories.sql'), 'реестр содержит 040_bug_categories.sql');
+    assert.ok(afterFirst.some(row => row.filename === '041_bug_workflow.sql'), 'реестр содержит 041_bug_workflow.sql');
+    assert.ok(afterFirst.some(row => row.filename === '042_bug_events.sql'), 'реестр содержит 042_bug_events.sql');
+    assert.ok(afterFirst.some(row => row.filename === '043_bug_work_stage.sql'), 'реестр содержит 043_bug_work_stage.sql');
+    assert.ok(afterFirst.some(row => row.filename === '044_admin_shift_member.sql'), 'реестр содержит 044_admin_shift_member.sql');
 
     // 025 действительно создал в public то, что индексирует 026: прежний
     // search_path-притворщик ломался именно здесь (42P01).

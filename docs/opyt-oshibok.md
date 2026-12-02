@@ -1961,26 +1961,36 @@ ensureShiftJoined` → `addMember`). Сервер же (§3.2, миграции 
 
 **Исправление.** Новый `ADDABLE_MEMBER_ROLES = [...MEMBER_ROLES, 'admin']` в
 `shift-members-v2.mjs` (только для добавления; роли создателя не тронуты),
-миграция `042_admin_shift_member.sql` повторяет тело триггера 035 с `admin`,
+миграция `044_admin_shift_member.sql` повторяет тело триггера 035 с `admin`,
 ветка `member-rights-list` перенесена выше чтения тела (запись прав
 `PUT .../member-rights/{uid}` осталась командой и читает тело).
+
+**Ловушка — дубль номера миграции.** Правка готовилась как `042_...`, а к
+моменту выпуска ветку заняли `042_bug_events.sql` и `043_bug_work_stage.sql`
+(лента событий и шаг работы по жалобе). Два файла с одним номером 042 молча
+жили в `sql/`, но `migration-registry` падал: `legacy guard unavailable:
+042_bug_events.sql`. Правило: перед выпуском перечитать `ls server/sql` и
+сверить номер; при совпадении переномеровать свою миграцию в конец и заново
+посчитать sha256 для `LEGACY_GUARDS` (правка даже в комментарии SQL меняет
+чексумму — `legacy migration checksum mismatch`).
 
 **Ловушка — миграция с guard имени БД обязана быть в `LEGACY_GUARDS`.**
 `transformLegacyMigrationGuard` падает `legacy guard unavailable: 041_...` на
 любом файле с `current_database()`, которого нет в
 `server/scripts/isolated-db/legacy-guards.mjs`. Заодно пришлось зарегистрировать
-незарегистрированную 041 (она появилась в 1.17.13 и ломала любой DB-прогон через
-41) и обновить счётчик в `migration-registry.test.mjs` (37 → 39 применяемых
-файлов). Новый корень не заводили: `v2-shift-members-db` теперь применяет
-миграции через 42, и `migrationsThrough` в манифесте поднят 32 → 42.
+041, 042, 043 и 044 (041/042/043 появились в 1.17.13–1.17.15 и ломали любой
+DB-прогон) и обновить счётчик в `migration-registry.test.mjs` (37 → 41
+применяемый файл из 42 в `sql/`). Новый корень не заводили:
+`v2-shift-members-db` теперь применяет миграции через 44, и `migrationsThrough`
+в манифесте поднят 32 → 44.
 
 **Как проверено.** Сначала красный тест: `v2-shift-members-db` на коде без
 правки — `member-not-eligible`; после правки 12/12 (новый подтест
 `admin_joins_a_shift_as_a_member`: команда участия от админа, ревизия смены +1,
-строка участника и прямая запись через триггер 042). `v2-router` 21/21 (новый
+строка участника и прямая запись через триггер 044). `v2-router` 21/21 (новый
 тест: `GET .../member-rights` без тела — 200, `PUT` с телом — по-прежнему
 команда), `db-test-manifest` + `db-test-discovery` 41/41,
-`migration-registry` 1/1 на чистой базе (39 миграций),
+`migration-registry` 1/1 на чистой базе (41 миграция),
 `v2-shift-join-db` 13/13, `v2-shift-access` 14/14,
-`working-test/source/core/*.test.mjs` 824 pass, `tests/tabel-v2/*.test.mjs`
+`working-test/source/core/*.test.mjs` 826 pass, `tests/tabel-v2/*.test.mjs`
 205 pass.

@@ -29,7 +29,7 @@ function harness({ method = 'GET', path = '/api/v2/shifts', search = '', headers
   const req = fakeRequest({ method, headers });
   const res = fakeResponse();
   const sent = [];
-  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], closeCancel: [], presenceHeartbeat: [], presenceOverview: [], lobbySections: [], lobbySectionsAdmin: [], lobbySectionsSave: [] };
+  const calls = { list: [], snapshot: [], loadActor: 0, create: [], object: [], memberAdd: [], memberRemove: [], memberRights: [], memberRightsSave: [], truckAdd: [], truckRemove: [], transfer: [], complete: [], line: [], closePrepare: [], closeMaterial: [], closeFinish: [], closeCancel: [], presenceHeartbeat: [], presenceOverview: [], lobbySections: [], lobbySectionsAdmin: [], lobbySectionsSave: [] };
   const defaultActor = { uid: 'uid_reader', displayName: 'Reader', role: 'foreman', status: 'active' };
   const options = {
     pool: { connect() { throw new Error('the router must not open a connection itself'); } },
@@ -725,6 +725,51 @@ test('the workspace comes from the server configuration, not from the command bo
   });
   await handleV2Request(options);
   assert.equal(calls.create[0].command.workspaceId, WORKSPACE);
+});
+
+// Жалоба 02.12.2026 (версия 1.17.11): шестерёнка «Кто онлайн» открывалась с
+// ошибкой. Чтение сменных прав — обычный GET без тела, но маршрут стоял после
+// общего `readCommandBody` и отвечал `400 invalid-command` на пустом теле.
+// Запись прав (`PUT .../member-rights/{uid}`) по-прежнему требует тело.
+test('member rights are read by GET without a command body', async () => {
+  const { sent, calls, options } = harness({
+    method: 'GET',
+    path: '/api/v2/shifts/shift_a1/member-rights',
+    services: {
+      readShiftMemberRights: async (pool, actor, query) => {
+        calls.memberRights.push({actor, query});
+        return {
+          format: 'samosval-shift-member-rights', version: 1,
+          ownerUid: null, ownerName: null, canManage: false, actions: [], members: [],
+        };
+      },
+    },
+  });
+  await handleV2Request(options);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].status, 200, JSON.stringify(sent[0].body));
+  assert.deepEqual(sent[0].body.members, []);
+  assert.equal(calls.memberRights.length, 1);
+  assert.equal(calls.memberRights[0].query.shiftId, 'shift_a1');
+  assert.equal(calls.memberRights[0].query.workspaceId, WORKSPACE);
+
+  const savedCalls = [];
+  const saved = harness({
+    method: 'PUT',
+    path: '/api/v2/shifts/shift_a1/member-rights/uid_member',
+    body: {grant: ['arrive'], deny: []},
+    services: {
+      saveShiftMemberRights: async (pool, actor, command) => {
+        savedCalls.push({actor, command});
+        return {format: 'samosval-shift-member-rights', version: 1, member: {uid: command.uid}};
+      },
+    },
+  });
+  await handleV2Request(saved.options);
+  assert.equal(saved.res.status, 200);
+  assert.equal(savedCalls.length, 1);
+  assert.equal(savedCalls[0].command.uid, 'uid_member');
+  assert.deepEqual(savedCalls[0].command.grant, ['arrive']);
 });
 
 test('a malformed or unreadable command body is a 400 invalid-command', async () => {
