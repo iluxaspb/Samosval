@@ -52,6 +52,16 @@
   const BATCH_TASK_LABELS = Object.freeze({
     running: 'агент работает', queued: 'в очереди', waiting: 'ждёт', done: 'готово', failed: 'сбой'
   });
+  // Виды событий ленты «Ход работы» по-русски (задача 2026-12-02, часть 3):
+  // разбор подтвердил ошибку — «нужно обновление»; итерация влита — «обновление
+  // готово». Машинные коды остаются в данных, подпись видит владелец.
+  const EVENT_KIND_LABELS = Object.freeze({
+    release_needed: 'нужно обновление',
+    release_ready: 'обновление готово'
+  });
+  function eventKindLabel(kind) {
+    return EVENT_KIND_LABELS[String(kind || '')] || '';
+  }
 
   let timer = null;
   let badgeTimer = null;
@@ -889,6 +899,30 @@
     return STATUS_LABELS[status] || status;
   }
 
+  // Вопрос службы владельцу (решение владельца 02.12.2026, жалоба №14).
+  // Служба жалоб больше не спрашивает через OpenCode: если ей действительно
+  // нужно решение, она пишет вопрос комментарием в карточку и ставит статус
+  // «ждёт решения». Здесь этот вопрос показывается первым и крупно, вместе с
+  // тем, как ответить — кнопкой «💬 Изменить». Ответ уходит комментарием, и
+  // служба перечитывает жалобу уже с ним.
+  function ownerQuestionHtml(report) {
+    if (!report || String(report.status || '') !== 'ready') return '';
+    const notes = Array.isArray(report.notes) ? report.notes : [];
+    // Берём последний вопрос службы: на него владелец ещё не ответил.
+    let question = null;
+    for (const note of notes) {
+      if (!note || typeof note !== 'object' || !note.text) continue;
+      if (String(note.by || '') !== 'Служба') continue;
+      question = String(note.text);
+    }
+    if (!question) return '';
+    return '<div class="bug-admin-question">' +
+      '<div class="bug-admin-question__title">Нужно ваше решение</div>' +
+      '<div class="bug-admin-question__text">' + esc(question) + '</div>' +
+      '<div class="bug-admin-question__hint">Ответьте кнопкой «💬 Изменить» — служба продолжит работу сама.</div>' +
+      '</div>';
+  }
+
   // Комментарии владельца к жалобе (решение владельца 02.12.2026). Пишутся
   // кнопкой «💬 Изменить»: время, автор и текст. Служба перечитывает жалобу с
   // их учётом, поэтому они лежат прямо в карточке, а не только в ленте.
@@ -944,8 +978,8 @@
     const main = group
       ? groupMembersHtml(group) + groupVerdictHtml(group) + memberVerdictsHtml(group) +
         workStepsHtml(report) + publishHtml(report) + candidateHtml(report) + decisionHtml(report)
-      : verdictHtml(report) + workStepsHtml(report) + publishHtml(report) + candidateHtml(report) +
-        decisionHtml(report) +
+      : ownerQuestionHtml(report) + verdictHtml(report) + workStepsHtml(report) + publishHtml(report) +
+        candidateHtml(report) + decisionHtml(report) +
         '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
         '<div class="bug-admin-text">' + esc(message) + '</div>' +
         (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
@@ -1385,6 +1419,9 @@
     newOperationId: newOperationId,
     // Лента итераций: по ней проверяется, что владелец видит склейку жалоб и
     // задачи пачки (юнит-тест рисует её без DOM).
-    batchesHtml: batchesHtml
+    batchesHtml: batchesHtml,
+    // Подпись вида события ленты по-русски (часть 3): «нужно обновление»,
+    // «обновление готово». Пустая строка — вид без своей подписи.
+    eventKindLabel: eventKindLabel
   });
 })(typeof window !== 'undefined' ? window : globalThis);

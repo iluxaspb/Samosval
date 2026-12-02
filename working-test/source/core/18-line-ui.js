@@ -516,6 +516,18 @@
   // уводит модуль features/bug-report.js — тем же путём, что и кнопка 🐞.
   function showErrorPanel(html, options) {
     const opts = options || {};
+    // Авто-жалоба (задача 2026-12-02, часть 1): панель ошибки — тоже сбой
+    // приложения. В жалобу идёт смысл, а не разметка, поэтому теги вырезаем,
+    // значок ⚠️ и лишние пробелы убираем. Свои пометки «[авто]» повторно не
+    // отправляются: защита внутри features/bug-report.js.
+    try {
+      const plain = String(html || '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/^⚠️\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (plain) window.__wtAutoError?.('modal', plain);
+    } catch (error) { /* автоловля не критична */ }
     let panel = document.getElementById('errorPanel');
     if (!panel) {
       panel = document.createElement('div');
@@ -590,7 +602,10 @@
   function showError(msg) {
     console.error(msg);
     if (!navigator.onLine) { showToastEl(`📴 Нет сети`, true); return; }
+    // Длинный текст уходит в панель — она сама отправляет авто-жалобу, поэтому
+    // здесь второй раз не считаем (иначе на одну ошибку было бы две жалобы).
     if (String(msg).length > 60) { showErrorPanel(`⚠️ ${escapeHtml(msg)}`); return; }
+    try { window.__wtAutoError?.('modal', String(msg)); } catch (error) { /* автоловля не критична */ }
     showToastEl(`⚠️ ${escapeHtml(msg)}`, true);
   }
   function resetToast(t) { t.className = 'toast'; t.innerHTML = ''; }

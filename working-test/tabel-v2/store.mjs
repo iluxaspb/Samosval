@@ -284,40 +284,71 @@ export class Store {
           return copy(candidate);
         });
         if (!job) continue;
+        let pending = job;
         try {
-          this.uploading = {key: job.key, started: Date.now()};
+          this.uploading = {key: pending.key, started: Date.now()};
           this.emit();
           let timer;
           // The network await is intentionally OUTSIDE serialize().
-          const result = await Promise.race([
-            this.remote.commit(job),
+          let result = await Promise.race([
+            this.remote.commit(pending),
             new Promise((_,reject) => {
               timer = setTimeout(() =>
                 reject(Error("Нет подтверждения "+remoteLabel(this.remote.provider)+" за 25 секунд. Повтор будет с тем же ID операции.")), 25000);
             })
           ]).finally(() => clearTimeout(timer));
+          // Сервер отстал от нашей базы (future-base-revision): записи канала
+          // восстановили или откатили, и подтверждения по нашей базе больше
+          // нет. Локальные данные новее, поэтому переносим их на текущую
+          // ревизию сервера и повторяем операцию один раз. Иначе закрытие
+          // смены навсегда упирается в конфликт (жалоба №14, 02.12.2026).
+          if (result?.conflict && Array.isArray(result.fields) &&
+              result.fields.includes("future-base-revision")) {
+            const rebased = await this.serialize(async () => {
+              const active = this.state.jobs.find(j => j.id === pending.id);
+              if (!active) return null;
+              active.before = {revision: result.current.revision, data: copy(result.current.data)};
+              this.state.records[pending.key] = {
+                ...copy(result.current), data: copy(active.data), localId: active.id
+              };
+              await this.persist();
+              return copy(active);
+            });
+            if (rebased) {
+              pending = rebased;
+              clearTimeout(timer);
+              result = await Promise.race([
+                this.remote.commit(pending),
+                new Promise((_,reject) => {
+                  timer = setTimeout(() =>
+                    reject(Error("Нет подтверждения "+remoteLabel(this.remote.provider)+" за 25 секунд. Повтор будет с тем же ID операции.")), 25000);
+                })
+              ]).finally(() => clearTimeout(timer));
+            }
+          }
           await this.serialize(async () => {
-            const active = this.state.jobs.find(j => j.id === job.id);
+            const active = this.state.jobs.find(j => j.id === pending.id);
             if (!active) return;
             if (result.conflict) {
               active.status = "conflict";
               active.remote = result.current;
+              active.conflictFields = Array.isArray(result.fields) ? result.fields : [];
               await this.persist();
               return;
             }
-            this.state.jobs = this.state.jobs.filter(j => j.id !== job.id);
+            this.state.jobs = this.state.jobs.filter(j => j.id !== pending.id);
             this.state.history.push({
               ...active, confirmed: Date.now(), after: result
             });
             // If the server auto-merged an unrelated edit, rebase every
             // queued local successor onto that merged result as well.
             // Otherwise the next operation could overwrite the remote data.
-            let parentId=job.id,rebased=result;
+            let parentId=pending.id,rebased=result;
             while(true) {
-              const next=this.state.jobs.find(j=>j.key===job.key &&
+              const next=this.state.jobs.find(j=>j.key===pending.key &&
                 j.before.localId===parentId && j.status==="queued");
               if(!next)break;
-              const merged=mergeRecord(next.before?.data,next.data,rebased.data,job.key);
+              const merged=mergeRecord(next.before?.data,next.data,rebased.data,pending.key);
               if(merged.conflicts.length){
                 next.status="conflict";
                 next.remote=copy(rebased);
@@ -328,18 +359,18 @@ export class Store {
               parentId=next.id;
               rebased={...copy(rebased),localId:parentId,data:copy(next.data)};
             }
-            if(this.state.records[job.key]?.localId===parentId)
-              this.state.records[job.key]=parentId===job.id
+            if(this.state.records[pending.key]?.localId===parentId)
+              this.state.records[pending.key]=parentId===pending.id
                 ? copy(result)
                 : {...copy(rebased),localId:parentId};
             await this.persist();
           });
           this.error = "";
         } catch (e) {
-          failure = job.key + ": " + (e.code ? e.code + " · " : "") + e.message;
+          failure = pending.key + ": " + (e.code ? e.code + " · " : "") + e.message;
           this.uploadError = failure;
           this.error = failure;
-          blocked.add(job.key);
+          blocked.add(pending.key);
           console.error("["+remoteLabel(this.remote.provider)+" табель]", failure);
           this.emit();
         } finally {

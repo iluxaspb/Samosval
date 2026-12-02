@@ -16,6 +16,9 @@
   // Сервер сказал, что подписка этого человека отвергнута push-сервисом
   // (ответ 410): такую подписку надо пересоздать, а не регистрировать заново.
   let deadOnServer = false;
+  // Человек выключил уведомления сам (кнопка «выключить»). Автовосстановление
+  // не должно включать их обратно против воли.
+  let switchedOff = false;
 
   function set(value) {
     state = value;
@@ -141,10 +144,18 @@
       if (!key) return set('disabled');
       const registration = await root.navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
-      if (!subscription || root.Notification.permission !== 'granted') return set('default');
+      // Разрешение ещё не выдано — включать нечего и спрашивать без нажатия
+      // нельзя (браузеры требуют действия человека).
+      if (root.Notification.permission !== 'granted') return set('default');
+      if (switchedOff) return set('default');
+      // Браузер вправе потерять подписку сам (сброс push-токена, чистка данных,
+      // обновление системы), а разрешение при этом остаётся выданным. Молча
+      // создаём подписку заново: иначе «один раз включил» превращается в
+      // «уведомления сами отключились» (жалоба владельца 1.17.30).
+      if (!subscription) return enable(true);
       // Подписка с чужим ключом или отвергнутая push-сервисом бесполезна:
       // пересоздаём её молча (разрешение уже выдано, спрашивать не нужно).
-      if (!sameKey(subscription, key) || deadOnServer) return enable(true);
+      if (!sameKey(subscription, key) || await refreshDead()) return enable(true);
       // Подписка есть и ключ совпадает — но на сервере строки может уже не быть.
       // Возвращаем её сами, иначе «включено» на телефоне и тишина на сервере.
       try { await register(subscription); } catch (error) { /* нет сети — повторим при следующем открытии */ }
@@ -156,11 +167,25 @@
     }
   }
 
+  // Признак «подписку отверг push-сервис» нельзя запоминать на весь сеанс:
+  // приложение живёт на телефоне неделями, подписка умирает позже — и тогда
+  // телефон показывает «включено», а уведомления молча не приходят. Один
+  // короткий запрос при открытии чата дешевле тишины в уведомлениях.
+  async function refreshDead() {
+    try {
+      const data = await api('GET', '/api/v1/chat?limit=1');
+      deadOnServer = data.pushDead === true;
+    } catch (error) { /* нет сети — остаётся прежнее знание */ }
+    return deadOnServer;
+  }
+
   // force=true — подписка точно мертва (сервер только что получил на неё 410):
   // пересоздаём её, даже если ключ совпадает. Иначе телефон навсегда остаётся
   // с недействительным endpoint, а сервер каждый раз его удаляет.
   async function enable(force) {
     if (!supported() || iosWithoutInstall()) return set('unsupported');
+    // Человек нажал «включить» — прежний явный отказ больше не действует.
+    switchedOff = false;
     const permission = await root.Notification.requestPermission();
     if (permission !== 'granted') return set(permission === 'denied' ? 'denied' : 'default');
     const key = await ensureKey();
@@ -195,6 +220,7 @@
   }
 
   async function disable() {
+    switchedOff = true;
     try {
       const registration = await root.navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();

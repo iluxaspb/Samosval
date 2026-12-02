@@ -75,6 +75,12 @@ title: Кто сейчас онлайн
 purpose: Лист поверх экрана: кто в приложении, кто в какой смене, кто вышел
 modules: core
 
+## Экран chat
+
+title: Чат
+purpose: Общий канал бригады: сообщения, фото и файлы до 50 МБ, уведомления о новых сообщениях
+modules: chat, chat-push
+
 ---
 
 ## Элемент presence-online-counter
@@ -211,3 +217,21 @@ modules: core
 files: working-test/source/core/49-change-feed.js, working-test/source/features/history-recorder.js
 data_source: поток изменений смены с сервера
 note: Живая лента событий смены. Не обновляется или показывает лишнее — здесь.
+
+## Элемент chat-feed
+
+name: Лента общего чата и поле ввода
+screens: chat
+modules: chat
+files: working-test/source/features/chat.js, working-test/source/styles/chat.css
+data_source: сообщения и файлы общего чата с сервера
+note: Вкладка «Чат»: свои сообщения справа, чужие слева, фото превью, файлы до 50 МБ. Поле ввода уходит под полосу смен, сообщения не подтягиваются, вложение не отправляется — здесь.
+
+## Элемент chat-push-notifications
+
+name: Уведомления чата о новых сообщениях
+screens: chat
+modules: chat-push
+files: working-test/source/features/chat-push.js, working-test/source/service-worker.js, server/src/chat-push.mjs
+data_source: push-подписка браузера и серверная рассылка уведомлений
+note: Кнопка «🔔 Уведомления» в шапке чата. «Уведомления включены, но не приходят» — здесь: приложение проверяет ключ подписки и пересоздаёт отвергнутую, сервер хранит dead_at.

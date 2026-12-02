@@ -68,11 +68,15 @@ export async function subscribePush(pool,uid,subscription){
   // Человек подписался заново — прежние мёртвые подписки больше не нужны.
   await pool.query('DELETE FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2 AND dead_at IS NOT NULL',[WS,uid]);
   const id='sub_'+createHash('sha256').update(sub.endpoint).digest('hex').slice(0,32);
+  // Регистрация подписки — заявление «эта подписка жива». Признак dead_at
+  // обязан сниматься и у чужой прежней строки с тем же endpoint (вход другим
+  // человеком на том же устройстве): иначе pushDead держит телефон в цикле
+  // пересоздания, а уведомления так и не приходят (жалоба 1.17.30).
   await pool.query(
     `INSERT INTO chat_push_subscriptions(subscription_id,workspace_id,uid,endpoint,p256dh,auth)
      VALUES($1,$2,$3,$4,$5,$6)
      ON CONFLICT (workspace_id,endpoint) DO UPDATE
-       SET uid=EXCLUDED.uid,p256dh=EXCLUDED.p256dh,auth=EXCLUDED.auth,failures=0`,
+       SET uid=EXCLUDED.uid,p256dh=EXCLUDED.p256dh,auth=EXCLUDED.auth,failures=0,dead_at=NULL`,
     [id,WS,uid,sub.endpoint,sub.keys.p256dh,sub.keys.auth]);
   return {ok:true};
 }
@@ -95,7 +99,11 @@ const payloadOf=(title,body)=>({title,body:body.length>160?body.slice(0,157)+'�
 // идёт только код (endpoint и ключи — не для логов).
 // `send` — точка подмены для тестов: по умолчанию настоящий web-push, а тест
 // может изобразить ответ push-сервиса (например, 410 Gone) без сети.
-async function deliver(pool,rows,payload,{send=sendNotification}={}){
+// Экспорт нужен очереди уведомлений о выпуске (server/src/bug-push.mjs): она
+// шлёт те же push-сообщения по тем же подпискам, но адресатам-администраторам
+// и со своим текстом. Логика доставки, срока жизни и мёртвых подписок должна
+// остаться одна, иначе правила разъедутся между чатом и жалобами.
+export async function deliver(pool,rows,payload,{send=sendNotification}={}){
   if(!pushConfigured()||!rows.length)return {sent:0,failed:0,removed:0};
   const keys=vapidKeys(),vapidDetails={subject:subject(),publicKey:keys.publicKey,privateKey:keys.privateKey};
   let sent=0,failed=0,removed=0;

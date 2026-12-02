@@ -240,6 +240,31 @@
     if (!pageHadController) {pageHadController=true;return;}
     reloadWhenSafe();
   });
+  // Применить уже скачанный новый воркер. Браузер не всегда включает его сам:
+  // воркер остаётся в waiting, а страница продолжает работать на старом кэше —
+  // номер версии новый, а стили и код старые. Поэтому страница сама просит
+  // waiting-воркер активироваться (SW отвечает accepted и делает skipWaiting),
+  // дальше controllerchange → перезагрузка. Решение владельца 02.12.2026.
+  function requestApply(worker, version) {
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      const finish = result => {clearTimeout(timer);channel.port1.close();channel.port2.close();resolve(result);};
+      const timer = setTimeout(()=>finish(null),4000);
+      channel.port1.onmessage=e=>finish(e.data?.type==='TEST_PWA_APPLY'?e.data:null);
+      try {worker.postMessage({type:'TEST_PWA_APPLY',version},[channel.port2]);} catch (_) {finish(null);}
+    });
+  }
+  async function applyWaitingUpdate(published) {
+    const waiting = registration?.waiting;
+    if (!waiting) return false;
+    let build = published;
+    if (!build) { try {build = await publishedVersion();} catch (_) {return false;} }
+    if (!build) return false;
+    // Чужую сборку не включаем: ждём именно опубликованную.
+    if (waitingVersion && waitingVersion !== build) return false;
+    const reply = await requestApply(waiting, build);
+    return reply?.accepted === true;
+  }
   // ===== Обнаружение новой версии и запуск автообновления =====
   // Страница сверяет активный SW с version.json на сервере (SW его не
   // кэширует). Версия новее → registration.update() → SW скачивает файлы с
@@ -265,6 +290,7 @@
         if(registration){await registration.update();await askStatus();}
       } catch (_) {}
       if(confirmedActiveVersion()===published){updateAttempts=0;return;} // применилось без controllerchange
+      if(await applyWaitingUpdate(published))return; // воркер уже скачан — просим его включиться
       if(updateNeeded(published)){
         clearTimeout(updateRetryTimer);
         updateRetryTimer=setTimeout(()=>{updateRetryTimer=null;void autoUpdate();},15000);
@@ -323,7 +349,7 @@
     render();
     if (navigator.onLine && !document.hidden) {
       offlineTransportRecovered(); offlineReplayJournal();
-      checkForUpdates();void autoUpdate();
+      checkForUpdates();void autoUpdate();void applyWaitingUpdate();
     }
   };
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});

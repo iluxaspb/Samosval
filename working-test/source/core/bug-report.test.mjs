@@ -20,6 +20,7 @@ const read = (...parts) => readFileSync(join(here, ...parts), 'utf8');
 const reportSource = read('..', 'features', 'bug-report.js');
 const adminSource = read('..', 'features', 'bug-report-admin.js');
 const permissionsSource = read('02-permissions.js');
+const configState = read('00-config-state.js');
 const lineUi = read('18-line-ui.js');
 const auth = read('05-authentication.js');
 const shell = read('..', 'shell.html');
@@ -622,4 +623,126 @@ test('итерация: кнопки действий не меньше 48 px и
     'список готовых жалоб — цель не меньше 48 px');
   assert.doesNotMatch(css, /\.bug-admin-batch__act[^{]*\{[^}]*background:\s*#/,
     'цвет кнопок берётся из токенов темы, а не жёстко');
+});
+
+// ---------- автоловля ошибок и бейдж (задача 2026-12-02) ----------
+
+// Песочница для авто-жалоб: память телефона, сеть и право 🐞 подменены.
+// DOM нет — модуль в этом случае работает «вхолостую», и это ровно то, что
+// нужно: проверяются ограничители, а не разметка.
+function autoSandbox(options = {}) {
+  const store = new Map();
+  const requests = [];
+  const sandbox = {
+    console,
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)); },
+      removeItem: key => { store.delete(key); }
+    },
+    navigator: { onLine: options.online !== false, userAgent: 'test' },
+    crypto: {
+      getRandomValues: bytes => {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = (i * 7 + 1) % 256;
+        return bytes;
+      }
+    },
+    canBugReport: () => options.allowed !== false,
+    nasApiBase: () => 'https://api.test',
+    wtAuthUser: () => ({ getIdToken: async () => 'token' }),
+    fetch: async (url, init) => {
+      requests.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ number: requests.length }) };
+    }
+  };
+  const module = loadModule(reportSource, sandbox);
+  return { module, requests, store };
+}
+
+test('автоловля: первая ошибка уходит жалобой с пометкой [авто]', async () => {
+  const { module, requests } = autoSandbox();
+  const sent = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(sent, true, 'первая ошибка отправлена');
+  assert.equal(requests.length, 1);
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.kind, 'error', 'авто-жалоба — ошибка, а не жалоба');
+  assert.match(body.message, /^\[авто\] js: Uncaught TypeError/);
+  assert.equal(body.screen, 'line', 'экран по умолчанию — линия');
+});
+
+test('автоловля: тот же отпечаток не повторяется 24 часа', async () => {
+  const { module, requests } = autoSandbox();
+  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined'), true);
+  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined'), false,
+    'повтор той же ошибки не создаёт вторую жалобу');
+  assert.equal(requests.length, 1, 'вторая жалоба не ушла');
+  // Номер строки в тексте ошибки не делает её новой: отпечаток считается по
+  // тексту без чисел, hex, id и query-части адреса.
+  const a = await module.SamosvalBugReport.autoFingerprint('js', 'GET /api/v1/bugs?token=abc123 → 500 · 42 мс');
+  const b = await module.SamosvalBugReport.autoFingerprint('js', 'GET /api/v1/bugs?token=def456 → 500 · 77 мс');
+  assert.equal(a, b, 'числа и токены в адресе не меняют отпечаток');
+  // Другой текст — уже другая ошибка.
+  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught RangeError: bad value'), true);
+  assert.equal(requests.length, 2);
+});
+
+test('автоловля: свои пометки [авто] не пересылаются', async () => {
+  const { module, requests } = autoSandbox();
+  assert.equal(await module.SamosvalBugReport.autoReport('modal', '[авто] js: Uncaught TypeError'), false);
+  assert.equal(requests.length, 0, 'петля «ошибка → жалоба → ошибка» не возникает');
+});
+
+test('автоловля: не больше 8 жалоб за сессию', async () => {
+  const { module, requests } = autoSandbox();
+  const words = ['альфа', 'бета', 'гамма', 'дельта', 'epsilon', 'зета', 'ета', 'тета', 'йота', 'каппа'];
+  for (const word of words) {
+    await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: сбой ' + word);
+  }
+  assert.equal(requests.length, 8, 'за сессию уходит не больше восьми авто-жалоб');
+});
+
+test('автоловля: без права 🐞 и без сети молчит', async () => {
+  const noRight = autoSandbox({ allowed: false });
+  assert.equal(await noRight.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x'), false);
+  assert.equal(noRight.requests.length, 0, 'без права сервер всё равно отказал бы');
+
+  const offline = autoSandbox({ online: false });
+  assert.equal(await offline.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x'), false);
+  assert.equal(offline.requests.length, 0, 'без сети авто-жалоба не копится');
+});
+
+test('автоловля подключена к журналу, окнам ошибок и запросам', () => {
+  assert.match(configState, /window\.__wtAutoError\?\.\('net'/, 'запрос без ответа или 5xx — авто-жалоба');
+  assert.match(configState, /window\.__wtAutoError\?\.\('js'/, 'исключение JS — авто-жалоба');
+  assert.match(lineUi, /window\.__wtAutoError\?\.\('modal'/, 'панель ошибки — авто-жалоба');
+  assert.match(reportSource, /root\.__wtAutoError = /, 'единая точка входа для ядра');
+  assert.match(reportSource, /AUTO_KEY = 'samsval\.bugReports\.auto\.v1'/, 'память отпечатков на телефоне');
+  assert.match(reportSource, /AUTO_TTL = 24 \* 60 \* 60 \* 1000/, 'сутки на отпечаток');
+  assert.match(reportSource, /AUTO_SESSION_MAX = 8/, 'восемь жалоб за сессию');
+});
+
+test('бейдж 🐞: число задач и новых жалоб, только администратору', () => {
+  assert.match(reportSource, /BATCH_BUSY = Object\.freeze\(\['cut', 'running', 'integrating'\]\)/,
+    'в работе — срез, работа и слияние итерации');
+  assert.match(reportSource, /badge\.className = 'bug-report-fab-badge'/, 'число живёт на самой кнопке');
+  assert.match(reportSource, /badge\.hidden = !total/, 'пустой бейдж скрыт');
+  assert.match(reportSource, /\/api\/v1\/bugs\/batches\?limit=50/, 'число итераций берётся из ленты');
+  assert.match(reportSource, /bugs\.counts\.new/, 'новые жалобы — из счётчиков');
+  assert.match(reportSource, /const BADGE_MS = 60000/, 'обновление раз в минуту');
+  assert.match(reportSource, /if \(!isAdminNow\(\)\) \{ paintBadge\(node, 0, 0, \[\]\); return; \}/,
+    'не администратору число не показывается');
+  assert.match(css, /\.bug-report-fab-badge\s*\{[^}]*pointer-events:\s*none/,
+    'бейдж не мешает нажать кнопку');
+});
+
+test('из окна жалобы администратор сразу попадает в раздел «Жалобы»', () => {
+  assert.match(reportSource, /data-bug-admin[^>]*>Жалобы</, 'кнопка «Жалобы» в окне');
+  assert.match(reportSource, /function openAdminBugs\(\)[\s\S]*?switchAdminTab\('bugs'/, 'ведёт в раздел жалоб');
+  assert.match(reportSource, /adminButton\.hidden = !isAdminNow\(\)/, 'кнопку видит только администратор');
+});
+
+test('события выпуска подписаны по-русски в ленте «Ход работы»', () => {
+  assert.equal(admin.SamosvalBugAdmin.eventKindLabel('release_needed'), 'нужно обновление');
+  assert.equal(admin.SamosvalBugAdmin.eventKindLabel('release_ready'), 'обновление готово');
+  assert.equal(admin.SamosvalBugAdmin.eventKindLabel('batch_cancelled'), '', 'чужие события без подписи');
 });

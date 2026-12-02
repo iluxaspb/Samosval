@@ -45,6 +45,11 @@ import {sightsPrompt, parseSights, closePrompt, parseClose,
 // Лента «Ход работы»: склейка должна быть видна владельцу, а не только в шагах
 // проверки. Путь импорта тот же, что у службы работы (tools/bug-work.mjs).
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+// Уведомление о выпуске (задача 2026-12-02, часть 3): подтверждённая ошибка
+// без новой сборки не исправится, поэтому решение ложится в очередь push и в
+// ленту «Ход работы» одним событием. Повторный разбор той же жалобы второго
+// уведомления не даёт — ключ события `report:<id>`.
+import {queueBugPush} from '../server/src/bug-push.mjs';
 
 const run = promisify(execFile);
 
@@ -1070,6 +1075,43 @@ async function heartbeat(pool, workspace, note, reportId = null) {
   );
 }
 
+// «Нужно обновление»: разбор подтвердил ошибку — без новой сборки её не
+// исправить. Уведомление админам уходит через очередь (push), а в ленту
+// «Ход работы» пишется событие `release_needed`, чтобы владелец видел решение
+// там же, где «Выпуск запрошен».
+//
+// Повторный разбор той же жалобы молчит: ключ события `report:<id>` в очереди
+// уже есть, значит уведомление и строку ленты уже поставили. Неуверенный
+// вердикт (unclear/not_reproduced) повода для выпуска не даёт.
+async function announceRelease(client, workspace, report, diagnosis) {
+  const verdict = diagnosis && diagnosis.verdict;
+  if (verdict !== 'confirmed' && verdict !== 'likely') return null;
+  try {
+    const message = shortText(report.message, 120) || 'без текста';
+    const queued = await queueBugPush(client, {
+      eventKey: `report:${report.report_id}`,
+      title: 'Нужно обновление',
+      body: `Жалоба №${report.number}: ${message}`,
+      workspaceId: workspace,
+    });
+    if (!queued.queued) return null;
+    await recordBugEvent(client, {
+      workspaceId: workspace,
+      reportId: report.report_id,
+      reportNumber: report.number,
+      reportTitle: shortText(report.message, 60),
+      kind: 'release_needed',
+      title: `Жалоба №${report.number}: нужно обновление`,
+      detail: shortText(diagnosis.cause, 200) || null,
+    });
+    return queued;
+  } catch (error) {
+    // Очередь уведомлений не должна отменять сохранённый результат проверки.
+    log(`жалоба №${report.number}: уведомление о выпуске не поставлено (${firstLine(error)})`);
+    return null;
+  }
+}
+
 // Сохранение результата одной транзакцией: шаги, вердикт и склейка с похожими
 // жалобами. Склейка идёт здесь, а не в runChecks, потому что ей нужен client
 // этой же транзакции — отдельное соединение могло бы записать группу, а
@@ -1115,6 +1157,7 @@ export async function saveResult(pool, workspace, report, steps, diagnosis, {gro
       [workspace, report.report_id, diagnosis.severity, diagnosis.value, JSON.stringify(diagnosis), diagnosis.category || null],
     );
     await heartbeat(client, workspace, `проверена жалоба №${report.number}`, report.report_id);
+    await announceRelease(client, workspace, report, diagnosis);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

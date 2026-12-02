@@ -1,0 +1,16 @@
+{
+  "name": "samosval-team-lease",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Аренда файлов между чатами OpenCode: второй чат ждёт, а не перезаписывает",
+  "type": "module",
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "test": "node --test lease.test.js"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  }
+}

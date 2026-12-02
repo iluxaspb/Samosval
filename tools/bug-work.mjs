@@ -21,6 +21,13 @@
 //
 // Запуск: systemd-таймер раз в минуту, `node tools/bug-work.mjs --once`.
 // Проверка без действий: `node tools/bug-work.mjs --once --dry`.
+//
+// Вопросов человеку служба не задаёт (решение владельца 02.12.2026): агента
+// могут запустить, когда владельца нет в OpenCode, и задача повиснет. Всё, что
+// требует решения владельца, показывается в админке приложения «Самосвалы»:
+// агент дописывает блок «НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА:», служба переносит его в
+// комментарий жалобы и в ленту. Поэтому сессия поднимается отдельным агентом
+// bug-worker, которому инструмент question запрещён настройками.
 
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -41,7 +48,10 @@ const OPENCODE_ENV = process.env.SAMOSVAL_OPENCODE_ENV || path.join(process.env.
 // Рабочая копия проекта, в которой агент делает правки. Отдельная от той, где
 // идёт выпуск: жалоба не должна мешать выпуску и наоборот.
 const WORKTREE = process.env.SAMOSVAL_BUG_WORKTREE || REPO;
-const AGENT = process.env.SAMOSVAL_BUG_AGENT || 'build';
+// Сессию поднимает отдельный агент bug-worker: ему инструмент question запрещён
+// настройками, потому что владельца может не быть в OpenCode (решение владельца
+// 02.12.2026). Обычный build спрашивать умеет — для службы жалоб это не годится.
+const AGENT = process.env.SAMOSVAL_BUG_AGENT || 'bug-worker';
 const ARCHIVE_DAYS = Number(process.env.SAMOSVAL_BUG_ARCHIVE_DAYS || 7);
 const DEFAULT_ARCHIVE_FILE = '/home/iluxa/samosval-bugs/archive.md';
 const LOG_LIMIT = 4000;
@@ -282,7 +292,20 @@ const RESULT_FORMAT = `В самом конце ответа выведи бло
 {"summary":"одна-две фразы: что сделано","files":["путь/файл"],"tests":["что прогнал и с каким итогом"],"version":"1.17.13","build":"хеш сборки","checks":["юнит: зелёные","браузер: зелёные"],"published":false}
 \`\`\``;
 
-function analysisTask(report) {
+// Жёсткое правило для всех трёх задач службы (решение владельца 02.12.2026):
+// агент не задаёт вопросов человеку. Окно-опросник OpenCode уходит владельцу,
+// которого может не быть в этой программе, — и задача повисает навсегда.
+// Решение владельца приходит через админку приложения, поэтому вопрос агенту
+// нужно не задавать, а дописать блоком в конце ответа.
+const NO_QUESTIONS = `ВАЖНО: никогда не задавай вопросов человеку и не вызывай инструмент question.
+Владельца может не быть в OpenCode, и задача повиснет. Решай сам по правилам проекта и
+памяти; если решение действительно за владельцем — не спрашивай, а допиши в самом конце
+ответа отдельным блоком:
+НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА: <одна-две фразы вопроса> | варианты: <вариант 1>; <вариант 2>
+и закончи работу.`;
+
+// Экспорт для теста: в тексте разбора тоже обязан быть запрет вопросов.
+export function analysisTask(report) {
   return [
     'Ты разбираешь жалобу пользователя тестового канала «Самосвалы».',
     '',
@@ -292,6 +315,8 @@ function analysisTask(report) {
     'Работай по правилам сервера и проектной памяти: сначала причина, потом вывод.',
     'Посмотри код, журналы, тесты; при возможности воспроизведи в браузере (Chromium, 393×852).',
     'В ответе: причина, чем подтверждена, что именно и где править, какие тесты закрывают случай.',
+    '',
+    NO_QUESTIONS,
     '',
     RESULT_FORMAT.replace('"published":false', '"published":false').replace('что сделано', 'итог разбора'),
   ].join('\n');
@@ -319,12 +344,15 @@ export function workTask(report, reworkNote, extraBriefs = []) {
     'Публикацию в тестовый канал не выполняй: её запустит владелец кнопкой «Выпустить».',
     'Рабочую (production) версию и рабочую базу не трогай.',
     '',
+    NO_QUESTIONS,
+    '',
     RESULT_FORMAT,
   );
   return lines.join('\n');
 }
 
-function publishTask(report) {
+// Экспорт для теста: правило «не спрашивать» одинаково во всех трёх задачах.
+export function publishTask(report) {
   return [
     'Владелец разрешил выпуск исправления по жалобе. Выполни штатную процедуру выпуска',
     'тестовой версии по правилам проекта: сборка, обязательные проверки, публикация в канал,',
@@ -333,6 +361,8 @@ function publishTask(report) {
     reportBrief(report),
     '',
     report.candidate ? 'Что подготовлено ранее: ' + JSON.stringify(report.candidate).slice(0, 2000) : '',
+    '',
+    NO_QUESTIONS,
     '',
     RESULT_FORMAT.replace('"published":false', '"published":true'),
   ].join('\n');
@@ -367,6 +397,41 @@ export function parseCandidate(text) {
     } catch { /* пробуем следующее */ }
   }
   return {summary: source.slice(0, LOG_LIMIT), files: [], tests: [], checks: [], version: null, build: null, published: false, parsed: false};
+}
+
+// ─────────────────── вопрос владельцу без окна-опросника ───────────────────
+
+// Метка, которую агент дописывает в конце ответа, когда решение действительно
+// за владельцем. Так вопрос попадает в админку приложения, а не в чат OpenCode:
+// владельца может не быть за компьютером, и ждать ответа некому.
+const OWNER_MARK = 'НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА:';
+
+// Разбор блока «НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА: <вопрос> | варианты: <a>; <b>».
+// Возвращаем null, если блока нет или в нём нет самого вопроса: пустая метка
+// не должна превращать готовую работу в «ждёт решения».
+// Экспорт для теста (tools/bug-work.test.mjs).
+export function ownerQuestion(text) {
+  const source = String(text || '');
+  const at = source.toUpperCase().lastIndexOf(OWNER_MARK);
+  if (at < 0) return null;
+  const tail = source.slice(at + OWNER_MARK.length);
+  // Блок — одна-две строки в конце ответа. Берём первый непустой остаток:
+  // агент может поставить метку отдельной строкой, а вопрос следующей.
+  const line = tail.split('\n').map(row => row.trim()).find(Boolean) || '';
+  // Жирный шрифт и двоеточия агент ставит как удобно — снимаем оформление.
+  let body = line.replace(/^[\s*_`>:–—-]+/, '').trim();
+  const options = [];
+  const split = body.search(/\|\s*варианты\s*:/i);
+  if (split >= 0) {
+    for (const option of body.slice(split).replace(/^\|\s*варианты\s*:/i, '').split(';')) {
+      const clean = option.replace(/[*_`]+/g, '').trim();
+      if (clean) options.push(clean.slice(0, 120));
+    }
+    body = body.slice(0, split);
+  }
+  const question = body.replace(/[*_`]+/g, '').replace(/[\s.,;:]+$/, '').trim();
+  if (!question) return null;
+  return {question: question.slice(0, 500), options: options.slice(0, 6)};
 }
 
 // ───────────────────────── выпуск ─────────────────────────
@@ -470,10 +535,45 @@ async function startWork(pool, workspace, report, kind) {
   return sessionId;
 }
 
+// Жалоба, которой нужно решение владельца. Служба не задаёт вопросов сама
+// (решение владельца 02.12.2026): вопрос становится комментарием карточки и
+// строкой ленты, а статус — «ждёт решения», чтобы админка показала его первой.
+// work_state='idle' важен: очередь службы такую жалобу заново не берёт, пока
+// владелец не ответит комментарием.
+export async function waitOwner(pool, workspace, report, question) {
+  const at = new Date().toISOString();
+  const text = question.options.length
+    ? `Нужно ваше решение: ${question.question} (варианты: ${question.options.join('; ')})`
+    : `Нужно ваше решение: ${question.question}`;
+  if (DRY) {
+    log(`[dry] жалоба №${report.number} ждала бы решения владельца: ${text}`);
+    return text;
+  }
+  await pool.query(
+    `UPDATE bug_reports SET status='ready', work_state='idle', work_note=$3,
+            notes=coalesce(notes,'[]'::jsonb)||jsonb_build_array(
+              jsonb_build_object('at',$4::text,'by',$5::text,'text',$6::text)),
+            updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, 'ждёт решения владельца', at, SERVICE_NAME, text.slice(0, 1000)],
+  );
+  await recordEvent(pool, workspace, report, 'ready', {title: 'Ждёт вашего решения', detail: text});
+  return text;
+}
+
 // Итог сессии: анализ возвращает жалобу в «проверено» с разбором, работа —
 // в «ждёт решения» с кандидатом, выпуск — закрывает все готовые жалобы.
 async function finishWork(pool, workspace, report, text, kind) {
   const candidate = parseCandidate(text);
+  // Агент не спрашивает владельца в OpenCode: если решение действительно нужно,
+  // он дописывает блок в конце ответа. Такой итог — не «готово», а «ждёт
+  // решения»: вопрос уходит в карточку жалобы и в ленту админки приложения.
+  const question = ownerQuestion(text);
+  if (question) {
+    await waitOwner(pool, workspace, report, question);
+    log(`жалоба №${report.number}: ждёт решения владельца — ${question.question.slice(0, 80)}`);
+    return;
+  }
   if (kind === 'publish') {
     // Агент обязан сам подтвердить, что публикация прошла: «сессия закончилась»
     // и «код вышел в канал» — разные вещи. Не подтвердил — честный сбой.

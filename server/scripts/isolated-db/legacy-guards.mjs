@@ -44,6 +44,10 @@ const definitions = {
   '047_bug_owner_notes.sql': ['95df6901ada99cc1fb688d4186061bd7710d1ac34819593300942f85957cff50', "current_database()<>'samosval_test_clean'"],
   // 048 — итерации пачечной обработки жалоб (таблица bug_batches).
   '048_bug_batches.sql': ['1c41c89332d2c3d96d9e21c405c083f686a8260d3dc00b925f8dc84f8894f0c3', "current_database()<>'samosval_test_clean'"],
+  // 051 — отпечатки серверных ошибок и очередь уведомлений о выпуске. Guard
+  // записан двумя `<>`, как в 039: замена подставляет имя временной базы
+  // вместо последнего литерала, и на временной базе условие становится ложным.
+  '051_errors_and_push.sql': ['e0b022c5e1fb09424d602c38578bc0c7ad2d5d7215929315e99221e471844166', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

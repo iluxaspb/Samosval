@@ -8,11 +8,38 @@ const text=x=>`convert_from(decode('${Buffer.from(String(x)).toString('hex')}','
 const json=x=>text(JSON.stringify(x))+'::jsonb';
 // Match the original prepare-test-import hash convention exactly.
 export const snapshotHash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+// Живые базы канала: разливка TEST на них не мишень, даже если таблицы пусты.
+export const CHANNEL_DATABASES=Object.freeze(['samosval_test_clean','samosval_working_test_reserve']);
+// Одноразовость цели проверяется ДО первой записи: тест, который заливает
+// политику и записи, обязан остановиться на живой базе, иначе его уборка
+// стирает работающий Табель (жалоба №14, 02.12.2026: сервер отвечал
+// tabel-not-ready на каждую запись, закрытие смены не проходило).
+export async function refreshTarget(client,workspaceId='main_workspace') {
+ const row=(await client.query(`SELECT current_database() AS database,
+   (SELECT count(*) FROM tabel_records WHERE workspace_id=$1)::int AS records,
+   (SELECT count(*) FROM tabel_receipts WHERE workspace_id=$1)::int AS receipts,
+   (SELECT count(*) FROM tabel_policy WHERE workspace_id=$1)::int AS policy`,[workspaceId])).rows[0];
+ const found={database:row.database,records:row.records,receipts:row.receipts,policy:row.policy};
+ found.disposable=!found.records&&!found.receipts&&!found.policy&&!CHANNEL_DATABASES.includes(found.database);
+ return found;
+}
+// Уборка снимает только строки этого прогона: записи — по списку record_id,
+// политику — лишь если её создал тест. Общей очистки таблицы нет.
+export function refreshCleanupSql({createdPolicy=false,recordIds=[],oldSha,sha256}={}) {
+ const ids=recordIds.map(id=>text(id)).join(',');
+ const sql=[`DELETE FROM tabel_records WHERE workspace_id='main_workspace' AND record_id IN (${ids||'NULL'});`];
+ if(createdPolicy)sql.push("DELETE FROM tabel_policy WHERE workspace_id='main_workspace';");
+ const shas=[oldSha,sha256].filter(Boolean).map(text).join(',');
+ if(shas)sql.push(`DELETE FROM migration_documents WHERE import_sha256=ANY(ARRAY[${shas}]::text[]);`,`DELETE FROM migration_imports WHERE sha256=ANY(ARRAY[${shas}]::text[]);`);
+ return sql;
+}
 // expectedDatabase — имя БД, на которой разрешён TEST-разлив. По умолчанию
 // сохраняется исторический guard `samosval_test`; изолированный harness
 // передаёт фактическое имя своей generated-цели, поэтому guard остаётся
 // реальной проверкой, а не отключается.
 export function prepareRefresh(before,after,expectedDatabase='samosval_test'){
+ // Имя базы канала — отказ до сборки SQL: такой скрипт залил бы живую базу.
+ if(CHANNEL_DATABASES.includes(String(expectedDatabase)))throw Error('channel-database-not-refreshable:'+expectedDatabase);
  const guardDatabase=String(expectedDatabase).replaceAll("'","''");
  const oldCounts=validateMigrationSnapshot(before),counts=validateMigrationSnapshot(after),oldSha=snapshotHash(before),sha256=snapshotHash(after),changes={};
  if(!Number.isSafeInteger(after.exportedAt)||after.exportedAt<before.exportedAt||before.exportedBy!==after.exportedBy||oldSha===sha256)throw Error('invalid-refresh-source');

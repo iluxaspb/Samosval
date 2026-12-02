@@ -5,6 +5,11 @@ import {sendJson as send} from './json-response.mjs';
 import {dataVersion,sharedValue,sendVersioned} from './snapshot-cache.mjs';
 import {readNotifications,submitNotificationTest,deliverNotification} from './notification-store.mjs';
 import {installDatasetGuard,datasetRequest} from './dataset-guard.mjs';
+// Автоловля серверных ошибок и очередь уведомлений о выпуске (задача
+// 2026-12-02, части 2 и 3). Оба модуля сами ловят свои сбои: сломанный
+// error-sink не должен ронять запрос, а недоставленный push — решение.
+import {serverError} from './error-sink.mjs';
+import {deliverBugPush} from './bug-push.mjs';
 import {readBackups,submitBackup} from './backup-store.mjs';
 import {submitReport} from './report-store.mjs';
 import {readArchiveSnapshot} from './archive-read.mjs';
@@ -91,7 +96,7 @@ const AUTH_ERROR_STATUSES=new Set([400,401,403,409,413,415,429]);
 // уходит только короткий код из белого списка, остальное — в журнал.
 function authFailure(res,error,label){
   const status=AUTH_ERROR_STATUSES.has(error?.status)?error.status:500;
-  if(status===500)console.error('[auth-api] '+label+' failed',error?.code||error?.name||'unknown');
+  if(status===500){console.error('[auth-api] '+label+' failed',error?.code||error?.name||'unknown');void serverError(pool,'auth-api',error,{route:label});}
   const code=typeof error?.code==='string'&&/^[a-z][a-z0-9-]{1,63}$/.test(error.code)?error.code:'invalid-request';
   return send(res,status,{error:status===500?'server-error':code});
 }
@@ -229,7 +234,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(req.method==='GET')return send(res,200,await readAuthorityState(pool,uid));
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await switchAuthority(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[authority-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'authority-unavailable':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[authority-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'authority-api',e,{route:path});}return send(res,status,{error:status===500?'authority-unavailable':e.code||e.message});}
   }
   if(path==='/api/v1/presence'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -355,7 +360,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(req.method==='GET')return send(res,200,await readBackups(pool,uid,requestUrl.searchParams.get('id')));
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitBackup(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[backup-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[backup-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'backup-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/auxiliary'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -374,14 +379,14 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       }
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitAuxiliary(pool,uid,await readJson(req,8000000)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[auxiliary-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[auxiliary-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'auxiliary-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/report/operations'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitReport(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[report-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[report-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'report-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/settings'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -389,7 +394,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(req.method==='GET')return send(res,200,await readSettings(pool,uid));
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitSettings(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[settings-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[settings-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'settings-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Жалобы об ошибке (кнопка 🐞, договор docs/bug-report-20261201.md §5).
   // POST идёт через общий шлюз записи выше, как остальные /api/v1/*: жалоба
@@ -404,14 +409,14 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // договора проверяется отдельно и отвечает обычной ошибкой 413.
       const body=checkBugBody(await readJson(req,40000));
       return send(res,200,await submitBugReport(pool,uid,body));
-    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] submit failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':status===413?'invalid-bug-report':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] submit failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':status===413?'invalid-bug-report':e.code||e.message});}
   }
   if(path==='/api/v1/bugs/operations'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{
       if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await bugOperation(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] operation failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] operation failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Лента событий по жалобам и по всей папке («Ход работы»). Только
   // администратор — это проверяет сам readBugEvents, чтобы правило не
@@ -419,7 +424,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
   if(path==='/api/v1/bugs/events'&&req.method==='GET'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readBugEvents(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
-    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] events failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] events failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Лента итераций пачечной обработки (план 2026-12-02, задача 3): что
   // склеилось в задачу, сколько их и на каком шаге каждая итерация. Только
@@ -427,7 +432,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
   if(path==='/api/v1/bugs/batches'&&req.method==='GET'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readBatches(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
-    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] batches failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] batches failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Общий чат бригады (спецификация 2026-12-02). Чтение — право tab_chat,
   // отправка — chat_write; проверяет само хранилище, чтобы правило не
@@ -445,7 +450,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // pushDead — «твоя подписка отвергнута push-сервисом»: клиент сам
       // пересоздаст её, иначе уведомления не придут никогда.
       return send(res,200,{...data,pushPublicKey:pushPublicKey(),pushDead:await pushDeadFor(pool,uid)});
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] read failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] read failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/chat/messages'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -456,7 +461,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // её ошибки уже обработаны внутри deliverChatPush.
       deliverChatPush(pool,message).catch(()=>{});
       return send(res,200,{outcome:'confirmed',message});
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] send failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] send failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/chat/messages/delete'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -468,7 +473,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // это уже посчитал deleteChat.
       for(const sha256 of result.files)await removeChatFile(sha256);
       return send(res,200,{outcome:'confirmed',deleted:true});
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] delete failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] delete failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/chat/read'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -476,7 +481,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
       const body=await readJson(req);
       return send(res,200,{outcome:'confirmed',...await markChatRead(pool,uid,body?.at)});
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] read mark failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] read mark failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Загрузка файла: тело — сырые байты, имя/тип/размер в заголовках. Имя
   // приходит в percent-encoding (в заголовке допустима только latin-1).
@@ -505,7 +510,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     }catch(e){
       if(['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET','ERR_STREAM_DESTROYED'].includes(e?.code))return send(res,400,{error:'incomplete-upload'});
       const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;
-      if(status===500)console.error('[chat-api] upload failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[chat-api] upload failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -538,7 +543,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       });
       file.stream.pipe(res);
       return;
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] download failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] download failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/chat/push'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -551,7 +556,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(body?.type==='unsubscribe')return send(res,200,{outcome:'confirmed',...await unsubscribePush(pool,uid,body.endpoint)});
       if(body?.type==='test')return send(res,200,{outcome:'confirmed',...await sendTestPush(pool,uid)});
       return send(res,400,{error:'invalid-chat-push'});
-    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[chat-api] push failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[chat-api] push failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/games'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -569,14 +574,14 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       }
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitGame(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[game-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[game-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'game-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/archive/snapshot'&&req.method==='GET'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readArchiveSnapshot(pool,uid));}
     catch(e){
       const status=[400,403,409].includes(e.status)?e.status:500;
-      if(status===500)console.error('[archive-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[archive-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'archive-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -585,7 +590,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     try{
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await submitArchive(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500)console.error('[archive-api] mutation failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413].includes(e.status)?e.status:500;if(status===500){console.error('[archive-api] mutation failed',e?.code||e?.name||'unknown');void serverError(pool,'archive-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/history'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
@@ -595,7 +600,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await historyOperation(pool,uid,await readJson(req)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[history-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[history-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'history-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -606,7 +611,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await appendReplicaBatch(pool,uid,await readJson(req)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[replica-api] apply failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[replica-api] apply failed',e?.code||e?.name||'unknown');void serverError(pool,'replica-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -619,7 +624,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       }));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[replica-api] journal failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[replica-api] journal failed',e?.code||e?.name||'unknown');void serverError(pool,'replica-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -631,7 +636,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await registerPending(pool,identity,await readJson(req)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[registration-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[registration-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'registration-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -645,7 +650,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await identityOperation(pool,uid,await readJson(req)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[identity-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[identity-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'identity-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -665,7 +670,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await submitControl(pool,uid,await readJson(req)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[control-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[control-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'control-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -675,7 +680,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       if(req.method==='GET')return send(res,200,await tabelPresence.list(uid,Object.fromEntries(requestUrl.searchParams)));
       if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await tabelPresence.write(uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[presence-api] request failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[presence-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'presence-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/tabel/records' && ['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);
@@ -690,7 +695,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,await commitTabel(pool,uid,await readJson(req,800000)));
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[tabel-api] request failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[tabel-api] request failed',e?.code||e?.name||'unknown');void serverError(pool,'tabel-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -702,7 +707,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     try{return send(res,200,await startShiftOperation(pool,uid,await readJson(req)));}
     catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[shift-api] start failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[shift-api] start failed',e?.code||e?.name||'unknown');void serverError(pool,'shift-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -714,7 +719,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     try{return send(res,200,await closeShiftOperation(pool,uid,await readJson(req)));}
     catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[shift-api] close failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[shift-api] close failed',e?.code||e?.name||'unknown');void serverError(pool,'shift-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -726,7 +731,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,snapshot);
     }catch(e){
       const status=[403,409].includes(e.status)?e.status:500;
-      if(status===500)console.error('[line-api] snapshot failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[line-api] snapshot failed',e?.code||e?.name||'unknown');void serverError(pool,'line-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.message});
     }
   }
@@ -741,7 +746,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,outcome);
     }catch(e){
       const status=[400,403,409,413].includes(e.status)?e.status:500;
-      if(status===500)console.error('[line-api] operation failed',e?.code||e?.name||'unknown');
+      if(status===500){console.error('[line-api] operation failed',e?.code||e?.name||'unknown');void serverError(pool,'line-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message||'invalid'});
     }
   }
@@ -764,10 +769,33 @@ let chatSweepBusy=false;const chatSweepTimer=setInterval(async()=>{
   finally{chatSweepBusy=false;}
 },60*60*1000);
 if(typeof chatSweepTimer.unref==='function')chatSweepTimer.unref();
+// Доставка уведомлений «нужно выпустить обновление» (задача 2026-12-02,
+// часть 3). Раз в 5 секунд, но только когда очередь не пуста: чтение
+// `bug_push_outbox` дешёвое, а сам проход берёт не больше двадцати событий.
+// Ошибка прохода не останавливает таймер — следующая попытка через 5 секунд.
+let bugPushBusy=false;const bugPushTimer=setInterval(async()=>{
+  if(bugPushBusy)return;
+  bugPushBusy=true;
+  try{await deliverBugPush(pool);}
+  catch(e){console.error('[bug-push] worker failed',e?.code||e?.name||'unknown');}
+  finally{bugPushBusy=false;}
+},5000);
+if(typeof bugPushTimer.unref==='function')bugPushTimer.unref();
+// Необработанные ошибки процесса раньше только попадали в журнал контейнера.
+// Теперь они становятся жалобами в админке 🐞 (с дедупликацией и потолком),
+// а процесс НЕ завершается: бригада продолжает работать, а сбой виден.
+process.on('unhandledRejection',(e)=>{
+  console.error('[process] unhandledRejection',e?.code||e?.name||'unknown');
+  void serverError(pool,'process',e);
+});
+process.on('uncaughtException',(e)=>{
+  console.error('[process] uncaughtException',e?.code||e?.name||'unknown');
+  void serverError(pool,'process',e);
+});
 let stopping=false;
 async function shutdown(){
   if(stopping)return;
-  stopping=true;clearInterval(notificationTimer);clearInterval(chatSweepTimer);
+  stopping=true;clearInterval(notificationTimer);clearInterval(chatSweepTimer);clearInterval(bugPushTimer);
   changeHub.close();
   server.close();
   try{await pool.end();}finally{process.exit(0);}

@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.30'
+REQUIRED_VERSION = '1.17.35'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -413,6 +413,10 @@ ALLOWED_NEW_FILES = {
     'server/sql/047_bug_owner_notes.sql',
     'server/tests/bug-comment.test.mjs',
     'server/src/bug-events.mjs',
+    # 1.17.24: скачанная сборка включается сама (жалоба №13) — браузерная
+    # проверка в настоящем Chromium: старая сборка открыта, сайт подменяется
+    # новой, приложение обязано перейти на неё без действий пользователя.
+    'tests/pwa/working-test-auto-apply-browser.py',
     # 1.17.25: поле ввода чата уходило под полосу открытых смен (найдено на
     # живом канале 1.17.24: с телефона нельзя было нажать «Отправить»).
     # Браузерная проверка чата дополнена этим сценарием, модульный тест
@@ -450,6 +454,37 @@ ALLOWED_NEW_FILES = {
     'working-test/source/features/chat-layout.test.mjs',
     'docs/superpowers/specs/2026-12-02-chat-window-design.md',
     'docs/superpowers/plans/2026-12-02-chat-window.md',
+    # Автоловля ошибок, уведомление о выпуске и счётчик задач на кнопке 🐞
+    # (задача 2026-12-02). Новые файлы: миграция 051 (отпечатки ошибок и очередь
+    # push), серверный sink ошибок, очередь уведомлений, их юнит-корни и
+    # браузерная проверка. Изменённые серверные и служебные файлы: правка
+    # маршрутов, ленты событий, разборщика и интегратора пачек, реестра
+    # миграций и двух тестов реестра/обнаружения корней.
+    'server/sql/051_errors_and_push.sql',
+    'server/src/error-sink.mjs',
+    'server/src/bug-push.mjs',
+    'server/tests/error-sink.test.mjs',
+    'server/tests/bug-push.test.mjs',
+    'server/tests/db-test-manifest.mjs',
+    'server/tests/db-test-discovery.test.mjs',
+    'server/scripts/isolated-db/legacy-guards.mjs',
+    'server/package.json',
+    'tests/global/bug-auto-errors-browser.py',
+    # Жалоба №14 (решение владельца 02.12.2026): вопрос службы владельцу виден
+    # в карточке жалобы и отвечается из админки — браузерная проверка.
+    'tests/global/bug-owner-question-browser.py',
+    # Служба жалоб больше не задаёт вопросов человеку (жалоба №14, решение
+    # владельца 02.12.2026): заголовок события «ждёт вашего решения» приходит
+    # через карточку жалобы, а лента получает свой заголовок.
+    'tools/bug-stages.mjs',
+    # 1.17.31/1.17.33: жалоба №14 — закрытие смены упиралось в 409 «tabel-not-ready».
+    # Служебный тест обновления табеля убирал за собой ВСЕ записи и включатель
+    # табеля на тестовой базе канала, после чего сервер отказывал в любой
+    # записи. Уборка теперь снимает только свои строки и отказывается работать
+    # на живой базе; клиент показывает код отказа сервера словами.
+    'server/scripts/prepare-test-refresh.mjs',
+    'server/tests/refresh-source.test.mjs',
+    'tests/tabel-v2/store-rebase-after-restore.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

@@ -22,6 +22,25 @@
   const CONSOLE_KEEP = 40;
   const NET_KEEP = 20;
   const BODY_LIMIT = 32 * 1024;
+  // Автоловля ошибок (задача 2026-12-02, часть 1): приложение само замечает
+  // сбой и отправляет обычную жалобу с пометкой «[авто]». Предохранители
+  // обязательны — иначе одна сломанная кнопка за минуту завалила бы админку:
+  //   • один отпечаток — не чаще одного раза в 24 часа (память в телефоне);
+  //   • не больше 8 авто-жалоб за сессию (счётчик в памяти);
+  //   • без сети не отправляем вовсе — жалоба ушла бы в очередь и всплыла
+  //     при следующем запуске как «старая».
+  const AUTO_KEY = 'samsval.bugReports.auto.v1';
+  const AUTO_TTL = 24 * 60 * 60 * 1000;
+  const AUTO_SESSION_MAX = 8;
+  const AUTO_TEXT_MAX = 900;
+  // Бейдж на кнопке 🐞 у администратора (задача 2026-12-02, часть 4): число
+  // задач в работе и новых жалоб. Обновление раз в минуту, только у админа и
+  // только пока вкладка видима.
+  const BADGE_MS = 60000;
+  const BATCH_BUSY = Object.freeze(['cut', 'running', 'integrating']);
+  const BATCH_STAGE_LABELS = Object.freeze({
+    cut: 'окно отмены', running: 'в работе', integrating: 'сливается'
+  });
   // Строка журнала запроса: «POST /api/v1/line/operations → 409 · 420 мс».
   // Без ответа сервера вместо кода стоит «нет ответа» — это тоже жалоба.
   const NET_LINE = /^([A-Z]+)\s+(\S+)\s+→\s+(нет ответа|\d+)\s+·\s+(\d+)\s*мс/;
@@ -39,6 +58,9 @@
     ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-tech checked> Приложить технические данные</label>',
     '<div class="bug-report-actions">',
+    // «Жалобы» — только администратору (задача 2026-12-02, часть 4): из окна
+    // жалобы сразу в раздел «Жалобы» админки, без поиска вкладки.
+    '<button type="button" class="btn btn-secondary" data-bug-admin hidden>Жалобы</button>',
     '<button type="button" class="btn btn-secondary" data-bug-cancel>Отмена</button>',
     '<button type="button" class="btn btn-quick" data-bug-send>Отправить</button>',
     '</div>',
@@ -52,6 +74,14 @@
   let dialog = null;
   // Перетаскивание окна за заголовок: сдвиг от угла окна в момент нажатия.
   let drag = null;
+  // Автоловля ошибок: сколько ушло за сессию и защита от рекурсии. Авто-жалоба
+  // может сама вызвать окно ошибки (например, отказ сервера), и без флага
+  // получилась бы бесконечная петля «ошибка → жалоба → ошибка».
+  let autoSent = 0;
+  let autoBusy = false;
+  // Бейдж на 🐞: таймер и защита от наложения запросов.
+  let badgeTimer = null;
+  let badgeBusy = false;
 
   // ===================== мелкие помощники =====================
 
@@ -214,6 +244,120 @@
 
   function queueRemove(id) {
     writeQueue(readQueue().filter(item => item.reportId !== id));
+  }
+
+  // ===================== автоловля ошибок =====================
+
+  // Текст без чисел, hex, id и query: две одинаковые ошибки, отличающиеся
+  // номером строки или адресом запроса, должны склеиться в один отпечаток.
+  function autoNormalize(value) {
+    return String(value || '')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/\?[^\s]*/g, ' ')
+      .replace(/\bbug_[a-z0-9]+/gi, ' ')
+      .replace(/0x[0-9a-f]+/gi, ' ')
+      .replace(/\b[0-9a-f]{8,}\b/gi, ' ')
+      .replace(/\d+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+      .slice(0, 300);
+  }
+
+  // Отпечаток: sha256 от «источник|нормализованный текст». Если браузер не
+  // даёт crypto.subtle (старый WebView, http без защищённого контекста),
+  // берём короткий FNV-хеш: он нужен только для дедупликации в телефоне, а не
+  // для безопасности.
+  async function autoFingerprint(source, text) {
+    const base = source + '|' + autoNormalize(text);
+    const subtle = root.crypto && root.crypto.subtle;
+    if (subtle && typeof subtle.digest === 'function' && typeof TextEncoder === 'function') {
+      try {
+        const bytes = await subtle.digest('SHA-256', new TextEncoder().encode(base));
+        let hex = '';
+        for (const byte of new Uint8Array(bytes)) hex += byte.toString(16).padStart(2, '0');
+        return hex;
+      } catch (error) { /* без subtle — запасной хеш */ }
+    }
+    let hash = 2166136261;
+    for (let i = 0; i < base.length; i += 1) {
+      hash ^= base.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return 'fnv' + hash.toString(16);
+  }
+
+  function readAutoMarks() {
+    try {
+      const raw = root.localStorage ? root.localStorage.getItem(AUTO_KEY) : null;
+      const data = raw ? JSON.parse(raw) : {};
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+      const now = Date.now();
+      const out = {};
+      for (const [mark, stamp] of Object.entries(data)) {
+        // Старые отпечатки не копим: через сутки они уже не мешают отправке.
+        if (typeof mark === 'string' && mark && now - Number(stamp) < AUTO_TTL) out[mark] = Number(stamp);
+      }
+      return out;
+    } catch (error) { return {}; }
+  }
+
+  function writeAutoMarks(marks) {
+    try { root.localStorage.setItem(AUTO_KEY, JSON.stringify(marks)); } catch (error) { /* место кончилось — дедуп не критичен */ }
+  }
+
+  // Авто-жалоба. Источник: js (исключение), modal (окно/тост ошибки), net
+  // (запрос без ответа или 5xx). Возвращает true, если жалоба действительно
+  // ушла (или встала в очередь), — по этому признаку проверяют тесты.
+  //
+  // Свои же пометки «[авто]» не пересылаем: иначе текст авто-жалобы, показанный
+  // в окне ошибки, стал бы новой авто-жалобой.
+  async function autoReport(source, text) {
+    if (autoBusy) return false;
+    try {
+      const kind = ['js', 'modal', 'net'].includes(source) ? source : 'js';
+      const body = String(text || '').trim().slice(0, AUTO_TEXT_MAX);
+      if (body.length < 5) return false;
+      if (body.startsWith('[авто]')) return false;
+      // Право 🐞 личное: без него сервер всё равно ответит отказом.
+      if (!allowed()) return false;
+      if (root.navigator && root.navigator.onLine === false) return false;
+      if (autoSent >= AUTO_SESSION_MAX) return false;
+      const mark = await autoFingerprint(kind, body);
+      const marks = readAutoMarks();
+      if (marks[mark] && Date.now() - marks[mark] < AUTO_TTL) return false;
+      // Отпечаток фиксируем ДО отправки: пока идёт запрос, второй такой же
+      // вызов не должен создать вторую жалобу.
+      marks[mark] = Date.now();
+      writeAutoMarks(marks);
+      autoSent += 1;
+      autoBusy = true;
+      const screen = screenNow();
+      const payload = {
+        reportId: newReportId(),
+        kind: 'error',
+        screen: screen,
+        screenTitle: screenTitle(screen),
+        message: '[авто] ' + kind + ': ' + body,
+        expected: '',
+        tech: collectTech()
+      };
+      try {
+        await sendNow(payload);
+        return true;
+      } catch (error) {
+        // Обрыв связи — в общую очередь: уйдёт сама, когда связь вернётся.
+        // Постоянный отказ (нет права, лимит) молча забываем: авто-жалоба не
+        // должна показывать человеку окно ошибки из-за окна ошибки.
+        if (isOfflineError(error)) { queueAdd(payload); return true; }
+        return false;
+      } finally {
+        autoBusy = false;
+      }
+    } catch (error) {
+      autoBusy = false;
+      return false;
+    }
   }
 
   // ===================== отправка =====================
@@ -384,6 +528,7 @@
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
       if (target.closest('[data-bug-send]')) { void submit(); return; }
+      if (target.closest('[data-bug-admin]')) { openAdminBugs(); return; }
       if (target.closest('[data-bug-cancel]')) { dialog.close(); return; }
     });
     // Заголовок — ручка: тянем окно мышью или пальцем. Захват указателя на
@@ -422,6 +567,10 @@
     reportId = newReportId();
     const message = field('[data-bug-message]');
     const tech = field('[data-bug-tech]');
+    // «Жалобы» видит только администратор: остальным эта кнопка не нужна и
+    // только занимала бы место в маленькой карточке.
+    const adminButton = field('[data-bug-admin]');
+    if (adminButton) adminButton.hidden = !isAdminNow();
     if (message) message.value = '';
     if (tech) tech.checked = true;
     if (typeof dialog.show === 'function') { try { dialog.show(); } catch (error) { dialog.setAttribute('open', ''); } }
@@ -504,6 +653,118 @@
     }
   }
 
+  // ===================== бейдж и переход в админку =====================
+
+  function isAdminNow() {
+    try { return typeof canAdmin === 'function' && canAdmin(); } catch (error) { return false; }
+  }
+
+  // Слово «задача» в нужном числе: «1 задача → 2 задачи».
+  function tasksWord(count) {
+    const tens = count % 100;
+    const ones = count % 10;
+    if (tens >= 11 && tens <= 14) return 'задач';
+    if (ones === 1) return 'задача';
+    if (ones >= 2 && ones <= 4) return 'задачи';
+    return 'задач';
+  }
+
+  async function apiGet(path) {
+    const base = apiBase();
+    if (!base) throw Object.assign(Error('Не настроен адрес сервера'), { code: 'no-api-base' });
+    const user = typeof wtAuthUser === 'function' ? wtAuthUser() : null;
+    if (!user || typeof user.getIdToken !== 'function') throw Object.assign(Error('Нужен вход в приложение'), { code: 'no-session' });
+    const token = await user.getIdToken();
+    let response;
+    try {
+      response = await fetch(base + path, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + token },
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer'
+      });
+    } catch (error) {
+      throw Object.assign(Error('Нет связи с сервером'), { code: 'network' });
+    }
+    let payload = null;
+    try { payload = await response.json(); } catch (error) { payload = null; }
+    if (!response.ok) throw Object.assign(Error('http-' + response.status), { status: response.status });
+    return payload || {};
+  }
+
+  // Бейдж на кнопке 🐞 — только администратору и только когда есть о чём
+  // сказать: сколько задач в работе (итерации пачки) и сколько новых жалоб.
+  // Ошибки сети молчат: значок не стоит окна ошибки и повторов.
+  function paintBadge(node, inWork, fresh, stages) {
+    const badge = node ? node.querySelector('.bug-report-fab-badge') : null;
+    if (!badge) return;
+    const total = inWork + fresh;
+    badge.hidden = !total;
+    badge.textContent = total ? String(total) : '';
+    const parts = [];
+    if (inWork) parts.push('в работе ' + inWork + ' ' + tasksWord(inWork) + (stages.length ? ' (' + stages.join(', ') + ')' : ''));
+    if (fresh) parts.push('новых жалоб ' + fresh);
+    node.title = parts.length ? parts.join(', ') : 'Сообщить об ошибке';
+    node.setAttribute('aria-label', node.title);
+  }
+
+  async function refreshBadge() {
+    const node = button;
+    if (!node) return;
+    if (!isAdminNow()) { paintBadge(node, 0, 0, []); return; }
+    if (badgeBusy) return;
+    badgeBusy = true;
+    try {
+      const [batches, bugs] = await Promise.all([
+        apiGet('/api/v1/bugs/batches?limit=50').catch(() => null),
+        apiGet('/api/v1/bugs?status=all&limit=1').catch(() => null)
+      ]);
+      if (!isAdminNow()) { paintBadge(node, 0, 0, []); return; }
+      const list = batches && Array.isArray(batches.batches) ? batches.batches : [];
+      const busy = list.filter(batch => BATCH_BUSY.includes(String(batch && batch.status || '')));
+      const stages = [...new Set(busy.map(batch => BATCH_STAGE_LABELS[String(batch.status)]).filter(Boolean))];
+      const fresh = Number(bugs && bugs.counts && bugs.counts.new) || 0;
+      paintBadge(node, busy.length, fresh, stages);
+    } catch (error) {
+      /* значок не критичен */
+    } finally {
+      badgeBusy = false;
+    }
+  }
+
+  function stopBadge() {
+    if (!badgeTimer) return;
+    clearInterval(badgeTimer);
+    badgeTimer = null;
+  }
+
+  function startBadge() {
+    if (badgeTimer) return;
+    void refreshBadge();
+    badgeTimer = setInterval(() => {
+      // Скрытая вкладка не опрашивает сервер: вернувшись, человек получит
+      // свежее число при следующем тике.
+      if (document.hidden || !isAdminNow()) { stopBadge(); return; }
+      void refreshBadge();
+    }, BADGE_MS);
+  }
+
+  // «Жалобы» в окне жалобы: закрыть карточку и открыть админку на разделе
+  // жалоб. Путь тот же, что у нижнего меню и у матрицы прав: switchTab('admin')
+  // плюс switchAdminTab('bugs') — своих переключателей не изобретаем.
+  function openAdminBugs() {
+    if (dialog) { try { dialog.close(); } catch (error) { /* окно уже закрыто */ } }
+    try {
+      if (typeof switchTab === 'function') switchTab('admin', document.getElementById('nav-admin'));
+      if (typeof switchAdminTab === 'function') {
+        const tabButton = document.querySelector('.admin-tab-btn[onclick*="switchAdminTab(\'bugs\'"]');
+        switchAdminTab('bugs', tabButton);
+      }
+    } catch (error) { /* админка недоступна — остаёмся на месте */ }
+  }
+
   // ===================== кнопка =====================
 
   function allowed() {
@@ -520,6 +781,12 @@
     button.title = 'Сообщить об ошибке';
     button.setAttribute('aria-label', 'Сообщить об ошибке');
     button.hidden = true;
+    // Бейдж — отдельный элемент внутри кнопки, чтобы число не сдвигало и не
+    // закрывало саму иконку. Скрыт, пока считать нечего (часть 4).
+    const badge = document.createElement('span');
+    badge.className = 'bug-report-fab-badge';
+    badge.hidden = true;
+    button.append(badge);
     button.addEventListener('click', openDialog);
     document.body.append(button);
     return button;
@@ -559,7 +826,7 @@
     if (typeof previous === 'function' && !previous.__bugReportWrapped) {
       const wrapped = function () {
         const out = previous.apply(this, arguments);
-        try { syncButton(); } catch (error) { /* кнопка не критична */ }
+        try { syncButton(); if (isAdminNow()) startBadge(); else stopBadge(); } catch (error) { /* кнопка не критична */ }
         return out;
       };
       wrapped.__bugReportWrapped = true;
@@ -567,6 +834,10 @@
     }
     root.addEventListener('online', () => { void flushQueue(); syncButton(); });
     root.addEventListener('offline', () => { /* очередь ждёт связи */ });
+    // Вернулись на вкладку — бейдж снова живой (на скрытой он молчит).
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && isAdminNow()) { startBadge(); void refreshBadge(); }
+    });
     // Слой табеля появляется и исчезает асинхронно (модель грузится по клику),
     // поэтому наблюдаем за разметкой: childList — сам слой, attributes — его
     // признак hidden (фонтовый режим прячет табель тем же атрибутом).
@@ -576,6 +847,8 @@
     }
     // Очередь прошлого запуска: отправляем сразу, если сеть есть.
     void flushQueue();
+    // Бейдж у администратора (часть 4): сразу, а дальше раз в минуту.
+    if (isAdminNow()) startBadge();
   }
 
   if (typeof document !== 'undefined') {
@@ -591,9 +864,19 @@
     flushQueue: flushQueue,
     open: openDialog,
     syncButton: syncButton,
-    sendErrorReport: sendErrorReport
+    sendErrorReport: sendErrorReport,
+    // Автоловля (часть 1) и бейдж (часть 4): по ним проверяются ограничители —
+    // дедупликация по отпечатку, лимит за сессию и число на кнопке.
+    autoReport: autoReport,
+    autoFingerprint: autoFingerprint,
+    refreshBadge: refreshBadge,
+    openAdminBugs: openAdminBugs
   });
   // Окно ошибки (18-line-ui.js, кнопка «Отправить разработчику») зовёт эту
   // функцию по имени: модуль грузится отдельным файлом и своей области не видит.
   root.sendBugReportFromError = function (text) { return sendErrorReport(text); };
+  // Точка авто-ловли для ядра (00-config-state.js, 18-line-ui.js): исключения
+  // JS, окна/тосты ошибок, запросы без ответа и 5xx. Своей области у ядра нет,
+  // поэтому имя одно и то же во всех модулях.
+  root.__wtAutoError = function (source, text) { return autoReport(source, text); };
 })(typeof window !== 'undefined' ? window : globalThis);

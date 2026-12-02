@@ -154,12 +154,30 @@ const firebaseConfig = {
       let text = method + ' ' + (path || '—') + ' → ' + (status ? status : 'нет ответа') + ' · ' + ms + ' мс';
       if (code) text += ' · код ' + code;
       appLog(status && status < 400 ? 'log' : 'warn', 'net', text);
+      // Запрос без ответа или 5xx — повод для авто-жалобы (задача 2026-12-02,
+      // часть 1). 4xx не ловим: это отказ по правилам (нет права, конфликт),
+      // а не сбой приложения. Свои ограничители — в features/bug-report.js.
+      if (!status || status >= 500) {
+        try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
+      }
     } catch(e) {}
   }
   window.__wtLogRequest = __wtLogRequest;
 
-  window.addEventListener('error', (e) => { _addConsoleEntry('error', ['[Uncaught] ' + (e.message||'') + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'')], 'error'); });
-  window.addEventListener('unhandledrejection', (e) => { const r = e.reason; _addConsoleEntry('error', ['[Promise rejection] ' + (r?.message || r || 'unknown')], 'error'); });
+  // Исключения JS и необработанные отказы обещаний: сначала строка в журнал
+  // консоли (как раньше), затем авто-жалоба. Два разных вызова, потому что
+  // журнал нужен всегда, а жалоба — только человеку с правом 🐞.
+  window.addEventListener('error', (e) => {
+    const text = '[Uncaught] ' + (e.message||'') + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'');
+    _addConsoleEntry('error', [text], 'error');
+    try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    const text = '[Promise rejection] ' + (r?.message || r || 'unknown');
+    _addConsoleEntry('error', [text], 'error');
+    try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+  });
 
   function renderConsoleIfActive() {
     const tabAdmin = document.getElementById('tab-admin');
