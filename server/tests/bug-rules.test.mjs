@@ -141,6 +141,12 @@ test('admin operations normalize by type and refuse out-of-range values',()=>{
     {id:'op2',type:'bug.reject',reportId:ID,note:'не баг'});
   // Старое имя поля `reason` принимаем: телефоны могли закэшировать прошлую админку.
   assert.equal(normalizeBugOperation({id:'op2b',type:'bug.reject',reportId:ID,reason:'не баг'}).note,'не баг');
+  // «Отменить жалобу» (решение владельца 02.12.2026): причина необязательна —
+  // жалоба просто уходит в архив, поэтому пустая заметка допустима.
+  assert.deepEqual(normalizeBugOperation({id:'op2c',type:'bug.cancel',reportId:ID}),
+    {id:'op2c',type:'bug.cancel',reportId:ID,note:''});
+  assert.deepEqual(normalizeBugOperation({id:'op2d',type:'bug.cancel',reportId:ID,note:'  передумали  '}),
+    {id:'op2d',type:'bug.cancel',reportId:ID,note:'передумали'});
   const other='bug_'+'b2'.repeat(16);
   assert.deepEqual(normalizeBugOperation({id:'op3',type:'bug.duplicate',reportId:ID,duplicateOf:other}),
     {id:'op3',type:'bug.duplicate',reportId:ID,note:'',duplicateOf:other});

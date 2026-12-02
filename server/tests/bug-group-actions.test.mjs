@@ -63,7 +63,9 @@ async function withGroup(run,{count=3,statuses,archivedAt,groupStatus='open',ver
     await pool.end();
   }
 }
-const statusOf=async(pool,ws,id)=>(await pool.query('SELECT status,prev_status,group_id FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,id])).rows[0];
+const statusOf=async(pool,ws,id)=>(await pool.query(
+  'SELECT status,prev_status,group_id,archived_reason,archive_note FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',
+  [ws,id])).rows[0];
 const eventsOf=async(pool,ws,ids)=>(await pool.query(
   `SELECT report_id,report_number,kind,title,detail FROM bug_events
     WHERE workspace_id=$1 AND report_id=ANY($2::text[]) ORDER BY id`,[ws,ids])).rows;
@@ -221,6 +223,28 @@ test('«Сделано» у одного: архив у всех, у каждо�
   assert.equal(events.length,1);
   assert.equal(events[0].kind,'archived');
   assert.equal(events[0].title,`В архив: сделано · ${numbers.map(n=>`№${n}`).join(', ')}`);
+ });
+});
+
+test('«Отменить жалобу»: архив у всех, причина cancelled, причина необязательна',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await withGroup(async({pool,ws,adminUid,groupId,reports,numbers})=>{
+  const result=await bugOperation(pool,adminUid,{id:opId(),type:'bug.cancel',reportId:reports[1].id});
+  for(const report of reports){
+   const row=await statusOf(pool,ws,report.id);
+   assert.equal(row.status,'archived',report.id);
+   assert.equal(row.prev_status,'checked',report.id,'прежний статус сохранён для возврата');
+   assert.equal(row.archived_reason,'cancelled',report.id);
+   assert.equal(row.archive_note,'',report.id,'пустая причина допустима');
+  }
+  assert.equal(result.result.status,'archived');
+  assert.equal(result.result.reason,'cancelled');
+  assert.deepEqual(result.result.affected,numbers);
+  const group=(await pool.query('SELECT status FROM bug_groups WHERE workspace_id=$1 AND group_id=$2',[ws,groupId])).rows[0];
+  assert.equal(group.status,'closed');
+  const events=await eventsOf(pool,ws,reports.map(r=>r.id));
+  assert.equal(events.length,1);
+  assert.equal(events[0].kind,'archived');
+  assert.equal(events[0].title,`В архив: отменена · ${numbers.map(n=>`№${n}`).join(', ')}`);
  });
 });
 

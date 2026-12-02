@@ -224,7 +224,7 @@ test('раздел «Жалобы» читает список и шлёт опе
   assert.match(adminSource, /'\/api\/v1\/bugs\/operations'/, 'POST действий администратора');
   // Новый путь работы (решение владельца 02.12.2026): запуск в OpenCode,
   // решение владельца о выпуске, закрытие и возврат из архива. Часть действий
-  // идёт из формы («Сделано», «Отклонить», «Доработать»), поэтому собираются
+  // идёт из формы («Сделано», «Отменить жалобу», «Доработать»), поэтому собираются
   // как 'bug.' + вид.
   for (const type of ['bug.analyze', 'bug.launch', 'bug.release', 'bug.restore', 'bug.rescore', 'bug.duplicate']) {
     assert.ok(adminSource.includes("'" + type + "'"), 'действие ' + type);
@@ -315,7 +315,7 @@ test('карточка показывает вердикт, подготовле
   assert.match(adminSource, /function decisionHtml\(/, 'решение владельца и ход работы');
   assert.match(adminSource, /function actionsHtml\(/, 'кнопки по стадии');
   // Кнопки: запуск работы и решение о выпуске — главные.
-  for (const label of ['На анализ', 'Запустить', 'Выпустить', 'Доработать', '✓ Сделано', 'Отклонить', 'Вернуть']) {
+  for (const label of ['На анализ', 'Запустить', 'Выпустить', 'Доработать', '✓ Сделано', '✕ Отменить жалобу', 'Вернуть']) {
     assert.ok(adminSource.includes(label), 'кнопка «' + label + '»');
   }
 });
@@ -379,12 +379,40 @@ test('критические действия идут через окно по�
   assert.match(adminSource, /appConfirm|showConfirmModal/, 'окно подтверждения проекта');
 });
 
+// Жалоба №10 (решение владельца 02.12.2026): нужна понятная кнопка «Отменить
+// жалобу», которая отменяет её и убирает в архив. Раньше на карточке был только
+// «Отклонить» с обязательной причиной, и владелец не понимал, как закрыть
+// ненужную жалобу. Теперь отмена доступна на любой живой стадии.
+test('кнопка «Отменить жалобу»: с любой стадии, причина необязательна, в архив', () => {
+  assert.ok(adminSource.includes("cancel: '✕ Отменить жалобу'"), 'подпись кнопки отмены');
+  // Любая живая стадия: от новой до выпущенной. Архивная — только «Вернуть».
+  const report = status => ({ number: 5, status: status });
+  for (const status of ['new', 'mulling', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']) {
+    assert.ok(admin.SamosvalBugAdmin.actionKinds(report(status), null).includes('cancel'),
+      'отмена доступна на стадии ' + status);
+  }
+  assert.deepEqual([...admin.SamosvalBugAdmin.actionKinds(report('archived'), null)], ['restore'],
+    'архивная жалоба: только возврат');
+  // Группа: отмена действует на всех, подпись честно говорит, на скольких.
+  const group = { members: [{ number: 5, status: 'ready' }, { number: 6, status: 'working' }] };
+  assert.ok(admin.SamosvalBugAdmin.actionKinds(report('ready'), group).includes('cancel'),
+    'группу тоже можно отменить целиком');
+  assert.match(adminSource, /'cancel'/, 'вид действия в списке групповых');
+  // Причина необязательна — в отличие от «Отклонить».
+  assert.match(adminSource, /Почему отменяем \(необязательно\)/, 'поле причины необязательное');
+  assert.match(adminSource, /operation\('bug\.' \+ kind/, 'уходит операцией bug.cancel');
+  assert.ok(adminSource.includes('Отменить жалобу и убрать в архив? Работа по ней остановится.'),
+    'подтверждение объясняет, что произойдёт');
+  assert.ok(adminSource.includes('Жалоба уйдёт в архив, работа по ней остановится'),
+    'подсказка над кнопкой');
+});
+
 // Решение владельца 02.12.2026 (задача №3): к каждой неархивной жалобе можно
 // добавить комментарий «что изменить или добавить». Служба перечитывает
 // жалобу с его учётом, а сам комментарий остаётся в карточке.
 test('пункт «💬 Изменить»: форма, операция bug.comment и показ комментариев', () => {
   assert.ok(adminSource.includes("comment: '💬 Изменить'"), 'подпись кнопки «💬 Изменить»');
-  assert.match(adminSource, /kinds\.push\('comment', 'done', 'reject'\)/, 'кнопка есть на неархивной карточке');
+  assert.match(adminSource, /kinds\.push\('comment', 'done', 'cancel'\)/, 'кнопка есть на неархивной карточке');
   assert.match(adminSource, /button\(kind, ACTIONS\[kind\]/, 'подписи кнопок берутся из одного списка действий');
   assert.match(adminSource, /kind === 'comment'/, 'у действия своя форма');
   assert.match(adminSource, /data-bug-field="note"/, 'поле комментария');

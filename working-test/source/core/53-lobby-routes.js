@@ -19,7 +19,7 @@
   //   tab    — раздел приложения: лобби уступает экран, назад — «← Лобби»;
   //   screen — отдельный полноэкранный экран (табель): назад — своя кнопка;
   //   lobby  — действие внутри лобби (заявки);
-  //   none   — экрана ещё нет («Чат · скоро»).
+  //   none   — экрана ещё нет.
   const ROUTES = Object.freeze({
     games: Object.freeze({ kind: 'dialog', label: 'Игры' }),
     timesheet_history: Object.freeze({ kind: 'screen', label: 'Табель прошлых смен', back: 'tabel' }),
@@ -28,7 +28,7 @@
     settings: Object.freeze({ kind: 'modal', label: 'Настройки' }),
     admin: Object.freeze({ kind: 'tab', tab: 'admin', label: 'Админка' }),
     online: Object.freeze({ kind: 'sheet', label: 'Кто онлайн' }),
-    chat: Object.freeze({ kind: 'none', label: 'Чат' }),
+    chat: Object.freeze({ kind: 'tab', tab: 'chat', label: 'Чат' }),
     start: Object.freeze({ kind: 'modal', label: 'Открыть смену' }),
     manage: Object.freeze({ kind: 'modal', label: 'Мои смены' }),
     requests: Object.freeze({ kind: 'lobby', label: 'Заявки' })

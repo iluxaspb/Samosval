@@ -80,7 +80,6 @@
   // Экран статуса аккаунта (решение владельца 01.12.2026): пока профиль ждёт
   // подтверждения или отключён, лобби не показывает ни смен, ни разделов.
   const ACCESS_DENIED_TEXT = 'Доступ запрещён. Обратитесь к администратору.';
-  const SOON_LABEL = 'скоро';
 
   function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -441,10 +440,10 @@
       if (onlineAllowed()) {
         list.push({ id: 'online', label: 'Кто онлайн', icon: '🟢' });
       }
-      // Чат ещё в разработке: плитка-обещание, нажимать нечего. Видимость
-      // приходит с сервера вместе с остальными разделами (этап 3).
+      // Чат готов (выпуск 1.17.24): плитка открывает вкладку, как «Справочники».
+      // Видимость приходит с сервера вместе с остальными разделами.
       if (chatAllowed()) {
-        list.push({ id: 'chat', label: 'Чат', icon: '💬', note: SOON_LABEL, disabled: true });
+        list.push({ id: 'chat', label: 'Чат', icon: '💬' });
       }
       return list;
     }
@@ -460,6 +459,7 @@
         return onRequests(pendingIncoming());
       }
       if (id === 'online') return openOnline();
+      if (id === 'chat') return onSection('chat');
       return { ok: false, code: 'action-unavailable' };
     }
 

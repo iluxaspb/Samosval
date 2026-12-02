@@ -590,11 +590,11 @@ export async function bugOperation(pool,uid,input){
         [WS,affectedIds,JSON.stringify(decision({publish:{requested:true,done:false,state:'requested',at:nowIso}}))]);
       await event('release_requested',groupTitle('Выпуск запрошен'));
       result={reportId:op.reportId,status:'released',affected:numbers,group:groupInfo(group?.status||null)};
-    }else if(op.type==='bug.done'||op.type==='bug.reject'){
-      // «Сделано» и «Отклонить» уводят жалобу с глаз в архив. Прежний статус
-      // запоминаем: в течение 7 дней запись можно вернуть туда же.
+    }else if(op.type==='bug.done'||op.type==='bug.reject'||op.type==='bug.cancel'){
+      // «Сделано», «Отклонить» и «Отменить жалобу» уводят жалобу с глаз в архив.
+      // Прежний статус запоминаем: в течение 7 дней запись можно вернуть туда же.
       if(archived)throw fail('bug-report-archived',409);
-      const reason=op.type==='bug.done'?'done':'rejected';
+      const reason=op.type==='bug.done'?'done':op.type==='bug.cancel'?'cancelled':'rejected';
       // Сессию, которая ещё работает, останавливает служба: у неё есть доступ к
       // OpenCode. Сервер только просит — work_state='stopping'.
       const stop=affected.some(row=>row.work_state==='running');
@@ -606,7 +606,8 @@ export async function bugOperation(pool,uid,input){
                 decision=coalesce(decision,'{}'::jsonb)||$7::jsonb
           WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
         [WS,affectedIds,uid,actorName,reason,op.note||'',JSON.stringify(decision())]);
-      await event('archived',groupTitle(op.type==='bug.done'?'В архив: сделано':'В архив: отклонено'),op.note||null);
+      await event('archived',groupTitle(op.type==='bug.done'?'В архив: сделано':
+        op.type==='bug.cancel'?'В архив: отменена':'В архив: отклонено'),op.note||null);
       // Живых участников не осталось — группа закрыта: новая похожая жалоба
       // не должна входить в архивную группу и наследовать её вердикт.
       if(group)await client.query(
