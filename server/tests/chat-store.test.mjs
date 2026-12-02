@@ -14,7 +14,7 @@ test('chat-store: отправка, повтор без дубля, непроч
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const adminUid=rid('chat_admin'),viewerUid=rid('chat_viewer');
  const adminName='Админ Чата',viewerName='Наблюдатель Чата';
- const messageId=rid('msg'),attachmentId=rid('cf'),sha='b'.repeat(64);
+ const messageId=rid('msg'),attachmentId=rid('cf'),sha='b'.repeat(64),microId=rid('msg_micro');
  try{
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",[adminUid,adminUid+'@test.local',adminName]);
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'viewer','active')",[viewerUid,viewerUid+'@test.local',viewerName]);
@@ -57,6 +57,21 @@ test('chat-store: отправка, повтор без дубля, непроч
   assert.match(marked.readAt,/^\d{4}-\d{2}-\d{2}T/);
   assert.equal((await readChat(pool,viewerUid)).unread,0);
 
+  // 5.1. Последнее прочитанное сообщение не остаётся «непрочитанным».
+  // created_at в базе хранится с микросекундами, а клиент присылает время
+  // последнего сообщения из ISO-строки, где точность — миллисекунды. Без
+  // запаса в миллисекунду это сообщение навсегда попадало бы в непрочитанные,
+  // и после каждого запуска приложения на кнопке снова загоралась бы точка.
+  await pool.query(`INSERT INTO chat_messages(workspace_id,message_id,author_uid,author_name,body,created_at)
+    VALUES($1,$2,$3,$4,'микросекунды',now()+interval '1 hour 0.123456 seconds')`,[ws,microId,adminUid,adminName]);
+  const microFeed=await readChat(pool,viewerUid);
+  const micro=microFeed.messages.find(item=>item.id===microId);
+  assert.ok(micro,'сообщение с микросекундами не попало в ленту');
+  assert.match(micro.createdAt,/\.\d{3}Z$/,'клиент видит время с точностью до миллисекунды');
+  assert.ok(microFeed.unread>=1,'новое сообщение должно быть непрочитанным');
+  await markChatRead(pool,viewerUid,micro.createdAt);
+  assert.equal((await readChat(pool,viewerUid)).unread,0,'прочитанное сообщение не должно остаться непрочитанным');
+
   // 6. Наблюдатель не пишет (нет chat_write) и не удаляет чужое.
   await assert.rejects(()=>postChat(pool,viewerUid,{id:rid('msg'),text:'нельзя'}),error=>error.status===403);
   await assert.rejects(()=>deleteChat(pool,viewerUid,messageId),error=>error.status===403);
@@ -68,7 +83,7 @@ test('chat-store: отправка, повтор без дубля, непроч
   assert.deepEqual(removed.files,[sha]);
   assert.equal((await pool.query('SELECT count(*) AS n FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId])).rows[0].n,'0');
  }finally{
-  await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',[ws,[messageId]]);
+  await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',[ws,[messageId,microId]]);
   await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId]);
   await pool.query('DELETE FROM chat_reads WHERE workspace_id=$1 AND uid=ANY($2::text[])',[ws,[adminUid,viewerUid]]);
   await pool.query('DELETE FROM app_users WHERE uid=ANY($1::text[])',[[adminUid,viewerUid]]);

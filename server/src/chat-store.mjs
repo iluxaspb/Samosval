@@ -66,10 +66,15 @@ export async function readChat(pool,uid,{after=null,limit=50}={}){
   const readRow=(await pool.query('SELECT last_read_at FROM chat_reads WHERE workspace_id=$1 AND uid=$2',[WS,uid])).rows[0];
   // Непрочитанные — чужие сообщения после отметки прочтения: своё сообщение
   // человек прочитал уже тем, что написал его.
+  //
+  // Сравниваем с точностью до миллисекунды: в базе created_at хранится с
+  // микросекундами, а клиент видит и присылает обратно время из ISO-строки, где
+  // точность — миллисекунды. Без выравнивания последнее прочитанное сообщение
+  // навсегда оставалось бы непрочитанным (0.123456 > 0.123000).
   const unread=Number((await pool.query(
     `SELECT count(*)::int AS n FROM chat_messages
       WHERE workspace_id=$1 AND author_uid<>$2
-        AND created_at>COALESCE((SELECT last_read_at FROM chat_reads WHERE workspace_id=$1 AND uid=$2),'epoch'::timestamptz)`,
+        AND date_trunc('milliseconds',created_at)>date_trunc('milliseconds',COALESCE((SELECT last_read_at FROM chat_reads WHERE workspace_id=$1 AND uid=$2),'epoch'::timestamptz))`,
     [WS,uid])).rows[0].n);
   const latest=(await pool.query(
     'SELECT message_id FROM chat_messages WHERE workspace_id=$1 ORDER BY created_at DESC,message_id DESC LIMIT 1',
