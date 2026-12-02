@@ -24,6 +24,9 @@ import {pathToFileURL} from 'node:url';
 import {readFileSync, appendFileSync, mkdirSync} from 'node:fs';
 import path from 'node:path';
 
+import {detectStage, publishEvent} from './bug-stages.mjs';
+import {recordBugEvent} from '../server/src/bug-events.mjs';
+
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const API_CONTAINER = 'samosval-api-working-test';
 const PG_CONTAINER = 'samosval-postgres-ubuntu';
@@ -38,6 +41,13 @@ const AGENT = process.env.SAMOSVAL_BUG_AGENT || 'build';
 const ARCHIVE_DAYS = Number(process.env.SAMOSVAL_BUG_ARCHIVE_DAYS || 7);
 const ARCHIVE_FILE = process.env.SAMOSVAL_BUG_ARCHIVE_FILE || '/home/iluxa/samosval-bugs/archive.md';
 const LOG_LIMIT = 4000;
+// Служба — не человек: в ленте у её событий свой автор, чтобы владелец видел,
+// кто именно сделал шаг.
+const SERVICE_UID = 'service';
+const SERVICE_NAME = 'Служба';
+// Повторное «выпуск ждёт» не чаще раза в 10 минут: иначе лента забьётся
+// одинаковыми строками, пока идёт чужая правка.
+const RELEASE_WAIT_MS = 10 * 60 * 1000;
 
 const DRY = process.argv.includes('--dry');
 
@@ -113,7 +123,11 @@ function opencodeAuth() {
 }
 
 async function oc(method, pathname, body) {
-  const response = await fetch(OPENCODE_URL + pathname, {
+  // Адрес читается при каждом запросе, а не один раз при загрузке: тесты
+  // подставляют заведомо недоступный адрес и не могут случайно поднять
+  // настоящую сессию агента.
+  const base = process.env.SAMOSVAL_OPENCODE_URL || OPENCODE_URL;
+  const response = await fetch(base + pathname, {
     method,
     headers: {'Authorization': opencodeAuth(), 'Content-Type': 'application/json'},
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -166,9 +180,15 @@ async function sessionState(sessionId) {
 }
 
 // Последний ответ агента: берём только текстовые части, рассуждения не нужны.
-async function lastAnswer(sessionId) {
+// Сообщения читаются одним запросом: по ним же считается шаг работы, и второй
+// запрос за тем же самым только удлинял бы проход таймера.
+async function sessionMessages(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}/message`);
-  const list = data?.data || data || [];
+  return data?.data || data || [];
+}
+
+function answerFrom(messages) {
+  const list = Array.isArray(messages) ? messages : [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const message = list[i];
     if (message?.type !== 'assistant') continue;
@@ -177,6 +197,35 @@ async function lastAnswer(sessionId) {
     if (text) return text;
   }
   return '';
+}
+
+// Одна строка в ленту. Ошибка записи не должна останавливать работу: лента —
+// удобство для владельца, а исправление жалобы важнее. Поэтому причина уходит
+// в журнал службы, а проход продолжается.
+async function recordEvent(pool, workspace, report, kind, extra = {}) {
+  const event = publishEvent(report, kind, extra);
+  if (!event.title) return;
+  // Проверка без действий ничего не пишет — ни в жалобу, ни в ленту.
+  if (DRY) {
+    log(`[dry] событие ${kind} по жалобе №${report.number}`);
+    return;
+  }
+  try {
+    await recordBugEvent(pool, {
+      workspaceId: workspace,
+      reportId: report.report_id,
+      reportNumber: report.number,
+      reportTitle: String(report.message || '').slice(0, 60),
+      kind: event.kind,
+      stage: extra.stage || null,
+      title: event.title,
+      detail: event.detail,
+      actorUid: SERVICE_UID,
+      actorName: SERVICE_NAME,
+    });
+  } catch (error) {
+    log(`жалоба №${report.number}: событие не записано — ${firstLine(error)}`);
+  }
 }
 
 async function interrupt(sessionId) {
@@ -292,13 +341,44 @@ export function parseCandidate(text) {
   return {summary: source.slice(0, LOG_LIMIT), files: [], tests: [], checks: [], version: null, build: null, published: false, parsed: false};
 }
 
+// ───────────────────────── выпуск ─────────────────────────
+
+// Версию и сборку служба берёт с диска, а не из ответа агента: агент может
+// ошибиться в цифрах, а собранная копия — факт. В version.json лежит номер
+// версии, в build-manifest.json — хеш сборки (так же читает и разборщик жалоб).
+export function readRelease(repo = WORKTREE) {
+  let version = null;
+  let build = null;
+  try {
+    version = JSON.parse(readFileSync(path.join(repo, 'version.json'), 'utf8')).version || null;
+  } catch (error) {
+    log(`version.json не прочитан — ${firstLine(error)}`);
+  }
+  try {
+    const manifest = JSON.parse(readFileSync(path.join(repo, 'working-test', 'build-manifest.json'), 'utf8'));
+    build = manifest.version || null;
+  } catch (error) {
+    log(`build-manifest.json не прочитан — ${firstLine(error)}`);
+  }
+  return {version, build};
+}
+
+// Состояние выпуска в решении жалобы. Держим в одном месте, чтобы «запрошен»,
+// «ждёт», «выпускается», «выпущено» и «не удалось» нельзя было записать
+// по-разному в разных ветках службы.
+function publishDecision(report, patch) {
+  const current = report.decision && typeof report.decision === 'object' ? report.decision : {};
+  const publish = {...(current.publish || {}), requested: true, done: false, at: new Date().toISOString(), ...patch};
+  return {...current, publish};
+}
+
 // ───────────────────────── проход службы ─────────────────────────
 
 async function pickReport(pool, workspace, statuses) {
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
             b.message, b.expected, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
-            b.work_session_id, b.work_state,
+            b.work_session_id, b.work_state, b.work_stage,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
@@ -331,38 +411,56 @@ async function startWork(pool, workspace, report, kind) {
     // Сессия без задания — мусор, а жалоба должна получить причину, а не
     // молча ждать следующего прохода.
     await oc('POST', `/api/session/${sessionId}/interrupt`).catch(() => {});
-    await pool.query(
-      `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-        WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, report.report_id, `не запустилось: ${firstLine(error)}`.slice(0, 300)],
-    );
+    await failReport(pool, workspace, report, `не запустилось: ${firstLine(error)}`.slice(0, 300), kind);
     throw error;
   }
-  await pool.query(
-    `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, updated_at=now()
-      WHERE workspace_id=$1 AND report_id=$2`,
-    [workspace, report.report_id, sessionId, `запущено: ${kind}`],
-  );
+  // Выпуск сразу помечается «выпускается»: до этого карточка честно писала
+  // «запрошен» или «ждёт», и владелец видел, что публикация ещё не началась.
+  if (kind === 'publish') {
+    await pool.query(
+      `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, decision=$5::jsonb, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, sessionId, 'запущено: выпуск', JSON.stringify(publishDecision(report, {state: 'building'}))],
+    );
+  } else {
+    await pool.query(
+      `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, sessionId, `запущено: ${kind}`],
+    );
+  }
+  await recordEvent(pool, workspace, report, kind === 'analysis' ? 'analyze' : kind === 'publish' ? 'release_building' : 'launch');
   log(`жалоба №${report.number}: ${kind} в сессии ${sessionId}`);
   return sessionId;
 }
 
 // Итог сессии: анализ возвращает жалобу в «проверено» с разбором, работа —
-// в «ждёт решения» с кандидатом, выпуск — отмечает публикацию.
-async function finishWork(pool, workspace, report, sessionId, kind) {
-  const text = await lastAnswer(sessionId).catch(error => {
-    log(`жалоба №${report.number}: ответ не прочитан — ${firstLine(error)}`);
-    return '';
-  });
+// в «ждёт решения» с кандидатом, выпуск — закрывает все готовые жалобы.
+async function finishWork(pool, workspace, report, text, kind) {
   const candidate = parseCandidate(text);
   if (kind === 'publish') {
-    const decision = {...(report.decision || {}), publish: {requested: true, done: true, at: new Date().toISOString(), build: candidate.build, version: candidate.version}};
+    // Агент обязан сам подтвердить, что публикация прошла: «сессия закончилась»
+    // и «код вышел в канал» — разные вещи. Не подтвердил — честный сбой.
+    if (!candidate.published) {
+      await failReport(pool, workspace, report, 'агент не подтвердил выпуск', 'publish');
+      return;
+    }
+    const release = readRelease();
+    const version = release.version || candidate.version;
+    const build = release.build || candidate.build;
+    const at = new Date().toISOString();
     await pool.query(
       `UPDATE bug_reports SET work_state='done', work_note=$3, decision=$4::jsonb, updated_at=now()
         WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, report.report_id, `выпущено ${candidate.version || ''}`.trim(), JSON.stringify(decision)],
+      [workspace, report.report_id, `выпущено ${version || ''}`.trim(),
+        JSON.stringify(publishDecision(report, {done: true, state: 'done', version, build, at}))],
     );
-    log(`жалоба №${report.number}: выпуск отмечен${candidate.version ? ` (${candidate.version})` : ''}`);
+    await recordEvent(pool, workspace, report, 'released', {version, build});
+    // Выпуск один на всю папку: все готовые жалобы закрываются этой же версией
+    // и сборкой. Жалоба, которая ещё в работе, остаётся — решение по ней
+    // владелец не принимал.
+    const closed = await closeReadyReports(pool, workspace, {version, build, at});
+    log(`жалоба №${report.number}: выпущено${version ? ` ${version}` : ''}, закрыто готовых: ${closed}`);
     return;
   }
   const next = kind === 'analysis' ? 'checked' : 'ready';
@@ -373,44 +471,116 @@ async function finishWork(pool, workspace, report, sessionId, kind) {
       kind === 'analysis' ? 'разбор готов' : 'исправление готово, ждёт решения владельца',
       JSON.stringify(candidate)],
   );
+  await recordEvent(pool, workspace, report, kind === 'analysis' ? 'analysis' : 'ready', {summary: candidate.summary});
   log(`жалоба №${report.number}: ${kind} готов, статус ${next}`);
+}
+
+// Все готовые жалобы этой папки закрываются одним выпуском: собрать отдельно
+// одну жалобу физически нельзя — сборка берёт рабочую копию целиком. Иначе
+// следующая готовая запустила бы вторую публикацию того же кода с новым номером.
+export async function closeReadyReports(pool, workspace, {version = null, build = null, at = new Date().toISOString()} = {}) {
+  const {rows} = await pool.query(
+    `SELECT b.report_id, b.message, b.decision,
+            (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b
+      WHERE b.workspace_id=$1 AND b.status='ready' AND b.work_state='done' AND b.archived_at IS NULL`,
+    [workspace],
+  );
+  for (const row of rows) {
+    await pool.query(
+      `UPDATE bug_reports SET status='released', decision=$3::jsonb, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, row.report_id, JSON.stringify(publishDecision(row, {done: true, state: 'done', version, build, at}))],
+    );
+    await recordEvent(pool, workspace, row, 'released', {version, build});
+  }
+  return rows.length;
+}
+
+// Сбой — всегда с причиной: пустая карточка «что-то пошло не так» бесполезна и
+// владельцу, и следующей сессии. У выпуска своё событие, чтобы в ленте было
+// видно, что упала именно публикация.
+export async function failReport(pool, workspace, report, reason, kind) {
+  const text = String(reason || 'причина неизвестна').slice(0, 300);
+  if (kind === 'publish') {
+    await pool.query(
+      `UPDATE bug_reports SET work_state='failed', work_note=$3, decision=$4::jsonb, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, `выпуск не удался: ${text}`, JSON.stringify(publishDecision(report, {state: 'failed', reason: text}))],
+    );
+    await recordEvent(pool, workspace, report, 'release_failed', {reason: text});
+    return;
+  }
+  await pool.query(
+    `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, text],
+  );
+  await recordEvent(pool, workspace, report, 'failed', {reason: text});
+}
+
+// Шаг работы по сообщениям сессии. Событие пишется только при смене шага:
+// иначе таймер раз в минуту забил бы ленту одинаковыми «Шаг: тесты».
+export async function trackStage(pool, workspace, report, messages) {
+  const stage = detectStage(messages, report.work_stage || null);
+  if (!stage || stage === report.work_stage) return stage;
+  if (DRY) {
+    log(`[dry] шаг жалобы №${report.number}: ${stage}`);
+    return stage;
+  }
+  await pool.query(
+    `UPDATE bug_reports SET work_stage=$3, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, stage],
+  );
+  await recordEvent(pool, workspace, report, 'stage', {stage});
+  return stage;
 }
 
 async function pollRunning(pool, workspace) {
   const {rows} = await pool.query(
-    `SELECT report_id, status, work_session_id, work_state, decision, candidate,
+    `SELECT report_id, status, message, work_session_id, work_state, work_stage, decision, candidate,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b WHERE b.workspace_id=$1 AND work_state='running' AND work_session_id IS NOT NULL`,
     [workspace],
   );
   for (const report of rows) {
+    const kind = report.status === 'analysis' ? 'analysis'
+      : report.status === 'released' ? 'publish' : 'work';
     let state;
     try {
       state = await sessionState(report.work_session_id);
     } catch (error) {
       // Сессию могли удалить вручную — это не повод держать жалобу вечно.
-      await pool.query(`UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-                         WHERE workspace_id=$1 AND report_id=$2`,
-        [workspace, report.report_id, `сессия недоступна: ${firstLine(error)}`]);
+      await failReport(pool, workspace, report, `сессия недоступна: ${firstLine(error)}`, kind);
       log(`жалоба №${report.number}: сессия недоступна`);
       continue;
     }
+    // Сообщения читаем один раз: по ним и шаг, и итоговый ответ. Не прочитали —
+    // не выдумываем итог, а пробуем в следующий проход.
+    let messages;
+    try {
+      messages = await sessionMessages(report.work_session_id);
+    } catch (error) {
+      log(`жалоба №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
+      continue;
+    }
+    // Сбой учёта шага не должен останавливать саму работу.
+    await trackStage(pool, workspace, report, messages)
+      .catch(error => log(`жалоба №${report.number}: шаг не записан — ${firstLine(error)}`));
     if (state.busy) {
       await pool.query('UPDATE bug_reports SET work_note=$3, updated_at=updated_at WHERE workspace_id=$1 AND report_id=$2',
         [workspace, report.report_id, 'работает']);
       continue;
     }
     if (state.outcome === 'failed' || state.outcome === 'cancelled') {
-      await pool.query(`UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-                         WHERE workspace_id=$1 AND report_id=$2`,
-        [workspace, report.report_id, `сессия завершилась: ${state.outcome}`]);
+      await failReport(pool, workspace, report, `сессия завершилась: ${state.outcome}`, kind);
       log(`жалоба №${report.number}: сессия ${state.outcome}`);
       continue;
     }
-    const kind = report.status === 'analysis' ? 'analysis'
-      : report.status === 'released' ? 'publish' : 'work';
-    await finishWork(pool, workspace, report, report.work_session_id, kind);
+    await finishWork(pool, workspace, report, answerFrom(messages), kind);
   }
 }
 
@@ -436,7 +606,15 @@ async function stopArchived(pool, workspace) {
 
 // Через 7 дней запись архива удаляется из базы, но текст остаётся навсегда в
 // отдельном файле: история жалоб не должна зависеть от срока хранения.
-async function purgeArchive(pool, workspace) {
+// Лента событий живёт 30 дней и чистится здесь же — в каждом проходе, даже
+// когда архива нет: иначе чистка зависела бы от появления старых жалоб.
+export async function purgeArchive(pool, workspace) {
+  if (!DRY) {
+    await pool.query(
+      `DELETE FROM bug_events WHERE workspace_id=$1 AND created_at < now() - interval '30 days'`,
+      [workspace],
+    );
+  }
   const {rows} = await pool.query(
     `SELECT * FROM bug_reports WHERE workspace_id=$1 AND archived_at IS NOT NULL
        AND archived_at < now() - ($2::int * interval '1 day')`,
@@ -472,6 +650,51 @@ async function heartbeat(pool, workspace, note) {
   );
 }
 
+// «Выпуск ждёт»: причина — номер идущей сессии, чтобы владелец видел, чего
+// именно ждать. Повтор не чаще раза в 10 минут, иначе лента забьётся.
+async function waitRelease(pool, workspace, report, number) {
+  const at = report.decision?.publish?.at;
+  const last = at ? new Date(at).getTime() : 0;
+  if (Number.isFinite(last) && Date.now() - last < RELEASE_WAIT_MS) return false;
+  const reason = `№${number}`;
+  await pool.query(
+    `UPDATE bug_reports SET decision=$3::jsonb, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, JSON.stringify(publishDecision(report, {state: 'waiting', reason}))],
+  );
+  await recordEvent(pool, workspace, report, 'release_waiting', {reason});
+  return true;
+}
+
+// Что делать в этом проходе. Выпуск стоит первым: владелец нажал «Выпустить»,
+// и ждать он может только идущую сессию — она правит ту же папку. Разбор и
+// работа подождут следующего прохода таймера.
+export async function nextTask(pool, workspace) {
+  const {rows} = await pool.query(
+    `SELECT b.report_id, b.status, b.message, b.work_stage, b.decision,
+            (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b
+      WHERE b.workspace_id=$1 AND b.work_state='running' AND b.work_session_id IS NOT NULL
+      ORDER BY b.updated_at ASC LIMIT 1`,
+    [workspace],
+  );
+  const running = rows[0] || null;
+  const publish = await pickReport(pool, workspace, ['released']);
+  // Упавший выпуск сами не повторяем: каждая попытка — дорогая сессия агента.
+  // Повтор запускает владелец кнопкой «Повторить выпуск» (сервер ставит
+  // состояние «запрошен» заново).
+  const publishDue = Boolean(publish && publish.decision?.publish?.done !== true
+    && publish.decision?.publish?.state !== 'failed');
+  if (running) return {busy: 1, running, publish: publishDue ? publish : null};
+  if (publishDue) return {kind: 'publish', report: publish};
+  const analysis = await pickReport(pool, workspace, ['analysis']);
+  if (analysis) return {kind: 'analysis', report: analysis};
+  const work = await pickReport(pool, workspace, ['working']);
+  if (work) return {kind: 'work', report: work};
+  return {};
+}
+
 export async function runOnce(pool, workspace) {
   await stopArchived(pool, workspace);
   await pollRunning(pool, workspace);
@@ -480,36 +703,23 @@ export async function runOnce(pool, workspace) {
   // файлы и мешают друг другу. Таймер идёт раз в минуту, поэтому вторая
   // задача просто начнётся следующим проходом (живой случай 02.12.2026:
   // две жалобы стартовали с разницей в 22 секунды).
-  const {rows: busyRows} = await pool.query(
-    `SELECT count(*)::int AS n FROM bug_reports
-      WHERE workspace_id=$1 AND work_state='running' AND work_session_id IS NOT NULL`,
-    [workspace],
-  );
-  if (busyRows[0].n > 0) {
-    await heartbeat(pool, workspace, 'идёт работа по другой жалобе');
-    return {started: null, busy: busyRows[0].n};
+  const task = await nextTask(pool, workspace);
+  if (task.busy) {
+    const waiting = task.publish ? await waitRelease(pool, workspace, task.publish, task.running.number) : false;
+    await heartbeat(pool, workspace, waiting
+      ? `выпуск ждёт: идёт работа по жалобе №${task.running.number}`
+      : 'идёт работа по другой жалобе');
+    return {started: null, busy: task.busy, waiting};
   }
   // Одна задача за проход: две сессии на одной копии проекта мешали бы друг
   // другу (общие файлы сборки), а таймер идёт раз в минуту.
-  const analysis = await pickReport(pool, workspace, ['analysis']);
-  if (analysis) {
-    await startWork(pool, workspace, analysis, 'analysis');
-    await heartbeat(pool, workspace, `разбор жалобы №${analysis.number}`);
-    return {started: 'analysis', number: analysis.number};
-  }
-  const work = await pickReport(pool, workspace, ['working']);
-  if (work) {
-    await startWork(pool, workspace, work, 'work');
-    await heartbeat(pool, workspace, `работа по жалобе №${work.number}`);
-    return {started: 'work', number: work.number};
-  }
-  // Выпуск — только по решению владельца: status='released' ставит сервер по
-  // нажатию «Выпустить», здесь лишь исполнение.
-  const publish = await pickReport(pool, workspace, ['released']);
-  if (publish && publish.decision?.publish?.done !== true) {
-    await startWork(pool, workspace, publish, 'publish');
-    await heartbeat(pool, workspace, `выпуск по жалобе №${publish.number}`);
-    return {started: 'publish', number: publish.number};
+  if (task.report) {
+    await startWork(pool, workspace, task.report, task.kind);
+    const note = task.kind === 'publish' ? `выпуск по жалобе №${task.report.number}`
+      : task.kind === 'analysis' ? `разбор жалобы №${task.report.number}`
+        : `работа по жалобе №${task.report.number}`;
+    await heartbeat(pool, workspace, note);
+    return {started: task.kind, number: task.report.number};
   }
   await heartbeat(pool, workspace, 'задач нет');
   return {started: null};
