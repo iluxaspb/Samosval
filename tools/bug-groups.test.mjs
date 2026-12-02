@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  normalizeText, textSimilarity, isNearDuplicate, severityCompatible,
+  filesOverlap, groupCandidate, parseGroupAnswer, groupPrompt,
+} from './bug-groups.mjs';
+
+// Жалоба в том виде, в каком её видит склейка: экран, категория, важность,
+// текст и найденные места в коде.
+const report = (over = {}) => ({
+  screen: 'line',
+  category: 'bug',
+  severity: 'medium',
+  message: 'при закрытии смены не сохраняется табель рейсов на линии',
+  expected: '',
+  diagnosis: {verdict: 'confirmed', cause: 'не сохраняется', files: []},
+  ...over,
+});
+
+test('normalizeText: нижний регистр, ё→е, знаки препинания, лишние пробелы', () => {
+  assert.equal(normalizeText('Кнопка НЕ Работает!'), 'кнопка не работает');
+  assert.equal(normalizeText('Ёжик, ёлка и мёд'), 'ежик елка и мед');
+  assert.equal(normalizeText('Смена: 12.5% — встала?'), 'смена 12 5 встала');
+  assert.equal(normalizeText('  а   б  '), 'а б');
+  assert.equal(normalizeText(''), '');
+  assert.equal(normalizeText(null), '');
+});
+
+test('textSimilarity: одинаковый текст — 1, разный — 0', () => {
+  assert.equal(textSimilarity('кнопка сохранить не работает', 'кнопка сохранить не работает'), 1);
+  assert.equal(textSimilarity('кнопка сохранить не работает', 'цвет текста слишком бледный'), 0);
+});
+
+test('textSimilarity: пересказ своими словами заметно ниже порога 0.85', () => {
+  const a = 'не сохраняется смена при закрытии';
+  const b = 'смена не сохранилась, когда закрываю';
+  const value = textSimilarity(a, b);
+  assert.ok(value > 0 && value < 0.85, `сходство пересказа ${value}`);
+});
+
+// Слова короче трёх букв не участвуют: иначе «и», «не», «я» делали бы
+// любые две жалобы похожими.
+test('textSimilarity: пустые наборы слов дают 0', () => {
+  assert.equal(textSimilarity('', ''), 0);
+  assert.equal(textSimilarity('и я он', 'и я он'), 0);
+});
+
+test('isNearDuplicate: почти дословный текст — дубль', () => {
+  const a = report();
+  const b = report({message: 'при закрытии смены не сохраняется табель рейсов на линии водителя!'});
+  assert.equal(isNearDuplicate(a, b), true);
+});
+
+test('isNearDuplicate: пересказ той же проблемы — не дубль', () => {
+  const a = report();
+  const b = report({message: 'смена не сохранилась, когда закрываю'});
+  assert.equal(isNearDuplicate(a, b), false);
+});
+
+test('isNearDuplicate: разные экраны или категории — не дубль', () => {
+  const a = report();
+  assert.equal(isNearDuplicate(a, report({screen: 'tabel'})), false);
+  assert.equal(isNearDuplicate(a, report({category: 'suggestion'})), false);
+  // Нет экрана или категории — сравнивать нечего, дублем не считаем.
+  assert.equal(isNearDuplicate(report({screen: null}), a), false);
+  assert.equal(isNearDuplicate(report({category: null}), a), false);
+});
+
+test('severityCompatible: критическое не склеивается с мелочью', () => {
+  assert.equal(severityCompatible(report({category: 'critical'}), report({category: 'bug'})), false);
+  assert.equal(severityCompatible(report({category: 'critical'}), report({category: 'critical'})), true);
+  assert.equal(severityCompatible(report({severity: 'high'}), report({severity: 'medium'})), false);
+  assert.equal(severityCompatible(report({severity: 'high'}), report({severity: 'high'})), true);
+});
+
+test('severityCompatible: предложение не склеивается с багом', () => {
+  assert.equal(severityCompatible(report({category: 'suggestion'}), report({category: 'bug'})), false);
+  assert.equal(severityCompatible(report({category: 'bug'}), report({category: 'suggestion'})), false);
+  assert.equal(severityCompatible(report(), report()), true);
+});
+
+test('filesOverlap: общий файл — да, разные и пустые — нет', () => {
+  const a = report({diagnosis: {files: ['working-test/source/a.js', 'server/src/b.mjs']}});
+  assert.equal(filesOverlap(a, report({diagnosis: {files: ['server/src/b.mjs']}})), true);
+  assert.equal(filesOverlap(a, report({diagnosis: {files: ['working-test/source/c.js']}})), false);
+  assert.equal(filesOverlap(a, report({diagnosis: {files: []}})), false);
+  assert.equal(filesOverlap(report({diagnosis: {}}), a), false);
+  assert.equal(filesOverlap(report({diagnosis: null}), report({diagnosis: null})), false);
+});
+
+test('groupCandidate: разный экран — отказ без вопроса модели', () => {
+  const result = groupCandidate(report(), report({screen: 'tabel', message: 'совсем другой текст'})
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.why, /экран/);
+});
+
+test('groupCandidate: разная важность — отказ', () => {
+  const result = groupCandidate(report(), report({category: 'suggestion', message: 'совсем другой текст'}));
+  assert.equal(result.ok, false);
+  assert.match(result.why, /важность/);
+});
+
+test('groupCandidate: почти дословный текст — вместе', () => {
+  const result = groupCandidate(report(), report({message: 'при закрытии смены не сохраняется табель рейсов на линии водителя'}));
+  assert.equal(result.ok, true);
+  assert.match(result.why, /дословн/);
+});
+
+test('groupCandidate: общее место в коде — вместе', () => {
+  const a = report({diagnosis: {files: ['working-test/source/line.js']}});
+  const b = report({message: 'стрелка периода не двигается', diagnosis: {files: ['working-test/source/line.js']}});
+  const result = groupCandidate(a, b);
+  assert.equal(result.ok, true);
+  assert.match(result.why, /код/);
+});
+
+test('groupCandidate: нет общих признаков — отказ и объяснение', () => {
+  const result = groupCandidate(report(), report({message: 'цвет текста слишком бледный'}));
+  assert.equal(result.ok, false);
+  assert.match(result.why, /признаков/);
+});
+
+test('parseGroupAnswer: нормальный ответ модели', () => {
+  const answer = parseGroupAnswer('{"same":true,"why":"одно и то же место в коде"}');
+  assert.deepEqual(answer, {same: true, why: 'одно и то же место в коде'});
+});
+
+test('parseGroupAnswer: JSON в ```json-блоке и в тексте разбирается', () => {
+  assert.equal(parseGroupAnswer('```json\n{"same":true,"why":"общая причина"}\n```').same, true);
+  assert.equal(parseGroupAnswer('Думаю, ответ такой: {"same":true,"why":"общая причина"} — готово').same, true);
+});
+
+test('parseGroupAnswer: мусор и пустая строка — «ответ не разобрался»', () => {
+  for (const raw of ['мусор', '', null, undefined, '{битый json']) {
+    const answer = parseGroupAnswer(raw);
+    assert.equal(answer.same, false);
+    assert.equal(answer.why, 'ответ не разобрался');
+  }
+});
+
+test('parseGroupAnswer: ответ без same или с не-boolean same — не склеивает', () => {
+  assert.equal(parseGroupAnswer('{"why":"x"}').same, false);
+  assert.equal(parseGroupAnswer('{"same":"да","why":"x"}').same, false);
+  assert.equal(parseGroupAnswer('{"same":1,"why":"x"}').same, false);
+});
+
+test('parseGroupAnswer: why обрезается до 200 символов', () => {
+  const answer = parseGroupAnswer(JSON.stringify({same: true, why: 'а'.repeat(500)}));
+  assert.equal(answer.why.length, 200);
+});
+
+test('groupPrompt: два сообщения, оба текста жалоб и требование JSON', () => {
+  const messages = groupPrompt(report({message: 'текст первой жалобы'}), report({message: 'текст второй жалобы'}));
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'system');
+  assert.match(messages[0].content, /Ты помощник по разбору жалоб/);
+  assert.match(messages[0].content, /JSON-объект/);
+  assert.equal(messages[1].role, 'user');
+  assert.match(messages[1].content, /текст первой жалобы/);
+  assert.match(messages[1].content, /текст второй жалобы/);
+  assert.match(messages[1].content, /"same"/);
+  assert.match(messages[1].content, /Линия/);
+});
