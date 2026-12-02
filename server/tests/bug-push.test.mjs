@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pushPayload, queueBugPush, deliverBugPush, BUG_PUSH_LIMITS} from '../src/bug-push.mjs';
+import {pushPayload, queueBugPush, deliverBugPush, resolvePush, BUG_PUSH_LIMITS} from '../src/bug-push.mjs';
 
 // Уведомление «нужно выпустить обновление» (задача 2026-12-02, часть 3).
 // Сети и настоящего push нет: доставка подменяется функцией, а пул отвечает
@@ -169,4 +169,30 @@ test('сбой чтения очереди не роняет таймер дос
   const result = await deliverBugPush(pool, {pushConfigured: enabled, deliver: delivered});
   assert.equal(result.skipped, false);
   assert.equal(result.sent, 0);
+});
+
+// Ошибка 1.17.32: сервер запускался без аргументов, а `{pushConfigured, deliver}`
+// с undefined затирал функции из модуля чата — в журнале каждые 5 секунд
+// «[bug-push] worker failed TypeError». Теперь недостающая функция берётся из
+// модуля, а переданная своя остаётся главной.
+test('без аргументов функции push берутся из модуля чата', () => {
+  const chat = {pushConfigured: enabled, deliver: delivered};
+  const merged = resolvePush({pushConfigured: undefined, deliver: undefined}, chat);
+  assert.equal(merged.pushConfigured, enabled);
+  assert.equal(merged.deliver, delivered);
+  assert.equal(typeof merged.pushConfigured, 'function');
+});
+
+test('переданная своя функция важнее модуля, вторая добирается из модуля', () => {
+  const chat = {pushConfigured: enabled, deliver: delivered};
+  const own = () => ({sent: 0, failed: 0, removed: 0});
+  const merged = resolvePush({deliver: own}, chat);
+  assert.equal(merged.deliver, own);
+  assert.equal(merged.pushConfigured, enabled);
+});
+
+test('модуль недоступен и функция не передана — остаётся undefined, вызов падает понятно', () => {
+  const merged = resolvePush({}, null);
+  assert.equal(merged.pushConfigured, undefined);
+  assert.equal(merged.deliver, undefined);
 });

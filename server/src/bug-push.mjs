@@ -71,13 +71,24 @@ const ADMIN_SUBSCRIPTIONS = `SELECT s.subscription_id, s.endpoint, s.p256dh, s.a
 // Доставка очереди. Один проход берёт до BATCH событий, у которых наступил
 // срок. Ошибка одной строки не мешает остальным. Возвращает короткий итог для
 // журнала и теста.
+// Соединяем переданные функции с модулем чата. Своя функция важнее модуля:
+// так тест подменяет доставку. Но если передана только одна из двух, вторая
+// обязана прийти из модуля — иначе `pushConfigured` окажется undefined и
+// сервер упадёт с TypeError (эта ошибка была в 1.17.32 до исправления).
+export function resolvePush(push, chat) {
+  return {
+    pushConfigured: push?.pushConfigured || chat?.pushConfigured,
+    deliver: push?.deliver || chat?.deliver,
+  };
+}
+
 export async function deliverBugPush(pool, {send, deliver, pushConfigured, limit = BATCH, now = Date.now()} = {}) {
   const empty = {pending: 0, sent: 0, retry: 0, failed: 0, skipped: true};
   let push = {pushConfigured, deliver};
   if (!push.pushConfigured || !push.deliver) {
     try {
       const chat = await import('./chat-push.mjs');
-      push = {pushConfigured: chat.pushConfigured, deliver: chat.deliver, ...push};
+      push = resolvePush(push, chat);
     } catch (error) {
       // Нет push-модуля (на сервере хоста его и не должно быть) — очередь
       // просто ждёт: строки не сгорают.
