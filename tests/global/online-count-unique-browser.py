@@ -4,6 +4,8 @@
 Жалоба №5 (02.12.2026, администратор): администратор состоит в двух открытых
 сменах, других людей в сети нет — в кружочке связи рисовалось «2». Причина:
 общее число складывалось из счётчиков групп-смен, а не из уникальных людей.
+Жалоба №6 (02.12.2026, экран «Сводка», сборка 5ec4d083): то же самое — значок
+показывал двоих, хотя в сети один человек.
 
 Проверяем на собранной странице канала (не на копии кода), Chromium 393×852:
   1) фон отдаёт в значок связи одно человека, а не двух;
@@ -11,7 +13,9 @@
   3) лист «Кто сейчас онлайн» по-прежнему показывает человека в каждой его
      смене, и счётчик внутри группы остаётся посменным — правку не перепутали
      со «скрыть лишние строки»;
-  4) ошибок страницы нет.
+  4) на экране «Сводка» (откуда пришла жалоба №6) значок показывает того же
+     одного человека;
+  5) ошибок страницы нет.
 """
 import http.server
 import threading
@@ -91,8 +95,15 @@ COUNT = """async () => {
   out.chips = sheet ? [...sheet.querySelectorAll('.online-chip')].map(node => node.textContent) : [];
   out.rows = sheet ? [...sheet.querySelectorAll('.online-person-name')].map(node => node.textContent) : [];
   out.onlineRows = sheet ? [...sheet.querySelectorAll('.online-person.is-online')].length : -1;
-  screen.stopWatch();
   screen.close();
+  // Жалоба №6 пришла с экрана «Сводка»: значок в шапке — общий, и на этом
+  // экране он обязан показывать то же число людей, а не смен.
+  try { switchTab('report', document.getElementById('nav-report')); } catch (error) { out.tabError = String(error); }
+  await new Promise(resolve => setTimeout(resolve, 300));
+  out.badgeOnReport = badge ? badge.textContent : null;
+  out.activeTab = document.querySelector('.nav-btn.active')
+    ? document.querySelector('.nav-btn.active').textContent.trim() : null;
+  screen.stopWatch();
   return out;
 }"""
 
@@ -127,7 +138,6 @@ def main():
         print('счёт онлайна:', result)
         page.screenshot(path=str(SHOTS / 'online-count-unique.png'),
                         clip={'x': 0, 'y': 0, 'width': 393, 'height': 220})
-
         if result['badge'] != '1':
             failures.append('значок связи показал не одного человека: ' + repr(result['badge']))
         if result['badgeHidden'] is not False:
@@ -144,6 +154,13 @@ def main():
             failures.append('людей в списке стало меньше: ' + repr(result['rows']))
         if result['onlineRows'] != 2:
             failures.append('строк «онлайн» в листе не две: ' + repr(result['onlineRows']))
+        if result.get('tabError'):
+            failures.append('вкладка «Сводка» не открылась: ' + repr(result['tabError']))
+        if result['badgeOnReport'] != '1':
+            failures.append('на «Сводке» значок показал не одного человека: '
+                            + repr(result['badgeOnReport']))
+        if 'Сводка' not in (result['activeTab'] or ''):
+            failures.append('экран «Сводка» не открылся: ' + repr(result['activeTab']))
         if errors:
             failures.append('ошибки страницы: ' + repr(errors[:3]))
         browser.close()

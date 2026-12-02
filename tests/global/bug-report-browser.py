@@ -297,12 +297,13 @@ def main():
         assert str(ops[-1].get('id', '')).startswith('bugop_'), ops[-1]
         print('OK   «Выпустить» уходит операцией bug.release с номером нажатия')
 
-        # 8. Архив: отдельный чип со счётчиком, закрытая жалоба и кнопка «Вернуть».
-        page.evaluate("() => document.querySelector('[data-bug-filter=\"archive\"]').click()")
+        # 8. Архив: отдельный пункт списка со счётчиком, закрытая жалоба и
+        # кнопка «Вернуть».
+        page.select_option('[data-bug-filter-select]', 'archive')
         page.wait_for_timeout(800)
         assert any('status=archive' in url for url in gets), gets[-3:]
         archived = page.locator('#bugAdminRoot').inner_text()
-        assert 'Архив' in archived, 'нет кнопки архива'
+        assert 'Архив' in archived, 'нет пункта архива'
         # Раскрываем именно закрытую жалобу: у неё в заголовке её текст.
         page.locator('.bug-admin-item__head', has_text='Старая жалоба').click()
         page.wait_for_timeout(300)
@@ -314,7 +315,7 @@ def main():
         restore = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-action=\"restore\"]')).length")
         assert restore == 1, restore
         page.screenshot(path=str(SHOTS / 'bug-report-archive.png'), full_page=True)
-        print('OK   архив: чип со счётчиком, закрытая жалоба и кнопка «Вернуть»')
+        print('OK   архив: отдельный пункт со счётчиком, закрытая жалоба и кнопка «Вернуть»')
 
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'горизонтальная прокрутка'
         assert not errors, errors

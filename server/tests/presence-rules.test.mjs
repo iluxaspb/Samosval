@@ -113,6 +113,30 @@ test('администратор видит все смены, наблюдат�
   assert.equal(result.outside.find(row => row.uid === 'o_stale').online, false);
 });
 
+// Жалоба №6 (02.12.2026): администратор — участник дневной смены и хозяин
+// ночной. Сервер обязан показать его в каждой своей смене: состав смен — факт.
+// В каждой смене он один онлайн; строк в ответе две, а человек один — общее
+// число людей считает клиент по uid (`uniqueOnlineCount`). Тест закрепляет,
+// что сервер человека не прячет и второго не выдумывает.
+test('один человек в двух сменах: сервер показывает его в каждой, по одному онлайн', () => {
+  const twoShiftMembers = [
+    { shiftId: 's_day', uid: 'u_admin', name: 'Илья', role: 'admin', status: 'active' },
+    { shiftId: 's_night', uid: 'u_admin', name: 'Илья', role: 'admin', status: 'active' },
+  ];
+  const result = buildPresenceOverview({
+    actorRole: 'admin', now: NOW, shifts, members: twoShiftMembers,
+    presence: [{ uid: 'u_admin', lastSeenAt: NOW - 5_000 }], outside: [],
+  });
+  assert.deepEqual(result.shifts.map(item => item.online), [1, 1]);
+  assert.deepEqual(result.shifts.map(item => item.members.map(member => member.uid)),
+    [['u_admin'], ['u_admin']]);
+  const onlineUids = new Set(result.shifts
+    .flatMap(item => item.members)
+    .filter(member => member.online)
+    .map(member => member.uid));
+  assert.equal(onlineUids.size, 1, 'людей в сети один, хотя строк две');
+});
+
 test('старший прораб видит все смены, но ни одной строки наблюдателя', () => {
   const result = buildPresenceOverview({ actorRole: 'senior_foreman', now: NOW, shifts, members, presence, outside });
   assert.equal(result.shifts.length, 2);

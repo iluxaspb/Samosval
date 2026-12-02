@@ -13,6 +13,7 @@ const root = join(here, '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 
 const grid = read('working-test/tabel-v2/grid.mjs');
+const css = read('working-test/tabel-v2/workspace.css');
 
 // Строка сборки панели обмена: импорт, экспорт, PDF и переключатель режима.
 function transferRow() {
@@ -55,4 +56,35 @@ test('кнопка показывает текущий режим и скрыт�
 
 test('право на переключение — как у окна настроек объекта', () => {
   assert.match(grid, /const modeAllowed=\(\)=>\{try\{s\.require\('settings','edit'\);return true;\}catch\{return false;\}\}/, 'без права settings.edit кнопка не работает');
+});
+
+// Жалоба №11 (02.12.2026): на телефоне 393 px четыре кнопки строки обмена
+// вместе занимали больше ширины экрана (95+98+114+81 плюс зазоры = 403 px),
+// поэтому переключатель с margin-left:auto уезжал на отдельную строку и
+// растягивался на всю её ширину. Узкий вариант обязан ужимать кнопки так,
+// чтобы все четыре оставались в одном ряду.
+function mediaBlock(query) {
+  const start = css.indexOf(query);
+  assert.ok(start >= 0, 'в workspace.css есть ' + query);
+  const open = css.indexOf('{', start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}') {
+      depth--;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  assert.fail('блок ' + query + ' не закрыт');
+}
+
+test('на узком экране строка обмена ужимается, чтобы четыре кнопки остались в ряд', () => {
+  const narrow = mediaBlock('@media(max-width:410px)');
+  const row = narrow.match(/\.tn-transfer-tools\s*\{([^}]*)\}/);
+  assert.ok(row, 'в узком варианте есть правило .tn-transfer-tools');
+  assert.match(row[1], /gap:\s*4px/, 'зазоры между кнопками ужаты до 4 px');
+  const button = narrow.match(/\.tn-transfer-tools button\s*\{([^}]*)\}/);
+  assert.ok(button, 'в узком варианте есть правило кнопок строки обмена');
+  assert.match(button[1], /font-size:\s*11px/, 'шрифт кнопок 11 px');
+  assert.match(button[1], /padding:\s*4px 6px/, 'отступы кнопок 4×6 px');
 });

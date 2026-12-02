@@ -123,6 +123,8 @@
         author: String(member.author_name || ''),
         message: String(member.message || ''),
         expected: String(member.expected || ''),
+        // Стадия участника нужна кнопкам: сервер меняет статус всей группе.
+        status: String(member.status || 'new'),
         // Комментарии владельца у каждого участника свои (миграция 047).
         notes: Array.isArray(member.notes) ? member.notes : [],
         duplicate: Number(member.duplicate_of_number) > 0 ? Number(member.duplicate_of_number) : 0
@@ -311,13 +313,18 @@
 
   function countsHtml(counts) {
     const total = STATUS_ORDER.reduce((sum, key) => sum + (Number(counts[key]) || 0), 0);
-    const chip = (key, label, value) => '<button type="button" class="bug-admin-count' + (filter === key ? ' is-active' : '') +
-      '" data-bug-filter="' + esc(key) + '">' + esc(label) + ' · ' + (Number(value) || 0) + '</button>';
-    // «Архив» — отдельная кнопка: закрытые жалобы не мешают работе, но их
-    // можно вернуть 7 дней. Внутри архива живут и записи прошлых выпусков.
-    return '<div class="bug-admin-counts">' + chip('all', 'Все', total) +
-      STATUS_ORDER.map(key => chip(key, STATUS_LABELS[key], counts[key])).join('') +
-      chip('archive', 'Архив', counts.archive) + '</div>';
+    // Жалоба №9 (1.17.19): десять кнопок статусов занимали четыре строки на
+    // телефоне и отодвигали список. Один компактный список вместо ряда кнопок;
+    // счётчики остаются в подписях пунктов, «Архив» — последний пункт.
+    const option = (key, label, value) => '<option value="' + esc(key) + '"' +
+      (filter === key ? ' selected' : '') + '>' + esc(label) + ' · ' + (Number(value) || 0) + '</option>';
+    return '<label class="bug-admin-filter">' +
+      '<span>Статус</span>' +
+      '<select class="bug-admin-select" data-bug-filter-select aria-label="Фильтр по статусу жалоб">' +
+      option('all', 'Все', total) +
+      STATUS_ORDER.map(key => option(key, STATUS_LABELS[key], counts[key])).join('') +
+      option('archive', 'Архив', counts.archive) +
+      '</select></label>';
   }
 
   // Второй ряд кнопок — категории (решение владельца 02.12.2026). Категорию
@@ -618,45 +625,90 @@
       '</div></div>';
   }
 
+  // Из какой стадии сервер выполнит действие для ВСЕЙ группы
+  // (server/src/bug-store.mjs, TRANSITIONS). Карточка не обещает кнопку,
+  // которую сервер отвергнет: «жалоба на другой стадии».
+  const ACTION_STAGES = Object.freeze({
+    analyze: ['new', 'checking', 'checked'],
+    launch: ['new', 'checking', 'checked', 'analysis'],
+    release: ['ready'],
+    rework: ['ready']
+  });
+  const ARCHIVED_STATUSES = Object.freeze(['archived', 'fixed', 'rejected', 'duplicate']);
+
+  // Стадии живых участников группы. Сервер меняет статус всем сразу, поэтому
+  // кнопка доступна, только когда она подходит каждому участнику. Раньше
+  // карточка смотрела на одну ведущую жалобу: №5 «ждёт решения», а №6 и №7
+  // ещё «в работе» — и «Доработать» падало с «жалоба на другой стадии».
+  function liveStatuses(report, group) {
+    const own = String(report.status || 'new');
+    if (!group) return [own];
+    const list = group.members
+      .map(member => String(member.status || 'new'))
+      .filter(status => !ARCHIVED_STATUSES.includes(status));
+    return list.length ? list : [own];
+  }
+
+  function allStages(stages, statuses) {
+    return statuses.every(status => stages.includes(status));
+  }
+
+  // Почему общих кнопок нет: у группы разные стадии. Молчать нельзя — иначе
+  // владелец ищет кнопку, которой нет, и не знает, что делать.
+  function stagesHint(group, statuses) {
+    if (!group || !statuses.length) return '';
+    if ([...new Set(statuses)].length < 2) return '';
+    const list = group.members.map(member => {
+      const status = String(member.status || 'new');
+      return '№' + member.number + ' — ' + (STATUS_LABELS[status] || status);
+    }).join(', ');
+    return '<div class="bug-admin-hint bug-admin-stages-hint">Жалобы в разных стадиях: ' + esc(list) +
+      '. Разделите их, чтобы запустить нужную.</div>';
+  }
+
+  // Что можно нажать на карточке. Один источник и для разметки, и для
+  // юнит-теста: список считается по стадиям всех живых участников группы.
+  function actionKinds(report, group) {
+    const status = String(report.status || 'new');
+    const statuses = liveStatuses(report, group);
+    if (Boolean(report.archived_at) || ARCHIVED_STATUSES.includes(status)) return ['restore'];
+    const kinds = [];
+    if (allStages(ACTION_STAGES.release, statuses)) {
+      // Главное решение владельца: выпустить подготовленное или вернуть.
+      kinds.push('release', 'rework');
+    } else if (allStages(ACTION_STAGES.launch, statuses)) {
+      if (allStages(ACTION_STAGES.analyze, statuses)) kinds.push('analyze');
+      kinds.push('launch');
+    }
+    kinds.push('comment', 'done', 'reject');
+    if (allStages(ACTION_STAGES.analyze, statuses)) kinds.push('duplicate', 'rescore');
+    // Разделить можно только группу: одиночной жалобе делить нечего.
+    if (group) kinds.push('split');
+    return kinds;
+  }
+
   // Кнопки по стадии: админка не предлагает «выпустить» то, что ещё не
   // сделано, и не предлагает «запустить» закрытое. Сервер проверяет то же
   // самое (bug-store.mjs), это только удобство.
   function actionsHtml(report, id, group) {
-    const status = String(report.status || 'new');
-    const archived = Boolean(report.archived_at) || ['archived', 'fixed', 'rejected', 'duplicate'].includes(status);
-    const parts = [];
+    const statuses = liveStatuses(report, group);
     // Действия, которые сервер применяет ко всей группе: подпись честно
     // говорит, сколько жалоб изменится. Оценка важности и возврат из архива —
     // по одной жалобе, у них счётчика нет.
     const GROUP_ACTIONS = ['analyze', 'launch', 'release', 'rework', 'done', 'reject', 'duplicate'];
+    const QUICK = ['restore', 'release', 'launch'];
     const button = (kind, label, style) => '<button type="button" class="btn ' + (style || 'btn-secondary') +
       ' btn-small" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' +
       esc(label + (GROUP_ACTIONS.includes(kind) ? groupSuffix(group) : '')) + '</button>';
-    if (archived) {
-      parts.push(button('restore', ACTIONS.restore, 'btn-quick'));
-      return '<div class="bug-admin-actions">' + parts.join('') + '</div>';
-    }
-    if (status === 'ready') {
-      // Главное решение владельца: выпустить подготовленное или вернуть.
-      parts.push(button('release', ACTIONS.release, 'btn-quick'));
-      parts.push(button('rework', ACTIONS.rework));
-    } else if (['new', 'checking', 'checked'].includes(status)) {
-      parts.push(button('analyze', ACTIONS.analyze));
-      parts.push(button('launch', ACTIONS.launch, 'btn-quick'));
-    }
-    parts.push(button('comment', ACTIONS.comment));
-    parts.push(button('done', ACTIONS.done));
-    parts.push(button('reject', ACTIONS.reject));
-    if (['new', 'checking', 'checked'].includes(status)) {
-      parts.push(button('duplicate', ACTIONS.duplicate));
-      parts.push(button('rescore', ACTIONS.rescore));
-    }
-    // Разделить можно только группу: одиночной жалобе делить нечего.
-    if (group) {
-      parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="split"' +
-        ' data-bug-id="' + esc(id) + '">Разделить</button>');
-    }
+    const parts = actionKinds(report, group).map(kind => kind === 'split'
+      ? '<button type="button" class="btn btn-secondary btn-small" data-bug-action="split"' +
+        ' data-bug-id="' + esc(id) + '">Разделить</button>'
+      : button(kind, ACTIONS[kind], QUICK.includes(kind) ? 'btn-quick' : 'btn-secondary'));
     let html = '<div class="bug-admin-actions">' + parts.join('') + '</div>';
+    // Общей кнопки нет — говорим словами, почему, и даём выход «Разделить».
+    if (!allStages(ACTION_STAGES.release, statuses) && !allStages(ACTION_STAGES.launch, statuses)) {
+      html += stagesHint(group, statuses);
+    }
     if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind, report);
     return html;
   }
@@ -914,7 +966,7 @@
       const code = error && error.code;
       // Понятные причины отказа сервера: не «ошибка», а что именно не так.
       if (code === 'bug-report-archived') fail('Жалоба уже в архиве');
-      else if (code === 'bug-report-wrong-status') fail('Это действие сейчас недоступно: жалоба на другой стадии');
+      else if (code === 'bug-report-wrong-status') fail('Жалоба уже на другой стадии — список обновлён. Посмотрите, какая кнопка доступна сейчас.');
       else if (code === 'bug-report-not-archived') fail('Жалоба не в архиве');
       else if (code === 'bug-report-archive-expired') fail('Прошло больше 7 дней — вернуть нельзя');
       else fail('Не сохранено: ' + (error && error.message ? error.message : 'ошибка'));
@@ -985,8 +1037,6 @@
         paint();
         return;
       }
-      const filterButton = target.closest('[data-bug-filter]');
-      if (filterButton) { filter = filterButton.dataset.bugFilter || 'all'; void load(); return; }
       if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
       const categoryButton = target.closest('[data-bug-category]');
       if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
@@ -997,6 +1047,16 @@
       if (target.closest('[data-bug-edit-cancel]')) { editor = { reportId: '', kind: '', value: 3 }; paint(); return; }
       const action = target.closest('[data-bug-action]');
       if (action) { onAction(action.dataset.bugAction, action.dataset.bugId); return; }
+    };
+    // Статус — один список: выбор меняет фильтр сразу. Отдельно от onclick,
+    // иначе клик по списку грузил бы список дважды — до и после выбора.
+    host.onchange = event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const select = target.closest('[data-bug-filter-select]');
+      if (!select) return;
+      filter = select.value || 'all';
+      void load();
     };
   }
 
@@ -1085,6 +1145,9 @@
     refresh: load,
     stop: function () { stop(); stopBadge(); },
     sectionOpen: sectionOpen,
+    // Какие кнопки карточка предложит: по ним проверяется, что админка не
+    // обещает действие, которое сервер отклонит (жалоба №10).
+    actionKinds: actionKinds,
     newOperationId: newOperationId
   });
 })(typeof window !== 'undefined' ? window : globalThis);

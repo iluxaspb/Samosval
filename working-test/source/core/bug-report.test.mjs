@@ -254,7 +254,7 @@ test('повтор выпуска — та же операция bug.release', (
 test('в разделе есть состояние службы, счётчики, шаги, вердикт и оба рейтинга', () => {
   assert.match(adminSource, /Проверка работает · последний запуск/, 'строка состояния службы');
   assert.match(adminSource, /Проверка остановлена/, 'красная строка, если служба стоит');
-  assert.match(adminSource, /data-bug-filter=/, 'фильтр по статусам');
+  assert.match(adminSource, /data-bug-filter-select/, 'фильтр по статусам');
   assert.match(adminSource, /bug-admin-steps/, 'шаги проверки');
   assert.match(adminSource, /Вердикт проверки/, 'вердикт проверки крупным блоком');
   assert.match(adminSource, /Кто нашёл/, 'первый рейтинг');
@@ -279,10 +279,56 @@ test('карточка показывает вердикт, подготовле
   }
 });
 
-test('архив отдельной кнопкой: закрытые жалобы не мешают работе', () => {
-  assert.match(adminSource, /chip\('archive', 'Архив'/, 'чип «Архив» со счётчиком');
+// Жалоба №10 (1.17.19): «Жалобу №5 запустить в работу, а выскакивает ошибка…
+// жалоба на другой стадии». Причина не в формате жалобы: у группы №5–№7
+// ведущая была «ждёт решения», а №6 и №7 ещё «в работе». Карточка строила
+// кнопки по одной ведущей, а сервер меняет статус всей группе и отказывает.
+// Кнопки должны совпадать с тем, что сервер действительно выполнит.
+test('кнопки группы считаются по стадиям всех участников, а не одной ведущей', () => {
+  const group = members => ({ members: members.map((status, i) => ({ number: i + 5, status: status })) });
+  const lead = status => ({ number: 5, status: status });
+  const kinds = (status, group) => admin.SamosvalBugAdmin.actionKinds(lead(status), group);
+  // Разные стадии: «Доработать» и «Выпустить» сервер отклонит целиком.
+  const mixed = kinds('ready', group(['ready', 'working', 'working']));
+  assert.ok(!mixed.includes('release'), 'нельзя обещать выпуск, пока №6 и №7 в работе');
+  assert.ok(!mixed.includes('rework'), 'нельзя обещать доработку, пока №6 и №7 в работе');
+  assert.ok(mixed.includes('split'), 'выход «Разделить» остаётся');
+  // Вся группа готова — главное решение владельца доступно.
+  const ready = kinds('ready', group(['ready', 'ready', 'ready']));
+  assert.ok(ready.includes('release') && ready.includes('rework'), 'готовая группа: выпуск и доработка');
+  // Вся группа проверена — можно запустить работу.
+  const checked = kinds('checked', group(['checked', 'checked', 'checked']));
+  assert.ok(checked.includes('launch'), 'проверенная группа: запуск работы');
+  assert.ok(!checked.includes('release'), 'выпускать нечего');
+  // Одиночная жалоба ведёт себя как раньше.
+  assert.ok(kinds('new', null).includes('launch'), 'одиночная новая жалоба: запуск');
+  assert.deepEqual([...kinds('archived', null)], ['restore'], 'архивная жалоба: только возврат');
+});
+
+test('архив отдельным пунктом: закрытые жалобы не мешают работе', () => {
+  assert.match(adminSource, /option\('archive', 'Архив'/, 'пункт «Архив» со счётчиком');
   assert.match(adminSource, /archived_at/, 'признак архива — дата закрытия');
   assert.match(adminSource, /вернуть можно /, 'видно, сколько дней осталось на возврат');
+});
+
+// Жалоба №9 (1.17.19): десять кнопок статусов занимали четыре строки на
+// телефоне (154 px) и вместе с категориями съедали четверть экрана до первой
+// жалобы. Статус выбирается одним компактным списком, счётчики — в подписях.
+test('фильтр статусов — один компактный список со счётчиками', () => {
+  assert.match(adminSource, /<select[^>]*data-bug-filter-select/, 'статус выбирается списком');
+  assert.match(adminSource, /aria-label="Фильтр по статусу жалоб"/, 'у списка понятное имя');
+  assert.doesNotMatch(adminSource, /data-bug-filter=/, 'ряда кнопок-статусов больше нет');
+  const order = /STATUS_ORDER = Object\.freeze\(\[([^\]]*)\]\)/.exec(adminSource);
+  assert.ok(order, 'порядок статусов объявлен');
+  for (const key of ['new', 'mulling', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']) {
+    assert.ok(order[1].includes("'" + key + "'"), 'в списке есть ' + key);
+  }
+  assert.match(adminSource, /STATUS_ORDER\.map\(key => option\(key/, 'пункты строятся из порядка статусов');
+  assert.ok(adminSource.includes("option('archive'"), 'архив последним пунктом');
+  assert.match(adminSource, /' · ' \+ \(Number\(value\) \|\| 0\)/, 'счётчик стоит в подписи пункта');
+  assert.match(adminSource, /host\.onchange = /, 'выбор списка сразу меняет фильтр');
+  assert.match(adminSource, /filter = select\.value \|\| 'all'/, 'выбранный статус уходит в запрос');
+  assert.match(css, /\.bug-admin-select/, 'у списка своё оформление');
 });
 
 test('критические действия идут через окно подтверждения', () => {
@@ -297,7 +343,8 @@ test('критические действия идут через окно по�
 // жалобу с его учётом, а сам комментарий остаётся в карточке.
 test('пункт «💬 Изменить»: форма, операция bug.comment и показ комментариев', () => {
   assert.ok(adminSource.includes("comment: '💬 Изменить'"), 'подпись кнопки «💬 Изменить»');
-  assert.match(adminSource, /button\('comment', ACTIONS\.comment\)/, 'кнопка есть на неархивной карточке');
+  assert.match(adminSource, /kinds\.push\('comment', 'done', 'reject'\)/, 'кнопка есть на неархивной карточке');
+  assert.match(adminSource, /button\(kind, ACTIONS\[kind\]/, 'подписи кнопок берутся из одного списка действий');
   assert.match(adminSource, /kind === 'comment'/, 'у действия своя форма');
   assert.match(adminSource, /data-bug-field="note"/, 'поле комментария');
   assert.match(adminSource, /Что изменить или добавить \(служба перечитает жалобу\)/, 'подсказка в поле');

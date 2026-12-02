@@ -165,6 +165,30 @@ function doubleShiftOverview() {
   };
 }
 
+// Жалоба №7 (02.12.2026, экран «Архив») — тот же человек, но другая форма
+// ответа: он и в смене, и в «Вне смены» (так выглядели бы две presence-записи,
+// которых опасалась автопроверка). В шапке он всё равно один.
+function shiftAndOutsideOverview() {
+  return {
+    format: 'samosval-presence-overview',
+    version: 1,
+    readAt: EVENING,
+    shifts: [
+      {
+        shiftId: 'shift_a', objectName: 'Сетевая ул.', shiftKind: 'day', workDate: '2026-12-01',
+        online: 1,
+        members: [
+          { uid: 'admin_1', name: 'Илья', role: 'admin', online: true, lastSeenAt: EVENING }
+        ]
+      }
+    ],
+    outside: [
+      { uid: 'admin_1', name: 'Илья', role: 'admin', online: true, lastSeenAt: EVENING },
+      { uid: 'u2', name: 'Пётр', role: 'master', online: false, lastSeenAt: NOON }
+    ]
+  };
+}
+
 function makeTimers() {
   const intervals = [];
   return {
@@ -679,6 +703,71 @@ test('значок связи: человек в двух сменах не уд
   built.screen.startWatch();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(counts, [1], 'один человек в двух сменах не удваивает число');
+});
+
+// Жалоба №7 (02.12.2026, экран «Архив»): администратор один в сети, но ответ
+// мог прийти и с ним же в двух местах списка — в смене и в «Вне смены».
+// Автопроверка предполагала «две presence-сессии»; правило одно: считаем
+// людей по uid, а не строки ответа.
+test('жалоба №7: человек в смене и в «Вне смены» — в шапке один', async () => {
+  const counts = [];
+  const built = makeScreen({
+    transport: {
+      readPresenceOverview: () => Promise.resolve({ ok: true, overview: shiftAndOutsideOverview() }),
+      presenceHeartbeat: () => Promise.resolve({ ok: true })
+    },
+    onCount: total => counts.push(total)
+  });
+  built.screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(counts, [1], 'одна и та же запись в смене и вне смены не делает двоих');
+});
+
+// Жалоба №6 (02.12.2026, экран «Сводка», сборка 5ec4d083): «сверху в окне,
+// где показывается количество людей онлайн, пишется два человека, а на самом
+// деле я только один». Это тот же дефект, что №5: администратор участник
+// дневной смены и хозяин ночной — сервер честно ставит его в обе, а значок
+// складывал числа групп. Здесь закреплён именно случай из жалобы: дневная
+// смена «Мастер тест» (он участник) и ночная «Мастер тест» (он хозяин).
+function complaintSixOverview() {
+  const person = { uid: 'bnbl_admin', name: 'Илья Игоревич', role: 'admin', online: true, lastSeenAt: EVENING };
+  return {
+    format: 'samosval-presence-overview',
+    version: 1,
+    readAt: EVENING,
+    shifts: [
+      {
+        shiftId: 'shift_op_day', objectName: 'Мастер тест', shiftKind: 'day', workDate: '2026-12-01',
+        online: 1, ownerUid: 'bnbl_admin', ownerName: 'Илья Игоревич', members: [person]
+      },
+      {
+        shiftId: 'shift_cmd_night', objectName: 'Мастер тест', shiftKind: 'night', workDate: '2026-12-01',
+        online: 1, ownerUid: 'bnbl_admin', ownerName: 'Илья Игоревич', members: [person]
+      }
+    ],
+    outside: []
+  };
+}
+
+test('жалоба №6: участник дневной и хозяин ночной — в шапке один человек', async () => {
+  const counts = [];
+  const built = makeScreen({
+    transport: {
+      readPresenceOverview: () => Promise.resolve({ ok: true, overview: complaintSixOverview() }),
+      presenceHeartbeat: () => Promise.resolve({ ok: true })
+    },
+    onCount: total => counts.push(total)
+  });
+  built.screen.startWatch();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(counts, [1], 'две смены одного человека — по-прежнему один человек');
+  // Правку не спутали со «скрыть строки»: в листе он виден в каждой своей
+  // смене, и посменный счётчик остаётся честным.
+  built.screen.setOverview(complaintSixOverview());
+  assert.equal(texts(built.mount, 'online-chip').join('|'), '1 онлайн|1 онлайн',
+    'внутри каждой смены по одному человеку');
+  assert.equal(texts(built.mount, 'online-person-name').join('|'), 'Илья Игоревич|Илья Игоревич',
+    'человека из второй смены не спрятали');
 });
 
 test('открытый лист отдаёт наружу то же число людей, что и фон', async () => {

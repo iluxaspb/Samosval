@@ -92,6 +92,23 @@ body.tabel-open .bug-report-fab {
 .bug-admin-worker.is-down { color: var(--danger); }
 .bug-admin-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
 .bug-admin-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Статус жалоб — один компактный список (жалоба №9, 1.17.19): десять кнопок
+   занимали четыре строки на телефоне и отодвигали сам список. Счётчики
+   остаются в подписях пунктов, «Архив» — последним пунктом. */
+.bug-admin-filter { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bug-admin-filter > span { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+.bug-admin-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
 .bug-admin-count {
   min-height: 34px;
   padding: 6px 10px;

@@ -1417,6 +1417,12 @@ dialog.tn .tn-numberpad button {border-radius:10px;}
  .tn .tn-formula-help-trigger{min-width:28px;padding:2px 5px;}
  .tn .tn-formula-editor [data-editor],
  .tn .tn-formula-editor .tn-formula-render{font-size:15px!important;}
+ /* Жалоба №11: «Импорт», «Экспорт», «Поделиться PDF» и вид числа должны
+    стоять в один ряд. В полном размере им нужно 403 px, а на телефоне 393 px,
+    поэтому переключатель уезжал на отдельную строку. Здесь кнопки ужаты:
+    в сумме 349 px — запас есть и на 360 px. */
+ .tn-transfer-tools{gap:4px;}
+ .tn-transfer-tools button{font-size:11px;padding:4px 6px;}
 }
 
 .tn-numeric-actions:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--tn-border,#64748b);border-radius:10px;margin:6px 0;background:var(--tn-card,#fff)}

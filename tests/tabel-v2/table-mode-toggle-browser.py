@@ -5,9 +5,10 @@
 где «Импорт Excel», «Экспорт Excel» и «Поделиться PDF».
 
 Chromium на собранной странице канала working-test. Проверяем: кнопка стоит
-рядом с тремя кнопками обмена (на широком экране — в одной строке), режим
-переключается в обе стороны, выбор сохраняется после перезагрузки, а на
-узком экране 393 px строка переносится без горизонтальной прокрутки.
+рядом с тремя кнопками обмена, режим переключается в обе стороны, выбор
+сохраняется после перезагрузки, а на узком экране 393 px все четыре кнопки
+остаются в одной строке без горизонтальной прокрутки (жалоба №11: раньше
+переключатель уезжал на отдельную строку и занимал её целиком).
 """
 import datetime
 import http.server
@@ -48,7 +49,6 @@ MODE = """() => {
   const tools = document.querySelector('.tn-transfer-tools');
   const button = tools?.querySelector('[data-action="table-mode"]');
   const main = document.querySelector('.tn-app main');
-  const importButton = tools?.querySelector('[data-action="import-excel"]');
   const dock = document.querySelector('.tn-input-dock');
   return {
     inTools: !!button,
@@ -58,10 +58,20 @@ MODE = """() => {
     simple: !!main && main.classList.contains('tn-simple-table'),
     dockHidden: dock ? dock.hidden : null,
     labels: tools ? [...tools.querySelectorAll('button')].map(b => b.textContent.trim()) : [],
-    tops: button && importButton ? [importButton.offsetTop, button.offsetTop] : null,
+    tops: tools ? [...tools.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)) : null,
     buttonRight: button ? button.getBoundingClientRect().right : null,
   };
 }"""
+
+
+def one_row(state):
+    """Все кнопки строки обмена на одной высоте — значит, в один ряд."""
+    tops = state.get("tops")
+    if not tops or len(tops) != 4:
+        return False, f"в строке обмена {len(tops or [])} кнопок вместо 4"
+    if len(set(tops)) != 1:
+        return False, f"строка обмена переносится, верх кнопок: {tops}"
+    return True, ""
 
 
 def open_table(page):
@@ -115,10 +125,9 @@ def main():
                 for label in ("Импорт Excel", "Экспорт Excel", "Поделиться PDF"):
                     if label not in state["labels"]:
                         failures.append(f"пропала кнопка «{label}»: " + repr(state["labels"]))
-                if state["tops"] and state["tops"][0] != state["tops"][1]:
-                    failures.append(
-                        "переключатель не на одной строке с импортом: " + repr(state["tops"])
-                    )
+                ok, why = one_row(state)
+                if not ok:
+                    failures.append("на широком экране " + why + ": " + repr(state["tops"]))
 
                 # По умолчанию таблица в режиме «только числа».
                 if state["pressed"] != "true" or not state["simple"] or state["dockHidden"] is not True:
@@ -185,6 +194,11 @@ def main():
                 phone_state = phone.evaluate(MODE)
                 if not phone_state["inTools"] or not phone_state["visible"]:
                     failures.append("на узком экране переключатель не виден: " + repr(phone_state))
+                ok, why = one_row(phone_state)
+                if not ok:
+                    failures.append(
+                        "на узком экране 393 px " + why + ": " + repr(phone_state["tops"])
+                    )
                 overflow = phone.evaluate(
                     "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
                 )
