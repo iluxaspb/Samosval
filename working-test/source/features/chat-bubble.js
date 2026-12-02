@@ -256,7 +256,7 @@
 
   function openChat() {
     if (typeof root.switchTab !== 'function') return;
-    try { root.switchTab('chat', byId('nav-chat')); } catch (error) { /* откроется кнопкой меню */ }
+    try { root.switchTab('chat'); } catch (error) { /* откроется иконкой позже */ }
   }
 
   // ===================== сборка кнопки =====================

@@ -8,7 +8,8 @@
 //   4. окно вылетает из центра иконки, без иконки — из нижней середины экрана;
 //   5. без #tab-chat окно не открывается и не падает;
 //   6. при prefers-reduced-motion окно показывается без анимации;
-//   7. каждое изменение состояния сообщается событием wt-chat-window.
+//   7. каждое изменение состояния сообщается событием wt-chat-window;
+//   8. слой окна (10070) ниже окон подтверждения (10080).
 //
 // Запуск: /home/iluxa/.local/node22/bin/node --test working-test/source/features/chat-window.test.mjs
 import { test } from 'node:test';
@@ -461,4 +462,34 @@ test('prefers-reduced-motion: reduce — окно показывается бе�
     assert.equal(panel.hidden, true, 'окно спрятано сразу');
     assert.deepEqual(bench.opens(), [true, false]);
   } finally { bench.restore(); }
+});
+
+// Текст правила по селектору: от «селектор {» до закрывающей скобки. Так
+// проверяем значение именно внутри нужного правила, а не «где-то в файле».
+function ruleBody(css, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`(?:^|[},\\s])${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+  return match ? match[1] : '';
+}
+
+test('слой окна чата ниже окон подтверждения', () => {
+  const styles = join(here, '..', 'styles');
+  const chatCss = readFileSync(join(styles, 'chat.css'), 'utf8');
+  const confirmCss = readFileSync(join(styles, 'style-04.css'), 'utf8');
+
+  const panel = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '.chat-window'));
+  assert.ok(panel, 'у .chat-window в chat.css есть z-index');
+  assert.equal(panel[1], '10070', 'окно чата — 10070');
+
+  const backdrop = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '.chat-window-backdrop'));
+  assert.ok(backdrop, 'у .chat-window-backdrop в chat.css есть z-index');
+  assert.equal(backdrop[1], '10068', 'затемнение — 10068, под панелью');
+
+  // Окна подтверждения (pretty-confirm и «требуется действие») — 10080:
+  // критическое действие обязано перекрывать чат, а не наоборот.
+  const confirm = /z-index:\s*(\d+)/.exec(ruleBody(confirmCss, '.pcm-overlay'));
+  assert.ok(confirm, 'у .pcm-overlay в style-04.css есть z-index');
+  assert.equal(confirm[1], '10080', 'окна подтверждения — 10080');
+
+  assert.ok(Number(panel[1]) < Number(confirm[1]), 'чат ниже подтверждения');
 });

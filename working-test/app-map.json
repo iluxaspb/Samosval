@@ -1,13 +1,14 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-02T03:37:22.033Z",
-  "baseline_commit": "9876b2e525b042d74a858dc14f488af0d5291d16",
+  "generated_at": "2026-12-02T19:54:50.029Z",
+  "baseline_commit": "d6884fac8f6e77f7102eb49837a180a33120c5c3",
   "tabs": [
     "line",
     "report",
     "archive",
     "trucks",
     "analytics",
+    "chat",
     "admin",
     "backup",
     "tabel",
@@ -60,6 +61,16 @@
       "modules": [
         "core",
         "analytics-v2"
+      ]
+    },
+    {
+      "id": "chat",
+      "title": "Чат",
+      "purpose": "Общий чат бригады — окно поверх экрана, открывается из плавающей иконки",
+      "modules": [
+        "chat",
+        "chat-push",
+        "chat-bubble"
       ]
     },
     {
@@ -607,6 +618,24 @@
       "name": "working-test-release",
       "files": [
         "working-test/source/features/working-test-release.js"
+      ]
+    },
+    {
+      "name": "chat",
+      "files": [
+        "working-test/source/features/chat.js"
+      ]
+    },
+    {
+      "name": "chat-push",
+      "files": [
+        "working-test/source/features/chat-push.js"
+      ]
+    },
+    {
+      "name": "chat-bubble",
+      "files": [
+        "working-test/source/features/chat-bubble.js"
       ]
     },
     {

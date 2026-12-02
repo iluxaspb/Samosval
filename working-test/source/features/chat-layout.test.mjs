@@ -1,15 +1,14 @@
-// Живая раскладка вкладки «Чат»: поле ввода не должно уходить под нижние
-// панели. Дефект выпуска 1.17.24 (02.12.2026): на телефоне 393×852 при двух
+// Раскладка чата: лента и поле ввода должны быть видны целиком.
+//
+// История: дефект выпуска 1.17.24 (02.12.2026) — на телефоне 393×852 при двух
 // открытых сменах полоса смен (fixed, z-index 60, ~53 px) накрывала поле ввода
-// и кнопку «Отправить» — отправить сообщение с телефона было нельзя.
+// и кнопку «Отправить». Тогда чат был вкладкой на экране, и тест стерёг, что
+// вкладка прижата к нижнему меню и поднимается над полосой.
 //
-// Причина: на обычных вкладках место под полосу резервирует
-// `body.shift-strip-open { padding-bottom: … }` (style-05.css), но «Чат» —
-// `position: fixed`, и padding тела на него не действует. Высоту полосы пишет
-// 43-shift-selector.js в `--shift-strip-h`.
-//
-// Тест стережёт договор: вкладка прижата к нижнему меню (56 px), а при открытой
-// полосе смен поднимается на её фактическую высоту.
+// Решение владельца 02.12.2026: чат — окно поверх экрана
+// (features/chat-window.js). Место на экране задаёт панель окна, лента просто
+// занимает её высоту, а окно лежит выше нижнего меню и полосы смен — поэтому
+// отдельного «подъёма» больше не нужно. Тест стережёт уже этот договор.
 // Запуск: node --test working-test/source/features/chat-layout.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,38 +47,38 @@ const rule = selector => {
   return found.body;
 };
 
-test('вкладка «Чат» прижата к нижнему меню и растянута на всю высоту', () => {
+test('лента занимает высоту окна, а не место на экране', () => {
   const tab = rule('#tab-chat.active');
-  assert.match(tab, /position:\s*fixed/, 'вкладка занимает экран, а не поток документа');
-  assert.match(tab, /bottom:\s*56px/, 'низ вкладки — над нижним меню 56 px');
-  assert.match(tab, /top:\s*var\(--chat-top/, 'верх считает chat.js по фактической шапке');
+  assert.doesNotMatch(tab, /position:\s*fixed/, 'лента больше не висит на экране сама');
+  assert.doesNotMatch(tab, /--chat-top/, 'верх ленты задаёт окно, а не --chat-top');
   assert.match(tab, /display:\s*flex/, 'лента и поле ввода — колонка');
+  assert.match(tab, /flex-direction:\s*column/, 'шапка, лента и поле ввода сверху вниз');
+  assert.match(tab, /flex:\s*1 1 auto/, 'лента забирает остаток высоты окна');
+  assert.match(tab, /min-height:\s*0/, 'без min-height: 0 лента не сжимается');
+  assert.match(tab, /overflow:\s*hidden/, 'лишнее не вылезает за скругления окна');
 });
 
-test('открытая полоса смен поднимает вкладку, а не накрывает поле ввода', () => {
-  const lifted = rule('body.shift-strip-open #tab-chat.active');
-  assert.match(lifted, /bottom:\s*calc\(56px \+ var\(--shift-strip-h/,
-    'низ = нижнее меню + фактическая высота полосы смен');
+test('окно задаёт место на экране: под шапкой и до низа с отступом', () => {
+  const panel = rule('.chat-window');
+  assert.match(panel, /position:\s*fixed/, 'окно лежит поверх текущего экрана');
+  assert.match(panel, /top:\s*var\(--chat-window-top/, 'верх считает chat-window.js по фактической шапке');
+  assert.match(panel, /bottom:\s*calc\(8px \+ env\(safe-area-inset-bottom/, 'низ — с отступом от края экрана');
+  assert.match(panel, /display:\s*flex/, 'панель — колонка');
+  assert.match(panel, /flex-direction:\s*column/);
 });
 
-test('правило подъёма сильнее базового: иначе поле ввода снова под полосой', () => {
-  const base = topRules(css).find(item => item.head.trim() === '#tab-chat.active');
-  const lifted = topRules(css).find(item =>
-    item.head.trim() === 'body.shift-strip-open #tab-chat.active');
-  assert.ok(base && lifted, 'оба правила есть');
-  // Специфичность (0,1,1) против (0,2,1): селектор с body и классом выигрывает
-  // независимо от порядка правил в файле.
-  const weight = selector => {
-    const ids = (selector.match(/#/g) || []).length;
-    const classes = (selector.match(/\./g) || []).length;
-    const types = (selector.replace(/[#.][\w-]+/g, '').match(/[a-z]+/gi) || []).length;
-    return ids * 100 + classes * 10 + types;
-  };
-  assert.ok(weight('body.shift-strip-open #tab-chat.active') > weight('#tab-chat.active'),
-    'подъём побеждает базовое правило');
+test('окно выше нижнего меню, поэтому полоса смен не накрывает поле ввода', () => {
+  // Старое правило подъёма относилось к вкладке на экране. Теперь окно лежит
+  // выше нижнего меню (10060) и полосы смен, и поле ввода всегда видно.
+  const heads = topRules(css).map(item => item.head.trim());
+  assert.ok(!heads.includes('body.shift-strip-open #tab-chat.active'),
+    'старое правило подъёма вкладки убрано');
+  const panel = rule('.chat-window');
+  const z = /z-index:\s*(\d+)/.exec(panel);
+  assert.ok(z && Number(z[1]) > 10060, 'окно выше нижнего меню');
 });
 
-test('поле ввода и кнопка отправки внутри вкладки, а не отдельным слоем', () => {
+test('поле ввода и кнопка отправки внутри ленты чата, а не отдельным слоем', () => {
   const shell = readFileSync(join(here, '..', 'shell.html'), 'utf8');
   const tab = shell.indexOf('id="tab-chat"');
   const composer = shell.indexOf('id="chatComposer"');
@@ -88,29 +87,25 @@ test('поле ввода и кнопка отправки внутри вкла
     'chatComposer и chatSend лежат внутри #tab-chat');
 });
 
-// Второй дефект того же выпуска: шапка растёт уже после открытия вкладки —
-// бегущая строка «Последнее действие» (#statusTicker внутри #mainHeader)
-// прибавляет 38–66 px. Верх вкладки считался один раз при открытии, поэтому
-// заголовок «Чат» уезжал под строку. Событие resize этого не ловит: экран не
-// менялся, менялась только шапка.
-test('высота шапки отслеживается, а не считается один раз', () => {
-  const chat = readFileSync(join(here, 'chat.js'), 'utf8');
-  assert.match(chat, /ResizeObserver/, 'chat.js наблюдает за изменением шапки');
-  assert.match(chat, /observe\(header\)/, 'наблюдение стоит на элементе шапки');
-  assert.match(chat, /new root\.ResizeObserver\(\(\) => \{[^}]*paintChrome\(\)/,
-    'при изменении высоты шапки верх вкладки пересчитывается');
-  assert.match(chat, /--chat-top/, 'верх вкладки живёт в переменной --chat-top');
-  assert.match(chat, /byId\('mainHeader'\)/, 'высота берётся у #mainHeader');
-  assert.match(chat, /watchChrome\(\);\n\s*paintPermission\(\)/,
-    'наблюдение включается при открытии вкладки');
+// Верх окна — низ шапки. Высоту шапки знает только браузер (она зависит от
+// темы, строки состояния и бегущей строки), поэтому окно меряет её само при
+// открытии, а не берёт из когда-то посчитанного числа.
+test('верх окна считается по фактической шапке', () => {
+  const windowJs = readFileSync(join(here, 'chat-window.js'), 'utf8');
+  assert.match(windowJs, /byId\('mainHeader'\)/, 'высота берётся у #mainHeader');
+  assert.match(windowJs, /getBoundingClientRect\(\)/, 'размеры шапки читаются у браузера');
+  assert.match(windowJs, /--chat-window-top/, 'верх окна живёт в переменной --chat-window-top');
+  assert.match(windowJs, /headerBottom\(\) \+ GAP/, 'окно начинается под шапкой с зазором');
 });
 
-test('бегущая строка действительно внутри шапки — иначе наблюдение бесполезно', () => {
+// Бегущая строка живёт внутри шапки: значит её высота входит в измерение и
+// окно не начинается поверх неё, когда строка уже показана.
+test('бегущая строка внутри шапки, поэтому её высота входит в измерение', () => {
   const shell = readFileSync(join(here, '..', 'shell.html'), 'utf8');
   const header = shell.indexOf('<header id="mainHeader"');
   const headerEnd = shell.indexOf('</header>', header);
   const ticker = shell.indexOf('id="statusTicker"');
   assert.ok(header >= 0 && headerEnd > header, 'шапка #mainHeader в разметке');
   assert.ok(ticker > header && ticker < headerEnd,
-    'statusTicker лежит внутри #mainHeader, поэтому рост шапки виден наблюдателю');
+    'statusTicker лежит внутри #mainHeader');
 });

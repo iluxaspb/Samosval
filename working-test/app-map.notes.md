@@ -45,6 +45,12 @@ title: Аналитика
 purpose: Сводка по рейсам, объёмам и работе за период, графики
 modules: core, analytics-v2
 
+## Экран chat
+
+title: Чат
+purpose: Общий чат бригады — окно поверх экрана, открывается из плавающей иконки
+modules: chat, chat-push, chat-bubble
+
 ## Экран admin
 
 title: Админ
