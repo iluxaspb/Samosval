@@ -26,6 +26,12 @@ const definitions = {
   '039_bug_reports.sql': ['4544d4ff71126de3608fbdb4b787c02ec66b571c96efd907444f6d84e5aae90c', "current_database()<>'samosval_test_clean'"],
   // 040 — категории жалоб, тот жеguard из 039: две тестовые базы.
   '040_bug_categories.sql': ['f46bff6c6ea7491ec7b77503f389a6353154c3f448572aa97d6dbb407f8aa1bb', "current_database()<>'samosval_test_clean'"],
+  // 041–044 — путь работы по жалобе, лента событий, шаг работы и группы.
+  // Тот жеguard из 039: резервная база и база тестового канала.
+  '041_bug_workflow.sql': ['0e4c4c6686a40cfec21fc4794299f138a71bfdd96858491f21f88eeaf496843a', "current_database()<>'samosval_test_clean'"],
+  '042_bug_events.sql': ['aeab974780f89c19d23aeef122bd555f2274b80d45e3cff57bcd09241238ac9e', "current_database()<>'samosval_test_clean'"],
+  '043_bug_work_stage.sql': ['f6645134f2918b552a29aea49ba160b30e8e4917ed08a7e0c0421e45f720bb97', "current_database()<>'samosval_test_clean'"],
+  '044_bug_groups.sql': ['d31ebba50c8c72f7cf001b4bc05c4faf2698ead88283073c59d7c0e6d9b02d83', "current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({
