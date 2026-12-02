@@ -104,7 +104,27 @@ body.tabel-open .bug-report-fab {
   cursor: pointer;
 }
 .bug-admin-count.is-active { border-color: var(--primary); color: var(--primary); }
-
+/* Строка с кнопкой «Ход работы» и тихой пометкой «нет связи»: пометка не
+   перекрывает список — сеть пропала, а прочитанное остаётся на экране. */
+.bug-admin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bug-admin-offline { font-size: 11px; font-weight: 600; color: var(--danger); }
+/* Лента событий «Ход работы»: свежие сверху, время ЧЧ:ММ слева. */
+.bug-events { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bug-events-filters { margin-top: 2px; }
+.bug-events-list { display: flex; flex-direction: column; gap: 6px; }
+.bug-event {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.bug-event__head { display: flex; gap: 8px; align-items: baseline; }
+.bug-event__time { flex: 0 0 auto; font-weight: 700; color: var(--muted); }
+.bug-event__title { flex: 1 1 auto; min-width: 0; }
+.bug-event__detail { margin-top: 2px; color: var(--muted); white-space: pre-wrap; }
 .bug-admin-item {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -215,7 +235,7 @@ body.tabel-open .bug-report-fab {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.bug-admin-publish.is-wait { border-color: var(--warning, #c98a00); }
+.bug-admin-publish.is-wait { border-color: var(--warning); }
 .bug-admin-publish.is-done { border-color: var(--success); }
 .bug-admin-publish.is-bad { border-color: var(--danger); }
 /* Подготовленный разбор или исправление: то, на что владелец смотрит перед

@@ -6,12 +6,13 @@
 // id операции создаётся один раз на нажатие, поэтому повтор не начисляет
 // монеты дважды.
 //
-// Обновление раз в 15 секунд идёт ТОЛЬКО пока раздел открыт: чужой экран не
-// должен тянуть список жалоб в фоне.
+// Обновление раз в 5 секунд идёт ТОЛЬКО пока раздел открыт: чужой экран не
+// должен тянуть список жалоб в фоне. Скрытая вкладка молчит, возврат на неё
+// грузит сразу (решение владельца 02.12.2026: список должен быть свежим).
 (function (root) {
   'use strict';
 
-  const REFRESH_MS = 15000;
+  const REFRESH_MS = 5000;
   const BADGE_MS = 60000;
   // Монет за жалобы больше нет (решение владельца 02.12.2026): жалоба — это
   // работа, а не игра. Ценность остаётся оценкой важности и ничего не начисляет.
@@ -45,6 +46,12 @@
   let badgeLoading = false;
   let filter = 'all';
   let categoryFilter = 'all';
+  // Какой экран раздела открыт: список жалоб или лента «Ход работы».
+  // Пока открыта лента, опрос списка её не перерисовывает.
+  let view = 'list';
+  // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
+  // чтобы владелец читал то, что уже загружено, а не пустой экран.
+  let offline = false;
   let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null };
   const expanded = new Set();
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
@@ -159,13 +166,30 @@
         reports: Array.isArray(payload.reports) ? payload.reports : [],
         stats: payload.stats || null
       };
+      offline = false;
       paint();
       paintBadge();
     } catch (error) {
-      paintFailure(error);
+      // Права и отказ сервера — отдельный разговор; пропавшая сеть — только
+      // пометка «нет связи»: опрос повторится сам через 5 секунд.
+      if (error && error.code === 'forbidden') { offline = false; paintFailure(error); return; }
+      offline = true;
+      if (hasPainted()) markOffline(); else paintFailure(error);
     } finally {
       loading = false;
     }
+  }
+
+  function hasPainted() {
+    const host = document.getElementById('bugAdminRoot');
+    return Boolean(host && host.querySelector('.bug-admin'));
+  }
+
+  function markOffline() {
+    const host = document.getElementById('bugAdminRoot');
+    const note = host && host.querySelector('[data-bug-offline]');
+    if (!note) { paintFailure({ code: 'network', message: 'нет связи' }); return; }
+    note.hidden = false;
   }
 
   // Значок «Админ»: красная точка, когда есть непроверенные жалобы. Заявки на
@@ -340,7 +364,15 @@
       text = 'Выпуск запрошен · в очереди' + when;
     }
     const bad = publish.state === 'failed' ? ' is-bad' : publish.state === 'done' ? ' is-done' : ' is-wait';
-    return '<div class="bug-admin-publish' + bad + '"><b>Выпуск</b><div>' + esc(text) + '</div></div>';
+    // Выпуск упал — даём повторить. Кнопка идёт тем же путём, что обычное
+    // «Выпустить» (та же операция bug.release и тот же id нажатия): второго
+    // начисления и второго события от повтора быть не должно.
+    const retry = publish.state === 'failed' && String(report.status || '') === 'released'
+      ? '<div class="bug-admin-actions"><button type="button" class="btn btn-quick btn-small"' +
+        ' data-bug-retry-release="1" data-bug-action="release" data-bug-id="' + esc(reportIdOf(report)) + '">' +
+        'Повторить выпуск</button></div>'
+      : '';
+    return '<div class="bug-admin-publish' + bad + '"><b>Выпуск</b><div>' + esc(text) + '</div>' + retry + '</div>';
   }
 
   // Что подготовила служба: разбор (анализ) или готовое исправление. Это то,
@@ -554,13 +586,26 @@
       ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
   }
 
+  // Шапка раздела: одна кнопка «Ход работы» рядом с фильтрами и тихая
+  // пометка «нет связи» — она не перекрывает список и не мешает читать.
+  function barHtml() {
+    return '<div class="bug-admin-bar">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-events-open="1">Ход работы</button>' +
+      '<span class="bug-admin-offline" data-bug-offline' + (offline ? '' : ' hidden') + '>нет связи</span>' +
+      '</div>';
+  }
+
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    // Открыта лента — её рисует bug-events-view.js: опрос списка не должен
+    // стирать экран и сбрасывать выбранный фильтр.
+    if (view !== 'list') return;
     const worker = workerLine(data.worker);
     const reports = Array.isArray(data.reports) ? data.reports : [];
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
+      barHtml() +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
@@ -572,13 +617,37 @@
   function paintFailure(error) {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    if (view !== 'list') return;
     const text = error && error.code === 'forbidden'
       ? 'Жалобы видит только администратор'
-      : 'Список жалоб не загрузился: ' + (error && error.message ? error.message : 'ошибка');
-    host.innerHTML = '<div class="bug-admin"><div class="bug-admin-worker is-down">' + esc(text) + '</div>' +
-      '<button type="button" class="btn btn-secondary btn-small" data-bug-reload="1">Повторить</button></div>';
+      : 'Список жалоб не загрузился: ' + (error && error.message ? error.message : 'нет связи');
+    host.innerHTML = '<div class="bug-admin">' +
+      '<div class="bug-admin-worker is-down">' + esc(text) + '</div>' +
+      '<div class="bug-admin-bar">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-reload="1">Повторить</button>' +
+      '<span class="bug-admin-offline" data-bug-offline' + (offline ? '' : ' hidden') + '>нет связи</span>' +
+      '</div></div>';
     const retry = host.querySelector('[data-bug-reload]');
     if (retry) retry.onclick = () => { void load(); };
+  }
+
+  // ===================== экран «Ход работы» =====================
+
+  function openEvents() {
+    const host = document.getElementById('bugAdminRoot');
+    if (!host) return;
+    const events = root.SamosvalBugEvents;
+    if (!events || typeof events.mount !== 'function') return;
+    view = 'events';
+    host.innerHTML = '<div class="bug-admin"><div id="bugEventsPanel"></div></div>';
+    // Запрос берём у админки: тот же адрес сервера, тот же заголовок
+    // авторизации и те же понятные ошибки.
+    events.mount(host.querySelector('#bugEventsPanel'), { request: api, back: closeEvents });
+  }
+
+  function closeEvents() {
+    view = 'list';
+    void load();
   }
 
   // ===================== действия =====================
@@ -701,6 +770,7 @@
       }
       const filterButton = target.closest('[data-bug-filter]');
       if (filterButton) { filter = filterButton.dataset.bugFilter || 'all'; void load(); return; }
+      if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
       const categoryButton = target.closest('[data-bug-category]');
       if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
       const valueButton = target.closest('[data-bug-value]');

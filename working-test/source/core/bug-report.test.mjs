@@ -207,11 +207,37 @@ test('монет нет: ставки и «🪙» убраны из админк
   assert.match(adminSource, /\[0, 1, 2, 3, 4, 5\]/, 'выбор оценки важности 0..5 остаётся');
 });
 
-test('раздел обновляется раз в 15 секунд и только пока открыт', () => {
-  assert.match(adminSource, /REFRESH_MS = 15000/, 'шаг обновления');
+// Решение владельца 02.12.2026: список жалоб обновляется раз в 5 секунд, но
+// только пока раздел открыт и вкладка видима — скрытая вкладка молчит.
+test('раздел обновляется раз в 5 секунд и только пока открыт', () => {
+  assert.match(adminSource, /REFRESH_MS = 5000/, 'шаг обновления');
   assert.match(adminSource, /function sectionOpen\(\)/, 'проверка «вкладка открыта»');
   assert.match(adminSource, /admin-sub-bugs/, 'раздел ищется по id');
+  assert.match(adminSource, /if \(document\.hidden\) return false;/, 'скрытая вкладка не опрашивается');
   assert.match(adminSource, /if \(!sectionOpen\(\)\) \{ stop\(\); return; \}/, 'закрыли вкладку — опрос остановлен');
+  assert.match(adminSource, /addEventListener\('visibilitychange'/, 'возврат на вкладку грузит сразу');
+});
+
+// Экран «Ход работы» — отдельный модуль со своей лентой и фильтрами.
+test('лента «Ход работы» подключена к админке жалоб', () => {
+  const eventsSource = read('..', 'features', 'bug-events-view.js');
+  assert.match(adminSource, /data-bug-events-open/, 'кнопка «Ход работы» рядом с фильтрами');
+  assert.match(adminSource, /SamosvalBugEvents/, 'модуль ленты вызывается из админки');
+  assert.match(eventsSource, /window\.SamosvalBugEvents|root\.SamosvalBugEvents = Object\.freeze/, 'экспорт mount');
+  assert.match(eventsSource, /\/api\/v1\/bugs\/events\?limit=/, 'лента читает события');
+  assert.match(eventsSource, /release_requested[\s\S]*released[\s\S]*release_failed/, 'выпуски в фильтре');
+  assert.match(eventsSource, /'release_failed', 'failed'/, 'ошибки в фильтре');
+  assert.match(eventsSource, /Пока событий нет/, 'пустая лента говорит словами');
+  assert.match(eventsSource, /нет связи/, 'сбой сети — тихая надпись');
+});
+
+// «Повторить выпуск» идёт тем же путём, что обычное «Выпустить»: иначе повтор
+// начислял бы и писал события второй раз.
+test('повтор выпуска — та же операция bug.release', () => {
+  assert.match(adminSource, /data-bug-retry-release/, 'кнопка повтора у упавшего выпуска');
+  assert.match(adminSource, /publish\.state === 'failed' && String\(report\.status \|\| ''\) === 'released'/,
+    'повтор только когда выпуск упал, а жалоба выпущена');
+  assert.match(adminSource, /data-bug-action="release"/, 'повтор идёт общей кнопкой действия');
 });
 
 test('в разделе есть состояние службы, счётчики, шаги, вердикт и оба рейтинга', () => {

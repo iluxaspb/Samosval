@@ -13,6 +13,8 @@ import http.server
 import json
 import re
 import threading
+import time
+from datetime import datetime
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -93,17 +95,44 @@ FAILED = dict(BASE, report_id='bug_' + 'd4' * 16, number=2, status='working',
                                           'reason': None, 'at': None},
               decision={'type': 'bug.launch', 'byName': 'Илья Игоревич', 'at': '2026-12-02T01:40:00Z', 'note': ''})
 
+# Публикация упала: у жалобы есть кнопка «Повторить выпуск» (задача 5, шаг 4).
+PUBLISH_FAILED = dict(BASE, report_id='bug_' + 'e5' * 16, number=6, status='released',
+                      message='Проверка красная: выпуск не прошёл',
+                      work_state='done', work_note='выпуск не удался',
+                      work_stage='publish',
+                      publish={'state': 'failed', 'version': None, 'build': None,
+                               'reason': 'проверка красная', 'at': 1796170000000},
+                      decision={'type': 'bug.release', 'byName': 'Илья Игоревич',
+                                'at': '2026-12-02T02:00:00Z', 'note': ''})
+
+# Лента «Ход работы»: три события, свежее — сверху.
+EVENTS = {
+    'format': 'samosval-bug-events', 'version': 1,
+    'events': [
+        {'id': 1, 'reportId': 'bug_' + 'b2' * 16, 'reportNumber': 4,
+         'reportTitle': 'Два состояния таблицы', 'kind': 'launch', 'stage': None,
+         'title': 'Владелец запустил работу', 'detail': '№4', 'actorName': 'Илья Игоревич',
+         'at': 1796169000000},
+        {'id': 2, 'reportId': 'bug_' + 'b2' * 16, 'reportNumber': 4,
+         'reportTitle': 'Два состояния таблицы', 'kind': 'stage', 'stage': 'tests',
+         'title': 'Шаг: тесты', 'detail': None, 'actorName': None, 'at': 1796169300000},
+        {'id': 3, 'reportId': 'bug_' + 'b2' * 16, 'reportNumber': 4,
+         'reportTitle': 'Два состояния таблицы', 'kind': 'released', 'stage': 'publish',
+         'title': 'Выпущено: №4', 'detail': '1.17.14 · сборка 500672ba25e5b45d',
+         'actorName': None, 'at': 1796169600000},
+    ],
+}
+
 LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
     'counts': {'new': 0, 'checking': 0, 'checked': 0, 'analysis': 0, 'working': 1, 'ready': 1,
-               'released': 2, 'archived': 0},
-    'categories': {'bug': 4, 'suggestion': 0, 'critical': 0, 'none': 0},
-    'reports': [WAITING, READY, DONE, FAILED],
-    'stats': {'total': 4, 'confirmed': 4, 'working': 1, 'waiting': 1, 'released': 2, 'archived': 0,
+               'released': 3, 'archived': 0},
+    'categories': {'bug': 5, 'suggestion': 0, 'critical': 0, 'none': 0},
+    'reports': [WAITING, READY, DONE, FAILED, PUBLISH_FAILED],
+    'stats': {'total': 5, 'confirmed': 5, 'working': 1, 'waiting': 1, 'released': 3, 'archived': 0,
               'authors': [], 'fixers': []},
 }
-
 
 def main():
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -130,10 +159,24 @@ def main():
         errors = []
         page.on('pageerror', lambda e: errors.append(str(e)))
 
+        # Собираем то, что админка реально отправила на сервер: так проверяется
+        # «Повторить выпуск» — нажатие обязано уйти операцией bug.release.
+        operations = []
+        list_gets = []
+
         def handle(route, request):
             if request.url.startswith(origin):
                 return route.continue_()
+            if '/api/v1/bugs/events' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json', body=json.dumps(EVENTS))
+            if '/api/v1/bugs/operations' in request.url and request.method == 'POST':
+                try:
+                    operations.append(json.loads(request.post_data or '{}'))
+                except ValueError:
+                    operations.append({})
+                return route.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True}))
             if '/api/v1/bugs' in request.url and request.method == 'GET':
+                list_gets.append(time.monotonic())
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
             return route.abort()
 
@@ -146,7 +189,7 @@ def main():
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*="bugs"]'));
         }""")
-        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 4")
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
         page.wait_for_timeout(400)
 
         # Каждая проверка начинается с чистой страницы: так в разделе открыта
@@ -160,7 +203,7 @@ def main():
               document.getElementById('tab-admin').classList.add('active');
               switchAdminTab('bugs', document.querySelector('[onclick*=\"bugs\"]'));
             }""")
-            page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 4")
+            page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
             page.wait_for_timeout(300)
 
         def open_card(text):
@@ -179,6 +222,8 @@ def main():
         assert 'выпуск ждёт' in text, 'нет честного статуса «выпуск ждёт»: ' + text[:400]
         assert 'Выпуск ждёт: идёт работа по №2' in text, 'нет причины ожидания с номером: ' + text[:500]
         assert 'Выпущено ' not in text, 'карточка врёт «Выпущено», хотя публикации не было: ' + text[:500]
+        assert page.locator('#bugAdminRoot [data-bug-retry-release]').count() == 0, \
+            'кнопка «Повторить выпуск» висит там, где выпуск не падал'
         print('OK   выпуск в ожидании: «ждёт работу по №2», слова «Выпущено» нет')
 
         # 2. Шаги работы видны, текущий шаг — «проверка».
@@ -207,10 +252,81 @@ def main():
         assert stages == ['● тесты'], stages
         print('OK   готово: шаг «тесты», подсказка «ждёт вашего решения»')
 
+        # 6. Выпуск упал: причина словами и кнопка «Повторить выпуск».
+        text = open_card('Проверка красная')
+        assert 'Выпуск не удался: проверка красная' in text, 'нет причины сбоя выпуска: ' + text[:500]
+        retry = page.locator('#bugAdminRoot [data-bug-retry-release]')
+        assert retry.count() == 1, 'нет кнопки «Повторить выпуск» у упавшего выпуска'
+        assert 'Повторить выпуск' in retry.inner_text(), retry.inner_text()
+        operations.clear()
+        retry.click()
+        page.wait_for_selector('.pcm-btn-confirm', timeout=5000)
+        page.click('.pcm-btn-confirm')
+        deadline = time.monotonic() + 5
+        while not operations and time.monotonic() < deadline:
+            page.wait_for_timeout(100)
+        assert operations, 'нажатие «Повторить выпуск» не отправило операцию'
+        sent = operations[0]
+        assert sent.get('type') == 'bug.release', sent
+        assert sent.get('reportId') == PUBLISH_FAILED['report_id'], sent
+        assert str(sent.get('id', '')).startswith('bugop_'), 'у операции нет id: ' + str(sent)
+        print('OK   повтор выпуска: кнопка есть, уходит операция bug.release')
+
+        # 7. Экран «Ход работы»: лента событий, фильтры и возврат назад.
+        reload()
+        page.click('#bugAdminRoot [data-bug-events-open]')
+        page.wait_for_function("() => document.querySelectorAll('.bug-event').length === 3")
+        rows = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-event')).map(e => ({
+            time: ((e.querySelector('.bug-event__time') || {}).textContent || '').trim(),
+            title: ((e.querySelector('.bug-event__title') || {}).textContent || '').trim()}))""")
+        titles = [row['title'] for row in rows]
+        assert titles == ['Выпущено: №4', 'Шаг: тесты', 'Владелец запустил работу'], titles
+        assert all(re.fullmatch(r'\d{2}:\d{2}', row['time']) for row in rows), rows
+        newest = datetime.fromtimestamp(EVENTS['events'][2]['at'] / 1000).strftime('%H:%M')
+        assert rows[0]['time'] == newest, (rows[0]['time'], newest)
+        page.click('#bugAdminRoot [data-bug-events-filter="error"]')
+        page.wait_for_timeout(250)
+        assert page.evaluate("() => document.querySelectorAll('.bug-event').length") == 0, \
+            'фильтр «только ошибки» показал события выпуска'
+        assert 'Пока событий нет' in page.locator('#bugAdminRoot').inner_text(), \
+            page.locator('#bugAdminRoot').inner_text()[:400]
+        page.click('#bugAdminRoot [data-bug-events-filter="release"]')
+        page.wait_for_timeout(250)
+        assert page.evaluate("() => document.querySelectorAll('.bug-event').length") == 1, \
+            'фильтр «только выпуски» должен оставить одно событие'
+        page.click('#bugAdminRoot [data-bug-events-back]')
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
+        print('OK   «Ход работы»: три события, время ЧЧ:ММ, фильтры и «Назад»')
+
+        # 8. Автообновление раз в 5 секунд, а не раз в 15.
+        reload()
+        before = len(list_gets)
+        page.wait_for_timeout(6500)
+        assert len(list_gets) - before >= 1, \
+            'список не обновился за 6,5 секунды — опрос не 5-секундный: +%d' % (len(list_gets) - before)
+        print('OK   автообновление: список перезапрашивается раз в 5 секунд')
+
+        # 9. Скрытая вкладка молчит, возврат на неё грузит сразу.
+        page.evaluate("""() => {
+          Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.wait_for_timeout(300)
+        before = len(list_gets)
+        page.wait_for_timeout(6000)
+        assert len(list_gets) == before, 'скрытая вкладка продолжает опрашивать сервер'
+        page.evaluate("""() => {
+          Object.defineProperty(document, 'hidden', {configurable: true, get: () => false});
+          document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.wait_for_timeout(900)
+        assert len(list_gets) > before, 'возврат на вкладку не загрузил список сразу'
+        print('OK   скрытая вкладка молчит, возврат на вкладку грузит сразу')
+
         page.screenshot(path=str(SHOTS / 'bug-admin-transparency.png'), full_page=True)
 
         assert not errors, 'ошибки страницы: ' + '; '.join(errors[:3])
-        print('ИТОГ: OK — шаги работы и честный выпуск проверены в браузере')
+        print('ИТОГ: OK — шаги работы, честный выпуск, лента и автообновление проверены в браузере')
         browser.close()
 
 
