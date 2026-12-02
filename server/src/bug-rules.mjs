@@ -5,7 +5,10 @@ import {fail,map} from './tabel-access.mjs';
 // `server` — экран автоловли серверных ошибок (задача 2026-12-02, часть 2):
 // жалобу создаёт сам сервер, живого автора-человека у неё нет.
 export const SCREENS=Object.freeze(['line','report','archive','trucks','analytics','backup','admin','tabel','server','other']);
-export const KINDS=Object.freeze(['complaint','error']);
+// Вид сообщения. `plan` — не жалоба, а пожелание на будущее (договор
+// docs/bug-report-20261201.md, раздел 9): сообщение с галочкой ложится в ту же
+// таблицу, но живёт в отдельном растущем списке пунктов, а не в потоке жалоб.
+export const KINDS=Object.freeze(['complaint','error','plan']);
 // Путь жалобы (решение владельца 02.12.2026): проверка → разбор → работа в
 // OpenCode → решение владельца → выпуск. Архив — отдельная ветка с любого шага.
 export const STATUSES=Object.freeze(['new','mulling','checking','checked','analysis','working','ready','released','archived',
@@ -45,12 +48,20 @@ export const OPERATIONS=Object.freeze([
   // жалобы может и не быть в запросе; «добавить срочную» — итерацией и жалобой.
   'bug.batchCancel', // остановить итерацию в окне отмены: жалобы — в очередь
   'bug.batchAdd',    // добавить готовую жалобу в открытую итерацию
+  // Пункт плана на будущее (договор §9). «Приступить» создаёт из пункта
+  // жалобу-задачу, «убрать» закрывает пункт с причиной. Обе адресуются пунктом,
+  // а не жалобой: у пожелания ещё нет своей жалобы, пока работу не начали.
+  'plan.start',
+  'plan.drop',
 ]);
 const REPORT_ID=/^bug_[a-f0-9]{32}$/;
 // Итерация пачки: тот же вид идентификатора, что у жалобы (миграция 048).
 const BATCH_ID=/^bat_[a-f0-9]{32}$/;
 // Ссылка на жалобу-дубль: внутренний reportId или номер для человека («12»).
 const DUPLICATE_REF=/^(bug_[a-f0-9]{32}|[1-9]\d{0,8})$/;
+// Пункт плана на будущее: тот же вид идентификатора, что у жалобы и итерации
+// (миграция 052), с приставкой plan_. По нему операция находит пункт.
+export const PLAN_ITEM_ID=/^plan_[a-f0-9]{32}$/;
 // В журнал приложения попадают только эти виды записей (договор §3): отладка и
 // информационные строки жалобе не нужны и только раздувают тело.
 const CONSOLE_LEVELS=Object.freeze(['error','warn','net']);
@@ -144,14 +155,20 @@ export function normalizeBugOperation(input){
   // жалобу итерации как ориентир). «Добавить срочную» без жалобы бессмысленна,
   // поэтому у неё обязательны оба идентификатора.
   const batchOp=input.type==='bug.batchCancel'||input.type==='bug.batchAdd';
+  // Операции пункта плана адресуются пунктом: у пожелания своей жалобы ещё нет,
+  // её создаёт «Приступить».
+  const planOp=input.type==='plan.start'||input.type==='plan.drop';
   const hasReportId=typeof input.reportId==='string'&&REPORT_ID.test(input.reportId);
-  if(batchOp){
+  if(planOp){
+    if(typeof input.itemId!=='string'||!PLAN_ITEM_ID.test(input.itemId))throw fail('invalid-bug-operation');
+  }else if(batchOp){
     if(typeof input.batchId!=='string'||!BATCH_ID.test(input.batchId))throw fail('invalid-bug-operation');
     if(input.type==='bug.batchAdd'&&!hasReportId)throw fail('invalid-bug-operation');
   }else if(!hasReportId)throw fail('invalid-bug-operation');
   const op={id:input.id,type:input.type};
   if(hasReportId)op.reportId=input.reportId;
   if(batchOp)op.batchId=input.batchId;
+  if(planOp)op.itemId=input.itemId;
   if(input.type==='bug.rescore'){
     if(!Number.isInteger(input.valueScore)||input.valueScore<0||input.valueScore>5)throw fail('invalid-bug-operation');
     op.valueScore=input.valueScore;
@@ -167,8 +184,10 @@ export function normalizeBugOperation(input){
     // Предел совпадает с полем ввода в админке (maxlength=1000).
     if(note.length>1000)throw fail('invalid-bug-operation');
     // «Не баг» без причины ничего не объясняет, а комментарий владельца без
-    // текста нечего разбирать: у обоих действий note обязателен.
-    if((input.type==='bug.reject'||input.type==='bug.comment')&&!note)throw fail('invalid-bug-operation');
+    // текста нечего разбирать: у обоих действий note обязателен. Убранный пункт
+    // плана тоже обязан объяснить причину: строка остаётся в свёрнутом списке
+    // навсегда, и без причины она выглядела бы забытой.
+    if((input.type==='bug.reject'||input.type==='bug.comment'||input.type==='plan.drop')&&!note)throw fail('invalid-bug-operation');
     op.note=note;
   }
   if(input.type==='bug.duplicate'){
