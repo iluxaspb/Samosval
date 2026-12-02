@@ -74,7 +74,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // «нужно выпустить обновление»). Оба корня чистые: сеть и база подменены.
   // 138 = 137 + the plan items schema root (миграция 052: таблица
   // bug_plan_items и пометки plan_state/plan_item_id у сообщения).
-  assert.equal(discovery.roots.length, 138);
+  // 139 = 138 + the plan rules unit root (заголовок пункта, разбор ответа
+  // модели и статус пункта — без базы и сети).
+  assert.equal(discovery.roots.length, 139);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

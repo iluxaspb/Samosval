@@ -1,5 +1,5 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-push', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
+  'archive-gai-mask', 'auth-local', 'bug-plan', 'bug-publish-state', 'bug-push', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'error-sink', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
@@ -142,6 +142,7 @@ const consumersByFile = {
     "tests/bug-store-events.test.mjs:db-env",
     "tests/bug-store-events.test.mjs:pg"
   ],
+  "bug-plan": [],
   "bug-publish-state": [],
   "change-feed": [],
   "chat-files": [],
