@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.40'
+REQUIRED_VERSION = '1.17.46'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -485,6 +485,10 @@ ALLOWED_NEW_FILES = {
     'server/scripts/prepare-test-refresh.mjs',
     'server/tests/refresh-source.test.mjs',
     'tests/tabel-v2/store-rebase-after-restore.test.mjs',
+    # 1.17.42: «План на будущее» — галочка в окне 🐞, один растущий список
+    # пожеланий, карточка в админке и «Приступить». Браузерная проверка
+    # собранной страницы: вид plan, карточка пунктов и операция plan.start.
+    'tests/global/bug-plan-browser.py',
     # Жалоба №15 (02.12.2026): надпись «ТТН забрал» на карточке гасла вместе с
     # контейнером. Проверка считает накопленную прозрачность по родителям, а не
     # только собственную прозрачность надписи.

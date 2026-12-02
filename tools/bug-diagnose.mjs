@@ -1028,6 +1028,9 @@ export async function claimReport(pool, workspace, {exclude = []} = {}) {
               message, expected, tech, version, build, channel, status, category, created_at, group_id
        FROM bug_reports
        WHERE workspace_id=$1 AND status='new' AND NOT (report_id = ANY($2::text[]))
+         -- Пожелания плана разбирает служба плана (договор §9): разборщик
+         -- жалоб не должен искать причину поломки в «хочу липкую шапку».
+         AND kind<>'plan'
        ORDER BY CASE WHEN category='critical' THEN 0 ELSE 1 END, created_at ASC, report_id ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,

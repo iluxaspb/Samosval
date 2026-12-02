@@ -30,7 +30,7 @@
   <!-- Кнопка 🐞, окно жалобы и админский раздел «Жалобы». -->
   <!-- TEST-MODULE:bug-report-style -->
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.17.40">
+  <meta name="working-test-version" content="1.17.46">
   <meta name="working-test-build" content="0000000000000000">
   <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
        Страница приходит по сети (network-first), поэтому этот кусок всегда
@@ -96,7 +96,7 @@
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.40</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.46</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -183,7 +183,7 @@
          нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
          «Диагностика» (решение владельца 01.12.2026). -->
     <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.40</span>
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.46</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
       <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>
@@ -339,15 +339,10 @@
   </div>
 
   <!-- Общий чат бригады (docs/superpowers/specs/2026-12-02-chat-design.md):
-       лента, текст и файлы. Это не вкладка нижнего меню, а окно поверх экрана:
-       его открывает плавающая иконка, а features/chat-window.js переносит эту
-       разметку в свою панель и обратно прячет. Содержимое рисует
-       features/chat.js, стили — styles/chat.css, подписка на уведомления —
-       features/chat-push.js. -->
+       лента, текст и файлы. Содержимое рисует features/chat.js, стили —
+       styles/chat.css, подписка на уведомления — features/chat-push.js. -->
   <div id="tab-chat" class="tab-content">
     <div class="chat-head">
-      <button class="chat-collapse" id="chatCollapse" type="button"
-              title="Свернуть чат обратно" aria-label="Свернуть чат">⌄</button>
       <div class="section-title">💬 Чат</div>
       <div class="chat-head-actions">
         <button class="btn btn-secondary btn-small" id="chatNotify" type="button" title="Уведомления">🔔</button>
@@ -687,6 +682,7 @@
   <button class="nav-btn" id="nav-archive" onclick="switchTab('archive', this)"><span class="nav-icon">🗄</span><span class="nav-text">Архив</span></button>
   <button class="nav-btn" id="nav-trucks" onclick="switchTab('trucks', this)"><span class="nav-icon">⚙️</span><span class="nav-text">База</span></button>
   <button class="nav-btn" id="nav-analytics" onclick="switchTab('analytics', this)"><span class="nav-icon">📈</span><span class="nav-text">Аналитика</span></button>
+  <button class="nav-btn" id="nav-chat" onclick="switchTab('chat', this)"><span class="nav-icon">💬</span><span class="nav-text">Чат</span><span id="navChatBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-admin" onclick="switchTab('admin', this)" style="display:none;"><span class="nav-icon">👑</span><span class="nav-text">Админ</span><span id="navAdminBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-backup" onclick="switchTab('backup', this)"><span class="nav-icon">☁️</span><span class="nav-text">Резерв</span></button>
 </nav>
@@ -756,10 +752,6 @@
 <!-- Плавающая иконка чата: перетаскивание, позиция и счётчик непрочитанных
      (docs/superpowers/specs/2026-12-02-chat-bubble-design.md). -->
 <!-- TEST-MODULE:chat-bubble -->
-<!-- Окно чата: вкладка вылетает из плавающей иконки и сворачивается обратно
-     (docs/superpowers/specs/2026-12-02-chat-window-design.md). Грузится после
-     chat-bubble: иконка нужна для transform-origin. -->
-<!-- TEST-MODULE:chat-window -->
 <!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
      окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
      жалоб включаются только в тестовом канале. -->

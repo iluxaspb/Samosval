@@ -483,6 +483,9 @@ export async function pickReport(pool, workspace, statuses, {singlesOnly = true}
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
       WHERE b.workspace_id=$1 AND b.archived_at IS NULL AND b.status=ANY($2::text[])
+        -- Пожелание плана — не жалоба: его ведёт служба плана, а не сессия
+        -- работы (договор §9). Иначе она подняла бы сессию по «хочу вот так».
+        AND b.kind<>'plan'
         ${singlesOnly ? 'AND b.batch_id IS NULL' : ''}
         AND (b.work_state IS NULL OR b.work_state IN ('idle','failed'))
       ORDER BY CASE WHEN b.category='critical' THEN 0 ELSE 1 END, b.updated_at ASC

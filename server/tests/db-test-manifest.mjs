@@ -1,5 +1,5 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-push', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
+  'archive-gai-mask', 'auth-local', 'bug-plan', 'bug-publish-state', 'bug-push', 'bug-rules', 'change-feed', 'chat-files', 'chat-push', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'error-sink', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
@@ -15,7 +15,7 @@ const unitFiles = [
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-plan-db', 'bug-plan-schema', 'bug-store-events', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -134,10 +134,27 @@ const consumersByFile = {
     "tests/bug-groups-schema.test.mjs:db-env",
     "tests/bug-groups-schema.test.mjs:pg"
   ],
+  "bug-plan-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-plan-db.test.mjs:db-env",
+    "tests/bug-plan-db.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
+  "bug-plan-schema": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-plan-schema.test.mjs:db-env",
+    "tests/bug-plan-schema.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
   "bug-store-events": [
     "tests/bug-store-events.test.mjs:db-env",
     "tests/bug-store-events.test.mjs:pg"
   ],
+  "bug-plan": [],
   "bug-publish-state": [],
   "change-feed": [],
   "chat-files": [],
@@ -721,7 +738,12 @@ const bootstrapEnvByFile = {
   // Тест сам применяет 038 после посева ролей: DDL идёт привилегированным
   // bootstrap-соединением, проверки — как app.
   'v2-shift-member-rights-db': ['bootstrap-url'],
-  'line-status-mirror-db': ['bootstrap-url']
+  'line-status-mirror-db': ['bootstrap-url'],
+  // 052 создаёт `bug_plan_items` и пометки plan_state/plan_item_id у жалоб;
+  // цель стенда клонируется из шаблона S24, поэтому тест сам доводит схему до
+  // 052 привилегированным bootstrap-соединением, а проверки идут от app.
+  'bug-plan-schema': ['bootstrap-url'],
+  'bug-plan-db': ['bootstrap-url']
 };
 
 // Roots that start the real src/index.mjs child on a fixed port are discovered

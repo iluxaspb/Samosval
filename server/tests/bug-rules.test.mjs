@@ -185,3 +185,33 @@ test('admin operations normalize by type and refuse out-of-range values',()=>{
   assert.ok(STATUSES.includes('released'));
   assert.ok(!STATUSES.includes('fixed')===false,'старые статусы остаются ради истории');
 });
+
+// План на будущее (договор docs/bug-report-20261201.md, раздел 9): сообщение с
+// галочкой «это не жалоба, а план на будущее» — третий вид, а не жалоба.
+// Хранилище кладёт его в ту же таблицу (квитанции, право 🐞 и ограничение
+// частоты достаются бесплатно), но в поток жалоб он не попадает.
+test('вид plan принимается, неизвестный вид — нет',()=>{
+  const bug=normalizeBugReport(report({kind:'plan',message:'Хочу липкую шапку'}));
+  assert.equal(bug.kind,'plan');
+  assert.throws(()=>normalizeBugReport(report({kind:'plan2'})),{code:'invalid-bug-report'});
+});
+
+// Операции плана адресуются пунктом плана, а не жалобой: «Приступить» создаёт
+// из пункта задачу, «убрать» закрывает пункт с причиной. reportId у них нет —
+// иначе админка могла бы прислать жалобу вместо пункта и операция ушла бы не
+// туда.
+test('операции плана адресуются пунктом, а не жалобой',()=>{
+  const ITEM='plan_'+'b'.repeat(32);
+  assert.deepEqual(normalizeBugOperation({id:'op_1',type:'plan.start',itemId:ITEM}),
+    {id:'op_1',type:'plan.start',itemId:ITEM,note:''});
+  assert.deepEqual(normalizeBugOperation({id:'op_2',type:'plan.drop',itemId:ITEM,note:'  решили не делать '}),
+    {id:'op_2',type:'plan.drop',itemId:ITEM,note:'решили не делать'});
+  // Без itemId или с чужим форматом операция бессмысленна.
+  assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.start',reportId:ID}),{code:'invalid-bug-operation'});
+  assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.start'}),{code:'invalid-bug-operation'});
+  assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.drop',itemId:'plan_zzz',note:'причина'}),{code:'invalid-bug-operation'});
+  // Убрать пункт без причины нельзя: свёрнутый список должен объяснять, почему
+  // пожелание не делают (план только копится, строка остаётся навсегда).
+  assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.drop',itemId:ITEM}),{code:'invalid-bug-operation'});
+  assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.drop',itemId:ITEM,note:'   '}),{code:'invalid-bug-operation'});
+});

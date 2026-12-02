@@ -1,5 +1,9 @@
 // Кнопка 🐞 и окно «Сообщить об ошибке» (договор docs/bug-report-20261201.md).
 //
+// Тем же окном пишут и пожелание: галочка «Это не жалоба, а план на будущее»
+// отправляет сообщение с kind='plan' (договор, раздел 9). Такое сообщение не
+// попадает в список жалоб, а вливается в один растущий план в админке.
+//
 // Право личное, а не ролевое: администратор видит кнопку всегда, остальным её
 // включает галочка 🐞 в разделе «Юзеры» (профиль: bugReport=true). Поэтому
 // проверка права живёт в 02-permissions.js, а здесь только показ кнопки.
@@ -49,13 +53,18 @@
   // 02.12.2026): заголовок с «Закрыть», одно поле в одну строку, один чекбокс
   // техданных и две маленькие кнопки внизу. Поля «Что вы ожидали?» больше нет:
   // в договоре с сервером оно осталось и уходит пустым.
+  //
+  // Вторая галочка — «Это не жалоба, а план на будущее» (договор, раздел 9).
+  // Она не открывает второе окно: то же поле, только подсказка и заголовок
+  // говорят про пожелание, а сообщение уходит с kind='plan'.
   const DIALOG_HTML = [
     '<form class="bug-report-form" novalidate>',
     '<div class="bug-report-head" data-bug-drag>',
-    '<span class="bug-report-title">🐞 Сообщить об ошибке</span>',
+    '<span class="bug-report-title" data-bug-title>🐞 Сообщить об ошибке</span>',
     '<button type="button" class="bug-report-close" data-bug-cancel>Закрыть</button></div>',
     '<textarea class="form-control bug-report-message" data-bug-message rows="1" maxlength="' + MESSAGE_MAX + '"',
     ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
+    '<label class="bug-report-tech"><input type="checkbox" data-bug-plan> Это не жалоба, а план на будущее</label>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-tech checked> Приложить технические данные</label>',
     '<div class="bug-report-actions">',
     // «Жалобы» — только администратору (задача 2026-12-02, часть 4): из окна
@@ -377,10 +386,14 @@
     fail('Жалоба не отправлена: ' + (error && error.message ? error.message : 'ошибка'));
   }
 
-  function sentText(result) {
+  function sentText(result, kind) {
     const number = result && Number(result.number) > 0 ? '№' + Number(result.number) : '';
+    const tail = result && result.duplicate ? ' (такая уже есть)' : '';
+    // Пожелание подтверждаем своими словами: «План №7 добавлен», а не «Жалоба
+    // отправлена» — иначе человек думает, что нажаловался.
+    if (kind === 'plan') return (number ? 'План ' + number + ' добавлен' : 'План добавлен') + tail;
     if (!number) return 'Жалоба отправлена';
-    return 'Жалоба ' + number + ' отправлена' + (result.duplicate ? ' (такая уже есть)' : '');
+    return 'Жалоба ' + number + ' отправлена' + tail;
   }
 
   function apiBase() {
@@ -420,16 +433,22 @@
 
   // Тело не должно превышать 32 КБ: сначала режем журнал и запросы, потом
   // ожидание. Текст жалобы и её номер не трогаем никогда.
+  //
+  // Вид сообщения: жалоба, сбой приложения или пожелание на будущее. У плана
+  // журнала и запросов нет вовсе — он про «хочу так», а не про сбой, — поэтому
+  // они снимаются здесь, в одном месте: так и повтор из очереди без сети уйдёт
+  // без них. Версия и экран остаются: по ним видно, с какой сборки просили.
   function fitBody(payload) {
     const body = {
       reportId: payload.reportId,
-      kind: payload.kind === 'error' ? 'error' : 'complaint',
+      kind: payload.kind === 'error' ? 'error' : payload.kind === 'plan' ? 'plan' : 'complaint',
       screen: payload.screen,
       screenTitle: payload.screenTitle,
       message: payload.message,
       expected: payload.expected,
-      tech: payload.tech
+      tech: Object.assign({}, payload.tech || {})
     };
+    if (body.kind === 'plan') { body.tech.console = []; body.tech.net = []; }
     const steps = [
       () => { body.tech.console = body.tech.console.slice(-10); body.tech.net = body.tech.net.slice(-5); },
       () => { body.tech.console = []; body.tech.net = []; },
@@ -445,7 +464,7 @@
   async function sendNow(payload) {
     const body = fitBody(payload);
     const result = await postReport(body);
-    toast(sentText(result));
+    toast(sentText(result, body.kind));
     return result;
   }
 
@@ -535,6 +554,12 @@
     // самом окне держит движение, даже если палец ушёл за его край.
     const head = dialog.querySelector('[data-bug-drag]');
     if (head) head.addEventListener('pointerdown', startDrag);
+    // Галочка плана переключает окно сразу: заголовок и подсказку поля.
+    dialog.addEventListener('change', event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-bug-plan]')) syncPlanMode(!!target.checked);
+    });
     dialog.addEventListener('pointermove', moveDrag);
     dialog.addEventListener('pointerup', endDrag);
     dialog.addEventListener('pointercancel', endDrag);
@@ -553,6 +578,20 @@
     return node || null;
   }
 
+  // Галочка «Это не жалоба, а план на будущее»: то же окно, но заголовок и
+  // подсказка поля говорят про пожелание. Обратно — прежние слова, чтобы
+  // человек не отправил жалобу, думая, что пишет план.
+  function syncPlanMode(plan) {
+    const title = field('[data-bug-title]');
+    if (title) title.textContent = plan ? '💡 План на будущее' : '🐞 Сообщить об ошибке';
+    const message = field('[data-bug-message]');
+    if (message) {
+      const hint = plan ? 'Что хочу сделать и зачем' : 'Что вы делали и что пошло не так';
+      message.placeholder = hint;
+      message.setAttribute('aria-label', hint);
+    }
+  }
+
   function openDialog() {
     if (typeof canBugReport === 'function' && !canBugReport()) { fail('Вам не выдано право сообщать об ошибках'); return; }
     ensureDialog();
@@ -567,12 +606,16 @@
     reportId = newReportId();
     const message = field('[data-bug-message]');
     const tech = field('[data-bug-tech]');
+    // Галочка плана сбрасывается: новое окно всегда начинает с жалобы.
+    const plan = field('[data-bug-plan]');
     // «Жалобы» видит только администратор: остальным эта кнопка не нужна и
     // только занимала бы место в маленькой карточке.
     const adminButton = field('[data-bug-admin]');
     if (adminButton) adminButton.hidden = !isAdminNow();
     if (message) message.value = '';
     if (tech) tech.checked = true;
+    if (plan) plan.checked = false;
+    syncPlanMode(false);
     if (typeof dialog.show === 'function') { try { dialog.show(); } catch (error) { dialog.setAttribute('open', ''); } }
     else dialog.setAttribute('open', '');
     placeDialog();
@@ -583,15 +626,22 @@
     if (sending) return;
     const messageNode = field('[data-bug-message]');
     const techNode = field('[data-bug-tech]');
+    const planNode = field('[data-bug-plan]');
+    const isPlan = !!(planNode && planNode.checked);
     const message = String(messageNode && messageNode.value || '').trim();
     // Поля «Что вы ожидали?» в окне больше нет (жалоба №12): договор с сервером
     // оставляет это поле, поэтому оно уходит пустым.
     const expected = '';
-    if (message.length < MESSAGE_MIN) { fail('Опишите, что не так (не короче 5 символов)'); return; }
+    if (message.length < MESSAGE_MIN) {
+      fail(isPlan ? 'Опишите, что хотите сделать (не короче 5 символов)' : 'Опишите, что не так (не короче 5 символов)');
+      return;
+    }
     if (message.length > MESSAGE_MAX) { fail('Слишком длинный текст жалобы'); return; }
     const payload = {
       reportId: reportId || newReportId(),
-      kind: 'complaint',
+      // Пожелание уходит своим видом: в списке жалоб его не будет, а план в
+      // админке пополнится (договор, раздел 9).
+      kind: isPlan ? 'plan' : 'complaint',
       screen: screenNow(),
       screenTitle: '',
       message: message,
@@ -609,7 +659,7 @@
       if (isOfflineError(error)) {
         queueAdd(payload);
         if (dialog) dialog.close();
-        toast('📴 Жалоба сохранена — уйдёт при связи', false);
+        toast(isPlan ? '📴 План сохранён — уйдёт при связи' : '📴 Жалоба сохранена — уйдёт при связи', false);
       } else {
         reportError(error);
       }
@@ -865,6 +915,10 @@
     open: openDialog,
     syncButton: syncButton,
     sendErrorReport: sendErrorReport,
+    // Тело запроса и подпись ответа: по ним проверяется, что пожелание уходит
+    // планом (без журнала и запросов) и подтверждается «План №N добавлен».
+    fitBody: fitBody,
+    sentText: sentText,
     // Автоловля (часть 1) и бейдж (часть 4): по ним проверяются ограничители —
     // дедупликация по отпечатку, лимит за сессию и число на кнопке.
     autoReport: autoReport,
