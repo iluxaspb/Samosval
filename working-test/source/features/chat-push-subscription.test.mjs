@@ -40,6 +40,13 @@ function bytesOf(base64) {
 function stand({ permission = 'granted', existing = null, serverFails = false, deadOnServer = false } = {}) {
   const calls = { subscribe: [], unsubscribed: 0, posts: [] };
   let current = existing;
+  // Снятая подписка перестаёт быть текущей — как в настоящем PushManager.
+  // Иначе стенд после unsubscribe() отдаёт тот же объект, и тест «выключил
+  // сам» проверяет не то поведение.
+  if (current && typeof current.unsubscribe === 'function') {
+    const original = current.unsubscribe.bind(current);
+    current.unsubscribe = async function () { current = null; return original(); };
+  }
 
   const makeSubscription = (endpoint, key) => ({
     endpoint,
@@ -86,7 +93,11 @@ function stand({ permission = 'granted', existing = null, serverFails = false, d
       ok: true,
       status: 200,
       async json() {
-        if (path.startsWith('/api/v1/chat')) return { messages: [], pushPublicKey: SERVER_KEY, pushDead: deadOnServer };
+        // pushDead может меняться по ходу теста: подписка умирает уже после
+        // того, как приложение один раз успешно её проверило.
+        if (path.startsWith('/api/v1/chat')) {
+          return { messages: [], pushPublicKey: SERVER_KEY, pushDead: typeof deadOnServer === 'function' ? deadOnServer() : deadOnServer };
+        }
         return { ok: true };
       },
     };
@@ -227,4 +238,63 @@ test('в исходнике нет «доверия» подписке без п
   const text = readFileSync(source, 'utf8');
   assert.match(text, /applicationServerKey/, 'ключ подписки читается и сравнивается');
   assert.match(text, /sameKey|keyMatches/, 'сравнение ключа вынесено в отдельную функцию');
+});
+
+// Жалоба владельца 1.17.30: «почему-то иногда случайно отключаются
+// push-уведомления; один раз включил — больше не отключаются». Браузер вправе
+// сам потерять подписку (сброс push-токена, чистка данных, обновление системы),
+// разрешение при этом остаётся выданным. Приложение обязано молча создать
+// подписку заново: спрашивать разрешение второй раз не нужно, оно уже есть.
+test('пропавшая подписка создаётся заново при открытии чата, без нажатия на 🔔', async () => {
+  const bench = stand({ existing: null });
+  const push = load();
+
+  assert.equal(await push.probe(), 'enabled', 'разрешение выдано — состояние включено');
+  assert.equal(bench.calls.subscribe.length, 1, 'подписку надо создать заново');
+  assert.equal(bench.calls.posts.length, 1, 'и отдать её серверу');
+  assert.equal(push.status(), 'enabled');
+});
+
+// Подписка умирает не в момент открытия, а позже: push-сервис ответил 410, и
+// сервер пометил её dead_at. Если клиент запомнил «мёртвых нет» на весь сеанс,
+// он будет вечно перерегистрировать мёртвый endpoint: телефон показывает
+// «включено», уведомления не приходят.
+test('подписка, умершая после первого открытия, пересоздаётся при следующем', async () => {
+  const good = {
+    endpoint: 'https://push.example/good',
+    options: { applicationServerKey: bytesOf(SERVER_KEY) },
+    toJSON() { return { endpoint: 'https://push.example/good', keys: { p256dh: 'p', auth: 'a' } }; },
+    async unsubscribe() { this.unsubscribed = true; return true; },
+  };
+  let dead = false;
+  const bench = stand({ existing: good, deadOnServer: () => dead });
+  const push = load();
+
+  assert.equal(await push.probe(), 'enabled');
+  assert.equal(bench.calls.subscribe.length, 0, 'живую подписку не трогаем');
+
+  dead = true;
+  assert.equal(await push.probe(), 'enabled');
+  assert.equal(good.unsubscribed, true, 'мёртвую подписку снимаем без нажатия на 🔔');
+  assert.equal(bench.calls.subscribe.length, 1, 'и создаём новую');
+  assert.equal(bench.calls.posts.length, 2, 'новая подписка уходит на сервер');
+});
+
+// Обратная сторона: выключил сам — значит выключил. Автовосстановление не
+// должно включать уведомления против воли человека.
+test('после явного выключения открытие чата не включает уведомления само', async () => {
+  const good = {
+    endpoint: 'https://push.example/good',
+    options: { applicationServerKey: bytesOf(SERVER_KEY) },
+    toJSON() { return { endpoint: 'https://push.example/good', keys: { p256dh: 'p', auth: 'a' } }; },
+    async unsubscribe() { this.unsubscribed = true; return true; },
+  };
+  const bench = stand({ existing: good });
+  const push = load();
+
+  await push.disable();
+  assert.equal(push.status(), 'default');
+
+  assert.equal(await push.probe(), 'default', 'выключено остаётся выключенным');
+  assert.equal(bench.calls.subscribe.length, 0, 'новую подписку не создаём');
 });

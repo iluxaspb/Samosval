@@ -104,3 +104,21 @@ test('chat-push: без ключей выключен, с ключами раб�
   await rm(dir,{recursive:true,force:true});
  }
 });
+
+// Жалоба владельца 1.17.30: «включил один раз — уведомления сами отключились».
+// Повторная регистрация подписки — заявление «она жива». Прежний признак
+// dead_at (остался от прошлой поломки или от другого человека на том же
+// устройстве) обязан сниматься, иначе клиент видит pushDead и бесконечно
+// пересоздаёт подписку, а уведомления не приходят.
+test('chat-push: повторная регистрация подписки снимает признак dead_at',async()=>{
+  const queries=[];
+  const pool={async query(sql,params){
+    queries.push({sql,params});
+    if(sql.startsWith('SELECT uid,role'))return {rows:[{uid:'admin',role:'admin',status:'active',profile:{}}],rowCount:1};
+    return {rows:[],rowCount:1};
+  }};
+  await subscribePush(pool,'admin',{endpoint:'https://push.example/alive',keys:{p256dh:'p256',auth:'auth'}});
+  const upsert=queries.find(item=>/^INSERT INTO chat_push_subscriptions/.test(item.sql));
+  assert.ok(upsert,'подписка сохраняется');
+  assert.match(upsert.sql,/dead_at=NULL/,'повторная регистрация снимает признак «мертва»');
+});
