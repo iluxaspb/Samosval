@@ -10,7 +10,12 @@ export const EVENT_KINDS=['created','checked','analyze','analysis','launch','sta
   // Жалоба вошла в общую задачу с другой: склейка видна в ленте «Ход работы».
   'grouped',
   // Комментарий владельца: он же повод перечитать жалобу заново.
-  'comment'];
+  'comment',
+  // Итерация пачечной обработки (план 2026-12-02, задача 5): пачку остановили
+  // или в неё добавили срочную жалобу. Строка ленты пишется по ведущей жалобе
+  // каждой задачи — событие без report_id лента жалобы не показала бы.
+  'batch_cancelled',
+  'batch_added'];
 const profile=async(client,uid)=>(await client.query('SELECT uid,role,status,profile FROM app_users WHERE uid=$1',[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 const text=value=>typeof value==='string'?value.trim():'';

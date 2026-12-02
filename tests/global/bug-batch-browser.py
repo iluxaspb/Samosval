@@ -10,6 +10,8 @@
   layout-long-content-safety   — нет горизонтальной прокрутки на 320 px и длинных именах
   states-no-empty-state        — пустой список итераций не рисует блок
   states-no-error-state        — упавший запрос итераций не ломает список жалоб
+  interaction-target-size      — кнопки «Остановить»/«Добавить срочную» 48 px
+  interaction-keyboard-operable — действия итерации нажимаются Enter и кликом
   dark-i18n-untested           — блок читается в обеих темах (контраст по токенам)
   runtime:*                    — ошибки страницы и неудачные запросы
 
@@ -19,6 +21,7 @@ import http.server
 import json
 import math
 import threading
+import time
 from pathlib import Path
 
 from PIL import Image, ImageChops
@@ -34,6 +37,16 @@ LONG_ELEMENT = ('строка состояния с переключателем
 
 BATCHES = {
     'format': 'samosval-bug-batches', 'version': 1,
+    # Готовые жалобы вне итерации: из них владелец выбирает «срочную» и
+    # добавляет в открытую итерацию (план 2026-12-02, задача 5).
+    'pending': [
+        {'reportId': 'bug_' + 'b2' * 16, 'number': 14,
+         'message': 'Не сохраняется смена при плохой связи',
+         'element': 'кнопка сохранения', 'category': 'critical'},
+        {'reportId': 'bug_' + 'c3' * 16, 'number': 13,
+         'message': 'Просим тёмную тему в табеле',
+         'element': 'табель', 'category': 'suggestion'},
+    ],
     'batches': [
         {'batchId': 'bat_3', 'number': 3, 'status': 'cut',
          'slicedAt': 1796167200000, 'cancelUntil': 1796167380000,
@@ -227,7 +240,7 @@ def diff_ratio(path_a, path_b):
 
 
 def main():
-    state = {'batches': BATCHES, 'batches_status': 200}
+    state = {'batches': BATCHES, 'batches_status': 200, 'operations': []}
     logs = {'console': [], 'pageErrors': [], 'failed': [], 'badStatus': []}
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -263,6 +276,18 @@ def main():
         def handle(route, request):
             if request.url.startswith(origin):
                 return route.continue_()
+            # Действия итерации: запоминаем тело операции, чтобы проверить, что
+            # админка отправила именно bug.batchCancel/bug.batchAdd.
+            if '/api/v1/bugs/operations' in request.url and request.method == 'POST':
+                try:
+                    body = json.loads(request.post_data or '{}')
+                except ValueError:
+                    body = {}
+                state['operations'].append(body)
+                return route.fulfill(
+                    status=200, content_type='application/json',
+                    body=json.dumps({'outcome': 'confirmed', 'operationId': body.get('id'),
+                                     'result': {'status': 'cancelled'}}))
             if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
                 if state['batches_status'] != 200:
                     return route.fulfill(status=state['batches_status'],
@@ -450,7 +475,86 @@ def main():
         state['batches'] = BATCHES
         print('OK   states-no-error-state: ошибка запроса итераций не ломает список жалоб')
 
-        # 9. runtime: ошибки страницы и запросов. Отказы перехвата — свои же.
+        # 9. Действия итерации (план 2026-12-02, задача 5): у окна отмены есть
+        #    «Остановить» и «Добавить срочную». Проверяем, что кнопки видны,
+        #    не меньше 48 px и нажимаются — Enter для остановки (с
+        #    подтверждением) и мышью для добавления готовой жалобы.
+        state['operations'] = []
+        reload()
+        page.wait_for_selector('.bug-admin-batch.is-cut', timeout=5000)
+        cut = page.locator('.bug-admin-batch.is-cut').first
+        assert cut.locator('[data-batch-cancel]').count() == 1, \
+            'у итерации в окне отмены нет кнопки «Остановить»'
+        assert cut.locator('[data-batch-add]').count() == 1, \
+            'у итерации в окне отмены нет кнопки «Добавить срочную»'
+        assert 'Остановить' in cut.locator('[data-batch-cancel]').inner_text(), \
+            'подпись остановки не по-русски'
+        assert 'Добавить срочную' in cut.locator('[data-batch-add]').inner_text(), \
+            'подпись добавления не по-русски'
+        # У закрытой итерации этих кнопок быть не должно: пачку не дополняют.
+        done = page.locator('.bug-admin-batch:not(.is-cut)').first
+        assert done.locator('[data-batch-cancel], [data-batch-add]').count() == 0, \
+            'у закрытой итерации показаны действия окна отмены'
+
+        acts = page.evaluate(TARGET_SIZE, '.bug-admin-batch.is-cut .bug-admin-batch__act')
+        (EVIDENCE / 'target-size-actions.json').write_text(
+            json.dumps(acts, ensure_ascii=False, indent=2), encoding='utf8')
+        assert len(acts) == 2, 'кнопок действий не две: ' + str(acts)
+        for t in acts:
+            assert t['h'] >= 48, \
+                'interaction-target-size: высота кнопки %d px < 48: %s' % (t['h'], t['text'])
+            assert t['effective44'], \
+                'interaction-target-size: цель нажатия уже 48 px: ' + t['text']
+        print('OK   interaction-target-size: действия итерации %s px, вся площадь нажимается'
+              % sorted({t['h'] for t in acts}))
+
+        def wait_operations(count, timeout=4000):
+            end = time.time() + timeout / 1000.0
+            while time.time() < end:
+                if len(state['operations']) >= count:
+                    return
+                page.wait_for_timeout(50)
+            raise AssertionError('операция не отправлена: ждали %d, есть %d'
+                                 % (count, len(state['operations'])))
+
+        # Подтверждение остановки: в настоящем приложении это окно, в пробе —
+        # согласие. Так проверяется именно путь «подтвердил → операция».
+        page.evaluate("() => { window.appConfirm = async () => true; }")
+        cut.locator('[data-batch-cancel]').focus()
+        page.keyboard.press('Enter')
+        wait_operations(1)
+        cancel_op = state['operations'][0]
+        assert cancel_op.get('type') == 'bug.batchCancel', \
+            'остановка отправила не bug.batchCancel: ' + str(cancel_op)
+        assert cancel_op.get('batchId') == 'bat_3', \
+            'остановка без идентификатора итерации: ' + str(cancel_op)
+        print('OK   interaction-keyboard-operable: Enter на «Остановить» → подтверждение → bug.batchCancel')
+
+        # Добавление срочной: клик открывает выбор готовых жалоб, выбранная
+        # уходит операцией bug.batchAdd.
+        page.wait_for_selector('[data-batch-add]', timeout=3000)
+        page.locator('.bug-admin-batch.is-cut [data-batch-add]').first.click()
+        page.wait_for_selector('[data-batch-pending]', timeout=3000)
+        options = page.locator('[data-batch-pending] option').count()
+        assert options >= 1, 'в списке готовых жалоб нет пунктов'
+        page.select_option('[data-batch-pending]', 'bug_' + 'b2' * 16)
+        add_acts = page.evaluate(TARGET_SIZE, '[data-batch-add-run]')
+        assert add_acts and add_acts[0]['h'] >= 48, \
+            'interaction-target-size: кнопка «Добавить» ниже 48 px: ' + str(add_acts)
+        # Снимок действий: обе кнопки и открытый выбор готовой жалобы. Снимаем
+        # до нажатия — после операции лента перерисуется и форма закроется.
+        page.locator('.bug-admin-batch.is-cut').first.screenshot(
+            path=str(SHOTS / 'bug-batch-actions.png'))
+        page.locator('[data-batch-add-run]').first.click()
+        wait_operations(2)
+        add_op = state['operations'][1]
+        assert add_op.get('type') == 'bug.batchAdd', \
+            'добавление отправило не bug.batchAdd: ' + str(add_op)
+        assert add_op.get('batchId') == 'bat_3' and add_op.get('reportId') == 'bug_' + 'b2' * 16, \
+            'добавление без итерации или жалобы: ' + str(add_op)
+        print('OK   действия итерации: клик «Добавить срочную» → выбор → bug.batchAdd')
+
+        # 10. runtime: ошибки страницы и запросов. Отказы перехвата — свои же.
         (EVIDENCE / 'console.json').write_text(
             json.dumps(logs, ensure_ascii=False, indent=2), encoding='utf8')
         real_bad = [r for r in logs['badStatus'] if state['batches_status'] == 200

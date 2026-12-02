@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
-import {readBatches} from '../src/bug-store.mjs';
+import {readBatches,bugOperation} from '../src/bug-store.mjs';
 // Лента итераций пачечной обработки (план docs/superpowers/plans/2026-12-02-bug-batch-processing.md,
 // задача 3). Главное требование владельца — прозрачность: видно, сколько жалоб
 // попало в итерацию, какие из них склеились в одну задачу и что с задачей сейчас.
@@ -8,6 +8,8 @@ import {readBatches} from '../src/bug-store.mjs';
 const rid=()=>'bug_'+randomUUID().replaceAll('-','');
 const bid=()=>'bat_'+randomUUID().replaceAll('-','');
 const uid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
+// Идентификатор операции: тот же вид, что у админки (id квитанции).
+const opId=()=>'op_'+randomUUID().replaceAll('-','');
 const BASE=Date.parse('2033-01-01T00:00:00Z');
 const insertBatch=async(pool,ws,row)=>{
   await pool.query(
@@ -49,10 +51,14 @@ const seed=async(pool,ws)=>{
   return {adminUid,oldBatch,newBatch,oldReport,gluedA,gluedB,single,groupId};
 };
 const cleanup=async(pool,ws,data)=>{
-  await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=ANY($2::text[])',
-    [ws,[data.oldReport,data.gluedA,data.gluedB,data.single]]);
+  const ids=[data.oldReport,data.gluedA,data.gluedB,data.single];
+  // Лента и квитанции — тоже наши строки: без них следующий прогон увидел бы
+  // чужие события и повторную квитанцию по тому же id.
+  await pool.query('DELETE FROM bug_events WHERE workspace_id=$1 AND report_id=ANY($2::text[])',[ws,ids]);
+  await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=ANY($2::text[])',[ws,ids]);
   await pool.query('DELETE FROM bug_batches WHERE workspace_id=$1 AND batch_id=ANY($2::text[])',
     [ws,[data.oldBatch,data.newBatch]]);
+  await pool.query('DELETE FROM bug_report_receipts WHERE uid=$1',[data.adminUid]);
   await pool.query('DELETE FROM app_users WHERE uid=$1',[data.adminUid]);
 };
 
@@ -153,6 +159,161 @@ test('readBatches: задача несёт склеенные номера уч�
     assert.ok(glued.members.every(member=>member.status==='checked'),'статус участника виден');
     assert.ok(glued.members.every(member=>member.category==='bug'),'категория участника видна');
   }finally{
+    await cleanup(pool,ws,data);
+    await pool.end();
+  }
+});
+
+// Действия над итерацией из админки (план 2026-12-02, задача 5). Сервер в
+// контейнере не видит службу на хосте, поэтому остановка и добавление идут
+// своими операциями через общий POST /api/v1/bugs/operations.
+test('bug.batchCancel: отрезанную итерацию можно остановить, жалобы уходят в очередь',
+  {skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  const ws=process.env.WORKSPACE_ID||'main_workspace';
+  const data=await seed(pool,ws);
+  try{
+    const receipt=await bugOperation(pool,data.adminUid,
+      {id:opId(),type:'bug.batchCancel',batchId:data.newBatch,note:'передумали'});
+    assert.equal(receipt.outcome,'confirmed','операция подтверждена квитанцией');
+    assert.equal(receipt.result.status,'cancelled');
+    assert.equal(receipt.result.released,3,'все три жалобы вернулись в очередь');
+    const batch=(await pool.query(
+      'SELECT status,finished_at,note FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',
+      [ws,data.newBatch])).rows[0];
+    assert.equal(batch.status,'cancelled','итерация закрыта как отменённая');
+    assert.ok(batch.finished_at,'у остановленной итерации есть время закрытия');
+    assert.equal(batch.note,'передумали','причина отмены сохранена');
+    const left=Number((await pool.query(
+      'SELECT count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND batch_id=$2',
+      [ws,data.newBatch])).rows[0].n);
+    assert.equal(left,0,'в итерации не осталось жалоб — они снова в накопителе');
+    // Событие — по ведущей жалобе каждой задачи: две задачи, две строки ленты.
+    const events=(await pool.query(
+      `SELECT report_id,detail FROM bug_events
+        WHERE workspace_id=$1 AND report_id=ANY($2::text[]) AND kind='batch_cancelled'
+        ORDER BY report_id`,[ws,[data.gluedA,data.gluedB,data.single]])).rows;
+    assert.equal(events.length,2,'две задачи — две строки ленты, а не по жалобе на каждую');
+    assert.ok(events.some(event=>event.report_id===data.gluedA),'ведущая жалоба группы в ленте');
+    assert.ok(events.every(event=>event.detail.includes('Итерация №')),'в событии номер итерации');
+    assert.ok(events.every(event=>event.detail.includes('передумали')),'в событии причина отмены');
+  }finally{
+    await cleanup(pool,ws,data);
+    await pool.end();
+  }
+});
+
+test('bug.batchCancel: итерацию в работе остановить нельзя',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  const ws=process.env.WORKSPACE_ID||'main_workspace';
+  const data=await seed(pool,ws);
+  const runningBatch=bid();
+  try{
+    await insertBatch(pool,ws,{id:runningBatch,status:'running',at:600,reportCount:1,taskCount:1});
+    await assert.rejects(
+      ()=>bugOperation(pool,data.adminUid,{id:opId(),type:'bug.batchCancel',batchId:runningBatch}),
+      error=>error.code==='bug-batch-not-cancellable'&&error.status===409);
+    const batch=(await pool.query(
+      'SELECT status FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',[ws,runningBatch])).rows[0];
+    assert.equal(batch.status,'running','отказ не меняет статус итерации');
+  }finally{
+    await pool.query('DELETE FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',[ws,runningBatch]);
+    await cleanup(pool,ws,data);
+    await pool.end();
+  }
+});
+
+test('bug.batchAdd: проверенная жалоба входит в итерацию, числа пересчитаны',
+  {skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  const ws=process.env.WORKSPACE_ID||'main_workspace';
+  const data=await seed(pool,ws);
+  const fresh=rid();
+  try{
+    await insertReport(pool,ws,{id:fresh,uid:data.adminUid,at:30,status:'checked'});
+    const receipt=await bugOperation(pool,data.adminUid,
+      {id:opId(),type:'bug.batchAdd',batchId:data.newBatch,reportId:fresh});
+    assert.equal(receipt.result.batchId,data.newBatch);
+    assert.equal(receipt.result.reportCount,4,'четыре жалобы в итерации');
+    assert.equal(receipt.result.taskCount,3,'одиночная жалоба стала третьей задачей');
+    const row=(await pool.query('SELECT batch_id FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',
+      [ws,fresh])).rows[0];
+    assert.equal(row.batch_id,data.newBatch,'жалоба закреплена за итерацией');
+    const batch=(await pool.query(
+      'SELECT report_count,task_count FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',
+      [ws,data.newBatch])).rows[0];
+    assert.equal(Number(batch.report_count),4,'число жалоб в строке итерации');
+    assert.equal(Number(batch.task_count),3,'число задач в строке итерации');
+    // Лента видит новую задачу сразу: пересчёт не отстаёт от действия.
+    const list=await readBatches(pool,data.adminUid,{limit:50});
+    const view=list.batches.find(batchItem=>batchItem.batchId===data.newBatch);
+    assert.equal(view.taskCount,3);
+    assert.ok(view.tasks.some(task=>task.members.some(member=>member.number===receipt.result.number)),
+      'добавленная жалоба видна в задаче ленты');
+    const events=(await pool.query(
+      "SELECT title,detail FROM bug_events WHERE workspace_id=$1 AND report_id=$2 AND kind='batch_added'",
+      [ws,fresh])).rows;
+    assert.equal(events.length,1,'одно событие «жалоба добавлена»');
+    assert.ok(events[0].detail.includes('Итерация №'),'в событии номер итерации');
+  }finally{
+    await pool.query('DELETE FROM bug_events WHERE workspace_id=$1 AND report_id=$2',[ws,fresh]);
+    await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,fresh]);
+    await cleanup(pool,ws,data);
+    await pool.end();
+  }
+});
+
+test('bug.batchAdd: непроверенную или занятую жалобу добавить нельзя',
+  {skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  const ws=process.env.WORKSPACE_ID||'main_workspace';
+  const data=await seed(pool,ws);
+  const notChecked=rid();
+  try{
+    await insertReport(pool,ws,{id:notChecked,uid:data.adminUid,at:30,status:'new'});
+    // Не проверена: служба ещё не сказала, что это баг.
+    await assert.rejects(
+      ()=>bugOperation(pool,data.adminUid,{id:opId(),type:'bug.batchAdd',batchId:data.newBatch,reportId:notChecked}),
+      error=>error.code==='bug-report-not-ready'&&error.status===409);
+    // Уже в другой итерации: жалоба не может быть в двух пачках сразу.
+    await assert.rejects(
+      ()=>bugOperation(pool,data.adminUid,{id:opId(),type:'bug.batchAdd',batchId:data.newBatch,reportId:data.oldReport}),
+      error=>error.code==='bug-report-not-ready'&&error.status===409);
+    const row=(await pool.query('SELECT batch_id FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',
+      [ws,notChecked])).rows[0];
+    assert.equal(row.batch_id,null,'отказ не закрепляет жалобу за итерацией');
+  }finally{
+    await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,notChecked]);
+    await cleanup(pool,ws,data);
+    await pool.end();
+  }
+});
+
+test('readBatches: pending — проверенные жалобы вне итерации',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+  const ws=process.env.WORKSPACE_ID||'main_workspace';
+  const data=await seed(pool,ws);
+  const ready=rid(),archived=rid(),checking=rid();
+  try{
+    await insertReport(pool,ws,{id:ready,uid:data.adminUid,at:30,status:'checked'});
+    // Архивная проверенная жалоба в очередь «срочных» не попадает.
+    await insertReport(pool,ws,{id:archived,uid:data.adminUid,at:31,status:'checked'});
+    await pool.query('UPDATE bug_reports SET archived_at=now() WHERE workspace_id=$1 AND report_id=$2',
+      [ws,archived]);
+    await insertReport(pool,ws,{id:checking,uid:data.adminUid,at:32,status:'checking'});
+    const list=await readBatches(pool,data.adminUid,{limit:10});
+    assert.ok(Array.isArray(list.pending),'в ответе есть список готовых жалоб');
+    assert.ok(list.pending.length<=10,'готовых жалоб не больше десяти');
+    const entry=list.pending.find(item=>item.reportId===ready);
+    assert.ok(entry,'проверенная жалоба вне итерации попала в список');
+    assert.ok(Number(entry.number)>0,'у жалобы есть номер для человека');
+    assert.ok(String(entry.element||'').length>0,'у жалобы есть имя элемента');
+    assert.equal(entry.category,'bug','категория жалобы видна');
+    assert.ok(!list.pending.some(item=>item.reportId===archived),'архивная жалоба в список не попала');
+    assert.ok(!list.pending.some(item=>item.reportId===checking),'непроверенная жалоба в список не попала');
+  }finally{
+    await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=ANY($2::text[])',
+      [ws,[ready,archived,checking]]);
     await cleanup(pool,ws,data);
     await pool.end();
   }

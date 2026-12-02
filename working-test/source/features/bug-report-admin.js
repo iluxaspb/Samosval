@@ -62,11 +62,14 @@
   // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
   // чтобы владелец читал то, что уже загружено, а не пустой экран.
   let offline = false;
-  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null, batches: [] };
+  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null, batches: [], pending: [] };
   const expanded = new Set();
   // Раскрытие итераций: последняя (первая в списке) открыта сразу, остальные
   // свёрнуты. Здесь только то, что владелец переключил руками.
   const batchOpen = new Map();
+  // У какой итерации открыт выбор «срочной» жалобы: одна форма на ленту,
+  // иначе на телефоне откроется несколько списков сразу.
+  let batchAddFor = '';
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
   let editor = { reportId: '', kind: '', value: 3 };
 
@@ -268,7 +271,9 @@
         categories: payload.categories || {},
         reports: Array.isArray(payload.reports) ? payload.reports : [],
         stats: payload.stats || null,
-        batches: batches
+        batches: batches.batches,
+        // Готовые жалобы вне итерации: из них владелец выбирает «срочную».
+        pending: batches.pending
       };
       offline = false;
       paint();
@@ -284,13 +289,17 @@
     }
   }
 
-  // Итерации пачек. Сбой запроса не должен ломать админку: лента просто пустая.
+  // Итерации пачек и готовые жалобы вне итерации. Сбой запроса не должен
+  // ломать админку: лента просто пустая, а «срочную» добавить не из чего.
   async function loadBatches() {
     try {
       const payload = await api('GET', '/api/v1/bugs/batches?limit=10');
-      return Array.isArray(payload && payload.batches) ? payload.batches : [];
+      return {
+        batches: Array.isArray(payload && payload.batches) ? payload.batches : [],
+        pending: Array.isArray(payload && payload.pending) ? payload.pending : []
+      };
     } catch (error) {
-      return [];
+      return { batches: [], pending: [] };
     }
   }
 
@@ -386,12 +395,46 @@
       '</div>';
   }
 
+  // Действия над итерацией (план 2026-12-02, задача 5). Пока итерация в окне
+  // отмены, владелец может её остановить или добавить в неё срочную жалобу.
+  // Кнопки — целиком шириной не меньше 48 px: на телефоне по ним нажимают
+  // пальцем, а не мышью. Подписи по-русски, без машинных кодов.
+  function batchActionsHtml(batch, pending) {
+    const id = String(batch && batch.batchId || '');
+    if (String(batch && batch.status || '') !== 'cut') return '';
+    const list = Array.isArray(pending) ? pending : [];
+    const form = batchAddFor === id
+      ? '<div class="bug-admin-batch__add">' +
+        '<select class="bug-admin-select" data-batch-pending aria-label="Готовая жалоба вне итерации">' +
+        (list.length
+          ? list.map(item => {
+            const number = Number(item && item.number) || 0;
+            const element = String(item && item.element || '').trim();
+            const message = String(item && item.message || '').trim();
+            const title = element || message.slice(0, 60) || 'жалоба';
+            return '<option value="' + esc(String(item && item.reportId || '')) + '">' +
+              '№' + number + ' · ' + esc(title) + '</option>';
+          }).join('')
+          : '<option value="">Нет готовых жалоб</option>') +
+        '</select>' +
+        '<button type="button" class="btn btn-secondary bug-admin-batch__act" data-batch-add-run="' +
+        esc(id) + '">Добавить</button>' +
+        '</div>'
+      : '';
+    return '<div class="bug-admin-batch__actions">' +
+      '<button type="button" class="btn btn-secondary bug-admin-batch__act" data-batch-cancel="' +
+      esc(id) + '">Остановить</button>' +
+      '<button type="button" class="btn btn-secondary bug-admin-batch__act" data-batch-add="' +
+      esc(id) + '">Добавить срочную</button>' +
+      '</div>' + form;
+  }
+
   // Лента итераций пачечной обработки (план 2026-12-02, задача 3). Владелец
   // должен видеть, что склеилось в задачу, сколько задач и на каком шаге
   // итерация: без этого пачка — чёрный ящик. Это плотный список: итерации
   // разделяет одна тонкая линия, а не рамка вокруг каждой. Итераций нет —
   // пустая строка: место в списке не занимаем.
-  function batchesHtml(batches) {
+  function batchesHtml(batches, pending) {
     const list = Array.isArray(batches) ? batches : [];
     if (!list.length) return '';
     return '<div class="bug-admin-batches">' + list.map((batch, index) => {
@@ -400,8 +443,8 @@
       const open = batchOpen.has(id) ? batchOpen.get(id) : index === 0;
       const status = String(batch && batch.status || '');
       const tasks = (Array.isArray(batch && batch.tasks) ? batch.tasks : []).map(batchTaskHtml).join('');
-      // Окно отмены: пока оно открыто, итерацию можно остановить. Кнопки —
-      // в задаче 5, здесь только честная подпись до какого времени.
+      // Окно отмены: пока оно открыто, итерацию можно остановить. Подпись
+      // говорит до какого времени, кнопки — ниже, в действиях итерации.
       const cancel = status === 'cut' ? timeOf(batch && batch.cancelUntil) : 0;
       const hint = cancel
         ? '<div class="bug-admin-batch__hint">можно остановить до ' + esc(hhmm(cancel)) + '</div>'
@@ -412,6 +455,7 @@
         batchTitleHtml(batch) +
         '<span class="bug-admin-batch__chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
         '</button>' + hint +
+        batchActionsHtml(batch, pending) +
         (open ? '<div class="bug-admin-batch__tasks">' +
           (tasks || '<div class="bug-admin-note">Задач пока нет.</div>') + '</div>' : '') +
         '</div>';
@@ -965,7 +1009,7 @@
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
-      batchesHtml(data.batches) +
+      batchesHtml(data.batches, data.pending) +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
@@ -1068,6 +1112,8 @@
     try {
       await api('POST', '/api/v1/bugs/operations', Object.assign({ id: newOperationId(), type: type }, payload));
       editor = { reportId: '', kind: '', value: 3 };
+      // Форма «срочной» закрывается: после действия лента перерисуется.
+      batchAddFor = '';
       toast(okText || 'Жалоба обновлена');
       await load();
     } catch (error) {
@@ -1077,6 +1123,11 @@
       else if (code === 'bug-report-wrong-status') fail('Жалоба уже на другой стадии — список обновлён. Посмотрите, какая кнопка доступна сейчас.');
       else if (code === 'bug-report-not-archived') fail('Жалоба не в архиве');
       else if (code === 'bug-report-archive-expired') fail('Прошло больше 7 дней — вернуть нельзя');
+      // Итерация: окно отмены уже закрылось или жалоба не готова к работе.
+      else if (code === 'bug-batch-not-cancellable') fail('Итерация уже пошла в работу — остановить нельзя');
+      else if (code === 'bug-batch-closed') fail('Итерация уже закрыта для добавления');
+      else if (code === 'bug-batch-not-found') fail('Итерация не найдена — лента обновлена');
+      else if (code === 'bug-report-not-ready') fail('Жалоба ещё не проверена или уже в другой итерации');
       else fail('Не сохранено: ' + (error && error.message ? error.message : 'ошибка'));
       await load();
     }
@@ -1120,6 +1171,36 @@
     }
   }
 
+  // ===================== действия с итерацией =====================
+
+  function batchById(id) {
+    return (data.batches || []).find(item => String(item && item.batchId || '') === id) || null;
+  }
+
+  // «Остановить» — критическое действие: жалобы уходят из итерации обратно в
+  // очередь, поэтому только через окно подтверждения, как и остальные такие
+  // действия (решение владельца 30.11.2026).
+  async function runBatchCancel(batchId) {
+    if (!batchId) return;
+    const batch = batchById(batchId);
+    const number = Number(batch && batch.number) || 0;
+    if (!(await ask('Остановить итерацию №' + number + '? Жалобы вернутся в очередь и уйдут в следующую итерацию.'))) return;
+    await operation('bug.batchCancel', { batchId: batchId, note: '' }, 'Итерация остановлена');
+  }
+
+  // «Добавить срочную»: выбранная жалоба входит в открытую итерацию. Список
+  // готовит сервер (readBatches.pending) — админка показывает номера и имена,
+  // а отправляет reportId выбранного пункта.
+  async function runBatchAdd(batchId) {
+    if (!batchId) return;
+    const host = document.getElementById('bugAdminRoot');
+    const select = host && typeof host.querySelector === 'function'
+      ? host.querySelector('[data-batch-pending]') : null;
+    const reportId = select && typeof select.value === 'string' ? select.value : '';
+    if (!reportId) { toast('Нет готовых жалоб вне итерации'); return; }
+    await operation('bug.batchAdd', { batchId: batchId, reportId: reportId }, 'Жалоба добавлена в итерацию');
+  }
+
   function onAction(kind, id) {
     if (!id) return;
     if (['analyze', 'launch', 'release', 'restore', 'split'].includes(kind)) { void runAction(kind, id); return; }
@@ -1158,6 +1239,24 @@
         if (again) again.focus();
         return;
       }
+      // «Остановить итерацию»: подтверждение, затем операция и перерисовка.
+      const batchCancel = target.closest('[data-batch-cancel]');
+      if (batchCancel) { void runBatchCancel(batchCancel.dataset.batchCancel); return; }
+      // «Добавить срочную»: без готовых жалоб форма не открывается — иначе
+      // владелец видел бы пустой список и не понимал, что делать.
+      const batchAdd = target.closest('[data-batch-add]');
+      if (batchAdd) {
+        const id = batchAdd.dataset.batchAdd;
+        const list = Array.isArray(data.pending) ? data.pending : [];
+        if (!list.length) { toast('Нет готовых жалоб вне итерации'); return; }
+        batchAddFor = batchAddFor === id ? '' : id;
+        paint();
+        const again = document.querySelector('[data-batch-add="' + id + '"]');
+        if (again) again.focus();
+        return;
+      }
+      const batchAddRun = target.closest('[data-batch-add-run]');
+      if (batchAddRun) { void runBatchAdd(batchAddRun.dataset.batchAddRun); return; }
       if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
       const categoryButton = target.closest('[data-bug-category]');
       if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }

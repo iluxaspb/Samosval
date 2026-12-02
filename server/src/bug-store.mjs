@@ -344,6 +344,17 @@ export async function readBatches(pool,uid,query={}){
       if(name)return name;
       return String(report.screen_title||'').trim()||String(report.screen||'').trim()||null;
     };
+    // Готовые жалобы вне итерации: из них владелец выбирает «срочную» и
+    // добавляет в открытую итерацию. Свежие сверху — срочное обычно только что
+    // пришло, — и не больше десяти: это выбор из короткого списка, а не экран.
+    const pending=(await client.query(
+      `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
+                        FROM bug_reports b WHERE b.workspace_id=$1) t
+        WHERE status='checked' AND batch_id IS NULL AND archived_at IS NULL
+        ORDER BY number DESC LIMIT 10`,[WS])).rows.map(row=>({number:Number(row.number),
+          // reportId нужен админке для самой операции: номер — это подпись для
+          // человека, а не идентификатор строки.
+          reportId:row.report_id,message:row.message,element:elementOf(row),category:row.category||null}));
     // Состояние задачи для ленты: работает ли агент, ждёт ли очереди, готово ли.
     // Статус считается по всем участникам: одна жалоба в сбое — сбой задачи.
     const taskStatus=(task,batch)=>{
@@ -378,8 +389,95 @@ export async function readBatches(pool,uid,query={}){
         note:row.note||null,tasks};
     });
     await client.query('COMMIT');
-    return {format:'samosval-bug-batches',version:1,batches};
+    return {format:'samosval-bug-batches',version:1,batches,pending};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Номер итерации: её место по времени среза, как у жалобы место по created_at
+// (миграция 048). В ленте и в событии нужен номер для человека, а не batchId.
+const BATCH_NUMBER=`SELECT count(*)::int AS n FROM bug_batches n JOIN bug_batches b
+  ON b.workspace_id=n.workspace_id AND b.batch_id=$2
+  WHERE n.workspace_id=$1 AND (n.sliced_at,n.batch_id)<=(b.sliced_at,b.batch_id)`;
+// Остановка итерации из админки (план 2026-12-02, задача 5). Жалобы
+// возвращаются в накопитель и уйдут в следующую итерацию, сама итерация
+// закрывается как cancelled. Правило то же, что у службы на хосте
+// (tools/bug-batch.mjs): отменять можно только отрезанную итерацию — в работе
+// и после вливания откат уже небезопасен. Порядок блокировок — жалобы, потом
+// строка итерации: так же делает служба на хосте, иначе две отмены одной пачки
+// могли бы встать вклиньями друг в друга.
+async function cancelBatchOperation(client,uid,actor,op){
+  const rows=(await client.query(
+    `SELECT report_id,group_id,message FROM bug_reports
+      WHERE workspace_id=$1 AND batch_id=$2 ORDER BY created_at,report_id FOR UPDATE`,[WS,op.batchId])).rows;
+  // Статус проверяется тем же UPDATE: между проверкой и записью итерацию мог
+  // остановить кто-то ещё, и второй раз отменять уже нечего.
+  const cancelled=await client.query(
+    `UPDATE bug_batches SET status='cancelled',finished_at=now(),note=$3
+      WHERE workspace_id=$1 AND batch_id=$2 AND status='cut' RETURNING batch_id`,
+    [WS,op.batchId,op.note||null]);
+  if(!cancelled.rowCount){
+    const batch=(await client.query('SELECT status FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',
+      [WS,op.batchId])).rows[0];
+    if(!batch)throw fail('bug-batch-not-found',409);
+    throw fail('bug-batch-not-cancellable',409);
+  }
+  const batchNumber=Number((await client.query(BATCH_NUMBER,[WS,op.batchId])).rows[0].n);
+  const released=await client.query(
+    'UPDATE bug_reports SET batch_id=NULL,updated_at=now() WHERE workspace_id=$1 AND batch_id=$2',[WS,op.batchId]);
+  const numbers=await reportNumbers(client,rows.map(row=>row.report_id));
+  // Событие — по ведущей жалобе каждой задачи: лента показывает, кого именно
+  // коснулась отмена, и не раздувается десятком одинаковых строк. Событие без
+  // report_id лента жалобы не показала бы, поэтому пишем на конкретную жалобу.
+  const leads=new Map();
+  for(const [index,row] of rows.entries()){
+    const key=row.group_id||row.report_id;
+    if(!leads.has(key))leads.set(key,{row,number:numbers[index]});
+  }
+  const detail=op.note?`Итерация №${batchNumber} · ${op.note}`:`Итерация №${batchNumber}`;
+  for(const lead of leads.values()){
+    await recordBugEvent(client,{reportId:lead.row.report_id,reportNumber:lead.number,
+      reportTitle:shortMessage(lead.row.message),kind:'batch_cancelled',
+      title:'Итерация остановлена, жалоба вернулась в очередь',detail,actorUid:uid,actorName:actor.display_name});
+  }
+  return {batchId:op.batchId,status:'cancelled',number:batchNumber,
+    released:Number(released.rowCount??0)};
+}
+// «Добавить срочную»: готовая жалоба вне итерации входит в открытую итерацию.
+// Числа итерации пересчитываются по факту — лента не должна врать о составе.
+async function addToBatchOperation(client,uid,actor,op){
+  const batch=(await client.query('SELECT status FROM bug_batches WHERE workspace_id=$1 AND batch_id=$2',
+    [WS,op.batchId])).rows[0];
+  if(!batch)throw fail('bug-batch-not-found',409);
+  // После старта работы задачи уже разложены по агентам: новая жалоба попала
+  // бы в пустоту, поэтому добавлять можно только в отрезанную итерацию.
+  if(batch.status!=='cut')throw fail('bug-batch-closed',409);
+  const report=(await client.query('SELECT * FROM bug_reports WHERE workspace_id=$1 AND report_id=$2 FOR UPDATE',
+    [WS,op.reportId])).rows[0];
+  if(!report)throw fail('bug-report-not-found',409);
+  // В итерацию берём только готовую к работе жалобу: проверенную, не архивную
+  // и ещё не занятую другой итерацией.
+  if(report.status!=='checked'||report.batch_id||report.archived_at)throw fail('bug-report-not-ready',409);
+  await client.query('UPDATE bug_reports SET batch_id=$3,updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
+    [WS,op.reportId,op.batchId]);
+  // Задача — группа жалоб или одиночная жалоба: считаем уникальные group_id
+  // плюс одиночек (у них вместо группы ключ — свой report_id).
+  const counts=(await client.query(
+    `SELECT count(*)::int AS reports,count(DISTINCT coalesce(group_id,report_id))::int AS tasks
+       FROM bug_reports WHERE workspace_id=$1 AND batch_id=$2`,[WS,op.batchId])).rows[0];
+  // Числа пишутся тем же условием «итерация ещё отрезана»: если её успели
+  // остановить, жалоба не должна остаться в закрытой пачке.
+  const updated=await client.query(
+    `UPDATE bug_batches SET report_count=$3,task_count=$4
+      WHERE workspace_id=$1 AND batch_id=$2 AND status='cut' RETURNING batch_id`,
+    [WS,op.batchId,Number(counts.reports),Number(counts.tasks)]);
+  if(!updated.rowCount)throw fail('bug-batch-closed',409);
+  const batchNumber=Number((await client.query(BATCH_NUMBER,[WS,op.batchId])).rows[0].n);
+  const number=Number((await client.query(NUMBER_QUERY,[WS,op.reportId])).rows[0].n);
+  await recordBugEvent(client,{reportId:op.reportId,reportNumber:number,
+    reportTitle:shortMessage(report.message),kind:'batch_added',
+    title:'Жалоба добавлена в итерацию',detail:`Итерация №${batchNumber}`,actorUid:uid,actorName:actor.display_name});
+  return {batchId:op.batchId,reportId:op.reportId,number,batchNumber,
+    reportCount:Number(counts.reports),taskCount:Number(counts.tasks)};
 }
 
 export async function bugOperation(pool,uid,input){
@@ -394,6 +492,19 @@ export async function bugOperation(pool,uid,input){
       if(!old||old.uid!==uid||old.request_hash!==hash)throw fail('operation-id-reused',409);
       await client.query('COMMIT');
       return {...old.result,replayed:true};
+    }
+    // Итерация пачки — отдельная ветка: у неё своя цель (сама пачка), и
+    // загружать жалобу как обязательную нельзя — у «Остановить» её в запросе
+    // может не быть вовсе.
+    if(op.type==='bug.batchCancel'||op.type==='bug.batchAdd'){
+      const result=op.type==='bug.batchCancel'
+        ?await cancelBatchOperation(client,uid,actor,op)
+        :await addToBatchOperation(client,uid,actor,op);
+      const batchReceipt={outcome:'confirmed',operationId:op.id,result};
+      await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',
+        [op.id,JSON.stringify(batchReceipt)]);
+      await client.query('COMMIT');
+      return batchReceipt;
     }
     const target=(await client.query('SELECT * FROM bug_reports WHERE workspace_id=$1 AND report_id=$2 FOR UPDATE',[WS,op.reportId])).rows[0];
     if(!target)throw fail('bug-report-not-found',409);

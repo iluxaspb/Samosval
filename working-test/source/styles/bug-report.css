@@ -177,6 +177,32 @@ body.tabel-open .bug-report-fab {
 .bug-admin-batch__status.is-done { color: var(--success); }
 .bug-admin-batch__status.is-cancelled { color: var(--muted); }
 .bug-admin-batch__hint { padding: 0 2px 6px; font-size: 11px; line-height: 1.35; color: var(--warning); }
+/* Действия над итерацией (план 2026-12-02, задача 5): «Остановить» и
+   «Добавить срочную». Высота не меньше 48 px — по ним нажимают пальцем на
+   телефоне (правило interaction-target-size). Цвета только из токенов темы. */
+.bug-admin-batch__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 2px 8px;
+}
+.bug-admin-batch__actions .bug-admin-batch__act {
+  flex: 1 1 140px;
+  min-height: 48px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+/* Выбор «срочной» жалобы: список и кнопка в одну строку, на узком экране
+   список переносится и занимает всю ширину. */
+.bug-admin-batch__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 2px 8px;
+}
+.bug-admin-batch__add .bug-admin-select { flex: 1 1 160px; min-height: 48px; }
+.bug-admin-batch__add .bug-admin-batch__act { flex: 0 0 auto; min-height: 48px; }
 .bug-admin-batch__tasks {
   display: flex;
   flex-direction: column;

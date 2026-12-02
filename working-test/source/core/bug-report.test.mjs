@@ -502,3 +502,55 @@ test('лента итераций: статусы итерации и задач
   assert.match(html, /сбой/, 'задача «сбой»');
   assert.doesNotMatch(html, />done<|>cancelled<|>failed</, 'машинные коды не показываются');
 });
+
+// Действия над итерацией (план 2026-12-02, задача 5). Пока открыто окно
+// отмены, владелец может остановить итерацию или добавить в неё срочную
+// жалобу. Кнопки есть только у итерации в статусе cut: закрытую пачку не
+// останавливают и не дополняют.
+test('итерация: у окна отмены есть «Остановить» и «Добавить срочную»', () => {
+  const html = admin.SamosvalBugAdmin.batchesHtml([
+    { batchId: 'bat_cut', number: 5, status: 'cut',
+      slicedAt: Date.parse('2026-12-02T12:40:00'), cancelUntil: Date.parse('2026-12-02T12:43:00'),
+      reportCount: 1, taskCount: 1,
+      tasks: [{ key: null, lead_number: 12, element: 'кнопка выхода', status: 'queued', members: [{ number: 12 }] }] },
+    { batchId: 'bat_done', number: 4, status: 'done',
+      slicedAt: Date.parse('2026-12-02T12:10:00'), reportCount: 1, taskCount: 1,
+      tasks: [{ key: null, lead_number: 3, element: 'Табель', status: 'done', members: [{ number: 3 }] }] }
+  ], [{ reportId: 'bug_' + 'a1'.repeat(16), number: 12, message: 'Не закрывается смена',
+    element: 'кнопка выхода', category: 'bug' }]);
+  assert.match(html, /data-batch-cancel="bat_cut"/, 'кнопка остановки итерации');
+  assert.match(html, /Остановить</, 'подпись остановки по-русски');
+  assert.match(html, /data-batch-add="bat_cut"/, 'кнопка добавления срочной жалобы');
+  assert.match(html, /Добавить срочную/, 'подпись добавления по-русски');
+  assert.doesNotMatch(html, /data-batch-cancel="bat_done"/, 'у закрытой итерации остановки нет');
+  assert.doesNotMatch(html, /data-batch-add="bat_done"/, 'у закрытой итерации добавления нет');
+});
+
+test('итерация: действия уходят своими операциями и с подтверждением', () => {
+  // Остановка — критическое действие: сначала окно подтверждения ask(),
+  // потом операция bug.batchCancel с номером итерации в вопросе.
+  assert.match(adminSource, /ask\('Остановить итерацию №' \+ number \+ '\?/,
+    'остановка спрашивает подтверждение');
+  assert.match(adminSource, /operation\('bug\.batchCancel', \{ batchId: batchId, note: '' \}, 'Итерация остановлена'\)/,
+    'остановка отправляет bug.batchCancel');
+  // Добавление: без готовых жалоб форма не открывается, а выбранная жалоба
+  // уходит в bug.batchAdd с идентификатором пачки и жалобы.
+  assert.match(adminSource, /toast\('Нет готовых жалоб вне итерации'\)/,
+    'пустой список готовых жалоб объяснён владельцу');
+  assert.match(adminSource, /operation\('bug\.batchAdd', \{ batchId: batchId, reportId: reportId \}/,
+    'добавление отправляет bug.batchAdd');
+  assert.match(adminSource, /data-batch-pending/, 'выбор готовой жалобы есть в разметке');
+  assert.match(adminSource, /data-batch-add-run/, 'кнопка «Добавить» есть в разметке');
+  // После действия лента перерисовывается: operation() заканчивается load().
+  assert.match(adminSource, /async function operation\(type, payload, okText\)[\s\S]*?await load\(\);/,
+    'после операции лента перечитывается');
+});
+
+test('итерация: кнопки действий не меньше 48 px и на токенах темы', () => {
+  assert.match(css, /\.bug-admin-batch__actions \.bug-admin-batch__act\s*\{[^}]*min-height:\s*48px/,
+    'высота кнопки остановки и добавления — не меньше 48 px');
+  assert.match(css, /\.bug-admin-batch__add \.bug-admin-select\s*\{[^}]*min-height:\s*48px/,
+    'список готовых жалоб — цель не меньше 48 px');
+  assert.doesNotMatch(css, /\.bug-admin-batch__act[^{]*\{[^}]*background:\s*#/,
+    'цвет кнопок берётся из токенов темы, а не жёстко');
+});
