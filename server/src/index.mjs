@@ -513,6 +513,9 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       res.writeHead(200,{
         'Content-Type':meta.mime,
         'Content-Length':file.size,
+        // Содержимое пришло от пользователя: браузер не должен угадывать тип
+        // по байтам и превращать файл в страницу.
+        'X-Content-Type-Options':'nosniff',
         // Содержимое адресуется sha256 и не меняется: кэш безопасен.
         'Cache-Control':'private, max-age=86400',
         'Content-Disposition':disposition+"; filename*=UTF-8''"+encodeURIComponent(meta.name),

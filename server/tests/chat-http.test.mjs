@@ -96,6 +96,8 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   assert.equal(downloaded.status,200);
   assert.equal(downloaded.headers.get('content-type'),'image/png');
   assert.match(downloaded.headers.get('content-disposition'),/^inline;/);
+  // Тип не угадывается браузером: содержимое пришло от пользователя.
+  assert.equal(downloaded.headers.get('x-content-type-options'),'nosniff');
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),data);
   const asAttachment=await api('master','GET','/api/v1/chat/files/'+attachmentId+'?download=1');
   assert.match(asAttachment.headers.get('content-disposition'),/^attachment;/);
