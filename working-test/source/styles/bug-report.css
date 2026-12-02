@@ -125,6 +125,98 @@ body.tabel-open .bug-report-fab {
    перекрывает список — сеть пропала, а прочитанное остаётся на экране. */
 .bug-admin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bug-admin-offline { font-size: 11px; font-weight: 600; color: var(--danger); }
+/* Лента итераций пачечной обработки (план 2026-12-02, задача 3): плотный
+   список, а не набор плиток. Итерации разделяет одна тонкая линия: рамка
+   вокруг каждой строки превратила бы ленту в «карточную груду» и съела бы
+   экран 393 px. Нажатие по заголовку раскрывает задачи. */
+.bug-admin-batches { display: flex; flex-direction: column; min-width: 0; }
+.bug-admin-batch { min-width: 0; }
+.bug-admin-batch + .bug-admin-batch { border-top: 1px solid var(--border); }
+.bug-admin-batch__head {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bug-admin-batch__head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-admin-batch__head:active { background: var(--card); }
+/* Наведение — только там, где есть мышь: на телефоне оно не должно быть
+   единственным способом увидеть, что строка раскрывается. */
+@media (hover: hover) {
+  .bug-admin-batch__head:hover { background: var(--card); }
+}
+.bug-admin-batch__title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bug-admin-batch__chevron { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
+/* Статус итерации: цвет только для смысла — окно отмены, работа, готово.
+   Метка — отдельная пилюля на фоне карточки: на узком экране она переносится
+   целиком и читается как состояние, а не как хвост заголовка. Новых цветов
+   нет: фон и рамка из токенов темы. */
+.bug-admin-batch__status {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--card);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bug-admin-batch__status.is-cut { color: var(--warning); }
+.bug-admin-batch__status.is-running,
+.bug-admin-batch__status.is-integrating { color: var(--primary); }
+.bug-admin-batch__status.is-done { color: var(--success); }
+.bug-admin-batch__status.is-cancelled { color: var(--muted); }
+.bug-admin-batch__hint { padding: 0 2px 6px; font-size: 11px; line-height: 1.35; color: var(--warning); }
+.bug-admin-batch__tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 8px 12px;
+  min-width: 0;
+}
+/* Задача — одна строка: имя элемента слева, склейка номеров и статус справа.
+   Длинное имя обрезается многоточием (полный текст — в title), поэтому числа
+   «№4 + №11» и статус никогда не ломают строку на узком экране. */
+.bug-admin-batch__task {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.bug-admin-batch__element {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bug-admin-batch__numbers {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bug-admin-batch__state { flex: 0 0 auto; font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.bug-admin-batch__state.is-running { color: var(--primary); }
+.bug-admin-batch__state.is-queued { color: var(--warning); }
+.bug-admin-batch__state.is-waiting { color: var(--muted); }
+.bug-admin-batch__state.is-done { color: var(--success); }
+.bug-admin-batch__state.is-failed { color: var(--danger); }
 /* Лента событий «Ход работы»: свежие сверху, время ЧЧ:ММ слева. */
 .bug-events { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bug-events-filters { margin-top: 2px; }

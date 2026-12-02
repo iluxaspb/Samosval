@@ -40,6 +40,15 @@
     confirmed: 'подтверждается', likely: 'скорее да', unclear: 'непонятно', not_reproduced: 'не повторилось'
   });
   const SEVERITY_LABELS = Object.freeze({ low: 'низкая', medium: 'средняя', high: 'высокая' });
+  // Итерации пачечной обработки (план 2026-12-02, задача 3): владелец видит,
+  // что склеилось в задачу и на каком шаге итерация. Подписи — по-русски,
+  // машинные коды остаются в данных.
+  const BATCH_STATUS_LABELS = Object.freeze({
+    cut: 'окно отмены', running: 'в работе', integrating: 'сливается', done: 'готово', cancelled: 'отменена'
+  });
+  const BATCH_TASK_LABELS = Object.freeze({
+    running: 'агент работает', queued: 'в очереди', waiting: 'ждёт', done: 'готово', failed: 'сбой'
+  });
 
   let timer = null;
   let badgeTimer = null;
@@ -53,8 +62,11 @@
   // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
   // чтобы владелец читал то, что уже загружено, а не пустой экран.
   let offline = false;
-  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null };
+  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null, batches: [] };
   const expanded = new Set();
+  // Раскрытие итераций: последняя (первая в списке) открыта сразу, остальные
+  // свёрнуты. Здесь только то, что владелец переключил руками.
+  const batchOpen = new Map();
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
   let editor = { reportId: '', kind: '', value: 3 };
 
@@ -154,6 +166,16 @@
     return 'жалоб';
   }
 
+  // Слово «задача» в нужном числе: «1 задача → 2 задачи», а не «1 задач».
+  function tasksWord(count) {
+    const tens = count % 100;
+    const ones = count % 10;
+    if (tens >= 11 && tens <= 14) return 'задач';
+    if (ones === 1) return 'задача';
+    if (ones >= 2 && ones <= 4) return 'задачи';
+    return 'задач';
+  }
+
   // Подпись группы у кнопки: «Запустить (3 жалобы)». У одиночной жалобы
   // подпись остаётся прежней — счётчика нет.
   function groupSuffix(group) {
@@ -233,14 +255,20 @@
     if (loading || !isAdmin()) return;
     loading = true;
     try {
-      const payload = await api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) +
-        '&category=' + encodeURIComponent(categoryFilter) + '&limit=100');
+      // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
+      // нет таблицы), список жалоб всё равно обязан загрузиться.
+      const [payload, batches] = await Promise.all([
+        api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) +
+          '&category=' + encodeURIComponent(categoryFilter) + '&limit=100'),
+        loadBatches()
+      ]);
       data = {
         worker: payload.worker || null,
         counts: payload.counts || {},
         categories: payload.categories || {},
         reports: Array.isArray(payload.reports) ? payload.reports : [],
-        stats: payload.stats || null
+        stats: payload.stats || null,
+        batches: batches
       };
       offline = false;
       paint();
@@ -253,6 +281,16 @@
       if (hasPainted()) markOffline(); else paintFailure(error);
     } finally {
       loading = false;
+    }
+  }
+
+  // Итерации пачек. Сбой запроса не должен ломать админку: лента просто пустая.
+  async function loadBatches() {
+    try {
+      const payload = await api('GET', '/api/v1/bugs/batches?limit=10');
+      return Array.isArray(payload && payload.batches) ? payload.batches : [];
+    } catch (error) {
+      return [];
     }
   }
 
@@ -309,6 +347,75 @@
       text: minutes === null ? 'Проверка остановлена' : 'Проверка остановлена ' + minutes + ' мин назад',
       down: true
     };
+  }
+
+  // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
+  // отмены». Номер и время дают владельцу привязку ко времени, а не к id.
+  // Статус — отдельной меткой: цвет несёт смысл (окно отмены, готово), а сам
+  // заголовок остаётся обычным текстом. Числа держим вместе со словами
+  // неразрывным пробелом: иначе на 320 px «→ 2» уезжает от «задачи».
+  function batchTitleHtml(batch) {
+    const number = Number(batch && batch.number) || 0;
+    const sliced = timeOf(batch && batch.slicedAt);
+    const reports = Number(batch && batch.reportCount) || 0;
+    const tasks = Number(batch && batch.taskCount) || 0;
+    const status = String(batch && batch.status || '');
+    const label = BATCH_STATUS_LABELS[status] || status;
+    return '<span class="bug-admin-batch__title">Итерация №' + number +
+      ' · срез ' + esc(sliced ? hhmm(sliced) : '—') +
+      ' · ' + reports + '\u00a0' + reportsWord(reports) +
+      ' → ' + tasks + '\u00a0' + tasksWord(tasks) +
+      ' · <span class="bug-admin-batch__status is-' + esc(status) + '">' + esc(label) + '</span></span>';
+  }
+
+  // Задача итерации: элемент карты, склеенные номера жалоб и живой статус.
+  // «[№4 + №11]» — это одна задача из двух жалоб, а не две строки. Длинное имя
+  // элемента обрезается многоточием, а не ломает строку: полный текст остаётся
+  // в подсказке при наведении.
+  function batchTaskHtml(task) {
+    const element = String(task && task.element || '').trim() || 'Задача';
+    const members = (Array.isArray(task && task.members) ? task.members : [])
+      .filter(member => member && Number(member.number) > 0);
+    const numbers = members.map(member => '№' + Number(member.number)).join(' + ');
+    const status = String(task && task.status || '');
+    const label = BATCH_TASK_LABELS[status] || status;
+    return '<div class="bug-admin-batch__task">' +
+      '<span class="bug-admin-batch__element" title="' + esc(element) + '">' + esc(element) + '</span>' +
+      (numbers ? '<span class="bug-admin-batch__numbers">[' + esc(numbers) + ']</span>' : '') +
+      '<span class="bug-admin-batch__state is-' + esc(status) + '">' + esc(label) + '</span>' +
+      '</div>';
+  }
+
+  // Лента итераций пачечной обработки (план 2026-12-02, задача 3). Владелец
+  // должен видеть, что склеилось в задачу, сколько задач и на каком шаге
+  // итерация: без этого пачка — чёрный ящик. Это плотный список: итерации
+  // разделяет одна тонкая линия, а не рамка вокруг каждой. Итераций нет —
+  // пустая строка: место в списке не занимаем.
+  function batchesHtml(batches) {
+    const list = Array.isArray(batches) ? batches : [];
+    if (!list.length) return '';
+    return '<div class="bug-admin-batches">' + list.map((batch, index) => {
+      const id = String(batch && batch.batchId || '');
+      // Последняя (первая в списке) раскрыта сразу, остальные свёрнуты.
+      const open = batchOpen.has(id) ? batchOpen.get(id) : index === 0;
+      const status = String(batch && batch.status || '');
+      const tasks = (Array.isArray(batch && batch.tasks) ? batch.tasks : []).map(batchTaskHtml).join('');
+      // Окно отмены: пока оно открыто, итерацию можно остановить. Кнопки —
+      // в задаче 5, здесь только честная подпись до какого времени.
+      const cancel = status === 'cut' ? timeOf(batch && batch.cancelUntil) : 0;
+      const hint = cancel
+        ? '<div class="bug-admin-batch__hint">можно остановить до ' + esc(hhmm(cancel)) + '</div>'
+        : '';
+      return '<div class="bug-admin-batch' + (status === 'cut' ? ' is-cut' : '') + '">' +
+        '<button type="button" class="bug-admin-batch__head" data-batch-toggle="' + esc(id) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '">' +
+        batchTitleHtml(batch) +
+        '<span class="bug-admin-batch__chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '</button>' + hint +
+        (open ? '<div class="bug-admin-batch__tasks">' +
+          (tasks || '<div class="bug-admin-note">Задач пока нет.</div>') + '</div>' : '') +
+        '</div>';
+    }).join('') + '</div>';
   }
 
   function countsHtml(counts) {
@@ -858,6 +965,7 @@
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
+      batchesHtml(data.batches) +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
@@ -1037,6 +1145,19 @@
         paint();
         return;
       }
+      // Раскрытие итерации: последняя открыта сразу, остальные по нажатию.
+      // После перерисовки возвращаем фокус на тот же заголовок, иначе работа
+      // с клавиатуры обрывается на первом нажатии.
+      const batchToggle = target.closest('[data-batch-toggle]');
+      if (batchToggle) {
+        const id = batchToggle.dataset.batchToggle;
+        const open = batchToggle.getAttribute('aria-expanded') === 'true';
+        batchOpen.set(id, !open);
+        paint();
+        const again = document.querySelector('[data-batch-toggle="' + id + '"]');
+        if (again) again.focus();
+        return;
+      }
       if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
       const categoryButton = target.closest('[data-bug-category]');
       if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
@@ -1148,6 +1269,9 @@
     // Какие кнопки карточка предложит: по ним проверяется, что админка не
     // обещает действие, которое сервер отклонит (жалоба №10).
     actionKinds: actionKinds,
-    newOperationId: newOperationId
+    newOperationId: newOperationId,
+    // Лента итераций: по ней проверяется, что владелец видит склейку жалоб и
+    // задачи пачки (юнит-тест рисует её без DOM).
+    batchesHtml: batchesHtml
   });
 })(typeof window !== 'undefined' ? window : globalThis);

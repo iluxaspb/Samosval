@@ -26,7 +26,7 @@ import { startShiftOperation } from './shift-start.mjs';
 import { readCatalog, submitControl } from './control-store.mjs';
 import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
-import {submitBugReport,readBugReports,bugOperation} from './bug-store.mjs';
+import {submitBugReport,readBugReports,readBatches,bugOperation} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
 import {readGames,submitGame,loadGamesSnapshot,gamesText} from './game-store.mjs';
@@ -414,6 +414,14 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readBugEvents(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
     catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] events failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Лента итераций пачечной обработки (план 2026-12-02, задача 3): что
+  // склеилось в задачу, сколько их и на каком шаге каждая итерация. Только
+  // администратор — это проверяет сам readBatches.
+  if(path==='/api/v1/bugs/batches'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await readBatches(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500)console.error('[bug-api] batches failed',e?.code||e?.name||'unknown');return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   if(path==='/api/v1/games'&&['GET','POST'].includes(req.method)){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});

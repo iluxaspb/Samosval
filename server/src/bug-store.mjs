@@ -294,6 +294,94 @@ export async function readBugReports(pool,uid,query={}){
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// Лента итераций пачечной обработки (план docs/superpowers/plans/2026-12-02-bug-batch-processing.md,
+// задача 3). Владелец должен видеть, что склеилось в одну задачу, сколько их и
+// на каком шаге каждая итерация: без этого пачка — чёрный ящик.
+// Номер итерации не хранится в таблице (см. миграцию 048): это её место по
+// времени среза, как у жалоб — место по created_at.
+export async function readBatches(pool,uid,query={}){
+  const rawLimit=Number(query.limit);
+  // Лента короткая: владельцу нужны последние итерации, а не вся история.
+  const limit=Number.isInteger(rawLimit)&&rawLimit>0?Math.min(rawLimit,50):10;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const actor=await profile(client,uid);
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    // Свежие сверху: номер считается по времени среза и id, чтобы две итерации
+    // одного мгновения не переставлялись между запросами.
+    const rows=(await client.query(
+      `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.sliced_at, b.batch_id) AS number
+                        FROM bug_batches b WHERE b.workspace_id=$1) t
+        ORDER BY number DESC LIMIT $2`,[WS,limit])).rows;
+    const ids=rows.map(row=>row.batch_id);
+    // Жалобы итераций одним запросом: номер жалобы — её место в общем списке,
+    // как в карточке, поэтому задача подписана «№4 + №11», а не сырыми id.
+    const reports=ids.length?(await client.query(
+      `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
+                        FROM bug_reports b WHERE b.workspace_id=$1) t
+        WHERE batch_id=ANY($2::text[]) ORDER BY number`,[WS,ids])).rows:[];
+    // Задачи: группа жалоб — одна задача. Одиночная жалоба — своя задача с
+    // ключом null: склеивать её не с чем, но в ленте она тоже видна.
+    const tasksOf=new Map(ids.map(id=>[id,new Map()]));
+    for(const report of reports){
+      const tasks=tasksOf.get(report.batch_id);
+      if(!tasks)continue;
+      const mapKey=report.group_id||report.report_id;
+      const task=tasks.get(mapKey)||{key:report.group_id||null,lead:report,members:[]};
+      task.members.push(report);
+      // Ведущая — самая старая жалоба задачи: по ней берётся элемент карты.
+      if(Number(report.number)<Number(task.lead.number))task.lead=report;
+      tasks.set(mapKey,task);
+    }
+    // Человеческое имя элемента — из разбора ведущей жалобы. Если разбор его не
+    // дал, показываем экран: «Задача» без пояснения владельцу ничего не скажет.
+    const elementOf=report=>{
+      const diagnosis=report.diagnosis&&typeof report.diagnosis==='object'?report.diagnosis:null;
+      const understanding=diagnosis&&diagnosis.understanding&&typeof diagnosis.understanding==='object'
+        ?diagnosis.understanding:null;
+      const name=understanding?String(understanding.name||'').trim():'';
+      if(name)return name;
+      return String(report.screen_title||'').trim()||String(report.screen||'').trim()||null;
+    };
+    // Состояние задачи для ленты: работает ли агент, ждёт ли очереди, готово ли.
+    // Статус считается по всем участникам: одна жалоба в сбое — сбой задачи.
+    const taskStatus=(task,batch)=>{
+      const states=task.members.map(member=>String(member.work_state||''));
+      const statuses=task.members.map(member=>String(member.status||''));
+      if(states.includes('running'))return 'running';
+      if(batch.status==='cut'||batch.status==='running')return 'queued';
+      if(statuses.every((status,index)=>status==='ready'||status==='released'||states[index]==='done'))return 'done';
+      if(states.includes('failed'))return 'failed';
+      return 'waiting';
+    };
+    const batches=rows.map(row=>{
+      const tasks=[...tasksOf.get(row.batch_id).values()].map(task=>({
+        key:task.key,
+        lead_number:Number(task.lead.number),
+        element:elementOf(task.lead),
+        status:taskStatus(task,row),
+        members:task.members.map(member=>({number:Number(member.number),author_name:member.author_name,
+          status:member.status,category:member.category||null,work_state:member.work_state||null}))
+      })).sort((a,b)=>a.lead_number-b.lead_number);
+      // Числа в строке итерации могут отставать (жалоба ушла в архив, срез
+      // ещё не пересчитал): если в строке ноль, считаем по факту — лента не врёт.
+      const own=reports.filter(report=>report.batch_id===row.batch_id);
+      return {batchId:row.batch_id,number:Number(row.number),status:row.status,
+        slicedAt:row.sliced_at?new Date(row.sliced_at).getTime():null,
+        cancelUntil:row.cancel_until?new Date(row.cancel_until).getTime():null,
+        startedAt:row.started_at?new Date(row.started_at).getTime():null,
+        finishedAt:row.finished_at?new Date(row.finished_at).getTime():null,
+        reportCount:Number(row.report_count)||own.length,
+        taskCount:Number(row.task_count)||tasks.length,
+        agentCount:Number(row.agent_count)||0,
+        note:row.note||null,tasks};
+    });
+    await client.query('COMMIT');
+    return {format:'samosval-bug-batches',version:1,batches};
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 export async function bugOperation(pool,uid,input){
   const op=normalizeBugOperation(input),hash=createHash('sha256').update(JSON.stringify(op)).digest('hex'),client=await pool.connect();
   try{

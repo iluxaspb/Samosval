@@ -448,3 +448,57 @@ test('кнопка 🐞 лежит выше слоя табеля и не зак
   assert.match(reportSource, /new MutationObserver\(syncTabelLayer\)/,
     'слой табеля появляется асинхронно — следим наблюдателем, а не по клику');
 });
+
+// Прозрачность пачечной обработки (план 2026-12-02, задача 3). Главное
+// требование владельца: в админке видно итерации, их задачи и склейку жалоб
+// «№4 + №11». Рисуем ленту без DOM — как и остальные помощники админки.
+test('лента итераций: заголовок с жалобами и задачами, склейка и статусы', () => {
+  const html = admin.SamosvalBugAdmin.batchesHtml([
+    {
+      batchId: 'bat_1', number: 3, status: 'cut',
+      slicedAt: Date.parse('2026-12-02T12:40:00'), cancelUntil: Date.parse('2026-12-02T12:43:00'),
+      reportCount: 3, taskCount: 2,
+      tasks: [
+        { key: 'grp_1', lead_number: 4, element: 'строка состояния', status: 'queued',
+          members: [{ number: 4 }, { number: 11 }] },
+        { key: null, lead_number: 12, element: 'Линия', status: 'running', members: [{ number: 12 }] }
+      ]
+    },
+    { batchId: 'bat_0', number: 2, status: 'done', reportCount: 1, taskCount: 1,
+      slicedAt: Date.parse('2026-12-02T12:10:00'), cancelUntil: null,
+      tasks: [{ key: null, lead_number: 1, element: 'Табель', status: 'done', members: [{ number: 1 }] }] }
+  ]);
+  assert.match(html, /Итерация №3/, 'номер итерации');
+  assert.match(html, /срез 12:40/, 'время среза');
+  // Числа держатся со словами неразрывным пробелом — проверяем оба вида.
+  assert.match(html, /3[\s\u00a0]жалобы → 2[\s\u00a0]задачи/, 'число жалоб и задач');
+  assert.match(html, /окно отмены/, 'статус итерации по-русски');
+  assert.match(html, /№4 \+ №11/, 'склейка жалоб в одну задачу');
+  assert.match(html, /title="строка состояния"/, 'полное имя элемента доступно в подсказке');
+  assert.match(html, /строка состояния/, 'элемент карты у задачи');
+  assert.match(html, /в очереди/, 'статус задачи по-русски');
+  assert.match(html, /агент работает/, 'живой статус задачи');
+  assert.match(html, /можно остановить до 12:43/, 'окно отмены подписано временем');
+  assert.match(html, /data-batch-toggle="bat_1"/, 'итерация раскрывается кнопкой');
+  assert.equal((html.match(/aria-expanded="true"/g) || []).length, 1,
+    'раскрыта только последняя итерация, остальные свёрнуты');
+});
+
+test('лента итераций: пустой список ничего не рисует', () => {
+  assert.equal(admin.SamosvalBugAdmin.batchesHtml([]), '');
+  assert.equal(admin.SamosvalBugAdmin.batchesHtml(null), '');
+});
+
+test('лента итераций: статусы итерации и задачи — по-русски', () => {
+  const html = admin.SamosvalBugAdmin.batchesHtml([
+    { batchId: 'bat_2', number: 2, status: 'done', reportCount: 1, taskCount: 1,
+      slicedAt: Date.parse('2026-12-02T12:00:00'),
+      tasks: [{ key: null, lead_number: 1, element: 'Табель', status: 'failed', members: [{ number: 1 }] }] },
+    { batchId: 'bat_1', number: 1, status: 'cancelled', reportCount: 0, taskCount: 0,
+      slicedAt: Date.parse('2026-12-02T11:30:00'), tasks: [] }
+  ]);
+  assert.match(html, />готово</, 'итерация «готово»');
+  assert.match(html, /отменена/, 'итерация «отменена»');
+  assert.match(html, /сбой/, 'задача «сбой»');
+  assert.doesNotMatch(html, />done<|>cancelled<|>failed</, 'машинные коды не показываются');
+});
