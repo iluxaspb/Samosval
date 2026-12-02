@@ -112,7 +112,11 @@ async function deliver(pool,rows,payload){
         // Пять неудач подряд — подписка мертва, не копим её навсегда.
         await pool.query('DELETE FROM chat_push_subscriptions WHERE subscription_id=$1 AND failures>=5',[row.subscription_id]).catch(()=>{});
       }
-      console.error('[chat-push] delivery failed',status||error?.code||'unknown');
+      // В журнал — только хост push-сервиса и код: сам endpoint и ключи
+      // подписки в логи не попадают.
+      let host='?';
+      try{host=new URL(row.endpoint).host;}catch{}
+      console.error('[chat-push] delivery failed',status||error?.code||'unknown',host);
     }
   };
   let timer;
@@ -138,10 +142,12 @@ export async function deliverChatPush(pool,message){
 }
 
 export async function sendTestPush(pool,uid){
-  if(!pushConfigured())return {sent:0,failed:0};
+  if(!pushConfigured())return {sent:0,failed:0,removed:0};
   const rows=(await pool.query(
     'SELECT subscription_id,endpoint,p256dh,auth FROM chat_push_subscriptions WHERE workspace_id=$1 AND uid=$2',
     [WS,uid])).rows;
   const result=await deliver(pool,rows,payloadOf('Чат','Проверка уведомлений'));
-  return {sent:result.sent,failed:result.failed};
+  // removed важен клиенту: подписка могла умереть (410), и тогда «отправлено»
+  // без единой доставки — ложь. Клиент по этому полю включает подписку заново.
+  return {sent:result.sent,failed:result.failed,removed:result.removed};
 }

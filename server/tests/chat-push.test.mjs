@@ -23,7 +23,7 @@ test('chat-push: без ключей выключен, с ключами раб�
   // Без ключей пул даже не нужен: рассылка сразу возвращает нули.
   const unused={query:()=>{throw new Error('база не должна запрашиваться');}};
   assert.deepEqual(await deliverChatPush(unused,{authorUid:'a',authorName:'A',body:'текст'}),{sent:0,failed:0,removed:0});
-  assert.deepEqual(await sendTestPush(unused,'a'),{sent:0,failed:0});
+  assert.deepEqual(await sendTestPush(unused,'a'),{sent:0,failed:0,removed:0});
 
   const keys=generateVAPIDKeys();
   process.env.CHAT_VAPID_PUBLIC_KEY=keys.publicKey;
@@ -48,6 +48,17 @@ test('chat-push: без ключей выключен, с ключами раб�
   assert.equal(result.removed,0);
   // Счётчик неудач увеличивается, но подписка с одной ошибкой не удаляется.
   assert.ok(queries.some(item=>/failures=failures\+1/.test(item.sql)));
+
+  // Проверочное уведомление отвечает теми же числами, что и рассылка:
+  // клиент по removed понимает, что подписка умерла, и включает её заново.
+  const testPool={async query(sql){
+    if(sql.startsWith('SELECT subscription_id'))return {rows:[{subscription_id:'sub_2',endpoint:'http://127.0.0.1:1/push',p256dh:'p',auth:'a'}],rowCount:1};
+    return {rows:[],rowCount:0};
+  }};
+  const testResult=await sendTestPush(testPool,'admin');
+  assert.equal(testResult.sent,0);
+  assert.equal(testResult.failed,1);
+  assert.equal(testResult.removed,0);
 
   // Ключи из файла: env пуст, файл задан — push снова настроен.
   clearKeys();

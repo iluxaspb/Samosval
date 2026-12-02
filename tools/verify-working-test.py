@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.26'
+REQUIRED_VERSION = '1.17.27'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -421,6 +421,12 @@ ALLOWED_NEW_FILES = {
     # 1.17.25–1.17.26: описание проекта дополнено тем, как теперь проверяется
     # раскладка чата (полоса смен и выросшая шапка).
     'docs/project-context.md',
+    # 1.17.27: уведомления чата на Android не приходили, хотя кнопка показывала
+    # «включено»: подписка на сервере терялась, а клиент её не восстанавливал.
+    # Правка серверной рассылки (removed в ответе, хост push-сервиса в журнале)
+    # и её теста — это исправление дефекта, а не новая функция.
+    'server/src/chat-push.mjs',
+    'server/tests/chat-push.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

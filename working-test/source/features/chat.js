@@ -761,6 +761,18 @@
 
   // ===================== push =====================
 
+  // Проверочное уведомление: показываем правду сервера, а не «отправлено».
+  // Сервер отвечает, сколько подписок реально приняли push (sent), сколько
+  // умерло (removed) и сколько не принято (failed). Раньше любой ответ 200
+  // означал «отправлено», хотя подписок на сервере могло быть ноль —
+  // дефект живого канала 02.12.2026.
+  async function testPush() {
+    const result = await api('POST', '/api/v1/chat/push', { type: 'test' });
+    const sent = Number(result && result.sent) || 0;
+    const removed = Number(result && result.removed) || 0;
+    return { sent, removed };
+  }
+
   async function onNotify() {
     const push = root.wtChatPush;
     if (!push || typeof push.enable !== 'function') { fail('Уведомления не подключены'); return; }
@@ -769,20 +781,24 @@
     try {
       const state = typeof push.status === 'function' ? push.status() : 'default';
       if (state === 'enabled') {
-        await api('POST', '/api/v1/chat/push', { type: 'test' });
-        toast('Проверочное уведомление отправлено');
+        const result = await testPush();
+        if (result.sent > 0) { toast('Проверочное уведомление отправлено'); return; }
+        // Подписки на сервере нет или она умерла: включаем заново (это заново
+        // регистрирует её на сервере) и пробуем ещё раз.
+        const again = await push.enable();
+        if (again !== 'enabled') { fail(pushFailText(again)); return; }
+        const retry = await testPush();
+        if (retry.sent > 0) { toast('Уведомления включены, проверочное отправлено'); return; }
+        fail('Уведомление не доставлено: подписка не сохранилась на сервере');
         return;
       }
       const result = await push.enable();
       if (result === 'enabled') {
-        toast('Уведомления включены');
-        try { await api('POST', '/api/v1/chat/push', { type: 'test' }); } catch (error) { /* проверка не обязательна */ }
-      } else if (result === 'denied') {
-        fail('Уведомления запрещены в настройках браузера');
-      } else if (result === 'disabled') {
-        fail('Уведомления не настроены на сервере');
-      } else if (result === 'unsupported') {
-        fail('Уведомления недоступны: откройте приложение с экрана «Домой»');
+        const check = await testPush().catch(() => ({ sent: 0, removed: 0 }));
+        if (check.sent > 0) toast('Уведомления включены');
+        else toast('Уведомления включены, но проверка не дошла — попробуйте ещё раз');
+      } else {
+        fail(pushFailText(result));
       }
     } catch (error) {
       if (error && error.code === 'push-disabled') fail('Уведомления не настроены на сервере');
@@ -791,6 +807,13 @@
       if (button) button.disabled = false;
       paintPush();
     }
+  }
+
+  function pushFailText(state) {
+    if (state === 'denied') return 'Уведомления запрещены в настройках браузера';
+    if (state === 'disabled') return 'Уведомления не настроены на сервере';
+    if (state === 'unsupported') return 'Уведомления недоступны: откройте приложение с экрана «Домой»';
+    return 'Уведомления не включились';
   }
 
   // ===================== открытие вкладки =====================

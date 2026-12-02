@@ -169,6 +169,29 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(data && data.title ? String(data.title) : 'Чат', options));
 });
 
+// Браузер сам перевыпустил подписку (Chrome на Android делает это при сбросе
+// push-токена, обновлении профиля, восстановлении данных). Старый endpoint уже
+// мёртв: сервер получит на него 410 и удалит подписку, а телефон продолжит
+// показывать «уведомления включены» и молчать. Поэтому новую подписку сразу
+// отдаём открытым окнам приложения — они зарегистрируют её на сервере. Если
+// окон нет, это сделает ближайшее открытие приложения (chat-push.js
+// регистрирует подписку при каждом открытии вкладки).
+self.addEventListener('pushsubscriptionchange', event => {
+  event.waitUntil((async () => {
+    try {
+      const old = event.oldSubscription;
+      const key = old && old.options && old.options.applicationServerKey;
+      const subscription = event.newSubscription || (key
+        ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+        : null);
+      if (!subscription) return;
+      const body = typeof subscription.toJSON === 'function' ? subscription.toJSON() : subscription;
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) client.postMessage({ type: 'chat-push-resubscribe', subscription: body });
+    } catch (error) { /* подписку восстановит следующее открытие приложения */ }
+  })());
+});
+
 // Нажатие на уведомление: закрыть его, найти уже открытое окно приложения и
 // попросить его переключиться на чат; иначе открыть приложение заново.
 self.addEventListener('notificationclick', event => {

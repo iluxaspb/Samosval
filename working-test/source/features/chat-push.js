@@ -104,6 +104,29 @@
     return typeof subscription.toJSON === 'function' ? subscription.toJSON() : subscription;
   }
 
+  // Подписка браузера годится, только если создана с текущим ключом сервера.
+  // Подписка с чужим (или неизвестным) ключом выглядит рабочей, но push-сервис
+  // отвечает на неё 410 — и уведомления не приходят никогда. Дефект живого
+  // канала 02.12.2026: телефон показывал «включено», на сервере подписок ноль.
+  function sameKey(subscription, base64) {
+    const current = subscription && subscription.options && subscription.options.applicationServerKey;
+    if (!current) return false;
+    let have;
+    try { have = new Uint8Array(current); } catch (error) { return false; }
+    const want = keyBytes(base64);
+    if (have.length !== want.length) return false;
+    let diff = 0;
+    for (let i = 0; i < want.length; i++) diff |= have[i] ^ want[i];
+    return diff === 0;
+  }
+
+  // Регистрация подписки на сервере. Всегда, даже если подписка уже была:
+  // сервер мог потерять строку (410/404, чистка, смена базы), и тогда телефон
+  // остаётся «включённым», а уведомления не приходят.
+  function register(subscription) {
+    return api('POST', '/api/v1/chat/push', { type: 'subscribe', subscription: subscriptionBody(subscription) });
+  }
+
   // Обновить состояние без разрешения на уведомления: нужно, чтобы кнопка
   // сразу показывала правду (включено / не настроено / нет установки).
   async function probe() {
@@ -114,7 +137,12 @@
       if (!key) return set('disabled');
       const registration = await root.navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
-      return set(subscription && root.Notification.permission === 'granted' ? 'enabled' : 'default');
+      if (!subscription || root.Notification.permission !== 'granted') return set('default');
+      if (!sameKey(subscription, key)) return set('default'); // пересоздадим при включении
+      // Подписка есть и ключ совпадает — но на сервере строки может уже не быть.
+      // Возвращаем её сами, иначе «включено» на телефоне и тишина на сервере.
+      try { await register(subscription); } catch (error) { /* нет сети — повторим при следующем открытии */ }
+      return set('enabled');
     } catch (error) {
       // Сеть или сервер недоступны — оставляем прежнее состояние, но не врём
       // про «включено», если разрешение ещё не выдано.
@@ -130,6 +158,11 @@
     if (!key) return set('disabled');
     const registration = await root.navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
+    if (subscription && !sameKey(subscription, key)) {
+      // Подписка от прежнего ключа: push-сервис её уже не примет.
+      try { await subscription.unsubscribe(); } catch (error) { /* уже снята */ }
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -137,7 +170,7 @@
       });
     }
     try {
-      await api('POST', '/api/v1/chat/push', { type: 'subscribe', subscription: subscriptionBody(subscription) });
+      await register(subscription);
     } catch (error) {
       if (error && error.code === 'push-disabled') {
         // Сервер без VAPID-ключей: подписка браузера бесполезна, снимаем её.
@@ -170,6 +203,20 @@
   }
 
   function status() { return state; }
+
+  // Сервис-воркер сообщает о новой подписке (событие pushsubscriptionchange):
+  // браузер перевыпустил её сам, старый endpoint уже мёртв. Регистрируем новый,
+  // иначе сервер продолжит слать на старый и получит 410.
+  try {
+    if (root.navigator && root.navigator.serviceWorker
+      && typeof root.navigator.serviceWorker.addEventListener === 'function') {
+      root.navigator.serviceWorker.addEventListener('message', function (event) {
+        const data = event && event.data;
+        if (!data || data.type !== 'chat-push-resubscribe' || !data.subscription) return;
+        register(data.subscription).catch(function () { /* зарегистрируем при следующем открытии */ });
+      });
+    }
+  } catch (error) { /* без service worker подписки и не было */ }
 
   root.wtChatPush = { enable, disable, status, probe };
   console.log('[chat-push] ✅ Подписка на уведомления готова');
