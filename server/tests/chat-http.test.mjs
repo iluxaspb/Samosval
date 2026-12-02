@@ -96,6 +96,12 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   assert.deepEqual(sentBody.message.attachments,[{id:attachmentId,name:'фото.png',mime:'image/png',bytes:data.length}]);
   const feed=await (await api('master','GET','/api/v1/chat')).json();
   assert.ok(feed.messages.some(item=>item.id===messageId));
+  // Без `limit` сервер отдаёт страницу по умолчанию, а не одно сообщение:
+  // Number(null) давал 0, и лента показывала только последнюю строку.
+  const secondId='msg_http_2';
+  assert.equal((await api('master','POST','/api/v1/chat/messages',{id:secondId,text:'второе'})).status,200);
+  const both=await (await api('master','GET','/api/v1/chat')).json();
+  assert.deepEqual(both.messages.map(item=>item.id).sort(),[messageId,secondId].sort());
 
   // 5. Отметка прочтения и отказ наблюдателю в записи.
   const marked=await api('master','POST','/api/v1/chat/read',{at:new Date().toISOString()});
@@ -124,7 +130,7 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   assert.equal((await api('master','GET','/api/v1/chat')).status,200);
  }finally{
   if(child){child.kill();await once(child,'exit');}
-  await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',['main_workspace',[messageId,'msg_http_denied']]);
+  await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',['main_workspace',[messageId,'msg_http_2','msg_http_denied']]);
   await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=ANY($2::text[])',['main_workspace',[attachmentId,'att_http_big','att_http_big2']]);
   await pool.query('DELETE FROM chat_reads WHERE workspace_id=$1 AND uid=ANY($2::text[])',['main_workspace',Object.values(uids)]);
   await pool.query('DELETE FROM app_users WHERE uid=ANY($1::text[])',[Object.values(uids)]);

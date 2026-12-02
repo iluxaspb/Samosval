@@ -435,8 +435,11 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
   if(path==='/api/v1/chat'&&req.method==='GET'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{
+      // Без параметра `limit` в запросе Number(null) даёт 0 — целое число,
+      // которое превращалось в «одно сообщение». Размер страницы передаём
+      // только когда он действительно положительный.
       const raw=Number(requestUrl.searchParams.get('limit'));
-      const data=await readChat(pool,uid,{after:requestUrl.searchParams.get('after'),limit:Number.isInteger(raw)?raw:undefined});
+      const data=await readChat(pool,uid,{after:requestUrl.searchParams.get('after'),limit:Number.isInteger(raw)&&raw>0?raw:undefined});
       // Публичный ключ VAPID нужен клиенту для подписки на push. Нет ключей —
       // null: чат работает, кнопка уведомлений покажет «не настроено».
       return send(res,200,{...data,pushPublicKey:pushPublicKey()});
