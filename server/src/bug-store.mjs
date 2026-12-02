@@ -15,6 +15,22 @@ const NUMBER_QUERY=`SELECT count(*) AS n FROM bug_reports n JOIN bug_reports b
   ON b.workspace_id=n.workspace_id AND b.report_id=$2
   WHERE n.workspace_id=$1 AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)`;
 // Поля строки отдаются как в базе (`author_name`, `created_at`, …): так их ждёт
+// Честное состояние выпуска (решение владельца 02.12.2026). Нажатие кнопки
+// «Выпустить» — это только просьба: публикацию выполняет служба на хосте
+// отдельной сессией. Пока она не закончила, карточка не имеет права писать
+// «выпущена», иначе владелец идёт в приложение и не находит исправления.
+// Неизвестное состояние считаем «запрошен»: показать «выпущено» без версии и
+// сборки хуже, чем показать ожидание.
+const PUBLISH_STATES=new Set(['requested','waiting','building','failed']);
+export function publishState(decision){
+  const publish=decision&&typeof decision==='object'?decision.publish:null;
+  if(!publish||typeof publish!=='object'||!publish.requested)return {state:'none',version:null,build:null,reason:null,at:null};
+  const at=publish.at?new Date(publish.at).getTime():null;
+  const state=publish.done===true?'done':PUBLISH_STATES.has(publish.state)?publish.state:'requested';
+  return {state,version:publish.version||null,build:publish.build||null,
+    reason:publish.reason||null,at:Number.isFinite(at)?at:null};
+}
+
 // админка и так записано в договоре §5 («…поля строки»). Время — миллисекунды,
 // чтобы клиент не разбирал строки и часовые пояса.
 const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.author_name,author_role:row.author_role,
@@ -26,6 +42,8 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   // Путь работы (миграция 041): что готовит служба и что решил владелец.
   work_state:row.work_state||null,work_note:row.work_note||null,candidate:row.candidate||null,
   decision:row.decision||null,prev_status:row.prev_status||null,
+  // Честный выпуск: «запрошен / ждёт / выпускается / выпущено / не удалось».
+  publish:publishState(row.decision),
   archived_at:row.archived_at?new Date(row.archived_at).getTime():null,archived_by:row.archived_by||null,
   archived_by_name:row.archived_by_name||null,archived_reason:row.archived_reason||null,
   archive_note:row.archive_note||null,
