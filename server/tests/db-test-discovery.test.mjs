@@ -72,7 +72,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 137 = 135 + the server error sink unit root (миграция 051: автоловля
   // ошибок сервера) and the release-push outbox unit root (очередь уведомлений
   // «нужно выпустить обновление»). Оба корня чистые: сеть и база подменены.
-  assert.equal(discovery.roots.length, 137);
+  // 138 = 137 + the plan items schema root (миграция 052: таблица
+  // bug_plan_items и пометки plan_state/plan_item_id у сообщения).
+  assert.equal(discovery.roots.length, 138);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

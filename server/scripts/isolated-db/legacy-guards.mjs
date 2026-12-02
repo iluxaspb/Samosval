@@ -48,6 +48,10 @@ const definitions = {
   // записан двумя `<>`, как в 039: замена подставляет имя временной базы
   // вместо последнего литерала, и на временной базе условие становится ложным.
   '051_errors_and_push.sql': ['e0b022c5e1fb09424d602c38578bc0c7ad2d5d7215929315e99221e471844166', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 052 — пункты плана на будущее (таблица bug_plan_items) и пометки сообщений
+  // plan_state/plan_item_id. Guard тот же, что у 051: две тестовые базы, замена
+  // подставляет имя временной базы вместо последнего литерала.
+  '052_bug_plan.sql': ['c67f07dda9a8be61d6ae7b88972e23f1820126cc06921d84820eb3eba0567c8a', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({
