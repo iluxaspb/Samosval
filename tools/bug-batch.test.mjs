@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 
-import {sliceBatch, fileOverlap, planTasks, leaseTasks, dispatchBatch, integrateBatch, cancelBatch} from './bug-batch.mjs';
+import {sliceBatch, fileOverlap, planTasks, leaseTasks, dispatchBatch, integrateBatch, cancelBatch, runCycle} from './bug-batch.mjs';
 
 // pg берём так же, как сама служба: из server/node_modules.
 const require = createRequire(new URL('../server/package.json', import.meta.url));
@@ -338,6 +338,50 @@ test('диспетчер: отменённую итерацию в работу 
   assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0);
 });
 
+// Жалоба в работе итерации — это та же пара состояний, что у одиночной работы:
+// status='working' и work_state='running'. После работы служба слежения ставит
+// status='ready' и work_state='done' — ровно то, что ждёт интегратор.
+test('диспетчер: жалобам задачи ставится status=working', async () => {
+  const pool = dispatchPool([taskRow({diagnosis: {files: ['tools/a.mjs']}})]);
+  const {api} = stubOc();
+  await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  const update = pool.calls.find(call => call.sql.includes("work_state='running'"));
+  assert.match(update.sql, /status='working'/);
+});
+
+// Дозапуск слотов: работающая задача второй сессии не получает, а свободных
+// мест берётся ровно «потолок минус задачи в работе».
+test('диспетчер: дозапуск берёт только ждущие задачи и считает слоты', async () => {
+  const busy = taskRow({group_id: 'grp_busy', work_state: 'running', status: 'working', diagnosis: {files: ['tools/a.mjs']}});
+  const waitA = taskRow({group_id: 'grp_a', diagnosis: {files: ['tools/b.mjs']}});
+  const waitB = taskRow({group_id: 'grp_b', diagnosis: {files: ['tools/c.mjs']}});
+  const pool = dispatchPool([busy, waitA, waitB], {status: 'running'});
+  const {calls, api} = stubOc();
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true, cap: 3});
+  assert.deepEqual(result, {started: 2, failed: 0, queued: 0}, '3 слота, один занят — добрали два');
+  assert.equal(calls.filter(call => call.pathname === '/api/session').length, 2, 'две новые сессии, не три');
+  const updates = pool.calls.filter(call => call.sql.includes("work_state='running'"));
+  assert.equal(updates.length, 2, 'работающая задача не получила вторую сессию');
+  const ids = updates.flatMap(call => call.params[1]);
+  assert.ok(!ids.includes(busy.report_id), 'жалоба работающей задачи не перезапущена');
+  const batchUpdate = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
+  assert.equal(batchUpdate.params[4], 3, 'agent_count — все агенты итерации');
+});
+
+test('диспетчер: при полном потолке ждущие задачи остаются в очереди', async () => {
+  const rows = [
+    taskRow({group_id: 'grp_1', work_state: 'running', diagnosis: {files: ['tools/a.mjs']}}),
+    taskRow({group_id: 'grp_2', work_state: 'running', diagnosis: {files: ['tools/b.mjs']}}),
+    taskRow({group_id: 'grp_3', work_state: 'running', diagnosis: {files: ['tools/c.mjs']}}),
+    taskRow({group_id: 'grp_4', diagnosis: {files: ['tools/d.mjs']}}),
+  ];
+  const pool = dispatchPool(rows, {status: 'running'});
+  const {calls, api} = stubOc();
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true, cap: 3});
+  assert.deepEqual(result, {started: 0, failed: 0, queued: 1});
+  assert.equal(calls.length, 0, 'сессии не поднимались');
+});
+
 // ───────────────────── интегратор и отмена на фейковом пуле ─────────────────────
 // Настоящий git в тестах не нужен: шаги git и проверок подменяются заглушкой,
 // которая отвечает {ok:true}/{ok:false}, как настоящий запуск после обёртки.
@@ -446,4 +490,251 @@ test('интегратор: пока задача в работе, итерац�
   assert.deepEqual(result, {merged: 1, failed: 0, skipped: 1});
   const update = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
   assert.equal(update.params[2], false, 'итерация ждёт работающую задачу');
+});
+
+// ───────────────────── цикл пачек на фейковом пуле ─────────────────────
+// Фейковая база цикла: итерации и их жалобы. Выборку повторяем по смыслу SQL —
+// окно отмены, статус и состояние жалоб, — чтобы тест проверял поведение
+// («что попадёт в работу»), а не текст запроса. Порядок — как в службе: по
+// времени среза, старые первыми.
+const cycleDb = ({batches = [], reports = []} = {}) => {
+  const bySlicedAt = (a, b) => new Date(a.sliced_at || 0) - new Date(b.sliced_at || 0)
+    || String(a.batch_id).localeCompare(String(b.batch_id));
+  const ownOf = batch => reports.filter(row => row.batch_id === batch.batch_id);
+  // Занятые слоты — как в службе: по задачам (группа или одиночная жалоба),
+  // а не по числу жалоб.
+  const busySlots = own => new Set(own.filter(row => row.work_state === 'running')
+    .map(row => row.group_id || row.report_id)).size;
+  return fakePool((sql, params) => {
+    if (sql.includes('cancel_until <=')) {
+      const now = new Date(params[1]).getTime();
+      return batches
+        .filter(batch => batch.status === 'cut')
+        .filter(batch => !batch.cancel_until || new Date(batch.cancel_until).getTime() <= now)
+        .sort(bySlicedAt)
+        .slice(0, 1)
+        .map(batch => ({batch_id: batch.batch_id}));
+    }
+    // Добор слотов: итерация в работе, есть ждущая задача и есть свободное место.
+    if (sql.includes("COALESCE(r.work_state,'idle')")) {
+      const cap = Number(params[1]);
+      return batches
+        .filter(batch => batch.status === 'running')
+        .filter(batch => {
+          const own = ownOf(batch);
+          const waiting = own.some(row => !['running', 'done', 'failed'].includes(String(row.work_state || 'idle')));
+          return waiting && busySlots(own) < cap;
+        })
+        .sort(bySlicedAt)
+        .slice(0, 1)
+        .map(batch => ({batch_id: batch.batch_id}));
+    }
+    if (sql.includes('NOT EXISTS')) {
+      return batches
+        .filter(batch => batch.status === 'running')
+        .filter(batch => {
+          const own = ownOf(batch);
+          return own.length > 0
+            && own.every(row => ['done', 'failed'].includes(String(row.work_state || '')));
+        })
+        .sort(bySlicedAt)
+        .slice(0, 1)
+        .map(batch => ({batch_id: batch.batch_id}));
+    }
+    return [];
+  });
+};
+
+// Заглушки шагов: настоящий запуск поднял бы живого агента, настоящий
+// интегратор — живой git. Запоминаем, кого позвали.
+const stubCycle = ({started = 1} = {}) => {
+  const dispatched = [];
+  const integrated = [];
+  return {
+    dispatched,
+    integrated,
+    dispatch: async (pool, workspace, batchId) => {
+      dispatched.push(batchId);
+      return {started, failed: 0, queued: 0};
+    },
+    integrate: async (pool, workspace, batchId) => {
+      integrated.push(batchId);
+      return {merged: 1, failed: 0, skipped: 0};
+    },
+  };
+};
+
+const NOW = new Date('2026-12-02T10:00:00Z');
+const cutBatch = (batchId, extra = {}) => ({
+  batch_id: batchId, status: 'cut', sliced_at: new Date(BASE), cancel_until: new Date(BASE), ...extra,
+});
+const runningBatch = (batchId, extra = {}) => ({
+  batch_id: batchId, status: 'running', sliced_at: new Date(BASE), cancel_until: null, ...extra,
+});
+const reportOf = (batchId, workState, id = 'r') => ({
+  batch_id: batchId, report_id: `${batchId}_${id}`, group_id: null, work_state: workState,
+});
+
+test('цикл: истёкшее окно отмены — итерация запускается', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {cancel_until: new Date(NOW.getTime() - 1000)})],
+    reports: [reportOf('bat_1', 'queued')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.dispatched, 'bat_1');
+  assert.deepEqual(stub.dispatched, ['bat_1']);
+  assert.deepEqual(stub.integrated, []);
+});
+
+test('цикл: окно отмены ещё идёт — итерация не запускается', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {cancel_until: new Date(NOW.getTime() + 60 * 1000)})],
+    reports: [reportOf('bat_1', 'queued')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.dispatched, null);
+  assert.deepEqual(stub.dispatched, [], 'агенты не поднимались');
+});
+
+test('цикл: критичная итерация без окна отмены уходит сразу', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_crit', {cancel_until: null})],
+    reports: [reportOf('bat_crit', 'queued')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.dispatched, 'bat_crit');
+  assert.deepEqual(stub.dispatched, ['bat_crit']);
+});
+
+test('цикл: отменённая итерация в работу не поднимается', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {status: 'cancelled'})],
+    reports: [reportOf('bat_1', 'queued')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.deepEqual(result, {dispatched: null, replenished: null, integrated: null});
+  assert.deepEqual(stub.dispatched, []);
+});
+
+test('цикл: все жалобы готовы — итерация вливается', async () => {
+  const pool = cycleDb({
+    batches: [runningBatch('bat_1')],
+    reports: [reportOf('bat_1', 'done'), reportOf('bat_1', 'done')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.integrated, 'bat_1');
+  assert.deepEqual(stub.integrated, ['bat_1']);
+  assert.deepEqual(stub.dispatched, [], 'запускать нечего');
+});
+
+test('цикл: пока жалоба в работе, итерация не вливается', async () => {
+  const pool = cycleDb({
+    batches: [runningBatch('bat_1')],
+    reports: [reportOf('bat_1', 'done'), reportOf('bat_1', 'running')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.integrated, null);
+  assert.deepEqual(stub.integrated, []);
+});
+
+// Очередь внутри итерации: пока работает 1 из 3 задач, два места свободны —
+// цикл добирает их тем же диспетчером, не дожидаясь конца итерации.
+test('цикл: освободившийся слот итерации добирается', async () => {
+  const pool = cycleDb({
+    batches: [runningBatch('bat_1')],
+    reports: [reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'idle', 'b'), reportOf('bat_1', 'idle', 'c')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.replenished, 'bat_1');
+  assert.deepEqual(stub.dispatched, ['bat_1'], 'добор идёт через диспетчер итерации');
+  assert.equal(result.integrated, null, 'пока задачи ждут, итерация не вливается');
+});
+
+test('цикл: при полном потолке слоты не добираются', async () => {
+  const pool = cycleDb({
+    batches: [runningBatch('bat_1')],
+    reports: [
+      reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'running', 'b'),
+      reportOf('bat_1', 'running', 'c'), reportOf('bat_1', 'idle', 'd'),
+    ],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.replenished, null);
+  assert.deepEqual(stub.dispatched, [], 'три агента уже работают — четвёртого не поднимаем');
+});
+
+test('цикл: dry показывает добор слотов, но диспетчер не зовёт', async () => {
+  const pool = cycleDb({
+    batches: [runningBatch('bat_1')],
+    reports: [reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'idle', 'b')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, dry: true, ...stub});
+  assert.equal(result.replenished, 'bat_1');
+  assert.deepEqual(stub.dispatched, [], 'агенты не поднимались');
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0,
+    'пробный прогон не меняет базу');
+});
+
+test('цикл: dry ничего не меняет в базе и не зовёт шаги', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {cancel_until: null}), runningBatch('bat_2')],
+    reports: [reportOf('bat_1', 'queued'), reportOf('bat_2', 'done')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, dry: true, ...stub});
+  // В dry поля — намерение, а не факт: видно, что было бы сделано.
+  assert.deepEqual(result, {dispatched: 'bat_1', replenished: null, integrated: 'bat_2'});
+  assert.deepEqual(stub.dispatched, [], 'агенты не поднимались');
+  assert.deepEqual(stub.integrated, [], 'git не трогали');
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0,
+    'пробный прогон не меняет базу');
+});
+
+test('цикл: не больше одной итерации за проход', async () => {
+  const pool = cycleDb({
+    batches: [
+      cutBatch('bat_old', {sliced_at: new Date(BASE), cancel_until: null}),
+      cutBatch('bat_new', {sliced_at: new Date(BASE + 60000), cancel_until: null}),
+    ],
+    reports: [reportOf('bat_old', 'queued'), reportOf('bat_new', 'queued')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.deepEqual(stub.dispatched, ['bat_old'], 'первая по времени среза, остальные ждут');
+  assert.equal(result.dispatched, 'bat_old');
+});
+
+test('цикл: сбой запуска не мешает вливанию', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {cancel_until: null}), runningBatch('bat_2')],
+    reports: [reportOf('bat_1', 'queued'), reportOf('bat_2', 'done')],
+  });
+  const stub = stubCycle();
+  const result = await runCycle(pool, 'main_workspace', {
+    now: NOW,
+    dispatch: async () => { throw new Error('OpenCode недоступен'); },
+    integrate: stub.integrate,
+  });
+  assert.equal(result.dispatched, null);
+  assert.equal(result.integrated, 'bat_2', 'вливание продолжилось');
+  assert.deepEqual(stub.integrated, ['bat_2']);
+});
+
+test('цикл: нулевой запуск не считается запуском', async () => {
+  const pool = cycleDb({
+    batches: [cutBatch('bat_1', {cancel_until: null})],
+    reports: [reportOf('bat_1', 'queued')],
+  });
+  const stub = stubCycle({started: 0});
+  const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
+  assert.equal(result.dispatched, null, 'итерация остаётся на следующий проход');
 });

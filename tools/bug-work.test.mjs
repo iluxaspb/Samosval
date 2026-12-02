@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
-  reportBrief,
+  reportBrief, pickReport, pollRunning,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -186,6 +186,57 @@ test('выпуск ждёт: повторное событие не чаще р�
   assert.equal(pool.calls.filter(call => String(call.params[2] || '').includes('"state":"waiting"')).length, 0);
 });
 
+// Жалобы итерации (batch_id IS NOT NULL) ведёт служба пачек: в очередь этой
+// службы они не попадают, иначе по одной жалобе поднялись бы две сессии — в
+// общей рабочей копии и в своём worktree.
+test('очередь: жалоба итерации в работу не берётся', async () => {
+  const pool = fakePool((sql) => {
+    // Как настоящая база: условие batch_id IS NULL отсекает жалобы итерации.
+    if (sql.includes('b.status=ANY($2::text[])') && !sql.includes('b.batch_id IS NULL')) {
+      return [sampleReport({status: 'working', batch_id: 'bat_1', number: 7})];
+    }
+    return [];
+  });
+  assert.equal(await pickReport(pool, 'main_workspace', ['working']), null);
+  const pick = pool.calls[0];
+  assert.match(pick.sql, /b\.batch_id IS NULL/);
+});
+
+// Но выпуск по жалобе итерации обязан запускаться: его включает владелец
+// кнопкой «Выпустить», а не служба по своей инициативе.
+test('очередь: выпуск по жалобе итерации не теряется', async () => {
+  const pool = fakePool((sql) => {
+    if (sql.includes('b.status=ANY($2::text[])') && !sql.includes('b.batch_id IS NULL')) {
+      return [sampleReport({batch_id: 'bat_1'})];
+    }
+    return [];
+  });
+  const picked = await pickReport(pool, 'main_workspace', ['released'], {singlesOnly: false});
+  assert.equal(picked.batch_id, 'bat_1');
+  assert.doesNotMatch(pool.calls[0].sql, /b\.batch_id IS NULL/);
+});
+
+// Пачечная сессия живёт в своём worktree и общую копию не трогает, поэтому
+// выпуск её не ждёт: иначе итерация, идущая часами, держала бы «Выпустить»
+// вечно. Одиночная сессия правит ту же копию — её выпуск ждёт, как и раньше.
+test('выпуск не ждёт пачечную сессию', async () => {
+  const pool = fakePool((sql, params) => {
+    if (sql.includes('LIMIT 1') && sql.includes('work_session_id IS NOT NULL')) {
+      // Как настоящая база: условие batch_id IS NULL отсекает сессии итераций.
+      return sql.includes('b.batch_id IS NULL') ? [] : [sampleReport({
+        batch_id: 'bat_1', status: 'working', work_state: 'running', work_session_id: 'ses_batch', number: 8,
+      })];
+    }
+    if (sql.includes('b.status=ANY($2::text[])') && (params[1] || []).includes('released')) return [sampleReport()];
+    return [];
+  });
+  const task = await nextTask(pool, 'main_workspace');
+  assert.equal(task.kind, 'publish', 'выпуск не заблокирован итерацией');
+  assert.equal(task.busy, undefined);
+  const runningSelect = pool.calls.find(call => call.sql.includes('LIMIT 1') && call.sql.includes('work_session_id IS NOT NULL'));
+  assert.match(runningSelect.sql, /b\.batch_id IS NULL/);
+});
+
 // Выпуск один на всю папку: после успеха закрываются ВСЕ готовые жалобы этой
 // версией и сборкой, иначе следующая готовая запустит второй выпуск того же кода.
 test('после выпуска закрываются все готовые жалобы', async () => {
@@ -227,6 +278,36 @@ test('смена шага: одно событие и запись work_stage', 
   const before = pool.calls.length;
   await trackStage(pool, 'main_workspace', {...report, work_stage: 'tests'}, messages);
   assert.equal(pool.calls.length, before);
+});
+
+// Слежение обязано видеть и жалобы итерации: их сессии поднимает служба пачек,
+// а доводит до «готово» этот проход. Иначе сессия итерации повисла бы навсегда,
+// а её задача никогда не стала бы готовой к вливанию.
+test('слежение: пачечная жалоба доводится до ready/done', async () => {
+  const pool = fakePool((sql) => {
+    // Выборка слежения — та, что читает candidate; условие batch_id в ней нет.
+    if (sql.includes('candidate')) {
+      return [sampleReport({
+        report_id: 'r9', status: 'working', batch_id: 'bat_1',
+        work_state: 'running', work_session_id: 'ses_batch', number: 9,
+      })];
+    }
+    return [];
+  });
+  const text = 'Готово.\n```json\n{"summary":"поправил таблицу","files":["a.js"],"tests":["юнит: зелёные"]}\n```';
+  const state = async () => ({outcome: null, busy: false, cost: 0});
+  const messages = async () => [{type: 'assistant', content: [{type: 'text', text}]}];
+  await pollRunning(pool, 'main_workspace', {state, messages});
+  const update = pool.calls.find(call => call.sql.includes("work_state='done'"));
+  assert.ok(update, 'жалоба итерации не переведена в готово');
+  assert.equal(update.params[1], 'r9');
+  assert.equal(update.params[2], 'ready');
+  assert.match(String(update.params[3]), /ждёт решения владельца/);
+  const select = pool.calls.find(call => call.sql.includes('candidate'));
+  assert.doesNotMatch(select.sql, /batch_id IS NULL/);
+  const events = eventCalls(pool);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].params[4], 'ready');
 });
 
 // Лента хранится 30 дней и чистится в каждом проходе, даже когда архива нет.

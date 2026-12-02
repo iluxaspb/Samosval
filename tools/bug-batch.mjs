@@ -16,6 +16,9 @@
 // пишется ни в файлы, ни в лог.
 //
 // Запуск: systemd-таймер раз в 15 минут, `node tools/bug-batch.mjs --slice`.
+// Цикл пачек: systemd-таймер раз в минуту, `node tools/bug-batch.mjs --cycle [--dry]`
+// — один проход: запустить одну итерацию с истёкшим окном отмены, добрать
+// освободившиеся слоты в идущей итерации, влить одну готовую.
 // Диспетчер: `node tools/bug-batch.mjs --dispatch <batchId> [--dry]`.
 // Интегратор: `node tools/bug-batch.mjs --integrate <batchId> [--dry]`.
 // Отмена в окне: `node tools/bug-batch.mjs --cancel <batchId> [--reason "..."]`.
@@ -222,18 +225,21 @@ export async function planTasks(pool, workspace, batchId) {
 // Аренда файлов: идём по задачам по порядку и берём те, что не пересекаются по
 // файлам с уже взятыми, но не больше cap. Задача без файлов не конфликтует ни
 // с кем, однако потолок агентов действует и на неё. Остальные — в очередь.
-export function leaseTasks(tasks, cap = AGENT_CAP) {
+// busy — задачи, которые уже работают (при дозапуске слотов): их файлы тоже
+// заняты, иначе новая задача правила бы тот же файл, что и работающая.
+export function leaseTasks(tasks, cap = AGENT_CAP, busy = []) {
   const limit = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : AGENT_CAP;
   const leased = [];
   const queued = [];
+  const taken = Array.isArray(busy) ? busy.filter(Boolean) : [];
   for (const task of tasks) {
     const files = Array.isArray(task?.files) ? task.files : [];
     if (leased.length >= limit) {
       queued.push(task);
       continue;
     }
-    const busy = leased.some(other => fileOverlap(files, other.files).length > 0);
-    if (busy) queued.push(task);
+    const overlap = [...taken, ...leased].some(other => fileOverlap(files, other.files).length > 0);
+    if (overlap) queued.push(task);
     else leased.push(task);
   }
   return {leased, queued};
@@ -252,18 +258,44 @@ async function readBatch(pool, workspace, batchId) {
   return {status: rows[0].status, number: Number(rows[0].number)};
 }
 
+// Состояние задачи по её жалобам: «в работе» — хоть одна жалоба запущена,
+// «закрыта» — все отработаны или упали. Задача, которая ещё не начиналась,
+// не попадает ни туда, ни туда — именно её и берёт дозапуск слотов.
+function taskRunning(task) {
+  return task.reports.some(report => String(report.work_state || '') === 'running');
+}
+
+function taskClosed(task) {
+  return task.reports.every(report => ['done', 'failed'].includes(String(report.work_state || '')));
+}
+
 // Запуск итерации: каждой арендованной задаче — свой worktree, своя ветка и
 // своя сессия агента. Сбой одной задачи не роняет остальные: она помечается
 // failed, остальные идут дальше. Аренда файлов не даёт двум агентам править
 // один файл; остальные задачи ждут следующей итерации.
+//
+// Функция же добирает освободившиеся слоты: если итерация уже идёт, работающие
+// задачи повторно не запускаются (иначе на одну задачу было бы две сессии), а
+// свободных мест берётся ровно «потолок минус задачи в работе».
 export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, oc = null, dry = false, skipWorktree = false} = {}) {
   const api = oc || realOc;
   const batch = await readBatch(pool, workspace, batchId);
   const tasks = await planTasks(pool, workspace, batchId);
-  const {leased, queued} = leaseTasks(tasks, cap);
+  // Слоты считаются по задачам, а не по жалобам: одна задача — одна сессия,
+  // даже если в ней несколько склеенных жалоб.
+  const limit = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : AGENT_CAP;
+  const running = tasks.filter(taskRunning);
+  const pending = tasks.filter(task => !taskRunning(task) && !taskClosed(task));
+  const free = Math.max(0, limit - running.length);
+  // Ноль свободных мест — не «потолок по умолчанию»: все ждущие остаются в
+  // очереди до следующего прохода (leaseTasks с нулём понял бы его как «не задан»).
+  const {leased, queued} = free > 0
+    ? leaseTasks(pending, free, running)
+    : {leased: [], queued: [...pending]};
   const reportCount = tasks.reduce((sum, task) => sum + task.reportIds.length, 0);
   if (dry) {
-    log(`[dry] итерация ${batchId}: жалоб ${reportCount}, задач ${tasks.length}, в работу ${leased.length}, в очередь ${queued.length}`);
+    log(`[dry] итерация ${batchId}: жалоб ${reportCount}, задач ${tasks.length}, `
+      + `работают ${running.length}, в работу ${leased.length}, в очередь ${queued.length}`);
     for (const task of leased) log(`[dry]   задача ${task.key}: ${task.reportIds.length} жалоб, файлы ${task.files.join(', ') || '—'}`);
     return {planned: tasks.length, leased: leased.length, queued: queued.length};
   }
@@ -275,7 +307,12 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
   }
   const started = [];
   const failed = [];
+  // В note — все занятые файлы итерации: сначала уже работающих задач, потом
+  // только что запущенных. По ним видно, что аренда сработала.
   const leasedFiles = [];
+  for (const task of running) {
+    for (const file of task.files) if (!leasedFiles.includes(file)) leasedFiles.push(file);
+  }
   for (const task of leased) {
     const first = task.reports[0];
     const worktreePath = path.join(WT_BASE, batchId, task.key);
@@ -297,8 +334,11 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
         await api('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
         throw error;
       }
+      // status='working' — та же пара состояний, что у одиночной работы: в
+      // работе «working/running», после работы «ready/done». По этой паре
+      // интегратор и понимает, что задачу можно вливать.
       await pool.query(
-        `UPDATE bug_reports SET work_state='running', work_session_id=$3, work_stage=NULL, updated_at=now()
+        `UPDATE bug_reports SET status='working', work_state='running', work_session_id=$3, work_stage=NULL, updated_at=now()
           WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
         [workspace, task.reportIds, sessionId],
       );
@@ -317,14 +357,15 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
     }
   }
   // Итерация идёт, только если хоть один агент действительно поднялся. В note —
-  // занятые файлы: по ним видно, что аренда сработала.
+  // занятые файлы: по ним видно, что аренда сработала. agent_count — все агенты
+  // итерации: работавшие до дозапуска плюс поднятые сейчас.
   await pool.query(
     `UPDATE bug_batches
         SET status=CASE WHEN $3::int > 0 THEN 'running' ELSE status END,
             started_at=CASE WHEN $3::int > 0 THEN COALESCE(started_at, now()) ELSE started_at END,
-            agent_count=$3, note=$4
+            agent_count=$5, note=$4
       WHERE workspace_id=$1 AND batch_id=$2`,
-    [workspace, batchId, started.length, JSON.stringify(leasedFiles)],
+    [workspace, batchId, started.length, JSON.stringify(leasedFiles), running.length + started.length],
   );
   log(`итог запуска итерации ${batchId}: запущено ${started.length}, сбой ${failed.length}, в очереди ${queued.length}`);
   return {started: started.length, failed: failed.length, queued: queued.length};
@@ -478,9 +519,158 @@ export async function cancelBatch(pool, workspace, batchId, {reason = ''} = {}) 
   }
 }
 
+// ───────────────────────── цикл пачек ─────────────────────────
+
+// Один проход службы пачек: раз в минуту двигает итерации на шаг вперёд.
+// Шаг 1 — запуск отрезанной итерации, у которой истекло окно отмены.
+// Шаг 2 — добор освободившихся слотов в уже работающей итерации.
+// Шаг 3 — вливание итерации, где все задачи уже закрыты (готово или сбой).
+//
+// Почему по одной итерации за проход: агенты дорогие — каждый запуск это
+// отдельная сессия модели и отдельные деньги, а проход идёт раз в минуту.
+// Вся очередь, поднятая сразу, съела бы потолок сессий и бюджет, а ошибка
+// одной итерации остановила бы остальные. По одной за проход очередь идёт
+// ровно и предсказуемо: следующий проход через минуту поднимет следующую.
+//
+// dry — только посчитать и показать намерение: на живой базе так проверяется
+// выборка без единой записи. Поэтому в dry поля dispatched/replenished/
+// integrated несут не факт, а то, что было бы сделано.
+export async function runCycle(pool, workspace, {
+  now = new Date(),
+  dry = false,
+  dispatch = dispatchBatch,
+  integrate = integrateBatch,
+  cap = AGENT_CAP,
+} = {}) {
+  const result = {dispatched: null, replenished: null, integrated: null};
+
+  // Шаг 1: запуск. В выборку идут только отрезанные итерации (status='cut'),
+  // у которых окно отмены истекло или его нет вовсе — у чисто критичной пачки
+  // окна нет, она уходит сразу. Отменённая итерация в выборку не попадает.
+  try {
+    const {rows} = await pool.query(
+      `SELECT batch_id FROM bug_batches
+        WHERE workspace_id=$1 AND status='cut'
+          AND (cancel_until IS NULL OR cancel_until <= $2)
+        ORDER BY sliced_at, batch_id
+        LIMIT 1`,
+      [workspace, now],
+    );
+    const batchId = rows[0]?.batch_id || null;
+    if (batchId && dry) {
+      log(`[dry] цикл: запустилась бы итерация ${batchId}`);
+      result.dispatched = batchId;
+    } else if (batchId) {
+      const started = await dispatch(pool, workspace, batchId, {cap});
+      // Итерацию считаем запущенной, только если агент действительно поднялся:
+      // нулевой запуск (успели отменить, все задачи упали) оставляет её на
+      // следующий проход.
+      if (Number(started?.started) > 0) result.dispatched = batchId;
+      else log(`цикл: итерация ${batchId} не запустилась, остаётся на следующий проход`);
+    }
+  } catch (error) {
+    // Сбой шага не роняет проход: вливание следующей итерации важнее.
+    log(`цикл: шаг запуска пропущен — ${firstLine(error)}`);
+  }
+
+  // Шаг 2: добор слотов. В работающей итерации часть задач могла ждать запуска
+  // из-за потолка агентов, а часть — уже закончиться. Освободившиеся места
+  // нужно занять, иначе очередь итерации стояла бы до самого её конца.
+  // Свободные места = потолок минус задачи в работе (считаем по задачам, а не
+  // по жалобам: одна задача — одна сессия, даже если в ней несколько жалоб).
+  // Сколько именно взять, решает сам диспетчер — он видит задачи и аренду
+  // файлов; здесь только находим подходящую итерацию, не больше одной за проход.
+  try {
+    const {rows} = await pool.query(
+      `SELECT b.batch_id
+         FROM bug_batches b
+        WHERE b.workspace_id=$1 AND b.status='running'
+          AND EXISTS (SELECT 1 FROM bug_reports r
+                       WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
+                         AND r.archived_at IS NULL
+                         AND COALESCE(r.work_state,'idle') NOT IN ('running','done','failed'))
+          AND (SELECT count(DISTINCT COALESCE(NULLIF(btrim(r.group_id),''), r.report_id))
+                 FROM bug_reports r
+                WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
+                  AND r.archived_at IS NULL AND r.work_state='running') < $2
+        ORDER BY b.sliced_at, b.batch_id
+        LIMIT 1`,
+      [workspace, cap],
+    );
+    const batchId = rows[0]?.batch_id || null;
+    if (batchId && dry) {
+      log(`[dry] цикл: добрал бы слоты итерации ${batchId}`);
+      result.replenished = batchId;
+    } else if (batchId) {
+      const started = await dispatch(pool, workspace, batchId, {cap});
+      // Как и на шаге запуска: нулевой добор не считается — итерация остаётся
+      // на следующий проход (например, все задачи уже упали или заняты файлами).
+      if (Number(started?.started) > 0) result.replenished = batchId;
+      else log(`цикл: итерация ${batchId} слотов не добрала, остаётся на следующий проход`);
+    }
+  } catch (error) {
+    log(`цикл: шаг добора слотов пропущен — ${firstLine(error)}`);
+  }
+
+  // Шаг 3: вливание. Итерация в работе, но ни одной жалобы в работе нет —
+  // все либо готовы (work_state='done'), либо со сбоем. Тогда ветки готовых
+  // задач можно вливать. Итерация без жалоб не вливается: вливать нечего.
+  try {
+    const {rows} = await pool.query(
+      `SELECT b.batch_id
+         FROM bug_batches b
+        WHERE b.workspace_id=$1 AND b.status='running'
+          AND EXISTS (SELECT 1 FROM bug_reports r
+                       WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
+                         AND r.archived_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM bug_reports r
+                           WHERE r.workspace_id=b.workspace_id AND r.batch_id=b.batch_id
+                             AND r.archived_at IS NULL
+                             AND COALESCE(r.work_state,'') NOT IN ('done','failed'))
+        ORDER BY b.sliced_at, b.batch_id
+        LIMIT 1`,
+      [workspace],
+    );
+    const batchId = rows[0]?.batch_id || null;
+    if (batchId && dry) {
+      log(`[dry] цикл: влилась бы итерация ${batchId}`);
+      result.integrated = batchId;
+    } else if (batchId) {
+      await integrate(pool, workspace, batchId);
+      result.integrated = batchId;
+    }
+  } catch (error) {
+    log(`цикл: шаг вливания пропущен — ${firstLine(error)}`);
+  }
+
+  return result;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const dry = args.includes('--dry');
+  // Цикл: `--cycle [--dry]` — один проход службы пачек (таймер раз в минуту).
+  if (args.includes('--cycle')) {
+    const conn = await readConnection();
+    const {Pool} = await loadPg();
+    const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
+    try {
+      const result = await runCycle(pool, conn.workspace, {dry});
+      if (dry) {
+        log(`цикл (пробный): ${result.dispatched ? `запустилась бы итерация ${result.dispatched}` : 'запускать нечего'}; `
+          + `${result.replenished ? `добрались бы слоты итерации ${result.replenished}` : 'добирать нечего'}; `
+          + `${result.integrated ? `влилась бы итерация ${result.integrated}` : 'вливать нечего'}`);
+      } else {
+        if (result.dispatched) log(`цикл: запущена итерация ${result.dispatched}`);
+        if (result.replenished) log(`цикл: добраны слоты итерации ${result.replenished}`);
+        if (result.integrated) log(`цикл: влита итерация ${result.integrated}`);
+        if (!result.dispatched && !result.replenished && !result.integrated) log('цикл: нечего делать');
+      }
+    } finally {
+      await pool.end().catch(() => {});
+    }
+    return;
+  }
   // Диспетчер: `--dispatch <batchId> [--dry]` — запустить агентов итерации.
   const at = args.indexOf('--dispatch');
   if (at >= 0) {
@@ -543,7 +733,7 @@ async function main() {
     return;
   }
   if (!args.includes('--slice')) {
-    log('использование: node tools/bug-batch.mjs --slice | --dispatch <batchId> [--dry] | --integrate <batchId> [--dry] | --cancel <batchId> [--reason "..."]');
+    log('использование: node tools/bug-batch.mjs --slice | --cycle [--dry] | --dispatch <batchId> [--dry] | --integrate <batchId> [--dry] | --cancel <batchId> [--reason "..."]');
     return;
   }
   const conn = await readConnection();
