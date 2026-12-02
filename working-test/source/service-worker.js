@@ -153,8 +153,54 @@ self.addEventListener('fetch', event => {
   })());
 });
 
+// Push-уведомление чата (Web Push + VAPID, без Firebase). Тело приходит от
+// сервера: {title, body, tag, url}. Показываем системное уведомление; нажатие
+// обрабатывает notificationclick ниже.
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (error) { data = {}; }
+  const options = {
+    body: data && data.body ? String(data.body) : 'Новое сообщение в чате',
+    tag: data && data.tag ? String(data.tag) : 'chat',
+    icon: './working-test/icons/icon-192.png',
+    badge: './working-test/icons/icon-192.png',
+    data: { url: data && data.url ? String(data.url) : './index-working-test.html#chat' }
+  };
+  event.waitUntil(self.registration.showNotification(data && data.title ? String(data.title) : 'Чат', options));
+});
+
+// Нажатие на уведомление: закрыть его, найти уже открытое окно приложения и
+// попросить его переключиться на чат; иначе открыть приложение заново.
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const address = (event.notification.data && event.notification.data.url) || './index-working-test.html#chat';
+  const target = new URL(address, self.registration.scope);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of windows) {
+      let current = null;
+      try { current = new URL(client.url); } catch (error) { current = null; }
+      if (current && current.pathname === target.pathname) {
+        try { await client.focus(); } catch (error) { /* окно могло закрыться */ }
+        client.postMessage({ type: 'open-chat' });
+        return;
+      }
+    }
+    await self.clients.openWindow(target.href);
+  })());
+});
+
 self.addEventListener('message', event => {
   const type = event.data?.type, port = event.ports?.[0];
+  // Просьба открыть чат: сервис-воркер сам вкладки не переключает, он передаёт
+  // её всем окнам приложения (реакция — features/chat.js).
+  if (type === 'open-chat') {
+    event.waitUntil((async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) client.postMessage({ type: 'open-chat' });
+    })());
+    return;
+  }
   if(type==='WORKING_TEST_PWA_PRUNE'){
     event.waitUntil((async()=>{
       const keys=(await caches.keys()).filter(key=>key.startsWith(PREFIX)&&key!==CACHE);

@@ -419,6 +419,14 @@
       ]
     },
     {
+      "name": "chat-push",
+      "kind": "script",
+      "attributes": " id=\"test-chat-push\"",
+      "sources": [
+        "features/chat-push.js"
+      ]
+    },
+    {
       "name": "bug-report",
       "kind": "script",
       "attributes": " id=\"test-bug-report\"",
