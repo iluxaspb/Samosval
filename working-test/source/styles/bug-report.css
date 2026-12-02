@@ -170,7 +170,7 @@ body.tabel-open .bug-report-fab {
 .bug-admin-categories { margin-top: 2px; }
 .bug-admin-cat.is-bug { border-style: dashed; }
 .bug-admin-cat.is-critical { border-color: var(--danger); color: var(--danger); }
-.bug-admin-cat.is-suggestion { color: var(--primary); }
+.bug-admin-cat.is-suggestion { color: var(--violet); }
 .bug-admin-cat.is-none { color: var(--muted); }
 .bug-admin-cat.is-active { border-color: var(--primary); font-weight: 700; }
 .bug-admin-category {
@@ -182,7 +182,9 @@ body.tabel-open .bug-report-fab {
   white-space: nowrap;
 }
 .bug-admin-category.is-bug { color: var(--warning); }
-.bug-admin-category.is-suggestion { color: var(--primary); }
+/* «Предложение» — свой фиолетовый, а не общий синий: рядом со статусом
+   «на анализе» (--primary) две одинаковые синие метки сливались (жалоба №8). */
+.bug-admin-category.is-suggestion { color: var(--violet); }
 .bug-admin-category.is-critical { color: var(--danger); background: var(--bg); }
 
 .bug-admin-item__body {

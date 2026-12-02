@@ -360,6 +360,29 @@ test('категории жалоб видны в админке и фильтр
   assert.match(css, /\.bug-admin-cat\.is-critical/, 'фильтр критичных выделен');
 });
 
+// Жалоба №8 (1.17.17): метка категории «предложение» и статус «на анализе»
+// были одного синего цвета (--primary) — рядом в шапке карточки их было не
+// отличить. Категория и стадия работы — разные вещи, цвета обязаны различаться.
+test('«предложение» и «на анализе» различаются цветом, а не одним токеном', () => {
+  const style04 = read('..', 'styles', 'style-04.css');
+  const tokenOf = selector => {
+    const rule = new RegExp(selector.replace(/\./g, '\\.') + '\\s*\\{([^}]*)\\}').exec(css);
+    assert.ok(rule, 'правило ' + selector + ' есть в стилях жалоб');
+    const color = /color:\s*var\((--[a-z0-9-]+)\)/.exec(rule[1]);
+    assert.ok(color, selector + ' берёт цвет из переменной темы, а не жёстко');
+    return color[1];
+  };
+  const category = tokenOf('.bug-admin-category.is-suggestion');
+  const analysis = tokenOf('.bug-admin-status.is-analysis');
+  assert.notEqual(category, analysis, 'у метки категории и статуса разные токены темы');
+  const valueOf = token => {
+    const found = new RegExp(token + ':\\s*([^;]+);').exec(style04);
+    assert.ok(found, 'в теме объявлен ' + token);
+    return found[1].trim().toLowerCase();
+  };
+  assert.notEqual(valueOf(category), valueOf(analysis), 'и сами цвета в теме различаются');
+});
+
 // Жалоба владельца 02.12.2026: в табеле кнопки 🐞 не было. Табель — свой
 // полноэкранный слой с тем же z-index, что кнопка, и вставляется в страницу
 // позже, то есть рисовался поверх и полностью её закрывал.
