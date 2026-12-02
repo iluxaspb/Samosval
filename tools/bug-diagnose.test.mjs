@@ -261,6 +261,18 @@ function makeDb({reports = [], groups = []} = {}) {
         return {rows: [], rowCount: 1};
       }
 
+      if (text.startsWith('UPDATE bug_groups SET lead_report_id')) {
+        const [workspace, groupId] = params;
+        const group = groupRows.get(groupId);
+        if (!group || group.workspace_id !== workspace) return {rows: [], rowCount: 0};
+        const members = [...reportRows.values()]
+          .filter((row) => row.workspace_id === workspace && row.group_id === groupId)
+          .sort(cmpReports);
+        if (members.length) group.lead_report_id = members[0].report_id;
+        group.updated_at = 'now';
+        return {rows: [{lead_report_id: group.lead_report_id}], rowCount: 1};
+      }
+
       if (text.startsWith('UPDATE bug_groups SET updated_at')) {
         const [, groupId] = params;
         const group = groupRows.get(groupId);
@@ -420,7 +432,7 @@ test('склейка: жалоба из закрытой группы не по�
   assert.equal(db.groups.get('g1').status, 'fixed');
 });
 
-test('склейка: жалоба входит в уже открытую группу, ведущая не меняется', async () => {
+test('склейка: жалоба входит в уже открытую группу, ведущая — самая старая', async () => {
   const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r0', status: 'open'};
   const other = groupReport({report_id: 'r1', number: 1, group_id: 'g1'});
   const self = groupReport({report_id: 'r2', number: 2, status: 'new', created_at: '2026-12-01T18:00:00Z'});
@@ -431,7 +443,25 @@ test('склейка: жалоба входит в уже открытую гр�
   assert.equal(step.ok, true);
   assert.equal(db.reports.get('r2').group_id, 'g1');
   assert.equal(db.groups.size, 1, 'второй группы не создаём');
-  assert.equal(db.groups.get('g1').lead_report_id, 'r0');
+  // Ведущая пересчитывается по фактическому составу: r0 в группе нет, самая
+  // старая — r1. Карточка должна показывать номер реальной жалобы.
+  assert.equal(db.groups.get('g1').lead_report_id, 'r1');
+});
+
+// Владелец ищет жалобу по номеру ведущей. Если в открытую группу вошла жалоба
+// старше прежней ведущей, номер обязан переехать — иначе карточка показывает
+// не самую старую жалобу темы.
+test('склейка: вошедшая жалоба старше ведущей — ведущая переезжает', async () => {
+  const open = {workspace_id: 'ws', group_id: 'g1', lead_report_id: 'r2', status: 'open'};
+  const other = groupReport({report_id: 'r2', number: 2, group_id: 'g1', created_at: '2026-12-01T20:00:00Z'});
+  const self = groupReport({report_id: 'r1', number: 1, status: 'new', created_at: '2026-12-01T10:00:00Z'});
+  const db = makeDb({reports: [other, self], groups: [open]});
+
+  const step = await stepGroup(self, selfDiagnosis(), db.client, 'ws', {ask: askSame()});
+
+  assert.equal(step.ok, true);
+  assert.equal(db.reports.get('r1').group_id, 'g1');
+  assert.equal(db.groups.get('g1').lead_report_id, 'r1', 'ведущая — самая старая жалоба группы');
 });
 
 // Миграция 044 могла ещё не выполниться, либо база моргнула: падение SQL в

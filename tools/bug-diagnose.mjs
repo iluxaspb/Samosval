@@ -610,8 +610,8 @@ async function enterGroup(client, workspace, self, other, current) {
   if (current && other.group_id === current.group_id) {
     group = current;
   } else if (other.group_id && other.group_status === 'open') {
-    // У второй жалобы уже есть открытая группа — вступаем в неё, ведущая
-    // остаётся прежней: её карточку владелец уже видит.
+    // У второй жалобы уже есть открытая группа — вступаем в неё. Ведущую
+    // пересчитаем ниже по фактическому составу группы.
     group = {group_id: other.group_id, lead_report_id: other.group_lead_report_id || other.report_id};
   } else if (current) {
     group = current;
@@ -624,14 +624,26 @@ async function enterGroup(client, workspace, self, other, current) {
       [workspace, group.group_id, group.lead_report_id],
     );
   }
-  await client.query('UPDATE bug_groups SET updated_at=now() WHERE workspace_id=$1 AND group_id=$2',
-    [workspace, group.group_id]);
   for (const reportId of [self.report_id, other.report_id]) {
     await client.query(
       'UPDATE bug_reports SET group_id=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
       [workspace, reportId, group.group_id],
     );
   }
+  // Ведущая — самая старая жалоба группы, и её номер показывает карточка.
+  // Пересчитываем после вступления (состав уже обновлён): иначе жалоба старше
+  // ведущей вошла бы в чужую открытую группу, а карточка показывала бы номер
+  // не самой старой — владелец искал бы жалобу не там.
+  const lead = (await client.query(
+    `UPDATE bug_groups SET lead_report_id = (
+              SELECT r.report_id FROM bug_reports r
+               WHERE r.workspace_id=$1 AND r.group_id=$2
+               ORDER BY r.created_at, r.report_id LIMIT 1), updated_at=now()
+      WHERE workspace_id=$1 AND group_id=$2
+      RETURNING lead_report_id`,
+    [workspace, group.group_id],
+  )).rows[0];
+  if (lead && lead.lead_report_id) group.lead_report_id = lead.lead_report_id;
   // Дубль — более новая из двух: ведущая остаётся главной карточкой группы.
   if (isNearDuplicate(self, other)) {
     const duplicate = olderOf(self, other) === self ? other : self;
