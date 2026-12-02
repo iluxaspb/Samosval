@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.24'
+REQUIRED_VERSION = '1.17.26'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -413,6 +413,14 @@ ALLOWED_NEW_FILES = {
     'server/sql/047_bug_owner_notes.sql',
     'server/tests/bug-comment.test.mjs',
     'server/src/bug-events.mjs',
+    # 1.17.25: поле ввода чата уходило под полосу открытых смен (найдено на
+    # живом канале 1.17.24: с телефона нельзя было нажать «Отправить»).
+    # Браузерная проверка чата дополнена этим сценарием, модульный тест
+    # раскладки стережёт правило CSS — оба про сам дефект, не про новую функцию.
+    'tests/chat/chat-browser.py',
+    # 1.17.25–1.17.26: описание проекта дополнено тем, как теперь проверяется
+    # раскладка чата (полоса смен и выросшая шапка).
+    'docs/project-context.md',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

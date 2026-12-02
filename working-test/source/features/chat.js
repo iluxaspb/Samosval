@@ -199,6 +199,23 @@
     tab.style.setProperty('--chat-top', Math.max(0, top) + 'px');
   }
 
+  // Шапка растёт не только от поворота экрана: бегущая строка «Последнее
+  // действие» (statusTicker внутри #mainHeader) появляется, когда на линии
+  // что-то произошло, и прибавляет к шапке 38–66 px. Без пересчёта вкладка
+  // оставалась на старой высоте, и её заголовок с кнопками уезжал под строку
+  // (проверено на живом канале 1.17.24/1.17.25). Событие resize этого не
+  // ловит: экран не менялся.
+  let chromeObserver = null;
+  function watchChrome() {
+    if (chromeObserver || typeof root.ResizeObserver !== 'function') return;
+    const header = byId('mainHeader');
+    if (!header) return;
+    try {
+      chromeObserver = new root.ResizeObserver(() => { if (shown) paintChrome(); });
+      chromeObserver.observe(header);
+    } catch (error) { chromeObserver = null; }
+  }
+
   function paintPermission() {
     const writable = canWrite();
     const composer = byId('chatComposer');
@@ -782,6 +799,7 @@
     if (!hasAccess()) { setStatus('Нет доступа к чату', true); stop(); return; }
     shown = true;
     paintChrome();
+    watchChrome();
     paintPermission();
     paintPush();
     // Нижнее меню прокручивается: после «Аналитики» кнопка «Чат» может уехать

@@ -11,7 +11,9 @@
      сервер отвечает 403 на попытку отправки;
   6. удаление своего сообщения через окно подтверждения;
   7. нет связи с API — понятная ошибка и сохранённый текст в поле ввода;
-  8. ни одной ошибки страницы (pageerror) и ни одного несобранного модуля.
+  8. полоса открытых смен и выросшая шапка не перекрывают поле ввода и
+     заголовок чата (дефекты живого канала 1.17.24);
+  9. ни одной ошибки страницы (pageerror) и ни одного несобранного модуля.
 
 Как устроен стенд:
 
@@ -379,6 +381,59 @@ def main():
             assert admin_page.locator('#chatMessages').is_visible(), 'лента не отрисовалась'
             admin_page.screenshot(path=str(shots / 'chat-tab.png'))
             print('OK 1: вход и вкладка «Чат» открылись')
+
+            # 1б. Полоса открытых смен не перекрывает поле ввода. На живом
+            # канале 1.17.24 при двух открытых сменах полоса (fixed, ~53 px над
+            # нижним меню) накрывала кнопку «Отправить» — отправлять было нельзя.
+            # Стенд полосу сам не рисует, поэтому её состояние задаётся явно:
+            # класс и высоту пишет 43-shift-selector.js, здесь они те же.
+            strip = admin_page.evaluate("""() => {
+              document.body.classList.add('shift-strip-open');
+              document.body.style.setProperty('--shift-strip-h', '53px');
+              const composer = document.getElementById('chatComposer').getBoundingClientRect();
+              const send = document.getElementById('chatSend').getBoundingClientRect();
+              const limit = window.innerHeight - 56 - 53;
+              return {composer: Math.round(composer.bottom), send: Math.round(send.bottom),
+                      limit: Math.round(limit)};
+            }""")
+            admin_page.screenshot(path=str(shots / 'chat-strip.png'))
+            admin_page.evaluate("""() => {
+              document.body.classList.remove('shift-strip-open');
+              document.body.style.removeProperty('--shift-strip-h');
+            }""")
+            assert strip['composer'] <= strip['limit'],
+                f"поле ввода под полосой смен: {strip}"
+            assert strip['send'] <= strip['limit'],
+                f"кнопка «Отправить» под полосой смен: {strip}"
+            print(f'OK 1б: полоса смен не перекрывает поле ввода ({strip})')
+
+            # 1в. Бегущая строка «Последнее действие» появляется уже после
+            # открытия вкладки и растит шапку на 38–66 px. Верх вкладки обязан
+            # пересчитаться, иначе заголовок «Чат» с кнопками уезжает под строку
+            # (так было на живом канале 1.17.25).
+            grown = admin_page.evaluate("""() => {
+              const ticker = document.getElementById('statusTicker');
+              ticker.style.display = '';
+              ticker.textContent = 'ПОСЛЕДНЕЕ ДЕЙСТВИЕ · проверка раскладки';
+              return new Promise(resolve => {
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                  const header = document.getElementById('mainHeader').getBoundingClientRect();
+                  const head = document.querySelector('#tab-chat .chat-head').getBoundingClientRect();
+                  resolve({headerBottom: Math.round(header.bottom),
+                           chatTop: Math.round(head.y),
+                           chatBottom: Math.round(head.bottom)});
+                }));
+              });
+            }""")
+            admin_page.screenshot(path=str(shots / 'chat-ticker.png'))
+            admin_page.evaluate("""() => {
+              const ticker = document.getElementById('statusTicker');
+              ticker.textContent = '';
+              ticker.style.display = 'none';
+            }""")
+            assert grown['chatTop'] >= grown['headerBottom'],
+                f"заголовок чата под бегущей строкой: {grown}"
+            print(f'OK 1в: шапка выросла — вкладка пересчитана ({grown})')
 
             # 2. Текст: лента + сервер.
             marker = 'Проверка чата ' + build_id

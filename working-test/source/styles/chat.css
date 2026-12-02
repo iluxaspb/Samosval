@@ -20,6 +20,16 @@
   overflow: hidden;
 }
 
+/* Полоса открытых смен прижата к низу поверх содержимого (z-index 60), а на
+   обычных вкладках место под неё резервирует body.shift-strip-open через
+   padding. «Чат» — position: fixed, padding тела на него не действует, поэтому
+   полоса перекрывала поле ввода и кнопку «Отправить»: на живом канале 1.17.24
+   при двух открытых сменах нажать «Отправить» было нельзя. Поднимаем вкладку
+   на фактическую высоту полосы (её пишет 43-shift-selector.js). */
+body.shift-strip-open #tab-chat.active {
+  bottom: calc(56px + var(--shift-strip-h, 54px));
+}
+
 .chat-head {
   display: flex;
   align-items: center;
