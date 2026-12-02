@@ -121,21 +121,30 @@ function stand(options = {}) {
       created.push(node);
       return node;
     },
-    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    addEventListener(type, fn, capture) {
+      (this.listeners[type] = this.listeners[type] || []).push({ fn, capture: !!capture });
+    },
     removeEventListener(type, fn) {
       const list = this.listeners[type] || [];
-      const index = list.indexOf(fn);
+      const index = list.findIndex(item => item.fn === fn);
       if (index >= 0) list.splice(index, 1);
     },
     dispatchEvent(event) { events.push(event); return true; },
-    fire(type, event) { for (const fn of [...(this.listeners[type] || [])]) fn(event || {}); },
+    // Как в браузере: сначала фаза перехвата, потом обычная.
+    fire(type, event) {
+      const list = [...(this.listeners[type] || [])];
+      for (const item of list) if (item.capture) item.fn(event || {});
+      for (const item of list) if (!item.capture) item.fn(event || {});
+    },
   };
 
-  const mainHeader = el('mainHeader');
-  mainHeader.getBoundingClientRect = () => ({
-    left: 0, top: 0, right: 393, bottom: header, width: 393, height: header,
-  });
-  nodes.set('mainHeader', mainHeader);
+  if (header !== null) {
+    const mainHeader = el('mainHeader');
+    mainHeader.getBoundingClientRect = () => ({
+      left: 0, top: 0, right: 393, bottom: header, width: 393, height: header,
+    });
+    nodes.set('mainHeader', mainHeader);
+  }
 
   const tabChat = el('tab-chat');
   const feed = el('chatMessages');
@@ -165,6 +174,11 @@ function stand(options = {}) {
   if (options.reduced) globalThis.matchMedia = () => ({ matches: true, media: '(prefers-reduced-motion: reduce)' });
   else delete globalThis.matchMedia;
 
+  // Окно подтверждения поверх чата: pretty-confirm держит здесь функцию своего
+  // закрытия, пока диалог открыт.
+  if (options.confirm) globalThis.__closeActiveConfirmation = options.confirm;
+  else delete globalThis.__closeActiveConfirmation;
+
   delete globalThis.wtChatWindow;
 
   return {
@@ -191,6 +205,7 @@ function stand(options = {}) {
       delete globalThis.wtChatBubble;
       delete globalThis.wtChatWindow;
       delete globalThis.matchMedia;
+      delete globalThis.__closeActiveConfirmation;
     },
   };
 }
@@ -254,11 +269,12 @@ test('закрытие прячет окно, снимает active с вкла�
     const chat = load();
     chat.open();
     chat.close();
-    assert.equal(chat.isOpen(), false, 'состояние снято сразу');
+    assert.equal(chat.isOpen(), true, 'панель ещё на экране — окно считается открытым');
     assert.ok(bench.timers.some(timer => timer.ms === 220), 'сворачивание ждёт 220 мс');
     assert.deepEqual(bench.opens(), [true], 'пока идёт анимация, окно ещё открыто для ленты');
 
     bench.flush();
+    assert.equal(chat.isOpen(), false, 'после анимации окно закрыто');
     const panel = bench.document.getElementById('chatWindow');
     const backdrop = bench.document.getElementById('chatWindowBackdrop');
     assert.equal(panel.hidden, true, 'панель спрятана');
@@ -300,6 +316,73 @@ test('Esc закрывает окно, другая клавиша — нет', 
   } finally { bench.restore(); }
 });
 
+test('при открытом окне подтверждения Esc не закрывает чат', () => {
+  const bench = stand({ confirm: function () {} });
+  try {
+    const chat = load();
+    chat.open();
+    bench.document.fire('keydown', { key: 'Escape', cancelable: true });
+    assert.equal(chat.isOpen(), true, 'Esc достался окну подтверждения, чат остался открыт');
+    assert.equal(bench.document.getElementById('chatWindow').hidden, false);
+    assert.deepEqual(bench.opens(), [true], 'события о закрытии нет');
+
+    // Подтверждение закрылось и сбросило функцию — теперь Esc снова наш.
+    delete globalThis.__closeActiveConfirmation;
+    bench.document.fire('keydown', { key: 'Escape', cancelable: true });
+    bench.flush();
+    assert.equal(chat.isOpen(), false, 'без подтверждения Esc закрывает чат');
+  } finally { bench.restore(); }
+});
+
+test('Esc уступает подтверждению, даже если подтверждение ловит его первым', () => {
+  const bench = stand();
+  try {
+    // Так ведёт себя pretty-confirm: он загружается раньше окна чата и ловит
+    // Esc в обычной фазе, сразу обнуляя функцию закрытия. Без перехвата наш
+    // обработчик сработал бы вторым, увидел null и закрыл чат.
+    let handled = 0;
+    globalThis.__closeActiveConfirmation = function () {};
+    bench.document.addEventListener('keydown', () => {
+      if (typeof globalThis.__closeActiveConfirmation !== 'function') return;
+      handled += 1;
+      globalThis.__closeActiveConfirmation = null;
+    });
+    const chat = load();
+    chat.open();
+    bench.document.fire('keydown', { key: 'Escape', cancelable: true });
+    assert.equal(handled, 1, 'подтверждение получило Esc');
+    assert.equal(chat.isOpen(), true, 'чат остался открыт');
+    assert.equal(bench.timers.length, 0, 'сворачивание чата не началось');
+    assert.equal(
+      bench.document.getElementById('chatWindow').classList.contains('chat-window-out'),
+      false,
+      'класса сворачивания нет'
+    );
+  } finally { bench.restore(); }
+});
+
+test('повторное открытие во время сворачивания отменяет сворачивание', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    chat.close();
+    assert.equal(chat.isOpen(), true, 'идёт сворачивание — окно ещё на экране');
+
+    assert.equal(chat.open(), true);
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(chat.isOpen(), true, 'окно снова открыто');
+    assert.equal(panel.hidden, false, 'панель не спряталась');
+    assert.equal(panel.classList.contains('chat-window-out'), false, 'класс сворачивания снят');
+
+    bench.flush();
+    assert.equal(chat.isOpen(), true, 'старый таймер не спрятал окно');
+    assert.equal(panel.hidden, false);
+    assert.equal(bench.tabChat.classList.contains('active'), true);
+    assert.deepEqual(bench.opens(), [true], 'второго open:true без false нет');
+  } finally { bench.restore(); }
+});
+
 test('кнопка #chatCollapse закрывает окно', () => {
   const bench = stand();
   try {
@@ -329,6 +412,16 @@ test('transform-origin считается от центра иконки', () =>
     const panel = bench.document.getElementById('chatWindow');
     // Иконка 48 px: центр (124, 224). Панель начинается с top = 90.
     assert.equal(panel.style.transformOrigin, '124px 134px');
+  } finally { bench.restore(); }
+});
+
+test('нет #mainHeader — окно начинается с 8px', () => {
+  const bench = stand({ header: null });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '8px');
   } finally { bench.restore(); }
 });
 

@@ -22,9 +22,15 @@
   const BUBBLE_SIZE = 48;                 // диаметр иконки, как в chat-bubble
   const GAP = 8;                          // зазор от низа шапки до верха окна
 
+  // Три состояния: закрыто, открыто и «сворачивается» (панель ещё на экране,
+  // идёт анимация 220 мс). Пока панель видна, окно для всех считается открытым.
+  const CLOSED = 'closed';
+  const OPEN = 'open';
+  const CLOSING = 'closing';
+
   let panel = null;
   let backdrop = null;
-  let opened = false;   // окно открыто (считаем по флагу, а не по стилям)
+  let state = CLOSED;
   let outTimer = 0;     // ожидание конца анимации сворачивания
 
   function byId(id) { return document.getElementById(id); }
@@ -58,17 +64,16 @@
 
   function setVar(node, name, value) {
     if (!node || !node.style) return;
-    if (typeof node.style.setProperty === 'function') node.style.setProperty(name, value);
-    else node.style[name] = value;
+    node.style.setProperty(name, value);
   }
 
   // Кнопку «Свернуть» рисует разметка шапки. В старых сборках её нет, поэтому
-  // отсутствие — не ошибка: ищем при каждом открытии и подключаем один раз.
+  // отсутствие — не ошибка: ищем при каждом открытии. Повторный вызов
+  // addEventListener не плодит обработчиков.
   function hookCollapse() {
     const button = byId(COLLAPSE_ID);
-    if (!button || button.__chatWindowHooked) return;
+    if (!button) return;
     button.addEventListener('click', onCollapse);
-    button.__chatWindowHooked = true;
   }
 
   // Первый вызов создаёт затемнение и панель и переносит в панель ленту.
@@ -144,12 +149,19 @@
 
   function open() {
     const tab = byId(TAB_ID);
-    if (!tab) return false;        // чата в разметке нет — открывать нечего
-    if (opened) return true;       // уже открыто: вторую панель не делаем
-    if (!ensure()) return false;
+    if (!tab) return false;          // чата в разметке нет — открывать нечего
+    if (state === OPEN) return true; // уже открыто: вторую панель не делаем
 
-    if (outTimer) { root.clearTimeout(outTimer); outTimer = 0; }
-    if (panel) panel.classList.remove('chat-window-out');
+    // Открыли во время сворачивания — отменяем анимацию и оставляем окно как
+    // было. Событие не шлём: для ленты состояние и не менялось.
+    if (state === CLOSING) {
+      if (outTimer) { root.clearTimeout(outTimer); outTimer = 0; }
+      if (panel) panel.classList.remove('chat-window-out');
+      state = OPEN;
+      return true;
+    }
+
+    if (!ensure()) return false;
 
     placePanel();
     // Показываем до измерения: у скрытой панели нет размеров.
@@ -164,19 +176,19 @@
     tab.classList.add('active');
     if (document.body && document.body.classList) document.body.classList.add('chat-window-open');
 
-    opened = true;
-    hookCollapse();
+    state = OPEN;
     fire(true);
     return true;
   }
 
   function close() {
-    if (!opened) return;
-    opened = false;
+    if (state !== OPEN) return;   // закрыто или уже сворачивается — ничего
+    state = CLOSING;
     const tab = byId(TAB_ID);
 
     const finish = function () {
       outTimer = 0;
+      state = CLOSED;
       if (panel) {
         panel.hidden = true;
         panel.classList.remove('chat-window-anim');
@@ -204,19 +216,28 @@
 
   // Слушатель висит всегда, но срабатывает только при открытом окне: иначе Esc
   // закрывал бы чат, которого на экране нет.
+  //
+  // Если поверх чата открыто окно подтверждения, Esc принадлежит ему: иначе одно
+  // нажатие закрыло бы и подтверждение, и чат. pretty-confirm держит функцию
+  // своего закрытия в window.__closeActiveConfirmation, пока диалог открыт.
+  //
+  // Слушаем в фазе перехвата: pretty-confirm ловит Esc раньше (он загружается
+  // раньше нас) и в своём обработчике сразу обнуляет эту функцию. С перехватом
+  // мы смотрим на неё до того, как подтверждение начнёт закрываться.
   function onKeydown(event) {
-    if (!opened) return;
+    if (state !== OPEN) return;
     const key = event && (event.key || event.code);
     if (key !== 'Escape' && key !== 'Esc') return;
+    if (typeof root.__closeActiveConfirmation === 'function') return;
     if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
     close();
   }
 
-  document.addEventListener('keydown', onKeydown);
+  document.addEventListener('keydown', onKeydown, true);
 
   root.wtChatWindow = {
     open: open,
     close: close,
-    isOpen: function () { return opened; }
+    isOpen: function () { return state !== CLOSED; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);
