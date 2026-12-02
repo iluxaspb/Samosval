@@ -441,6 +441,15 @@ ALLOWED_NEW_FILES = {
     # Симлинк на общий node_modules для локальных прогонов серверных тестов:
     # шаблон node_modules/ ловит только настоящие каталоги.
     '.gitignore',
+    # Окно чата (решение владельца 02.12.2026): вкладка чата стала окном,
+    # которое вылетает из плавающей иконки. Модуль окна и его тесты, плюс
+    # тесты открытия и раскладки чата из этой же задачи, дизайн и план.
+    'working-test/source/features/chat-window.js',
+    'working-test/source/features/chat-window.test.mjs',
+    'working-test/source/features/chat-open.test.mjs',
+    'working-test/source/features/chat-layout.test.mjs',
+    'docs/superpowers/specs/2026-12-02-chat-window-design.md',
+    'docs/superpowers/plans/2026-12-02-chat-window.md',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
@@ -718,6 +727,9 @@ def check_modules(entry_text, model, manifest, build_id):
         # Общий чат (решение владельца 02.12.2026): сначала тестовый канал,
         # в рабочую версию пока не входит.
         'chat-style', 'chat', 'chat-push', 'chat-bubble',
+        # Окно чата (решение владельца 02.12.2026): вкладка вылетает из иконки
+        # и сворачивается обратно — тоже только тестовый канал.
+        'chat-window',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

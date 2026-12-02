@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-02T20:05:49.854Z",
-  "baseline_commit": "e2df801dceb42f3f5751495ff4afb95be75ef6f7",
+  "generated_at": "2026-12-02T20:14:00.513Z",
+  "baseline_commit": "34aafa3dcc132aa8f3d1fed448a1f241c1e60b2d",
   "tabs": [
     "line",
     "report",
@@ -636,6 +636,12 @@
       "name": "chat-bubble",
       "files": [
         "working-test/source/features/chat-bubble.js"
+      ]
+    },
+    {
+      "name": "chat-window",
+      "files": [
+        "working-test/source/features/chat-window.js"
       ]
     },
     {

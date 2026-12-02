@@ -435,6 +435,14 @@
       ]
     },
     {
+      "name": "chat-window",
+      "kind": "script",
+      "attributes": " id=\"test-chat-window\"",
+      "sources": [
+        "features/chat-window.js"
+      ]
+    },
+    {
       "name": "bug-report",
       "kind": "script",
       "attributes": " id=\"test-bug-report\"",
