@@ -10,6 +10,9 @@ export const STATUSES=Object.freeze(['new','mulling','checking','checked','analy
   // Старые значения с выпусков до 1.17.13: остаются в базе и в счётчиках,
   // чтобы сумма сходилась с числом строк. Новых записей с ними не бывает.
   'fixed','rejected','duplicate']);
+// Статусы итерации пачечной обработки: срез → работа агентов → вливание
+// веток → конец; cancelled — владелец остановил итерацию в окне отмены.
+export const BATCH_STATUSES=Object.freeze(['cut','running','integrating','done','cancelled']);
 // Что считается архивом: явно закрытые и всё, что закрыто по-старому.
 export const ARCHIVE_STATUSES=Object.freeze(['archived','fixed','rejected','duplicate']);
 // Что видно в обычном списке админки.

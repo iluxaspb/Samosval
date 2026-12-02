@@ -42,6 +42,8 @@ const definitions = {
   '046_bug_understanding.sql': ['93d9f118824ac0f08ec325aa4818e40fa1d0b3a9b88fc7687fb05f4a3a3c0306', "current_database()<>'samosval_test_clean'"],
   // 047 — комментарии владельца к жалобе (колонка bug_reports.notes).
   '047_bug_owner_notes.sql': ['95df6901ada99cc1fb688d4186061bd7710d1ac34819593300942f85957cff50', "current_database()<>'samosval_test_clean'"],
+  // 048 — итерации пачечной обработки жалоб (таблица bug_batches).
+  '048_bug_batches.sql': ['1c41c89332d2c3d96d9e21c405c083f686a8260d3dc00b925f8dc84f8894f0c3', "current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({
