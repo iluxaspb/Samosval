@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.34'
+REQUIRED_VERSION = '1.17.42'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -476,6 +476,10 @@ ALLOWED_NEW_FILES = {
     'server/scripts/prepare-test-refresh.mjs',
     'server/tests/refresh-source.test.mjs',
     'tests/tabel-v2/store-rebase-after-restore.test.mjs',
+    # 1.17.42: «План на будущее» — галочка в окне 🐞, один растущий список
+    # пожеланий, карточка в админке и «Приступить». Браузерная проверка
+    # собранной страницы: вид plan, карточка пунктов и операция plan.start.
+    'tests/global/bug-plan-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
