@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 
-import {sliceBatch, fileOverlap} from './bug-batch.mjs';
+import {sliceBatch, fileOverlap, planTasks, leaseTasks, dispatchBatch, integrateBatch, cancelBatch} from './bug-batch.mjs';
 
 // pg берём так же, как сама служба: из server/node_modules.
 const require = createRequire(new URL('../server/package.json', import.meta.url));
@@ -176,3 +176,274 @@ test('bug.batch: срез забирает только понятые жало�
       await pool.end();
     }
   });
+
+// ───────────────────── аренда файлов и задачи итерации ─────────────────────
+// Жалоба одной задачи в том виде, в каком её отдаёт база: полей ровно столько,
+// сколько нужно тексту задания (reportBrief/workTask).
+const taskRow = (extra = {}) => ({
+  report_id: 'bug_' + randomUUID().replaceAll('-', ''), group_id: null, category: 'bug',
+  created_at: new Date(BASE), number: 4, screen: 'tabel', screen_title: 'Табель',
+  author_name: 'Илья', author_role: 'admin', message: 'не открывается таблица',
+  expected: null, notes: [], tech: {}, version: '1.17.13', build: 'abc',
+  diagnosis: {files: []}, decision: null, ...extra,
+});
+
+test('аренда: две задачи с общим файлом — вторая в очередь', () => {
+  const {leased, queued} = leaseTasks([
+    {key: 't1', files: ['tools/a.mjs']},
+    {key: 't2', files: ['tools/a.mjs', 'server/b.mjs']},
+    {key: 't3', files: ['tools/c.mjs']},
+  ]);
+  // Пересечение считается только с уже взятыми: t2 ждёт t1, а t3 свободна.
+  assert.deepEqual(leased.map(task => task.key), ['t1', 't3']);
+  assert.deepEqual(queued.map(task => task.key), ['t2']);
+});
+
+test('аренда: задачи без файлов не конфликтуют друг с другом', () => {
+  const {leased, queued} = leaseTasks([
+    {key: 't1', files: []},
+    {key: 't2', files: []},
+    {key: 't3'},
+  ]);
+  assert.deepEqual(leased.map(task => task.key), ['t1', 't2', 't3']);
+  assert.deepEqual(queued, []);
+});
+
+test('аренда: потолок агентов соблюдается', () => {
+  const tasks = Array.from({length: 5}, (_, i) => ({key: `t${i}`, files: [`file-${i}.mjs`]}));
+  const {leased, queued} = leaseTasks(tasks, 3);
+  assert.equal(leased.length, 3);
+  assert.equal(queued.length, 2);
+  // Потолок действует и на задачи без файлов: они не конфликтуют, но лишние ждут.
+  const empty = leaseTasks(Array.from({length: 5}, (_, i) => ({key: `e${i}`, files: []})), 3);
+  assert.equal(empty.leased.length, 3);
+  assert.equal(empty.queued.length, 2);
+});
+
+test('задачи: две жалобы одной группы — одна задача, одиночная — своя', async () => {
+  const a = taskRow({group_id: 'grp_1', diagnosis: {files: ['tools/a.mjs']}});
+  const b = taskRow({group_id: 'grp_1', diagnosis: {files: ['server/b.mjs', 'tools/a.mjs']}});
+  const c = taskRow({diagnosis: {files: ['tools/c.mjs']}});
+  const pool = fakePool(sql => (sql.includes('FROM bug_reports b') ? [a, b, c] : []));
+  const tasks = await planTasks(pool, 'main_workspace', 'bat_1');
+  assert.equal(tasks.length, 2);
+  assert.equal(tasks[0].key, 'grp_1');
+  assert.deepEqual(tasks[0].reportIds, [a.report_id, b.report_id]);
+  assert.deepEqual(tasks[0].files, ['tools/a.mjs', 'server/b.mjs'], 'файлы задачи — объединение участников');
+  assert.equal(tasks[1].key, c.report_id);
+  assert.deepEqual(tasks[1].files, ['tools/c.mjs']);
+  // В запросе — только жалобы этой итерации и без архивных.
+  const select = pool.calls.find(call => call.sql.includes('FROM bug_reports b'));
+  assert.match(select.sql, /batch_id=\$2/);
+  assert.match(select.sql, /archived_at IS NULL/);
+});
+
+test('задачи: порядок — по самой ранней жалобе', async () => {
+  const late = taskRow({group_id: 'grp_late', created_at: new Date(BASE + 20000)});
+  const early = taskRow({group_id: 'grp_early', created_at: new Date(BASE + 1000)});
+  const pool = fakePool(sql => (sql.includes('FROM bug_reports b') ? [early, late] : []));
+  const tasks = await planTasks(pool, 'main_workspace', 'bat_1');
+  assert.deepEqual(tasks.map(task => task.key), ['grp_early', 'grp_late']);
+});
+
+// ───────────────────── диспетчер на фейковом пуле ─────────────────────
+// Настоящая база и настоящий OpenCode в тестах не нужны: проверяем, какие
+// запросы делает диспетчер. Клиент OpenCode подменяется заглушкой — иначе
+// тест поднял бы живую сессию агента (это уже случалось, см. bug-work.test.mjs).
+const stubOc = () => {
+  const calls = [];
+  const api = async (method, pathname, body) => {
+    calls.push({method, pathname, body});
+    return {data: {id: 'ses_fake'}};
+  };
+  return {calls, api};
+};
+
+const dispatchPool = (rows, {status = 'cut'} = {}) => fakePool(sql => {
+  if (sql.includes('FROM bug_batches')) return [{status, number: '2'}];
+  if (sql.includes('FROM bug_reports b')) return rows;
+  return [];
+});
+
+test('диспетчер: dry ничего не пишет в базу и возвращает план', async () => {
+  const rows = [
+    taskRow({group_id: 'grp_1', diagnosis: {files: ['tools/a.mjs']}}),
+    taskRow({group_id: 'grp_2', diagnosis: {files: ['tools/a.mjs']}}),
+    taskRow({diagnosis: {files: ['tools/c.mjs']}}),
+  ];
+  const pool = dispatchPool(rows);
+  const {api} = stubOc();
+  const plan = await dispatchBatch(pool, 'main_workspace', 'bat_1', {dry: true, oc: api, skipWorktree: true});
+  assert.deepEqual(plan, {planned: 3, leased: 2, queued: 1});
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0,
+    'пробный прогон не меняет базу');
+});
+
+test('диспетчер: жалобы задачи получают work_state=running и work_session_id', async () => {
+  const a = taskRow({group_id: 'grp_1', diagnosis: {files: ['tools/a.mjs']}});
+  const b = taskRow({group_id: 'grp_1', diagnosis: {files: ['tools/a.mjs']}});
+  const pool = dispatchPool([a, b]);
+  const {calls, api} = stubOc();
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  assert.deepEqual(result, {started: 1, failed: 0, queued: 0});
+  // Сессия создана и задание отправлено — через заглушку, без живого OpenCode.
+  assert.ok(calls.some(call => call.pathname === '/api/session'), 'нет создания сессии');
+  assert.ok(calls.some(call => call.pathname === '/api/session/ses_fake/prompt'), 'нет задания агенту');
+  const update = pool.calls.find(call => call.sql.includes("work_state='running'"));
+  assert.ok(update, 'жалобы не переведены в работу');
+  assert.deepEqual(update.params[1], [a.report_id, b.report_id]);
+  assert.equal(update.params[2], 'ses_fake');
+  // Задание склеивает обе жалобы: вторая — через пустую строку и общая строка.
+  const prompt = calls.find(call => call.pathname === '/api/session/ses_fake/prompt').body.text;
+  assert.match(prompt, /Это одна задача: исправь всё перечисленное/);
+  assert.match(prompt, new RegExp(a.message));
+  assert.match(prompt, new RegExp(b.message));
+});
+
+test('диспетчер: итерация переходит в running с числом агентов', async () => {
+  const pool = dispatchPool([taskRow({diagnosis: {files: ['tools/a.mjs']}})]);
+  const {api} = stubOc();
+  await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  const update = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
+  assert.ok(update, 'итерация не обновлена');
+  assert.match(update.sql, /status=CASE WHEN/);
+  assert.equal(update.params[2], 1, 'agent_count — число запущенных агентов');
+  assert.deepEqual(JSON.parse(update.params[3]), ['tools/a.mjs'], 'в note — занятые файлы');
+});
+
+test('диспетчер: сбой одной задачи не роняет остальные', async () => {
+  const bad = taskRow({group_id: 'grp_bad', diagnosis: {files: ['tools/a.mjs']}});
+  const good = taskRow({group_id: 'grp_good', diagnosis: {files: ['tools/b.mjs']}});
+  const pool = dispatchPool([bad, good]);
+  // Первая сессия падает, вторая проходит: диспетчер обязан продолжить.
+  let attempt = 0;
+  const api = async (method, pathname) => {
+    if (pathname === '/api/session' && attempt++ === 0) throw new Error('OpenCode недоступен');
+    return {data: {id: 'ses_fake'}};
+  };
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  assert.deepEqual(result, {started: 1, failed: 1, queued: 0});
+  const failed = pool.calls.find(call => call.sql.includes("work_state='failed'"));
+  assert.ok(failed, 'упавшая задача не помечена сбоем');
+  assert.deepEqual(failed.params[1], [bad.report_id]);
+  assert.match(String(failed.params[2]), /запуск не удался/);
+});
+
+test('диспетчер: отменённую итерацию в работу не поднимает', async () => {
+  const pool = dispatchPool([taskRow()], {status: 'cancelled'});
+  const {calls, api} = stubOc();
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  assert.deepEqual(result, {started: 0, failed: 0, queued: 0});
+  assert.equal(calls.length, 0, 'сессия не создавалась');
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0);
+});
+
+// ───────────────────── интегратор и отмена на фейковом пуле ─────────────────────
+// Настоящий git в тестах не нужен: шаги git и проверок подменяются заглушкой,
+// которая отвечает {ok:true}/{ok:false}, как настоящий запуск после обёртки.
+const integratePool = (rows, {status = 'running', number = '2'} = {}) => fakePool(sql => {
+  if (sql.includes('FROM bug_batches')) return [{status, number}];
+  if (sql.includes('FROM bug_reports b')) return rows;
+  return [];
+});
+
+// Заглушка шага: пишет вызовы и решает по команде и аргументам.
+const stubStep = decide => {
+  const calls = [];
+  const run = async (command, args) => {
+    calls.push({command, args});
+    return decide(command, args) || {ok: true};
+  };
+  return {calls, run};
+};
+
+const doneRow = (extra = {}) => taskRow({work_state: 'done', status: 'ready', ...extra});
+
+test('отмена: итерация из cut отпускает жалобы и закрывается как cancelled', async () => {
+  const reports = [taskRow(), taskRow()];
+  const pool = fakePool(sql => {
+    if (sql.includes('FROM bug_batches')) return [{status: 'cut', number: '1'}];
+    if (sql.includes('UPDATE bug_reports')) return reports;
+    return [];
+  });
+  const result = await cancelBatch(pool, 'main_workspace', 'bat_1', {reason: 'передумали'});
+  assert.deepEqual(result, {released: 2});
+  const release = pool.calls.find(call => call.sql.includes('UPDATE bug_reports'));
+  assert.match(release.sql, /batch_id=NULL/, 'жалобы возвращаются в накопитель');
+  const closed = pool.calls.find(call => call.sql.includes("status='cancelled'"));
+  assert.ok(closed, 'итерация не закрыта как cancelled');
+  assert.equal(closed.params[2], 'передумали', 'причина отмены сохранена в note');
+  assert.match(closed.sql, /finished_at=now\(\)/);
+  assert.ok(pool.calls.some(call => call.sql === 'COMMIT'), 'изменения зафиксированы');
+});
+
+test('отмена: итерацию в работе отменить нельзя', async () => {
+  const pool = fakePool(sql => (sql.includes('FROM bug_batches') ? [{status: 'running', number: '1'}] : []));
+  await assert.rejects(
+    cancelBatch(pool, 'main_workspace', 'bat_1'),
+    error => error.code === 'bug-batch-not-cancellable',
+  );
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0,
+    'отказ ничего не меняет в базе');
+});
+
+test('интегратор: dry считает готовые и пропущенные, git не трогает', async () => {
+  const rows = [
+    doneRow({group_id: 'grp_1'}),
+    taskRow({group_id: 'grp_2', work_state: 'running', status: 'working'}),
+  ];
+  const pool = integratePool(rows);
+  const {calls, run} = stubStep(() => ({ok: true}));
+  const result = await integrateBatch(pool, 'main_workspace', 'bat_1', {dry: true, run});
+  assert.deepEqual(result, {merged: 1, failed: 0, skipped: 1});
+  assert.equal(calls.length, 0, 'пробный прогон не зовёт git');
+  assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0);
+});
+
+test('интегратор: зелёный прогон вливает задачу и закрывает итерацию', async () => {
+  const pool = integratePool([doneRow({group_id: 'grp_1'})]);
+  const {calls, run} = stubStep(() => ({ok: true}));
+  const result = await integrateBatch(pool, 'main_workspace', 'bat_1', {run, repo: '/tmp/fake-repo'});
+  assert.deepEqual(result, {merged: 1, failed: 0, skipped: 0});
+  const line = call => `${call.command} ${call.args.join(' ')}`;
+  assert.ok(calls.some(call => line(call) === 'git checkout release/working-test'), 'нет перехода на целевую ветку');
+  assert.ok(calls.some(call => line(call) === 'git merge --no-ff bug/2/grp_1'), 'ветка задачи не влита');
+  assert.ok(calls.some(call => call.command === 'python3'), 'проверка сборки не запускалась');
+  const closed = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
+  assert.equal(closed.params[2], true, 'все задачи закрыты — итерация закончена');
+});
+
+test('интегратор: красная ветка не останавливает остальные', async () => {
+  const bad = doneRow({group_id: 'grp_bad'});
+  const good = doneRow({group_id: 'grp_good'});
+  const pool = integratePool([bad, good]);
+  // После влития первой задачи проверки красные; после отката вторая вливается.
+  let failing = false;
+  const {calls, run} = stubStep((command, args) => {
+    if (command === 'git' && args.includes('--no-ff')) failing = String(args[args.length - 1]).includes('grp_bad');
+    if (command !== 'git' && failing) return {ok: false, reason: 'тесты упали'};
+    return {ok: true};
+  });
+  const result = await integrateBatch(pool, 'main_workspace', 'bat_1', {run, repo: '/tmp/fake-repo'});
+  assert.deepEqual(result, {merged: 1, failed: 1, skipped: 0});
+  const line = call => `${call.command} ${call.args.join(' ')}`;
+  assert.ok(calls.some(call => line(call) === 'git merge --abort'), 'провалившееся влитие не откатано');
+  assert.ok(calls.some(call => line(call) === 'git merge --no-ff bug/2/grp_good'), 'следующая задача не влита');
+  const failedUpdate = pool.calls.find(call => call.sql.includes("work_state='failed'"));
+  assert.ok(failedUpdate, 'жалобы провалившейся задачи не помечены сбоем');
+  assert.deepEqual(failedUpdate.params[1], [bad.report_id]);
+  assert.match(String(failedUpdate.params[2]), /не влилась/);
+  const note = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
+  assert.match(String(note.params[3]), /не влились: grp_bad/, 'в note — строка про сбой');
+  assert.equal(note.params[2], true, 'задачи закрыты — итерация закончена');
+});
+
+test('интегратор: пока задача в работе, итерация не закрывается', async () => {
+  const rows = [doneRow({group_id: 'grp_1'}), taskRow({group_id: 'grp_2', work_state: 'running', status: 'working'})];
+  const pool = integratePool(rows);
+  const {run} = stubStep(() => ({ok: true}));
+  const result = await integrateBatch(pool, 'main_workspace', 'bat_1', {run, repo: '/tmp/fake-repo'});
+  assert.deepEqual(result, {merged: 1, failed: 0, skipped: 1});
+  const update = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
+  assert.equal(update.params[2], false, 'итерация ждёт работающую задачу');
+});

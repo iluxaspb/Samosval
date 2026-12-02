@@ -128,7 +128,9 @@ function opencodeAuth() {
   return 'Basic ' + Buffer.from(`opencode:${password}`).toString('base64');
 }
 
-async function oc(method, pathname, body) {
+// Экспорт для диспетчера пачек (tools/bug-batch.mjs): он создаёт сессии в
+// своих worktree тем же способом, что и одиночная служба.
+export async function oc(method, pathname, body) {
   // Адрес читается при каждом запросе, а не один раз при загрузке: тесты
   // подставляют заведомо недоступный адрес и не могут случайно поднять
   // настоящую сессию агента.
@@ -159,23 +161,25 @@ export function skillAttachments(skills) {
 
 // Сессия создаётся с агентом и рабочей папкой. Права не расширяем: агент
 // работает по своей конфигурации — так же, как в обычном чате OpenCode.
-async function createSession(title) {
-  const data = await oc('POST', '/api/session', {
+// Папка и клиент API — параметры: диспетчер пачек запускает сессию в своём
+// worktree и подменяет клиента в тестах.
+export async function createSession(title, directory = WORKTREE, api = oc) {
+  const data = await api('POST', '/api/session', {
     title,
     agent: AGENT,
-    location: {directory: WORKTREE},
+    location: {directory},
   });
   const id = data?.data?.id || data?.id;
   if (!id) throw new Error('OpenCode не вернул идентификатор сессии');
   return id;
 }
 
-async function promptSession(sessionId, text, skills) {
+export async function promptSession(sessionId, text, skills, api = oc) {
   const attached = skillAttachments(skills);
-  await oc('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
+  await api('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
 }
 
-async function sessionState(sessionId) {
+export async function sessionState(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}`);
   const session = data?.data || data || {};
   return {
@@ -289,12 +293,18 @@ function analysisTask(report) {
   ].join('\n');
 }
 
-function workTask(report, reworkNote) {
+// Задача исполнителю. Экспорт для диспетчера пачек: задача итерации может
+// состоять из нескольких жалоб одной группы — их краткие описания идут подряд.
+export function workTask(report, reworkNote, extraBriefs = []) {
+  const extra = Array.isArray(extraBriefs) ? extraBriefs.filter(Boolean) : [];
   const lines = [
-    'Ты исправляешь жалобу пользователя тестового канала «Самосвалы».',
+    extra.length
+      ? 'Ты исправляешь жалобы пользователя тестового канала «Самосвалы».'
+      : 'Ты исправляешь жалобу пользователя тестового канала «Самосвалы».',
     '',
     reportBrief(report),
   ];
+  if (extra.length) lines.push('', extra.join('\n\n'), '', 'Это одна задача: исправь всё перечисленное');
   if (reworkNote) lines.push('', `Замечание владельца к предыдущей попытке: ${reworkNote}`);
   lines.push(
     '',

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Служба пачек жалоб (план docs/superpowers/plans/2026-12-02-bug-batch-processing.md,
-// задача 2).
+// задачи 2 и 4).
 //
 // Что делает: раз в 15 минут отрезает «понятые» жалобы в итерацию — пачку, с
-// которой дальше работают агенты. В этой задаче только срез: отбор жалоб,
-// строка итерации в bug_batches и простановка им batch_id.
+// которой дальше работают агенты, и запускает агентов пачки. Срез: отбор
+// жалоб, строка итерации в bug_batches и простановка им batch_id. Диспетчер:
+// задачи итерации, аренда файлов и по сессии агента на задачу в своём worktree.
 //
 // Почему окно отмены: после среза у владельца есть 3 минуты, чтобы остановить
 // итерацию, пока агенты ещё не пошли в работу. У чисто критичной пачки окна
@@ -15,12 +16,18 @@
 // пишется ни в файлы, ни в лог.
 //
 // Запуск: systemd-таймер раз в 15 минут, `node tools/bug-batch.mjs --slice`.
+// Диспетчер: `node tools/bug-batch.mjs --dispatch <batchId> [--dry]`.
+// Интегратор: `node tools/bug-batch.mjs --integrate <batchId> [--dry]`.
+// Отмена в окне: `node tools/bug-batch.mjs --cancel <batchId> [--reason "..."]`.
 
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
+import {mkdirSync} from 'node:fs';
 import path from 'node:path';
+
+import {createSession, promptSession, workTask, reportBrief, oc as realOc} from './bug-work.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const API_CONTAINER = 'samosval-api-working-test';
@@ -154,9 +161,389 @@ export function fileOverlap(filesA, filesB) {
   return [...new Set(normalize(filesA))].filter(item => other.has(item));
 }
 
+// ───────────────────── диспетчер параллельных агентов ─────────────────────
+
+// Потолок параллельных агентов итерации (план, общие ограничения): больше
+// трёх сессий на одной машине начинают мешать друг другу.
+export const AGENT_CAP = Number(process.env.SAMOSVAL_BUG_AGENT_CAP || 3);
+// Где живут worktree агентов. Отдельно от рабочей копии выпуска: правка жалоб
+// не должна мешать сборке.
+const WT_BASE = process.env.SAMOSVAL_BUG_WT_BASE || '/tmp/opencode/wt/batches';
+// От какой ветки отводится ветка задачи.
+const WT_BRANCH = 'release/working-test';
+// Навыки исполнителя задачи: те же, что у одиночной работы (bug-work.mjs).
+const WORK_SKILLS = ['systematic-debugging', 'test-driven-development', 'verification-before-completion'];
+
+// Файлы из разбора жалобы: diagnosis.files — массив путей. Пусто, если разбор
+// файлов не определил: такая задача ни с кем не конфликтует.
+function diagnosisFiles(diagnosis) {
+  let value = diagnosis;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { value = null; }
+  }
+  const list = value && typeof value === 'object' ? value.files : null;
+  return (Array.isArray(list) ? list : [])
+    .filter(item => typeof item === 'string')
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
+// Задачи итерации: одна группа жалоб — одна задача, одиночная жалоба без
+// группы — своя. Порядок — по самой ранней жалобе: первыми идут те, что ждут
+// дольше. Файлы задачи — объединение файлов всех участников (по ним аренда).
+export async function planTasks(pool, workspace, batchId) {
+  const {rows} = await pool.query(
+    `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
+                      FROM bug_reports b
+                     WHERE b.workspace_id=$1 AND b.batch_id=$2 AND b.archived_at IS NULL) t
+      ORDER BY created_at, report_id`,
+    [workspace, batchId],
+  );
+  const tasks = [];
+  const byKey = new Map();
+  for (const row of rows) {
+    const groupId = typeof row.group_id === 'string' ? row.group_id.trim() : '';
+    const key = groupId || row.report_id;
+    let task = byKey.get(key);
+    if (!task) {
+      task = {key, reportIds: [], files: [], reports: []};
+      byKey.set(key, task);
+      tasks.push(task);
+    }
+    task.reportIds.push(row.report_id);
+    task.reports.push(row);
+    for (const file of diagnosisFiles(row.diagnosis)) {
+      if (!task.files.includes(file)) task.files.push(file);
+    }
+  }
+  return tasks;
+}
+
+// Аренда файлов: идём по задачам по порядку и берём те, что не пересекаются по
+// файлам с уже взятыми, но не больше cap. Задача без файлов не конфликтует ни
+// с кем, однако потолок агентов действует и на неё. Остальные — в очередь.
+export function leaseTasks(tasks, cap = AGENT_CAP) {
+  const limit = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : AGENT_CAP;
+  const leased = [];
+  const queued = [];
+  for (const task of tasks) {
+    const files = Array.isArray(task?.files) ? task.files : [];
+    if (leased.length >= limit) {
+      queued.push(task);
+      continue;
+    }
+    const busy = leased.some(other => fileOverlap(files, other.files).length > 0);
+    if (busy) queued.push(task);
+    else leased.push(task);
+  }
+  return {leased, queued};
+}
+
+// Номер и статус итерации: номер считается при чтении, как в ленте админки.
+async function readBatch(pool, workspace, batchId) {
+  const {rows} = await pool.query(
+    `SELECT t.status, t.number FROM (SELECT batch_id, status, sliced_at,
+            row_number() OVER (ORDER BY sliced_at, batch_id) AS number
+       FROM bug_batches WHERE workspace_id=$1) t
+     WHERE t.batch_id=$2`,
+    [workspace, batchId],
+  );
+  if (!rows.length) throw new Error(`итерация ${batchId} не найдена`);
+  return {status: rows[0].status, number: Number(rows[0].number)};
+}
+
+// Запуск итерации: каждой арендованной задаче — свой worktree, своя ветка и
+// своя сессия агента. Сбой одной задачи не роняет остальные: она помечается
+// failed, остальные идут дальше. Аренда файлов не даёт двум агентам править
+// один файл; остальные задачи ждут следующей итерации.
+export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, oc = null, dry = false, skipWorktree = false} = {}) {
+  const api = oc || realOc;
+  const batch = await readBatch(pool, workspace, batchId);
+  const tasks = await planTasks(pool, workspace, batchId);
+  const {leased, queued} = leaseTasks(tasks, cap);
+  const reportCount = tasks.reduce((sum, task) => sum + task.reportIds.length, 0);
+  if (dry) {
+    log(`[dry] итерация ${batchId}: жалоб ${reportCount}, задач ${tasks.length}, в работу ${leased.length}, в очередь ${queued.length}`);
+    for (const task of leased) log(`[dry]   задача ${task.key}: ${task.reportIds.length} жалоб, файлы ${task.files.join(', ') || '—'}`);
+    return {planned: tasks.length, leased: leased.length, queued: queued.length};
+  }
+  // Отменённую или законченную итерацию в работу не поднимаем: агенты правили
+  // бы код по вопросу, который уже закрыт.
+  if (batch.status === 'cancelled' || batch.status === 'done') {
+    log(`итерация ${batchId}: статус ${batch.status}, запуск не нужен`);
+    return {started: 0, failed: 0, queued: queued.length};
+  }
+  const started = [];
+  const failed = [];
+  const leasedFiles = [];
+  for (const task of leased) {
+    const first = task.reports[0];
+    const worktreePath = path.join(WT_BASE, batchId, task.key);
+    try {
+      if (!skipWorktree) {
+        mkdirSync(path.dirname(worktreePath), {recursive: true});
+        await run('git', ['worktree', 'add', worktreePath, '-b', `bug/${batch.number}/${task.key}`, WT_BRANCH]);
+      }
+      const title = `Итерация №${batch.number}, жалоба №${first.number}: ${String(first.message || '').slice(0, 50)}`;
+      // Несколько жалоб одной задачи — одно задание: их краткие описания идут
+      // подряд, чтобы агент видел весь список.
+      const text = workTask(first, first.decision?.rework?.note || '',
+        task.reports.slice(1).map(reportBrief));
+      const sessionId = await createSession(title, worktreePath, api);
+      try {
+        await promptSession(sessionId, text, WORK_SKILLS, api);
+      } catch (error) {
+        // Сессия без задания — мусор, а жалоба должна получить причину.
+        await api('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
+        throw error;
+      }
+      await pool.query(
+        `UPDATE bug_reports SET work_state='running', work_session_id=$3, work_stage=NULL, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [workspace, task.reportIds, sessionId],
+      );
+      started.push(task.key);
+      for (const file of task.files) if (!leasedFiles.includes(file)) leasedFiles.push(file);
+      log(`итерация ${batchId}, задача ${task.key}: сессия ${sessionId} в ${worktreePath}`);
+    } catch (error) {
+      const reason = firstLine(error);
+      failed.push(task.key);
+      await pool.query(
+        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [workspace, task.reportIds, `запуск не удался: ${reason}`.slice(0, 300)],
+      ).catch(() => {});
+      log(`итерация ${batchId}, задача ${task.key}: сбой — ${reason}`);
+    }
+  }
+  // Итерация идёт, только если хоть один агент действительно поднялся. В note —
+  // занятые файлы: по ним видно, что аренда сработала.
+  await pool.query(
+    `UPDATE bug_batches
+        SET status=CASE WHEN $3::int > 0 THEN 'running' ELSE status END,
+            started_at=CASE WHEN $3::int > 0 THEN COALESCE(started_at, now()) ELSE started_at END,
+            agent_count=$3, note=$4
+      WHERE workspace_id=$1 AND batch_id=$2`,
+    [workspace, batchId, started.length, JSON.stringify(leasedFiles)],
+  );
+  log(`итог запуска итерации ${batchId}: запущено ${started.length}, сбой ${failed.length}, в очереди ${queued.length}`);
+  return {started: started.length, failed: failed.length, queued: queued.length};
+}
+
+// ───────────────────────── интегратор итерации ─────────────────────────
+
+// Куда вливаются ветки готовых задач.
+const INTEGRATE_BRANCH = 'release/working-test';
+// Рабочая копия, в которой идёт вливание. Отдельная от worktree агентов:
+// сборка и правка жалоб не должны мешать друг другу.
+const BUG_REPO = process.env.SAMOSVAL_BUG_REPO
+  || '/home/iluxa/.local/share/opencode/worktree/83b6a4/testline-direction-material';
+// Проверки после каждого влития (план, задача 5): сначала юнит- и доменные
+// тесты, потом аудит собранной тестовой версии. Красная любая — влитие
+// откатывается: половина чужой правки в целевой ветке недопустима.
+const INTEGRATE_CHECKS = [
+  ['bash', ['-lc', 'node --test tools/*.test.mjs tests/tabel-v2/*.test.mjs']],
+  ['python3', ['tools/verify-working-test.py']],
+];
+
+// Задача готова к вливанию: все её жалобы отработаны агентом и ждут выпуска.
+function taskReady(task) {
+  return task.reports.every(report => report.work_state === 'done'
+    && (report.status === 'ready' || report.status === 'released'));
+}
+
+// Задача ещё в работе или в очереди: агент работает, ждёт запуска или
+// остановлен. Сбой и готовность — закрытые состояния.
+function taskBusy(task) {
+  return task.reports.some(report => !['done', 'failed'].includes(String(report.work_state || '')));
+}
+
+// Интегратор: вливает ветки готовых задач итерации по одной в целевую ветку.
+// После каждого влития — проверки; красные или конфликт откатывают только эту
+// задачу, остальные продолжают вливаться. Пробный прогон git не трогает и
+// возвращает число задач, готовых к вливанию, в поле merged.
+export async function integrateBatch(pool, workspace, batchId, {repo = null, run: runStep = null, dry = false} = {}) {
+  const batch = await readBatch(pool, workspace, batchId);
+  if (batch.status === 'cancelled') {
+    log(`итерация ${batchId}: отменена, вливать нечего`);
+    return {merged: 0, failed: 0, skipped: 0};
+  }
+  const tasks = await planTasks(pool, workspace, batchId);
+  const ready = tasks.filter(taskReady);
+  const skipped = tasks.length - ready.length;
+  if (dry) {
+    log(`[dry] итерация ${batchId}: к вливанию ${ready.length}, пропущено ${skipped}`);
+    for (const task of ready) log(`[dry]   ветка bug/${batch.number}/${task.key}`);
+    return {merged: ready.length, failed: 0, skipped};
+  }
+  const dir = repo || BUG_REPO;
+  // Один шаг: git или проверка. Заглушка в тестах и настоящий запуск отвечают
+  // одинаково — {ok, reason}, — поэтому сбой шага не вылетает наружу.
+  const step = async (command, args) => {
+    if (runStep) {
+      const result = await runStep(command, args, {cwd: dir});
+      if (result && result.ok === false) return {ok: false, reason: firstLine(result.reason || result.stderr || '')};
+      return {ok: true};
+    }
+    try {
+      await run(command, args, {cwd: dir});
+      return {ok: true};
+    } catch (error) {
+      return {ok: false, reason: firstLine(error)};
+    }
+  };
+  // Вливаем только в целевую ветку: на чужой ветке merge ушёл бы не туда, а
+  // откат потом было бы не к чему применить.
+  const checkout = await step('git', ['checkout', INTEGRATE_BRANCH]);
+  if (!checkout.ok) throw new Error(`рабочая копия ${dir} не встала на ${INTEGRATE_BRANCH}: ${checkout.reason}`);
+  const merged = [];
+  const failed = [];
+  for (const task of ready) {
+    const branch = `bug/${batch.number}/${task.key}`;
+    let reason = '';
+    const merge = await step('git', ['merge', '--no-ff', branch]);
+    if (!merge.ok) {
+      reason = merge.reason || 'конфликт';
+    } else {
+      for (const [command, args] of INTEGRATE_CHECKS) {
+        const check = await step(command, args);
+        if (!check.ok) {
+          reason = check.reason || 'проверки красные';
+          break;
+        }
+      }
+    }
+    if (!reason) {
+      merged.push(task.key);
+      log(`итерация ${batchId}, задача ${task.key}: влита`);
+      continue;
+    }
+    // Откат: в целевой ветке не должно остаться половины чужой правки.
+    await step('git', ['merge', '--abort']);
+    failed.push(task.key);
+    await pool.query(
+      `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+      [workspace, task.reportIds, `не влилась: ${reason}`.slice(0, 300)],
+    );
+    log(`итерация ${batchId}, задача ${task.key}: не влилась — ${reason}`);
+  }
+  // Итерация закрывается, когда ни одна задача не осталась в работе или в
+  // очереди. Сбой вливания — тоже закрытая задача: её разбирают отдельно.
+  const busy = tasks.filter(task => !merged.includes(task.key) && !failed.includes(task.key) && taskBusy(task));
+  const note = failed.length ? `не влились: ${failed.join(', ')}` : '';
+  await pool.query(
+    `UPDATE bug_batches
+        SET status=CASE WHEN $3::boolean THEN 'done' ELSE status END,
+            finished_at=CASE WHEN $3::boolean THEN now() ELSE finished_at END,
+            note=CASE WHEN $4::text = '' THEN note ELSE COALESCE(note,'') || E'\n' || $4::text END
+      WHERE workspace_id=$1 AND batch_id=$2`,
+    [workspace, batchId, busy.length === 0, note],
+  );
+  log(`итог вливания итерации ${batchId}: влито ${merged.length}, сбой ${failed.length}, пропущено ${skipped}`);
+  return {merged: merged.length, failed: failed.length, skipped};
+}
+
+// Отмена итерации в окне отмены: жалобы возвращаются в накопитель (batch_id
+// NULL), сама итерация закрывается как cancelled. Отменять можно только
+// отрезанную итерацию: в работе и после вливания откат уже небезопасен.
+export async function cancelBatch(pool, workspace, batchId, {reason = ''} = {}) {
+  const batch = await readBatch(pool, workspace, batchId);
+  if (batch.status !== 'cut') {
+    throw Object.assign(
+      new Error(`итерацию ${batchId} нельзя отменить: статус ${batch.status}`),
+      {code: 'bug-batch-not-cancellable'},
+    );
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const released = await client.query(
+      `UPDATE bug_reports SET batch_id=NULL, updated_at=now()
+        WHERE workspace_id=$1 AND batch_id=$2`,
+      [workspace, batchId],
+    );
+    await client.query(
+      `UPDATE bug_batches SET status='cancelled', finished_at=now(), note=$3
+        WHERE workspace_id=$1 AND batch_id=$2`,
+      [workspace, batchId, reason],
+    );
+    await client.query('COMMIT');
+    return {released: Number(released.rowCount ?? released.rows?.length ?? 0)};
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function main() {
-  if (!process.argv.includes('--slice')) {
-    log('использование: node tools/bug-batch.mjs --slice');
+  const args = process.argv.slice(2);
+  const dry = args.includes('--dry');
+  // Диспетчер: `--dispatch <batchId> [--dry]` — запустить агентов итерации.
+  const at = args.indexOf('--dispatch');
+  if (at >= 0) {
+    const batchId = args[at + 1];
+    if (!batchId || batchId.startsWith('--')) {
+      log('использование: node tools/bug-batch.mjs --dispatch <batchId> [--dry]');
+      return;
+    }
+    const conn = await readConnection();
+    const {Pool} = await loadPg();
+    const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
+    try {
+      const result = await dispatchBatch(pool, conn.workspace, batchId, {dry});
+      if (dry) log(`план итерации ${batchId}: задач ${result.planned}, в работу ${result.leased}, в очередь ${result.queued}`);
+      else log(`итог итерации ${batchId}: запущено ${result.started}, сбой ${result.failed}, в очереди ${result.queued}`);
+    } finally {
+      await pool.end().catch(() => {});
+    }
+    return;
+  }
+  // Интегратор: `--integrate <batchId> [--dry]` — влить ветки готовых задач.
+  const integrateAt = args.indexOf('--integrate');
+  if (integrateAt >= 0) {
+    const batchId = args[integrateAt + 1];
+    if (!batchId || batchId.startsWith('--')) {
+      log('использование: node tools/bug-batch.mjs --integrate <batchId> [--dry]');
+      return;
+    }
+    const conn = await readConnection();
+    const {Pool} = await loadPg();
+    const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
+    try {
+      const result = await integrateBatch(pool, conn.workspace, batchId, {dry});
+      if (dry) log(`план вливания итерации ${batchId}: готово ${result.merged}, пропущено ${result.skipped}`);
+      else log(`итог вливания итерации ${batchId}: влито ${result.merged}, сбой ${result.failed}, пропущено ${result.skipped}`);
+    } finally {
+      await pool.end().catch(() => {});
+    }
+    return;
+  }
+  // Отмена в окне: `--cancel <batchId> [--reason "..."]`.
+  const cancelAt = args.indexOf('--cancel');
+  if (cancelAt >= 0) {
+    const batchId = args[cancelAt + 1];
+    if (!batchId || batchId.startsWith('--')) {
+      log('использование: node tools/bug-batch.mjs --cancel <batchId> [--reason "..."]');
+      return;
+    }
+    const reasonAt = args.indexOf('--reason');
+    const reason = reasonAt >= 0 ? String(args[reasonAt + 1] || '') : '';
+    const conn = await readConnection();
+    const {Pool} = await loadPg();
+    const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
+    try {
+      const result = await cancelBatch(pool, conn.workspace, batchId, {reason});
+      log(`итог отмены итерации ${batchId}: жалоб возвращено ${result.released}`);
+    } finally {
+      await pool.end().catch(() => {});
+    }
+    return;
+  }
+  if (!args.includes('--slice')) {
+    log('использование: node tools/bug-batch.mjs --slice | --dispatch <batchId> [--dry] | --integrate <batchId> [--dry] | --cancel <batchId> [--reason "..."]');
     return;
   }
   const conn = await readConnection();
