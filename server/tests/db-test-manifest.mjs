@@ -1,5 +1,5 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-rules', 'change-feed', 'connection-check', 'control-rules', 'db-test-discovery',
+  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
@@ -118,6 +118,7 @@ const consumersByFile = {
     "tests/bug-events-schema.test.mjs:db-env",
     "tests/bug-events-schema.test.mjs:pg"
   ],
+  "bug-publish-state": [],
   "change-feed": [],
   "change-feed-db": [
     "scripts/apply-migrations.mjs:pg",

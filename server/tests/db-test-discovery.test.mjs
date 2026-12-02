@@ -53,7 +53,12 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 121 = 119 + the shift-owner rights unit root (GAI masking) and its db root
   // (migration 038, права «Хозяин смены», этап 2, решения владельца 01.12.2026).
   // 122 = 121 + the bug-report rules unit root (кнопка 🐞, migration 039).
-  assert.equal(discovery.roots.length, 122);
+  // 125 = 122 + the bug event log roots (миграция 042: схема ленты, модуль
+  // событий) and the honest-publish unit root (решение владельца 02.12.2026).
+  assert.equal(discovery.roots.length, 125);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-publish-state.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/lobby-sections-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/v2-lobby-sections-db.test.mjs'));
