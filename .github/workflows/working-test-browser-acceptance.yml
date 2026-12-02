@@ -39,6 +39,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import re
           from pathlib import Path
           version = json.loads(Path('version.json').read_text())
           manifest = json.loads(Path('working-test/build-manifest.json').read_text())
@@ -47,8 +48,9 @@ jobs:
           release = Path('working-test/source/features/working-test-release.js').read_text()
           history = Path('working-test/source/features/release-history.js').read_text()
           assert f"version:'{version['version']}'" in release, 'release module version mismatch'
-          first = history.split('const releases=[')[1]
-          assert f"version:'{version['version']}'" in first.split('version:')[1], 'history first entry mismatch'
+          first = history.split('const releases=[', 1)[1]
+          match = re.match(r"\s*\{version:'([^']+)'", first)
+          assert match and match.group(1) == version['version'], ('history first entry mismatch', match.group(1) if match else None)
           print(f"Candidate: {version['version']} / {version['build']} / {manifest['channel']}")
           PY
       - name: Install Playwright (Chromium with sandbox support)
