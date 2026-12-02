@@ -1,0 +1,72 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
+import {readChat,postChat,deleteChat,markChatRead} from '../src/chat-store.mjs';
+// Хранилище общего чата на живой базе: отправка, идемпотентный повтор,
+// непрочитанное, права и удаление вместе с вложениями.
+const rid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
+const ws=process.env.WORKSPACE_ID||'main_workspace';
+
+test('chat-store: отправка, повтор без дубля, непрочитанное, права и удаление',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+ const adminUid=rid('chat_admin'),viewerUid=rid('chat_viewer');
+ const adminName='Админ Чата',viewerName='Наблюдатель Чата';
+ const messageId=rid('msg'),attachmentId=rid('cf'),sha='b'.repeat(64);
+ try{
+  await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",[adminUid,adminUid+'@test.local',adminName]);
+  await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'viewer','active')",[viewerUid,viewerUid+'@test.local',viewerName]);
+  // Права задаём явно: миграция 049 включает их по умолчанию, но тест не
+  // должен зависеть от того, что админ успел выключить в живой базе.
+  for(const [role,action,allowed] of [['admin','tab_chat',true],['admin','chat_write',true],['viewer','tab_chat',true],['viewer','chat_write',false]])
+   await pool.query('INSERT INTO role_permissions(role,action,allowed) VALUES($1,$2,$3) ON CONFLICT(role,action) DO UPDATE SET allowed=EXCLUDED.allowed',[role,action,allowed]);
+
+  // 1. Отправка: автор и снимок имени берутся из профиля, а не из тела запроса.
+  const sent=await postChat(pool,adminUid,{id:messageId,text:'  привет бригаде  ',authorName:'подмена'});
+  assert.equal(sent.id,messageId);
+  assert.equal(sent.authorUid,adminUid);
+  assert.equal(sent.authorName,adminName);
+  assert.equal(sent.body,'привет бригаде');
+  assert.equal(sent.attachments.length,0);
+
+  // 2. Повтор того же id (двойное нажатие) возвращает то же сообщение и не
+  // создаёт вторую строку.
+  const again=await postChat(pool,adminUid,{id:messageId,text:'привет бригаде'});
+  assert.equal(again.id,messageId);
+  assert.equal(Number((await pool.query('SELECT count(*) AS n FROM chat_messages WHERE workspace_id=$1 AND message_id=$2',[ws,messageId])).rows[0].n),1);
+
+  // 3. Вложение: строка файла приходит из загрузки (message_id NULL), отправка
+  // сообщения привязывает её.
+  await pool.query('INSERT INTO chat_attachments(workspace_id,attachment_id,name,mime,bytes,sha256) VALUES($1,$2,$3,$4,$5,$6)',
+   [ws,attachmentId,'ТТН.pdf','application/pdf',1024,sha]);
+  const withFile=await postChat(pool,adminUid,{id:rid('msg'),text:'документ',attachments:[{id:attachmentId,name:'ТТН.pdf',mime:'application/pdf',bytes:1024,sha256:sha}]});
+  assert.deepEqual(withFile.attachments,[{id:attachmentId,name:'ТТН.pdf',mime:'application/pdf',bytes:1024}]);
+
+  // 4. Наблюдатель читает ленту и видит непрочитанное.
+  const viewerView=await readChat(pool,viewerUid);
+  assert.equal(viewerView.format,'samosval-chat');
+  assert.equal(viewerView.workspaceId,ws);
+  assert.ok(viewerView.messages.some(item=>item.id===messageId));
+  assert.ok(viewerView.unread>=1);
+  assert.equal(viewerView.latest,withFile.id);
+
+  // 5. Отметка прочтения обнуляет непрочитанное.
+  const marked=await markChatRead(pool,viewerUid,new Date().toISOString());
+  assert.match(marked.readAt,/^\d{4}-\d{2}-\d{2}T/);
+  assert.equal((await readChat(pool,viewerUid)).unread,0);
+
+  // 6. Наблюдатель не пишет (нет chat_write) и не удаляет чужое.
+  await assert.rejects(()=>postChat(pool,viewerUid,{id:rid('msg'),text:'нельзя'}),error=>error.status===403);
+  await assert.rejects(()=>deleteChat(pool,viewerUid,messageId),error=>error.status===403);
+
+  // 7. Автор удаляет своё сообщение; файл, на который больше никто не
+  // ссылается, возвращается маршруту для удаления с диска.
+  const removed=await deleteChat(pool,adminUid,withFile.id);
+  assert.equal(removed.deleted,true);
+  assert.deepEqual(removed.files,[sha]);
+  assert.equal((await pool.query('SELECT count(*) AS n FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId])).rows[0].n,'0');
+ }finally{
+  await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',[ws,[messageId]]);
+  await pool.query('DELETE FROM chat_attachments WHERE workspace_id=$1 AND attachment_id=$2',[ws,attachmentId]);
+  await pool.query('DELETE FROM chat_reads WHERE workspace_id=$1 AND uid=ANY($2::text[])',[ws,[adminUid,viewerUid]]);
+  await pool.query('DELETE FROM app_users WHERE uid=ANY($1::text[])',[[adminUid,viewerUid]]);
+  await pool.end();
+ }
+});

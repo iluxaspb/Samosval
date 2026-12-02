@@ -64,7 +64,11 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // 130 = 128 + the owner-comment root (миграция 047: комментарий владельца к
   // жалобе) and the batch-iteration root (миграция 048: срез, лента итераций,
   // аренда файлов). Оба добавлены вместе с записями в реестре.
-  assert.equal(discovery.roots.length, 130);
+  // 132 = 130 + the chat rules unit root and the chat store db root
+  // (миграция 049: общий чат бригады).
+  assert.equal(discovery.roots.length, 132);
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));

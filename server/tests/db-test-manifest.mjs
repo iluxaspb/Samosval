@@ -1,5 +1,5 @@
 const unitFiles = [
-  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'connection-check', 'control-rules', 'db-test-discovery',
+  'archive-gai-mask', 'auth-local', 'bug-publish-state', 'bug-rules', 'change-feed', 'chat-rules', 'connection-check', 'control-rules', 'db-test-discovery',
   'db-test-manifest', 'firebase-scrypt', 'game-transfer', 'game-visibility', 'health',
   'identity-rules', 'isolated-db-cli', 'json-response', 'line-rules', 'line-transport',
   'lobby-sections-rules',
@@ -15,7 +15,7 @@ const unitFiles = [
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-store-events', 'change-feed-db', 'chat-store', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -140,6 +140,11 @@ const consumersByFile = {
   ],
   "bug-publish-state": [],
   "change-feed": [],
+  "chat-rules": [],
+  "chat-store": [
+    "tests/chat-store.test.mjs:db-env",
+    "tests/chat-store.test.mjs:pg"
+  ],
   "change-feed-db": [
     "scripts/apply-migrations.mjs:pg",
     "tests/change-feed-db.test.mjs:db-env",
