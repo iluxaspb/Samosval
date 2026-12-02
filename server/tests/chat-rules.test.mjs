@@ -33,6 +33,15 @@ test('normalizeChatFile: ровно 50 МБ принимается, 50 МБ + 1 
   assert.equal(code(()=>normalizeChatFile(file({mime:'image/png; charset=utf-8'}))).code,'invalid-chat-file');
   assert.equal(code(()=>normalizeChatFile(file({name:'   '}))).code,'invalid-chat-file');
   assert.equal(code(()=>normalizeChatFile(file({bytes:-1}))).code,'invalid-chat-file');
+  // SVG — это картинка только по имени: внутри неё исполняется скрипт, а
+  // клиент открывает превью картинки отдельной вкладкой (blob: URL с origin
+  // приложения). Такой файл храним как обычный: скачать можно, показать
+  // картинкой — нет.
+  assert.equal(normalizeChatFile(file({name:'схема.svg',mime:'image/svg+xml'})).mime,'application/octet-stream');
+  assert.equal(normalizeChatFile(file({name:'схема.svg',mime:'image/svg'})).mime,'application/octet-stream');
+  // Обычные растровые картинки и документы не меняются.
+  assert.equal(normalizeChatFile(file({name:'фото.jpg',mime:'image/jpeg'})).mime,'image/jpeg');
+  assert.equal(normalizeChatFile(file()).mime,'application/pdf');
 });
 
 test('chatCanDelete: админ — любое, автор — своё, чужое — нет',()=>{

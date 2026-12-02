@@ -15,6 +15,12 @@ const SHA256=/^[a-f0-9]{64}$/;
 // mime в нижнем регистре и без параметров: `image/png; charset=...` не нужен,
 // а разные записи одного типа мешали бы отдавать файл одним Content-Type.
 const MIME=/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
+// SVG — единственная «картинка», внутри которой исполняется скрипт. Клиент
+// показывает превью картинки и открывает его отдельной вкладкой через blob:
+// URL, а такой документ наследует origin приложения: чужой скрипт получил бы
+// доступ к его данным. Поэтому SVG храним как обычный файл — скачать можно,
+// показать картинкой нельзя.
+const UNSAFE_IMAGE_MIME=new Set(['image/svg','image/svg+xml']);
 
 export function normalizeChatFile(input){
   if(!map(input))throw fail('invalid-chat-file');
@@ -24,8 +30,9 @@ export function normalizeChatFile(input){
   const name=input.name.trim();
   if(!name||name.length>CHAT_MAX_NAME)throw fail('invalid-chat-file');
   if(typeof input.mime!=='string')throw fail('invalid-chat-file');
-  const mime=input.mime.trim().toLowerCase();
-  if(!mime||mime.length>CHAT_MAX_MIME||!MIME.test(mime))throw fail('invalid-chat-file');
+  const declared=input.mime.trim().toLowerCase();
+  if(!declared||declared.length>CHAT_MAX_MIME||!MIME.test(declared))throw fail('invalid-chat-file');
+  const mime=UNSAFE_IMAGE_MIME.has(declared)?'application/octet-stream':declared;
   const bytes=input.bytes;
   if(!Number.isSafeInteger(bytes)||bytes<0)throw fail('invalid-chat-file');
   if(bytes>CHAT_MAX_FILE_BYTES)throw fail('invalid-chat-file',413);
