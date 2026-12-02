@@ -1,6 +1,9 @@
 .preview/
 .openai/
 node_modules/
+# Симлинк на общий node_modules для локальных прогонов серверных тестов
+# (шаблон с косой чертой выше ловит только настоящие каталоги).
+server/node_modules
 firestore-debug.log
 
 # Local audit artifacts

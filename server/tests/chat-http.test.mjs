@@ -27,7 +27,7 @@ async function filesSnapshot(directory){
 test('chat HTTP: права, загрузка и отдача файла, сообщение и удаление',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  // Изолированный стенд клонирует цель из шаблона S24: таблицы чата (049)
  // добавляем привилегированным соединением, которое он выдаёт.
- if(hasPrivilegedSetup())await applyMigrationsThrough(49);
+ if(hasPrivilegedSetup())await applyMigrationsThrough(50);
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const secret='7c'.repeat(32),origin='http://127.0.0.1:18098';
  const filesRoot=await mkdtemp(join(tmpdir(),'samosval-chat-http-'));

@@ -10,7 +10,7 @@ test('chat-store: отправка, повтор без дубля, непроч
  // На изолированном стенде цель клонируется из шаблона S24, а таблицы чата
  // появляются только в 049: доводим схему привилегированным соединением,
  // которое выдаёт стенд (локально с готовой базой шаг пропускается).
- if(hasPrivilegedSetup())await applyMigrationsThrough(49);
+ if(hasPrivilegedSetup())await applyMigrationsThrough(50);
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const adminUid=rid('chat_admin'),viewerUid=rid('chat_viewer');
  const adminName='Админ Чата',viewerName='Наблюдатель Чата';
