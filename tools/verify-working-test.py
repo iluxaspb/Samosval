@@ -165,6 +165,10 @@ ALLOWED_NEW_FILES = {
     'working-test/source/styles/bug-report.css',
     'working-test/source/core/bug-report.test.mjs',
     'tests/global/bug-report-browser.py',
+    # 1.17.14: прозрачная админка жалоб — шаги работы, честный выпуск и лента
+    # событий «Ход работы» (решение владельца 02.12.2026).
+    'working-test/source/features/bug-events-view.js',
+    'tests/global/bug-admin-transparency-browser.py',
     # 1.17.12: категории жалоб (баг / предложение / критично) — миграция 040,
     # и кнопка 🐞 поверх слоя табеля (жалоба владельца 02.12.2026).
     'server/sql/040_bug_categories.sql',
@@ -606,7 +610,7 @@ def check_modules(entry_text, model, manifest, build_id):
         'debug-accounts',
         # Жалобы об ошибке (кнопка 🐞) — решение владельца 01.12.2026: сначала
         # только тестовый канал, в рабочую версию не входят.
-        'bug-report-style', 'bug-report', 'bug-report-admin',
+        'bug-report-style', 'bug-report', 'bug-report-admin', 'bug-events-view',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

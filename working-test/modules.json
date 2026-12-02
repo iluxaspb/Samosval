@@ -419,6 +419,14 @@
       ]
     },
     {
+      "name": "bug-events-view",
+      "kind": "script",
+      "attributes": " id=\"test-bug-events-view\"",
+      "sources": [
+        "features/bug-events-view.js"
+      ]
+    },
+    {
       "block": 100,
       "kind": "script",
       "name": "settings-hub",

@@ -6,12 +6,13 @@
 // id операции создаётся один раз на нажатие, поэтому повтор не начисляет
 // монеты дважды.
 //
-// Обновление раз в 15 секунд идёт ТОЛЬКО пока раздел открыт: чужой экран не
-// должен тянуть список жалоб в фоне.
+// Обновление раз в 5 секунд идёт ТОЛЬКО пока раздел открыт: чужой экран не
+// должен тянуть список жалоб в фоне. Скрытая вкладка молчит, возврат на неё
+// грузит сразу (решение владельца 02.12.2026: список должен быть свежим).
 (function (root) {
   'use strict';
 
-  const REFRESH_MS = 15000;
+  const REFRESH_MS = 5000;
   const BADGE_MS = 60000;
   // Монет за жалобы больше нет (решение владельца 02.12.2026): жалоба — это
   // работа, а не игра. Ценность остаётся оценкой важности и ничего не начисляет.
@@ -45,6 +46,12 @@
   let badgeLoading = false;
   let filter = 'all';
   let categoryFilter = 'all';
+  // Какой экран раздела открыт: список жалоб или лента «Ход работы».
+  // Пока открыта лента, опрос списка её не перерисовывает.
+  let view = 'list';
+  // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
+  // чтобы владелец читал то, что уже загружено, а не пустой экран.
+  let offline = false;
   let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null };
   const expanded = new Set();
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
@@ -159,13 +166,30 @@
         reports: Array.isArray(payload.reports) ? payload.reports : [],
         stats: payload.stats || null
       };
+      offline = false;
       paint();
       paintBadge();
     } catch (error) {
-      paintFailure(error);
+      // Права и отказ сервера — отдельный разговор; пропавшая сеть — только
+      // пометка «нет связи»: опрос повторится сам через 5 секунд.
+      if (error && error.code === 'forbidden') { offline = false; paintFailure(error); return; }
+      offline = true;
+      if (hasPainted()) markOffline(); else paintFailure(error);
     } finally {
       loading = false;
     }
+  }
+
+  function hasPainted() {
+    const host = document.getElementById('bugAdminRoot');
+    return Boolean(host && host.querySelector('.bug-admin'));
+  }
+
+  function markOffline() {
+    const host = document.getElementById('bugAdminRoot');
+    const note = host && host.querySelector('[data-bug-offline]');
+    if (!note) { paintFailure({ code: 'network', message: 'нет связи' }); return; }
+    note.hidden = false;
   }
 
   // Значок «Админ»: красная точка, когда есть непроверенные жалобы. Заявки на
@@ -278,6 +302,77 @@
     if (verdict && verdict.cause) text += '\nПричина: ' + String(verdict.cause);
     if (verdict && verdict.next_step) text += '\nЧто проверить: ' + String(verdict.next_step);
     return '<div class="bug-admin-verdict"><b>Вердикт проверки</b><div>' + esc(text) + '</div></div>';
+  }
+
+  // Шаги работы по жалобе (решение владельца 02.12.2026). Владелец не должен
+  // заходить в OpenCode, чтобы понять, на каком шаге дело: полоска показывает
+  // пройденное и текущее, шаг двигает служба по фактическим вызовам агента.
+  const WORK_STAGES = Object.freeze([
+    { key: 'explore', label: 'разбор' }, { key: 'edit', label: 'правка' },
+    { key: 'tests', label: 'тесты' }, { key: 'build', label: 'сборка' },
+    { key: 'verify', label: 'проверка' }, { key: 'publish', label: 'публикация' }
+  ]);
+  // Шаги показываем только когда работа правда шла: иначе пустая полоска
+  // висела бы у каждой новой жалобы и мешала читать карточку.
+  const WORK_STATUSES = Object.freeze(['analysis', 'working', 'ready', 'released']);
+  function workStepsHtml(report) {
+    const status = String(report.status || '');
+    const current = String(report.work_stage || '');
+    const index = WORK_STAGES.findIndex(stage => stage.key === current);
+    const running = report.work_state === 'running';
+    if (index < 0 && !running && !WORK_STATUSES.includes(status)) return '';
+    const marks = WORK_STAGES.map((stage, i) => {
+      const done = index >= 0 && i < index;
+      const now = index >= 0 && i === index;
+      const mark = now ? '●' : done ? '✓' : '○';
+      return '<span class="bug-admin-stage' + (now ? ' is-now' : done ? ' is-done' : '') + '">' +
+        mark + ' ' + esc(stage.label) + '</span>';
+    }).join('');
+    let text = '';
+    if (report.work_state === 'running') {
+      text = 'Сейчас: ' + (index >= 0 ? WORK_STAGES[index].label : 'работа') +
+        (report.work_note && report.work_note !== 'работает' ? ' · ' + String(report.work_note) : '');
+    } else if (report.work_state === 'failed') {
+      text = 'Работа остановилась: ' + (report.work_note || 'причина неизвестна');
+    } else if (report.work_state === 'done') {
+      text = status === 'ready' ? 'Готово, ждёт вашего решения' : 'Шаги работы пройдены';
+    }
+    return '<div class="bug-admin-work">' +
+      '<b>Шаги работы</b>' +
+      '<div class="bug-admin-stages">' + marks + '</div>' +
+      (text ? '<div class="bug-admin-meta">' + esc(text) + '</div>' : '') +
+      '</div>';
+  }
+
+  // Честный выпуск (решение владельца 02.12.2026). Нажатие «Выпустить» —
+  // просьба, а не факт: публикует служба отдельной сессией. Пока не выпущено,
+  // карточка обязана это сказать, иначе владелец идёт в приложение зря.
+  function publishHtml(report) {
+    const publish = report.publish && typeof report.publish === 'object' ? report.publish : null;
+    if (!publish || publish.state === 'none') return '';
+    const when = publish.at ? ' · ' + dateTime(timeOf(publish.at)) : '';
+    let text;
+    if (publish.state === 'done') {
+      text = 'Выпущено ' + (publish.version || '—') + ' · сборка ' + (publish.build || '—') + when;
+    } else if (publish.state === 'waiting') {
+      text = 'Выпуск ждёт: идёт работа по ' + (publish.reason || 'другой жалобе') + when;
+    } else if (publish.state === 'building') {
+      text = 'Выпускается' + (publish.version ? ' · ' + publish.version : '') + when;
+    } else if (publish.state === 'failed') {
+      text = 'Выпуск не удался: ' + (publish.reason || 'причина неизвестна') + when;
+    } else {
+      text = 'Выпуск запрошен · в очереди' + when;
+    }
+    const bad = publish.state === 'failed' ? ' is-bad' : publish.state === 'done' ? ' is-done' : ' is-wait';
+    // Выпуск упал — даём повторить. Кнопка идёт тем же путём, что обычное
+    // «Выпустить» (та же операция bug.release и тот же id нажатия): второго
+    // начисления и второго события от повтора быть не должно.
+    const retry = publish.state === 'failed' && String(report.status || '') === 'released'
+      ? '<div class="bug-admin-actions"><button type="button" class="btn btn-quick btn-small"' +
+        ' data-bug-retry-release="1" data-bug-action="release" data-bug-id="' + esc(reportIdOf(report)) + '">' +
+        'Повторить выпуск</button></div>'
+      : '';
+    return '<div class="bug-admin-publish' + bad + '"><b>Выпуск</b><div>' + esc(text) + '</div>' + retry + '</div>';
   }
 
   // Что подготовила служба: разбор (анализ) или готовое исправление. Это то,
@@ -395,6 +490,21 @@
     return html;
   }
 
+  // Название статуса в шапке карточки. «Выпущена» — только когда публикация
+  // действительно прошла: иначе шапка врала бы так же, как раньше кнопка.
+  function statusLabel(report) {
+    const status = String(report.status || 'new');
+    if (status === 'released') {
+      const publish = report.publish && typeof report.publish === 'object' ? report.publish : null;
+      if (!publish || publish.state === 'none') return 'выпуск запрошен';
+      if (publish.state === 'done') return STATUS_LABELS.released;
+      if (publish.state === 'failed') return 'выпуск не удался';
+      if (publish.state === 'waiting') return 'выпуск ждёт';
+      return 'выпускается';
+    }
+    return STATUS_LABELS[status] || status;
+  }
+
   function itemHtml(report) {
     const id = reportIdOf(report);
     const status = String(report.status || 'new');
@@ -410,7 +520,7 @@
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(STATUS_LABELS[status] || status) + '</span>' +
+      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
       '</button>';
@@ -423,6 +533,8 @@
       // важно), затем то, что подготовлено и что решил владелец, и только
       // потом журнал и шаги проверки.
       verdictHtml(report) +
+      workStepsHtml(report) +
+      publishHtml(report) +
       candidateHtml(report) +
       decisionHtml(report) +
       '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
@@ -474,13 +586,26 @@
       ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
   }
 
+  // Шапка раздела: одна кнопка «Ход работы» рядом с фильтрами и тихая
+  // пометка «нет связи» — она не перекрывает список и не мешает читать.
+  function barHtml() {
+    return '<div class="bug-admin-bar">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-events-open="1">Ход работы</button>' +
+      '<span class="bug-admin-offline" data-bug-offline' + (offline ? '' : ' hidden') + '>нет связи</span>' +
+      '</div>';
+  }
+
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    // Открыта лента — её рисует bug-events-view.js: опрос списка не должен
+    // стирать экран и сбрасывать выбранный фильтр.
+    if (view !== 'list') return;
     const worker = workerLine(data.worker);
     const reports = Array.isArray(data.reports) ? data.reports : [];
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
+      barHtml() +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
@@ -492,13 +617,37 @@
   function paintFailure(error) {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    if (view !== 'list') return;
     const text = error && error.code === 'forbidden'
       ? 'Жалобы видит только администратор'
-      : 'Список жалоб не загрузился: ' + (error && error.message ? error.message : 'ошибка');
-    host.innerHTML = '<div class="bug-admin"><div class="bug-admin-worker is-down">' + esc(text) + '</div>' +
-      '<button type="button" class="btn btn-secondary btn-small" data-bug-reload="1">Повторить</button></div>';
+      : 'Список жалоб не загрузился: ' + (error && error.message ? error.message : 'нет связи');
+    host.innerHTML = '<div class="bug-admin">' +
+      '<div class="bug-admin-worker is-down">' + esc(text) + '</div>' +
+      '<div class="bug-admin-bar">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-reload="1">Повторить</button>' +
+      '<span class="bug-admin-offline" data-bug-offline' + (offline ? '' : ' hidden') + '>нет связи</span>' +
+      '</div></div>';
     const retry = host.querySelector('[data-bug-reload]');
     if (retry) retry.onclick = () => { void load(); };
+  }
+
+  // ===================== экран «Ход работы» =====================
+
+  function openEvents() {
+    const host = document.getElementById('bugAdminRoot');
+    if (!host) return;
+    const events = root.SamosvalBugEvents;
+    if (!events || typeof events.mount !== 'function') return;
+    view = 'events';
+    host.innerHTML = '<div class="bug-admin"><div id="bugEventsPanel"></div></div>';
+    // Запрос берём у админки: тот же адрес сервера, тот же заголовок
+    // авторизации и те же понятные ошибки.
+    events.mount(host.querySelector('#bugEventsPanel'), { request: api, back: closeEvents });
+  }
+
+  function closeEvents() {
+    view = 'list';
+    void load();
   }
 
   // ===================== действия =====================
@@ -621,6 +770,7 @@
       }
       const filterButton = target.closest('[data-bug-filter]');
       if (filterButton) { filter = filterButton.dataset.bugFilter || 'all'; void load(); return; }
+      if (target.closest('[data-bug-events-open]')) { openEvents(); return; }
       const categoryButton = target.closest('[data-bug-category]');
       if (categoryButton) { categoryFilter = categoryButton.dataset.bugCategory || 'all'; void load(); return; }
       const valueButton = target.closest('[data-bug-value]');
