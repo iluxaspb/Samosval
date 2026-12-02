@@ -355,7 +355,14 @@ def main():
         page.fill('#authEmail', email)
         page.fill('#authPassword', password)
         page.click("button:has-text('Войти')")
-        page.wait_for_function("document.body.dataset.permsReady==='1'", timeout=30000)
+        # Флага permsReady в приложении нет: вход считается завершённым, когда
+        # окно входа скрыто, а нижнее меню уже показано (до ответа /session оно
+        # скрыто через style.display='none', хотя кнопки в разметке есть).
+        page.wait_for_function(
+            "() => { const o = document.getElementById('authOverlay');"
+            " const n = document.getElementById('nav-chat');"
+            " return (!o || getComputedStyle(o).display === 'none')"
+            " && !!n && n.getClientRects().length > 0; }", timeout=60000)
 
     def send_text(page, value):
         page.fill('#chatText', value)
@@ -401,10 +408,12 @@ def main():
               document.body.classList.remove('shift-strip-open');
               document.body.style.removeProperty('--shift-strip-h');
             }""")
-            assert strip['composer'] <= strip['limit'],
-                f"поле ввода под полосой смен: {strip}"
-            assert strip['send'] <= strip['limit'],
-                f"кнопка «Отправить» под полосой смен: {strip}"
+            assert (
+                strip['composer'] <= strip['limit']
+            ), f"поле ввода под полосой смен: {strip}"
+            assert (
+                strip['send'] <= strip['limit']
+            ), f"кнопка «Отправить» под полосой смен: {strip}"
             print(f'OK 1б: полоса смен не перекрывает поле ввода ({strip})')
 
             # 1в. Бегущая строка «Последнее действие» появляется уже после
@@ -431,8 +440,9 @@ def main():
               ticker.textContent = '';
               ticker.style.display = 'none';
             }""")
-            assert grown['chatTop'] >= grown['headerBottom'],
-                f"заголовок чата под бегущей строкой: {grown}"
+            assert (
+                grown['chatTop'] >= grown['headerBottom']
+            ), f"заголовок чата под бегущей строкой: {grown}"
             print(f'OK 1в: шапка выросла — вкладка пересчитана ({grown})')
 
             # 2. Текст: лента + сервер.
