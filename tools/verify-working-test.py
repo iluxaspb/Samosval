@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.22'
+REQUIRED_VERSION = '1.17.23'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -191,6 +191,11 @@ ALLOWED_NEW_FILES = {
     # импорта, экспорта и PDF — проверка исходника и браузерная проверка канала.
     'tests/tabel-v2/table-mode-toggle.test.mjs',
     'tests/tabel-v2/table-mode-toggle-browser.py',
+    # Жалоба №13 (02.12.2026): «Вид: числа» снова уезжал на отдельную строку на
+    # телефонах 412–430 px и при крупном системном шрифте. Строка обмена больше
+    # не переносится (flex-wrap:nowrap), кнопки ужимаются и обрезают надпись
+    # многоточием, компактный вариант работает до 480 px, а с 340 px — ещё мельче.
+    'working-test/tabel-v2/workspace.css',
     # Жалоба №2 (02.12.2026): администратор не мог войти в чужую смену —
     # миграция 044 пропускает admin в участники (номер 042 занят лентой событий,
     # 043 — шагом работы), маршрут чтения сменных прав отвечает без тела, и тест

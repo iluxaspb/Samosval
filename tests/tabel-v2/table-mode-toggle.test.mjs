@@ -79,12 +79,30 @@ function mediaBlock(query) {
 }
 
 test('на узком экране строка обмена ужимается, чтобы четыре кнопки остались в ряд', () => {
-  const narrow = mediaBlock('@media(max-width:410px)');
+  const narrow = mediaBlock('@media(max-width:480px)');
   const row = narrow.match(/\.tn-transfer-tools\s*\{([^}]*)\}/);
   assert.ok(row, 'в узком варианте есть правило .tn-transfer-tools');
-  assert.match(row[1], /gap:\s*4px/, 'зазоры между кнопками ужаты до 4 px');
+  assert.match(row[1], /gap:\s*3px/, 'зазоры между кнопками ужаты до 3 px');
   const button = narrow.match(/\.tn-transfer-tools button\s*\{([^}]*)\}/);
   assert.ok(button, 'в узком варианте есть правило кнопок строки обмена');
   assert.match(button[1], /font-size:\s*11px/, 'шрифт кнопок 11 px');
-  assert.match(button[1], /padding:\s*4px 6px/, 'отступы кнопок 4×6 px');
+  assert.match(button[1], /padding:\s*4px 5px/, 'отступы кнопок 4×5 px');
 });
+
+// Жалоба №13 (02.12.2026): «Вид числа» снова оказался на отдельной строке.
+// Строка обмена собрана из четырёх кнопок фиксированной ширины, а перенос был
+// разрешён (flex-wrap:wrap). На телефоне 412 px с крупным системным шрифтом
+// сумма 387 px + зазоры уже не помещалась, и последняя кнопка с
+// margin-left:auto уезжала вниз одна — выглядело как «кнопка на всю строку».
+// Теперь строка не переносится, а кнопки ужимаются и обрезают надпись
+// многоточием, поэтому все четыре всегда стоят в один ряд.
+test('строка обмена не переносится: кнопки ужимаются, а не уезжают вниз', () => {
+  const row = css.match(/\.tn-transfer-tools\s*\{([^}]*)\}/)[1];
+  assert.match(row, /flex-wrap:\s*nowrap/, 'строка обмена не переносится');
+  assert.doesNotMatch(row, /flex-wrap:\s*wrap/, 'перенос на вторую строку запрещён');
+  const button = css.match(/\.tn-transfer-tools button\s*\{([^}]*)\}/)[1];
+  assert.match(button, /min-width:\s*0/, 'кнопке разрешено ужиматься');
+  assert.match(button, /overflow:\s*hidden/, 'надпись не вылезает за кнопку');
+  assert.match(button, /text-overflow:\s*ellipsis/, 'длинная надпись обрезается многоточием');
+});
+

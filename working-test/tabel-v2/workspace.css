@@ -1209,8 +1209,13 @@ dialog.tn .tn-numberpad button {border-radius:10px;}
 .tn-formula-suggestions button { min-height:30px; }
 .tn label[hidden] { display:none!important; }
 
-.tn-transfer-tools{display:flex;gap:5px;flex-wrap:wrap;padding:4px 0;flex-shrink:0}
-.tn-transfer-tools button{font-size:12px;padding:5px 9px}
+/* Жалоба №13 (02.12.2026): строка обмена всегда в один ряд. Раньше перенос
+   был разрешён, и при крупном системном шрифте или узком экране последняя
+   кнопка («Вид: числа») уезжала на отдельную строку. Теперь строка не
+   переносится, а кнопки ужимаются: длинная надпись обрезается многоточием,
+   но все четыре остаются на месте и не вылезают за экран. */
+.tn-transfer-tools{display:flex;gap:5px;flex-wrap:nowrap;padding:4px 0;flex-shrink:0;min-width:0}
+.tn-transfer-tools button{font-size:12px;padding:5px 9px;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tn-presence{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0 5px;flex-shrink:0;font-size:12px}
 .tn-presence>span{border:1px solid;border-radius:12px;padding:2px 7px;font-weight:700;background:#fff}
 .tn-presence small{font-size:10px;color:#646b73}
@@ -1413,16 +1418,26 @@ dialog.tn .tn-numberpad button {border-radius:10px;}
   font-size:12px;
   font-weight:700;
 }
+@media(max-width:480px){
+ /* Жалоба №11: «Импорт», «Экспорт», «Поделиться PDF» и вид числа должны
+    стоять в один ряд. В полном размере им нужно 387 px, а на телефоне 393 px
+    остаётся всего 6 px запаса, поэтому переключатель уезжал на отдельную
+    строку. Здесь кнопки ужаты: в сумме 326 px. Порог 480 px, а не 410:
+    телефоны 412–430 px (частая ширина Android) тоже получают компактные
+    кнопки, иначе на них запас был всего 10 px (жалоба №13). */
+ .tn-transfer-tools{gap:3px;}
+ .tn-transfer-tools button{font-size:11px;padding:4px 5px;}
+}
 @media(max-width:410px){
  .tn .tn-formula-help-trigger{min-width:28px;padding:2px 5px;}
  .tn .tn-formula-editor [data-editor],
  .tn .tn-formula-editor .tn-formula-render{font-size:15px!important;}
- /* Жалоба №11: «Импорт», «Экспорт», «Поделиться PDF» и вид числа должны
-    стоять в один ряд. В полном размере им нужно 403 px, а на телефоне 393 px,
-    поэтому переключатель уезжал на отдельную строку. Здесь кнопки ужаты:
-    в сумме 349 px — запас есть и на 360 px. */
- .tn-transfer-tools{gap:4px;}
- .tn-transfer-tools button{font-size:11px;padding:4px 6px;}
+}
+/* Совсем узкие экраны (320–340 px): четвёртая кнопка ужимается до многоточия,
+   поэтому подписи чуть уменьшаем — все названия остаются читаемыми. */
+@media(max-width:340px){
+ .tn-transfer-tools{gap:3px;}
+ .tn-transfer-tools button{font-size:10px;padding:4px 5px;}
 }
 
 .tn-numeric-actions:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--tn-border,#64748b);border-radius:10px;margin:6px 0;background:var(--tn-card,#fff)}

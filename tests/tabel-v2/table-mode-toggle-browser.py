@@ -9,6 +9,11 @@ Chromium на собранной странице канала working-test. П�
 сохраняется после перезагрузки, а на узком экране 393 px все четыре кнопки
 остаются в одной строке без горизонтальной прокрутки (жалоба №11: раньше
 переключатель уезжал на отдельную строку и занимал её целиком).
+
+Жалоба №13: то же самое повторялось на телефонах 412–430 px и при крупном
+системном шрифте — строка обмена переносилась, и «Вид: числа» оказывалась
+одна на всю строку. Поэтому теперь проверяются несколько ширин и увеличенный
+шрифт: строка обмена обязана оставаться в один ряд всегда.
 """
 import datetime
 import http.server
@@ -176,47 +181,85 @@ def main():
                     failures.append("pageerror: " + repr(errors[:3]))
                 context.close()
 
-                # Узкий экран: строка переносится, страница не уезжает вбок.
-                narrow = browser.new_context(
-                    viewport={"width": 393, "height": 852},
-                    device_scale_factor=3,
-                    service_workers="block",
-                )
-                phone = narrow.new_page()
-                phone_errors = []
-                phone.on("pageerror", lambda e: phone_errors.append(str(e)))
-                phone.goto(
-                    f"http://127.0.0.1:{server.server_port}/index-working-test.html",
-                    wait_until="domcontentloaded",
-                )
-                phone.wait_for_timeout(1200)
-                start(phone)
-                phone_state = phone.evaluate(MODE)
-                if not phone_state["inTools"] or not phone_state["visible"]:
-                    failures.append("на узком экране переключатель не виден: " + repr(phone_state))
-                ok, why = one_row(phone_state)
-                if not ok:
-                    failures.append(
-                        "на узком экране 393 px " + why + ": " + repr(phone_state["tops"])
+                # Узкие экраны: строка обмена не переносится, страница не уезжает вбок.
+                # Жалоба №13 (02.12.2026): на телефоне 412–430 px и при крупном
+                # системном шрифте «Вид: числа» уезжала на отдельную строку —
+                # поэтому проверяем несколько ширин и увеличенный шрифт.
+                for width, font, label in (
+                    (360, None, "360 px"),
+                    (393, None, "393 px"),
+                    (412, None, "412 px"),
+                    (430, None, "430 px"),
+                    # Увеличенный системный шрифт Android (масштаб 1.15):
+                    # ровно тот случай, когда строка обмена перестала
+                    # помещаться и «Вид: числа» уехала вниз.
+                    (393, "12.65px", "393 px с крупным шрифтом"),
+                    (412, "13.8px", "412 px с крупным шрифтом"),
+                    (320, None, "320 px"),
+                ):
+                    narrow = browser.new_context(
+                        viewport={"width": width, "height": 852},
+                        device_scale_factor=3,
+                        service_workers="block",
                     )
-                overflow = phone.evaluate(
-                    "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
-                )
-                if overflow > 1:
-                    failures.append(f"на узком экране горизонтальная прокрутка: {overflow}px")
-                if phone_state["buttonRight"] and phone_state["buttonRight"] > 393 + 1:
-                    failures.append(
-                        "переключатель выходит за экран: " + repr(phone_state["buttonRight"])
+                    phone = narrow.new_page()
+                    phone_errors = []
+                    phone.on("pageerror", lambda e: phone_errors.append(str(e)))
+                    phone.goto(
+                        f"http://127.0.0.1:{server.server_port}/index-working-test.html",
+                        wait_until="domcontentloaded",
                     )
-                if phone_errors:
-                    failures.append("pageerror на узком экране: " + repr(phone_errors[:3]))
-                try:
-                    phone.locator(".tn-transfer-tools").screenshot(
-                        path="/tmp/opencode/table-mode-toggle.png"
+                    phone.wait_for_timeout(1200)
+                    start(phone)
+                    if font:
+                        # Крупный шрифт — как у телефона с увеличенным размером
+                        # текста: именно так сумма кнопок переставала помещаться.
+                        phone.add_style_tag(
+                            content=".tn-transfer-tools button{font-size:%s !important}" % font
+                        )
+                        phone.wait_for_timeout(200)
+                    phone_state = phone.evaluate(MODE)
+                    if not phone_state["inTools"] or not phone_state["visible"]:
+                        failures.append(
+                            f"на узком экране {label} переключатель не виден: "
+                            + repr(phone_state)
+                        )
+                    ok, why = one_row(phone_state)
+                    if not ok:
+                        failures.append(
+                            f"на узком экране {label} " + why + ": "
+                            + repr(phone_state["tops"])
+                        )
+                    overflow = phone.evaluate(
+                        "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
                     )
-                except Exception as shot:
-                    print("снимок не сделан:", shot)
-                narrow.close()
+                    if overflow > 1:
+                        failures.append(
+                            f"на узком экране {label} горизонтальная прокрутка: {overflow}px"
+                        )
+                    if phone_state["buttonRight"] and phone_state["buttonRight"] > width + 1:
+                        failures.append(
+                            f"переключатель выходит за экран {label}: "
+                            + repr(phone_state["buttonRight"])
+                        )
+                    # Подписи кнопок должны читаться целиком: ужимаем строку
+                    # отступами и шрифтом, а не многоточием.
+                    if phone.evaluate(
+                        """() => [...document.querySelectorAll('.tn-transfer-tools button')]
+                              .some(b => b.scrollWidth > b.clientWidth + 1)"""
+                    ):
+                        failures.append(f"на экране {label} подписи кнопок обрезаны многоточием")
+                    if phone_errors:
+                        failures.append(
+                            f"pageerror на узком экране {label}: " + repr(phone_errors[:3])
+                        )
+                    try:
+                        phone.locator(".tn-transfer-tools").screenshot(
+                            path=f"/tmp/opencode/table-mode-toggle-{width}{'-big' if font else ''}.png"
+                        )
+                    except Exception as shot:
+                        print("снимок не сделан:", shot)
+                    narrow.close()
             finally:
                 browser.close()
     finally:
