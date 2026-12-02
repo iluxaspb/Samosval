@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.20'
+REQUIRED_VERSION = '1.17.21'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -216,6 +216,26 @@ ALLOWED_NEW_FILES = {
     # страницы: у группы с разными стадиями общих кнопок нет, есть объяснение
     # и «Разделить»; у группы в одной стадии кнопки на месте.
     'tests/global/bug-admin-group-stages-browser.py',
+    # Жалоба №10, продолжение (решение владельца 02.12.2026): понятная кнопка
+    # «✕ Отменить жалобу» — отменяет жалобу с любой живой стадии и убирает в
+    # архив. Браузерная проверка собранной страницы: кнопка есть у живой и у
+    # группы (с подписью «(2 жалобы)»), нет у архивной, причина необязательна,
+    # подтверждение честное, уходит операция bug.cancel.
+    'tests/global/bug-cancel-button-browser.py',
+    # Жалоба №10, продолжение (решение владельца 02.12.2026): кнопка «✕ Отменить
+    # жалобу» вместо «Отклонить». Сервер принимает новую операцию bug.cancel и
+    # кладёт жалобу в архив с причиной cancelled; проверки — правила операции,
+    # групповая отмена на живой тестовой базе и обновлённая карточка группы.
+    'server/src/bug-rules.mjs',
+    'server/src/bug-store.mjs',
+    'server/tests/bug-rules.test.mjs',
+    'server/tests/bug-group-actions.test.mjs',
+    'tests/global/bug-group-card-browser.py',
+    'working-test/source/features/bug-report-admin.js',
+    'working-test/source/core/bug-report.test.mjs',
+    'working-test/source/features/release-history.js',
+    'working-test/source/features/working-test-release.js',
+    'working-test/source/shell.html',
     # 1.17.1: тот же случай закреплён проверкой исходников — режим «только
     # настройки» не выводит табель и не переключает вкладки.
     'tests/tabel-v2/line-sync-entry.test.mjs',

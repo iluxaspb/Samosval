@@ -266,7 +266,7 @@ def main():
         # 4. Кнопки действуют на всю группу — подпись честная.
         labels = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-admin-item [data-bug-action]'))
                                              .map(e => e.textContent.trim())""")
-        for label in ['На анализ (3 жалобы)', 'Запустить (3 жалобы)', '✓ Сделано (3 жалобы)', 'Отклонить (3 жалобы)']:
+        for label in ['На анализ (3 жалобы)', 'Запустить (3 жалобы)', '✓ Сделано (3 жалобы)', '✕ Отменить жалобу (3 жалобы)']:
             assert label in labels, 'нет подписи группы на кнопке «' + label + '»: ' + repr(labels)
         assert 'Разделить' in labels, 'у группы нет кнопки «Разделить»: ' + repr(labels)
         print('OK   кнопки группы: «(3 жалобы)» на запуске, анализе, закрытии и отказе')

@@ -33,7 +33,10 @@
   // (server/src/bug-store.mjs): админка только не показывает лишних кнопок.
   const ACTIONS = Object.freeze({
     analyze: 'На анализ', launch: 'Запустить', release: 'Выпустить', rework: 'Доработать',
-    done: '✓ Сделано', comment: '💬 Изменить', reject: 'Отклонить', duplicate: 'Дубль',
+    done: '✓ Сделано', comment: '💬 Изменить', reject: 'Отклонить',
+    // Решение владельца 02.12.2026: одна понятная кнопка вместо «Отклонить».
+    // Отменяет жалобу и убирает её в архив с любой стадии.
+    cancel: '✕ Отменить жалобу', duplicate: 'Дубль',
     restore: 'Вернуть', rescore: 'Ценность'
   });
   const VERDICT_LABELS = Object.freeze({
@@ -758,6 +761,11 @@
     } else if (kind === 'reject') {
       runLabel = 'Отклонить';
       fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему не будем делать (обязательно)" maxlength="1000">';
+    } else if (kind === 'cancel') {
+      // Отмена жалобы (решение владельца 02.12.2026): причина необязательна —
+      // жалоба просто уходит в архив, а работа по ней останавливается.
+      runLabel = '✕ Отменить жалобу';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему отменяем (необязательно)" maxlength="1000">';
     } else if (kind === 'duplicate') {
       runLabel = 'Дубль';
       fieldHtml = '<input type="text" class="form-control" data-bug-field="duplicateOf" placeholder="Номер жалобы-дубля, например 12" maxlength="80">';
@@ -766,9 +774,11 @@
     // списка в архив на 7 дней, и это должно быть понятно до нажатия.
     const hint = kind === 'comment'
       ? '<div class="bug-admin-hint">Служба заново разберёт жалобу с учётом комментария.</div>'
-      : kind === 'done' || kind === 'reject' || kind === 'duplicate'
-        ? '<div class="bug-admin-hint">Жалоба уйдёт из списка в архив. Вернуть можно 7 дней.</div>'
-        : '';
+      : kind === 'cancel'
+        ? '<div class="bug-admin-hint">Жалоба уйдёт в архив, работа по ней остановится. Вернуть можно 7 дней.</div>'
+        : kind === 'done' || kind === 'reject' || kind === 'duplicate'
+          ? '<div class="bug-admin-hint">Жалоба уйдёт из списка в архив. Вернуть можно 7 дней.</div>'
+          : '';
     return '<div class="bug-admin-editor">' + hint + valueButtons + fieldHtml +
       '<div class="bug-admin-actions">' +
       '<button type="button" class="btn btn-quick btn-small" data-bug-run="' + esc(kind) + '" data-bug-id="' + esc(id) + '">' + esc(runLabel) + '</button>' +
@@ -831,7 +841,7 @@
       if (allStages(ACTION_STAGES.analyze, statuses)) kinds.push('analyze');
       kinds.push('launch');
     }
-    kinds.push('comment', 'done', 'reject');
+    kinds.push('comment', 'done', 'cancel');
     if (allStages(ACTION_STAGES.analyze, statuses)) kinds.push('duplicate', 'rescore');
     // Разделить можно только группу: одиночной жалобе делить нечего.
     if (group) kinds.push('split');
@@ -846,7 +856,7 @@
     // Действия, которые сервер применяет ко всей группе: подпись честно
     // говорит, сколько жалоб изменится. Оценка важности и возврат из архива —
     // по одной жалобе, у них счётчика нет.
-    const GROUP_ACTIONS = ['analyze', 'launch', 'release', 'rework', 'done', 'reject', 'duplicate'];
+    const GROUP_ACTIONS = ['analyze', 'launch', 'release', 'rework', 'done', 'cancel', 'reject', 'duplicate'];
     const QUICK = ['restore', 'release', 'launch'];
     const button = (kind, label, style) => '<button type="button" class="btn ' + (style || 'btn-secondary') +
       ' btn-small" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' +
@@ -1069,10 +1079,14 @@
       await operation('bug.rescore', { reportId: id, valueScore: Number(editor.value) || 0 });
       return;
     }
-    if (kind === 'rework' || kind === 'done' || kind === 'reject') {
+    if (kind === 'rework' || kind === 'done' || kind === 'reject' || kind === 'cancel') {
       const note = fieldValue('note');
       if (kind === 'reject' && !note) { fail('Укажите причину отказа'); return; }
-      const text = kind === 'rework' ? 'Вернуть жалобу в работу с замечанием?' : 'Закрыть жалобу и убрать в архив?';
+      const text = kind === 'rework'
+        ? 'Вернуть жалобу в работу с замечанием?'
+        : kind === 'cancel'
+          ? 'Отменить жалобу и убрать в архив? Работа по ней остановится.'
+          : 'Закрыть жалобу и убрать в архив?';
       if (!(await ask(text + (note ? '\n' + note : '')))) return;
       await operation('bug.' + kind, { reportId: id, note: note });
       return;
