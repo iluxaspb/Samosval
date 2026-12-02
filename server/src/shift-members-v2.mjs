@@ -30,12 +30,18 @@ import {hasShiftOwnerColumns} from './shift-owner-columns.mjs';
 
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
 // §3.2 (изменено 30.11.2026, миграция 035): участником смены может быть любая
-// активная роль, кроме администратора — он работает во всех сменах без записи
-// в участники. Наблюдатель входит только по своей заявке и только с одобрения
-// администратора, поэтому прямой `addShiftMember` его не добавляет (проверка
-// ниже), хотя триггер 035 его строку пропускает. Мастер по-прежнему не
-// управляет составом: `manage_shift_members` остаётся у прорабов.
+// активная роль. Создатель-администратор по-прежнему управляет сменой без
+// записи в участники и сам в неё не попадает. Наблюдатель входит только по
+// своей заявке и только с одобрения администратора, поэтому прямой
+// `addShiftMember` его не добавляет (проверка ниже), хотя триггер 035 его
+// строку пропускает. Мастер по-прежнему не управляет составом:
+// `manage_shift_members` остаётся у прорабов.
 const MEMBER_ROLES = Object.freeze(ROLES.filter(role => role !== 'admin'));
+// Решение владельца 01.12.2026: «Войти в смену» делает администратора
+// участником — он виден в «Кто онлайн» и работает наравне со всеми. Поэтому
+// добавление в участники шире, чем роли создателя: админ может войти сам
+// (миграция 042 пропускает его и на прямой записи).
+const ADDABLE_MEMBER_ROLES = Object.freeze([...MEMBER_ROLES, 'admin']);
 const SHIFT_TYPES = Object.freeze(['day', 'night']);
 // shift_id is derived from the operation id so a retry is stable even before a
 // receipt exists. The id stays an opaque token of the same shape as any other.
@@ -393,13 +399,13 @@ export async function addShiftMember(pool, actor, input) {
   const mutate = async (client, context) => {
     const manager = context.actor;
     const shift = await requireActiveShift(client, workspaceId, shiftId, expectedShiftRevision);
-    // §3.2: only an active foreman can be a member. A worker/driver/disabled or
-    // unknown uid is a stable 400, never the trigger's bare 23514 and never 500.
+    // §3.2: только активная роль может быть участником. Worker/driver/disabled
+    // или неизвестный uid — стабильный 400, никогда не голый 23514 и не 500.
     const target = (await client.query(
       'SELECT uid,role,status FROM app_users WHERE uid=$1',
       [uid],
     )).rows[0];
-    if (!target || target.status !== 'active' || !MEMBER_ROLES.includes(target.role)) {
+    if (!target || target.status !== 'active' || !ADDABLE_MEMBER_ROLES.includes(target.role)) {
       throw v2Error('member-not-eligible', 400, {field: 'uid'});
     }
     // Наблюдатель — только по заявке и только с одобрения администратора

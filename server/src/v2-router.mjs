@@ -444,6 +444,13 @@ export async function handleV2Request(options) {
       }));
       return true;
     }
+    if (route.kind === 'member-rights-list') {
+      // Чтение сменных прав — GET без тела (жалоба 02.12.2026: маршрут стоял
+      // после `readCommandBody` и отвечал 400 invalid-command). Запись прав
+      // (`PUT .../member-rights/{uid}`) остаётся командой и читает тело ниже.
+      send(res, 200, await readMemberRightsCommand(pool, actor, { workspaceId, shiftId: route.shiftId }));
+      return true;
+    }
     if (route.kind === 'archive-restored') {
       // The query is validated here as well as in the domain: a bad `revision`,
       // `limit` or `cursor` is a 400 before any read or write.
@@ -549,10 +556,6 @@ export async function handleV2Request(options) {
     }
     if (route.kind === 'owner-transfer') {
       send(res, 200, await transferOwnerCommand(pool, actor, { ...command, shiftId: route.shiftId }));
-      return true;
-    }
-    if (route.kind === 'member-rights-list') {
-      send(res, 200, await readMemberRightsCommand(pool, actor, { workspaceId, shiftId: route.shiftId }));
       return true;
     }
     if (route.kind === 'member-rights-save') {

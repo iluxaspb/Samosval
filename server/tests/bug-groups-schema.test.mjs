@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {rea
 // жалобы склеиваются в фоне на этапе проверки, а `bug_reports.group_id`
 // связывает участников. Проверяем ровно то, на что опираются служба и админка:
 // колонки, статусы, ведущую жалобу и индекс по участникам.
-const migrationSource=()=>readFileSync(new URL('../sql/044_bug_groups.sql',import.meta.url),'utf8');
+const migrationSource=()=>readFileSync(new URL('../sql/045_bug_groups.sql',import.meta.url),'utf8');
 
 // Повторный запуск миграции безопасен: выпуск может догнать базу, где часть
 // схемы уже есть. Проверка по тексту не требует базы и работает в любом прогоне.

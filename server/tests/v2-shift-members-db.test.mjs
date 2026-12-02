@@ -16,7 +16,7 @@ import {
 // plan Task 19).
 //
 // The root runs on the frozen S25 baseline (024 + redesigned 025) and applies
-// 026/027 through the privileged bootstrap connection, exactly as a release
+// 026–044 through the privileged bootstrap connection, exactly as a release
 // would; every assertion stays on the app role. Creation is strict v2 only: a
 // legacy v1 document is refused by the 025 trigger, and this module never calls
 // a legacy resolution/activation path.
@@ -30,7 +30,8 @@ import {
 //   * member add/reactivate/remove are CAS on shift + membership revisions;
 //   * the last active member cannot be removed by a foreman (§3.2 keeps the
 //     admin orphan repair);
-//   * worker/driver are never members — a stable code, not a 500.
+//   * worker/driver are never members — a stable code, not a 500;
+//   * an active admin joins as a member (044, owner decision 01.12.2026).
 
 const WORKSPACE = 'main_workspace';
 
@@ -64,6 +65,7 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
     f: prefix + '_object_f',
     g: prefix + '_object_g',
     h: prefix + '_object_h',
+    i: prefix + '_object_i',
     deleted: prefix + '_object_deleted',
     disabled: prefix + '_object_disabled',
   };
@@ -116,8 +118,9 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
   });
 
   try {
-    // 032 заменяет триггер участника: master — тоже участник смены.
-    await applyMigrationsThrough(32);
+    // 044: активный администратор может стать участником смены («Войти в
+    // смену» из окна правки, решение владельца 01.12.2026).
+    await applyMigrationsThrough(44);
     await pool.query('INSERT INTO workspaces(id) VALUES ($1) ON CONFLICT(id) DO NOTHING', [WORKSPACE]);
     for (const [uid, name, role, status] of [
       [ids.admin, 'Members admin', 'admin', 'active'],
@@ -142,6 +145,7 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
       [object.f, {}],
       [object.g, {}],
       [object.h, {}],
+      [object.i, {}],
       [object.deleted, {deleted: true}],
       [object.disabled, {disabled: true}],
     ]) {
@@ -494,6 +498,35 @@ test('v2 shift create, object change and memberships', {skip: !process.env.TEST_
       assert.equal(await membershipCount(twinId), 2);
       assert.ok(await membershipRow(twinId, ids.master));
       assert.equal(Number((await shiftRow(twinId)).revision), 1, 'direct trigger-path write does not bump the shift revision');
+    });
+
+    await t.test('admin_joins_a_shift_as_a_member', async () => {
+      // Решение владельца 01.12.2026: «Войти в смену» делает администратора
+      // участником — он появляется в «Кто онлайн» и работает наравне со всеми.
+      // До миграции 044 сервер отвечал member-not-eligible, и войти было
+      // нельзя ни в одну чужую смену (жалоба 02.12.2026 на версии 1.17.11).
+      const created = await createShift(pool, actors[ids.foreman], {workspaceId: WORKSPACE, ...createBody(object.i, 'day')});
+      const shiftId = created.result.shift.shiftId;
+      const added = await addShiftMember(pool, actors[ids.admin], {
+        workspaceId: WORKSPACE, shiftId, operationId: operationId('member_admin'), protocolVersion: 2,
+        uid: ids.admin, expectedShiftRevision: 1, expectedMembershipRevision: null,
+      });
+      assert.equal(added.result.membership.uid, ids.admin);
+      assert.equal(added.result.membership.revision, 1);
+      assert.equal(Number(added.result.shift.shiftRevision), 2);
+      const member = await membershipRow(shiftId, ids.admin);
+      assert.ok(member, 'администратор должен стать участником смены');
+      assert.equal(member.removed_at, null);
+      assert.equal(await membershipCount(shiftId), 2);
+      // Триггер 044 — последняя линия защиты: прямая запись админа проходит.
+      const twin = await createShift(pool, actors[ids.foreman], {workspaceId: WORKSPACE, ...createBody(object.i, 'night')});
+      const direct = await capture(pool.query(
+        `INSERT INTO shift_members(workspace_id,shift_id,uid,assigned_at,assigned_by_uid)
+         VALUES($1,$2,$3,now(),$4)`,
+        [WORKSPACE, twin.result.shift.shiftId, ids.admin, ids.foreman],
+      ));
+      assert.equal(direct, null, 'триггер 044 должен пропускать активного администратора');
+      assert.ok(await membershipRow(twin.result.shift.shiftId, ids.admin));
     });
 
     await t.test('creation_has_no_legacy_shortcut', async () => {
