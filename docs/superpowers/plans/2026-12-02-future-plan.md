@@ -36,6 +36,7 @@
 **Files:**
 - Create: `server/sql/052_bug_plan.sql`
 - Modify: `server/scripts/isolated-db/legacy-guards.mjs` (добавить запись `052_bug_plan.sql`)
+- Modify: `server/tests/migration-registry.test.mjs` (счётчик миграций `48` → `49`, плюс `assert.ok` на `052_bug_plan.sql`)
 - Test: `server/tests/bug-plan-schema.test.mjs`
 
 **Interfaces:**
@@ -66,6 +67,8 @@ Expected: FAIL — таблицы `bug_plan_items` нет.
 - [ ] **Step 4: Зарегистрировать guard**
 
 Добавить в `legacy-guards.mjs` строку `'052_bug_plan.sql': ['<sha256 файла>', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"]` и комментарий, что guard тот же, что у 051. sha256 взять `sha256sum server/sql/052_bug_plan.sql`.
+
+В `migration-registry.test.mjs` (около строки 115) — `assert.equal(first.length, 49, …)` вместо `48`, комментарий про 052 и `assert.ok(afterFirst.some(row => row.filename === '052_bug_plan.sql'))` рядом с 051.
 
 - [ ] **Step 5: Внести тест в реестр**
 
