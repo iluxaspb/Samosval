@@ -39,7 +39,7 @@ const OPENCODE_ENV = process.env.SAMOSVAL_OPENCODE_ENV || path.join(process.env.
 const WORKTREE = process.env.SAMOSVAL_BUG_WORKTREE || REPO;
 const AGENT = process.env.SAMOSVAL_BUG_AGENT || 'build';
 const ARCHIVE_DAYS = Number(process.env.SAMOSVAL_BUG_ARCHIVE_DAYS || 7);
-const ARCHIVE_FILE = process.env.SAMOSVAL_BUG_ARCHIVE_FILE || '/home/iluxa/samosval-bugs/archive.md';
+const DEFAULT_ARCHIVE_FILE = '/home/iluxa/samosval-bugs/archive.md';
 const LOG_LIMIT = 4000;
 // Служба — не человек: в ленте у её событий свой автор, чтобы владелец видел,
 // кто именно сделал шаг.
@@ -59,6 +59,12 @@ function log(message) {
 function firstLine(error) {
   const text = String(error?.stderr || error?.message || error || '').trim();
   return text.split('\n')[0].slice(0, 300);
+}
+
+// Файл архива читается при каждом вызове, а не один раз при загрузке: тесты
+// подставляют временный путь и не пишут в настоящий архив владельца.
+function archiveFile() {
+  return process.env.SAMOSVAL_BUG_ARCHIVE_FILE || DEFAULT_ARCHIVE_FILE;
 }
 
 function run(command, args, options = {}) {
@@ -608,6 +614,7 @@ async function stopArchived(pool, workspace) {
 // отдельном файле: история жалоб не должна зависеть от срока хранения.
 // Лента событий живёт 30 дней и чистится здесь же — в каждом проходе, даже
 // когда архива нет: иначе чистка зависела бы от появления старых жалоб.
+// Группы без участников чистятся тем же проходом — см. purgeOrphanGroups.
 export async function purgeArchive(pool, workspace) {
   if (!DRY) {
     await pool.query(
@@ -620,25 +627,54 @@ export async function purgeArchive(pool, workspace) {
        AND archived_at < now() - ($2::int * interval '1 day')`,
     [workspace, ARCHIVE_DAYS],
   );
+  const file = archiveFile();
+  let removed = 0;
+  if (rows.length && !DRY) {
+    mkdirSync(path.dirname(file), {recursive: true});
+    const block = rows.map(row => [
+      `## №${row.report_id} · ${new Date(row.created_at).toISOString().slice(0, 10)} · ${row.screen}`,
+      `Автор: ${row.author_name} (${row.author_role}) · категория: ${row.category || '—'} · статус: ${row.status}`,
+      `Закрыта: ${new Date(row.archived_at).toISOString().slice(0, 10)} · ${row.archived_reason || '—'} · ${row.archived_by_name || '—'}`,
+      row.archive_note ? `Замечание: ${row.archive_note}` : '',
+      `«${row.message}»`,
+      row.expected ? `Ожидалось: ${row.expected}` : '',
+      '',
+    ].filter(Boolean).join('\n')).join('\n');
+    appendFileSync(file, `\n${block}`);
+    await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=ANY($2::text[])',
+      [workspace, rows.map(row => row.report_id)]);
+    removed = rows.length;
+  } else if (rows.length) {
+    log(`[dry] удалил бы ${rows.length} жалоб(ы) из архива`);
+  }
+  const groups = await purgeOrphanGroups(pool, workspace);
+  if (removed) log(`архив: ${removed} жалоб(ы) удалены из базы, групп без участников: ${groups}, текст сохранён в ${file}`);
+  else if (groups) log(`архив: удалено групп без участников: ${groups}`);
+  return removed;
+}
+
+// Группы жалоб должны переживать удаление участника (так задумано в
+// server/sql/045_bug_groups.sql: внешнего ключа нет специально), но строка, у
+// которой не осталось ни одной жалобы, остаётся сиротой: lead_report_id ведут
+// в удалённую запись, участников нет. Такую строку читает админка (карточки
+// групп) и склейка (выбор ведущей), и сама она никогда не исчезнет — со
+// временем их было бы столько же, сколько закрытых тем. Удаляем только группы
+// совсем без участников: группу с архивными, но живыми записями не трогаем.
+export async function purgeOrphanGroups(pool, workspace) {
+  const {rows} = await pool.query(
+    `SELECT g.group_id FROM bug_groups g
+      WHERE g.workspace_id=$1
+        AND NOT EXISTS (SELECT 1 FROM bug_reports r
+                         WHERE r.workspace_id=g.workspace_id AND r.group_id=g.group_id)`,
+    [workspace],
+  );
   if (!rows.length) return 0;
   if (DRY) {
-    log(`[dry] удалил бы ${rows.length} жалоб(ы) из архива`);
+    log(`[dry] удалил бы ${rows.length} групп(у) без участников`);
     return 0;
   }
-  mkdirSync(path.dirname(ARCHIVE_FILE), {recursive: true});
-  const block = rows.map(row => [
-    `## №${row.report_id} · ${new Date(row.created_at).toISOString().slice(0, 10)} · ${row.screen}`,
-    `Автор: ${row.author_name} (${row.author_role}) · категория: ${row.category || '—'} · статус: ${row.status}`,
-    `Закрыта: ${new Date(row.archived_at).toISOString().slice(0, 10)} · ${row.archived_reason || '—'} · ${row.archived_by_name || '—'}`,
-    row.archive_note ? `Замечание: ${row.archive_note}` : '',
-    `«${row.message}»`,
-    row.expected ? `Ожидалось: ${row.expected}` : '',
-    '',
-  ].filter(Boolean).join('\n')).join('\n');
-  appendFileSync(ARCHIVE_FILE, `\n${block}`);
-  await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=ANY($2::text[])',
-    [workspace, rows.map(row => row.report_id)]);
-  log(`архив: ${rows.length} жалоб(ы) удалены из базы, текст сохранён в ${ARCHIVE_FILE}`);
+  await pool.query('DELETE FROM bug_groups WHERE workspace_id=$1 AND group_id=ANY($2::text[])',
+    [workspace, rows.map(row => row.group_id)]);
   return rows.length;
 }
 

@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, failReport,
+  parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
 // читается службой при каждом запросе, поэтому заведомо закрытый порт делает
 // любую попытку старта громкой ошибкой теста, а не живой работой по жалобе.
 process.env.SAMOSVAL_OPENCODE_URL = 'http://127.0.0.1:9';
+
+// Второй предохранитель: чистка архива сохраняет тексты жалоб в файл. Тесты
+// пишут во временный файл, а не в настоящий архив владельца (путь служба
+// читает при каждом вызове).
+process.env.SAMOSVAL_BUG_ARCHIVE_FILE = '/tmp/opencode/bug-work-test-archive.md';
 
 // Разбор ответа агента: служба обязана принимать ответ как есть — модель
 // отвечает человеку, а не машине, и строгий JSON.parse тут не годится.
@@ -230,6 +235,85 @@ test('чистка ленты: удаление старше 30 дней в ка
   const clean = pool.calls.find(call => call.sql.includes('DELETE FROM bug_events'));
   assert.ok(clean, 'нет запроса чистки ленты');
   assert.match(clean.sql, /interval '30 days'/);
+});
+
+// Закрытая жалоба архива: поле expired значит «лежит в архиве дольше срока» и
+// попадёт в выборку на удаление. Остальные поля — как в настоящей строке базы,
+// из них служба собирает текст для файла архива.
+const archivedReport = (extra = {}) => ({
+  report_id: 'r1', group_id: 'g1', created_at: '2026-11-20T10:00:00.000Z',
+  archived_at: '2026-11-25T10:00:00.000Z', screen: 'grid', author_name: 'Илья',
+  author_role: 'admin', category: 'bug', status: 'released', message: 'не открывается таблица',
+  expected: null, archived_reason: 'исправлено', archived_by_name: 'Илья', archive_note: null, ...extra,
+});
+
+// Фейковая база жалоб и групп: запросы разбираются по образцу SQL, а удаление
+// правда убирает строки из состояния — так видно, что осталось после чистки.
+function fakeArchive({reports = [], groups = []} = {}) {
+  const state = {reports: [...reports], groups: [...groups]};
+  const pool = fakePool((sql, params) => {
+    const text = String(sql).replace(/\s+/g, ' ');
+    if (text.includes('DELETE FROM bug_reports')) {
+      state.reports = state.reports.filter(row => !params[1].includes(row.report_id));
+      return [];
+    }
+    if (text.includes('DELETE FROM bug_groups')) {
+      state.groups = state.groups.filter(row => !params[1].includes(row.group_id));
+      return [];
+    }
+    if (text.includes('FROM bug_groups') && text.includes('NOT EXISTS')) {
+      return state.groups
+        .filter(group => !state.reports.some(row => row.group_id === group.group_id))
+        .map(group => ({group_id: group.group_id}));
+    }
+    if (text.includes('FROM bug_reports') && text.includes('archived_at < now()')) {
+      return state.reports.filter(row => row.expired);
+    }
+    return [];
+  });
+  return {pool, state};
+}
+
+// Группа переживает удаление участника (так задумано в 045_bug_groups.sql):
+// пока хоть одна жалоба цела, строка группы нужна — в ней общий вердикт.
+test('чистка архива: группа с живым участником остаётся', async () => {
+  const {pool, state} = fakeArchive({
+    reports: [archivedReport({report_id: 'r1', expired: true}), archivedReport({report_id: 'r2'})],
+    groups: [{group_id: 'g1'}],
+  });
+  const removed = await purgeArchive(pool, 'main_workspace');
+  assert.equal(removed, 1);
+  assert.deepEqual(state.reports.map(row => row.report_id), ['r2']);
+  assert.deepEqual(state.groups.map(row => row.group_id), ['g1']);
+  assert.equal(pool.calls.filter(call => call.sql.includes('DELETE FROM bug_groups')).length, 0);
+});
+
+// Обе жалобы удалены — строка группы остаётся сиротой: lead_report_id ведут в
+// удалённую запись, участников нет. Её читает админка и склейка, поэтому
+// сирота уходит вместе с последней жалобой.
+test('чистка архива: группа без участников удаляется', async () => {
+  const {pool, state} = fakeArchive({
+    reports: [archivedReport({report_id: 'r1', expired: true}), archivedReport({report_id: 'r2', expired: true})],
+    groups: [{group_id: 'g1'}],
+  });
+  await purgeArchive(pool, 'main_workspace');
+  assert.deepEqual(state.reports, []);
+  assert.deepEqual(state.groups.map(row => row.group_id), []);
+  const drop = pool.calls.find(call => call.sql.includes('DELETE FROM bug_groups'));
+  assert.ok(drop, 'нет запроса удаления группы-сироты');
+  assert.deepEqual(drop.params[1], ['g1']);
+});
+
+// Счётчик удалённых групп — как счётчик жалоб: сколько убрали, столько и
+// возвращаем. Живая группа (с участником) в счётчик не попадает.
+test('чистка групп: возвращает число удалённых сирот и не трогает живые', async () => {
+  const {pool, state} = fakeArchive({
+    reports: [archivedReport({report_id: 'r1', group_id: 'g-live'})],
+    groups: [{group_id: 'g-live'}, {group_id: 'g-a'}, {group_id: 'g-b'}],
+  });
+  assert.equal(await purgeOrphanGroups(pool, 'main_workspace'), 2);
+  assert.deepEqual(state.groups.map(row => row.group_id), ['g-live']);
+  assert.equal(await purgeOrphanGroups(pool, 'main_workspace'), 0);
 });
 
 // Публикация упала — карточка обязана сказать причину, а не «выпущено».
