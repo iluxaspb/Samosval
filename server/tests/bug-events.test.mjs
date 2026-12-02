@@ -9,6 +9,8 @@ test('readBugEvents: неизвестный kind и отрицательный l
 });
 test('EVENT_KINDS: виды событий заданы один раз',()=>{
  assert.ok(EVENT_KINDS.includes('created')&&EVENT_KINDS.includes('released')&&EVENT_KINDS.includes('release_failed'));
+ // Склейка жалоб видна в ленте «Ход работы», а не только в шагах проверки.
+ assert.ok(EVENT_KINDS.includes('grouped'));
  assert.equal(new Set(EVENT_KINDS).size,EVENT_KINDS.length);
 });
 test('readBugEvents: пишет и читает ленту по жалобе, обычный пользователь её не видит',{skip:!process.env.TEST_DATABASE_URL},async()=>{
@@ -25,6 +27,8 @@ test('readBugEvents: пишет и читает ленту по жалобе, о
    await c.query('BEGIN');
    const base={workspaceId:ws,reportId,reportNumber:7,reportTitle:'Не грузится таблица'};
    await recordBugEvent(c,{...base,kind:'created',title:'Пришла жалоба №7',actorUid:adminUid,actorName:'Илья'});
+   // Склейка: автора нет — её сделала автопроверка, а не человек.
+   await recordBugEvent(c,{...base,kind:'grouped',title:'Жалоба №7 — вместе с №5',detail:'общее место в коде'});
    await recordBugEvent(c,{...base,kind:'stage',stage:'tests',title:'Шаг: тесты'});
    await recordBugEvent(c,{...base,kind:'released',title:'Выпущено 1.17.14',detail:'сборка abc123'});
    // Чужое пространство: в выборку попадать не должно.
@@ -35,10 +39,13 @@ test('readBugEvents: пишет и читает ленту по жалобе, о
   const feed=await readBugEvents(pool,adminUid,{report:reportId});
   assert.equal(feed.format,'samosval-bug-events');
   assert.equal(feed.version,1);
-  assert.deepEqual(feed.events.map(e=>e.kind),['released','stage','created']);
+  assert.deepEqual(feed.events.map(e=>e.kind),['released','stage','grouped','created']);
   assert.equal(feed.events[0].reportNumber,7);
   assert.equal(feed.events[0].reportTitle,'Не грузится таблица');
   assert.equal(feed.events[0].detail,'сборка abc123');
+  // Событие склейки читается из ленты с причиной, но без автора.
+  assert.equal(feed.events[2].detail,'общее место в коде');
+  assert.equal(feed.events[2].actorName,null);
   assert.equal(typeof feed.events[0].at,'number');
   assert.ok(feed.events[0].at<=Date.now());
   assert.ok(feed.events.every(e=>e.reportId===reportId));

@@ -32,6 +32,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOverlap,
   groupVerdictPrompt, parseGroupVerdict, verdictNeedsRefresh, normalizeText} from './bug-groups.mjs';
 
+// Лента «Ход работы»: склейка должна быть видна владельцу, а не только в шагах
+// проверки. Путь импорта тот же, что у службы работы (tools/bug-work.mjs).
+import {recordBugEvent} from '../server/src/bug-events.mjs';
+
 const run = promisify(execFile);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -646,6 +650,32 @@ async function refreshGroupVerdict(client, workspace, groupId, ask) {
   return verdict;
 }
 
+// Заголовок события склейки: владелец сразу видит, с кем жалоба стала одной
+// задачей. Длинный список в ленте не читается, поэтому показываем четыре
+// номера, а остальные — счётчиком.
+function groupedTitle(number, others) {
+  const list = others.slice(0, 4).map((other) => `№${other}`).join(', ');
+  const rest = others.length - 4;
+  return `Жалоба №${number} — вместе с ${list}${rest > 0 ? ` и ещё ${rest}` : ''}`;
+}
+
+// Событие «жалоба вошла в общую задачу». Автора не заполняем: склейку сделала
+// автопроверка, а не человек. Остальных участников берём из фактического
+// состава группы, а не из пары: к моменту записи жалоба уже в группе.
+async function recordGroupedEvent(client, workspace, self, other, group) {
+  const {rows: members} = await client.query(GROUP_MEMBERS_SQL, [workspace, group.group_id]);
+  const others = members.filter((member) => member.report_id !== self.report_id).map((member) => member.number);
+  await recordBugEvent(client, {
+    workspaceId: workspace,
+    reportId: self.report_id,
+    reportNumber: self.number,
+    reportTitle: String(self.message || '').slice(0, 60),
+    kind: 'grouped',
+    title: groupedTitle(self.number, others.length ? others : [other.number]),
+    detail: groupCandidate(self, other).why,
+  });
+}
+
 // Записать обе жалобы в группу и, если текст почти дословный, пометить дубль.
 // Возвращает группу, чтобы следующие жалобы входили уже в неё же.
 async function enterGroup(client, workspace, self, other, current, ask) {
@@ -667,6 +697,10 @@ async function enterGroup(client, workspace, self, other, current, ask) {
       [workspace, group.group_id, group.lead_report_id],
     );
   }
+  // Была ли проверяемая жалоба в этой группе до вызова. В одном проходе
+  // enterGroup зовётся на каждую похожую жалобу; вступление одно, поэтому и
+  // событие в ленту должно быть одно, а не на каждую пару участников.
+  const selfWasIn = self.group_id === group.group_id;
   for (const reportId of [self.report_id, other.report_id]) {
     await client.query(
       'UPDATE bug_reports SET group_id=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
@@ -694,6 +728,19 @@ async function enterGroup(client, workspace, self, other, current, ask) {
       'UPDATE bug_reports SET duplicate_of=$3, updated_at=now() WHERE workspace_id=$1 AND report_id=$2',
       [workspace, duplicate.report_id, group.lead_report_id],
     );
+  }
+  // Строка в ленту «Ход работы»: владелец должен видеть, что жалоба ушла в
+  // общую задачу, не заходя в OpenCode. Свой SAVEPOINT по образцу вердикта:
+  // упавшая запись ленты не отменяет склейку — жалоба уже в группе.
+  if (!selfWasIn) {
+    try {
+      await client.query('SAVEPOINT bug_group_event');
+      await recordGroupedEvent(client, workspace, self, other, group);
+      await client.query('RELEASE SAVEPOINT bug_group_event');
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT bug_group_event').catch(() => {});
+      log(`жалоба №${self.number}: событие склейки не записано — ${firstLine(error)}`);
+    }
   }
   // Общий вердикт обновляем после того, как состав и ведущая уже записаны.
   // Свой SAVEPOINT: упавший запрос к модели или SQL вердикта не должен
