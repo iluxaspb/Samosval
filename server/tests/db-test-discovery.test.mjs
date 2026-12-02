@@ -76,7 +76,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // bug_plan_items и пометки plan_state/plan_item_id у сообщения).
   // 139 = 138 + the plan rules unit root (заголовок пункта, разбор ответа
   // модели и статус пункта — без базы и сети).
-  assert.equal(discovery.roots.length, 139);
+  // 140 = 139 + the plan store DB root (readPlan, plan.start/plan.drop,
+  // исключение пожеланий из списка жалоб).
+  assert.equal(discovery.roots.length, 140);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

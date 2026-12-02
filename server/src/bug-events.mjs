@@ -21,7 +21,10 @@ export const EVENT_KINDS=['created','checked','analyze','analysis','launch','sta
   // `release_ready` — итерация влита в целевую ветку, обновление готово к
   // выпуску. Оба вида лента показывает владельцу рядом с «Выпуск запрошен».
   'release_needed',
-  'release_ready'];
+  'release_ready',
+  // Пункт плана взят в работу: из него создана жалоба-задача (договор §9).
+  // Событие пишется по этой задаче — у пункта плана своей ленты нет.
+  'plan_start'];
 const profile=async(client,uid)=>(await client.query('SELECT uid,role,status,profile FROM app_users WHERE uid=$1',[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 const text=value=>typeof value==='string'?value.trim():'';

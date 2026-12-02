@@ -1,4 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import pg from 'pg';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Схема плана на будущее (миграция 052). Пункт плана — одна тема пожелания,
 // в которую служба вливает похожие сообщения; сообщения лежат в bug_reports с
 // kind='plan' и пометкой plan_state. Проверяем ровно то, на что опираются
@@ -18,6 +19,10 @@ test('миграция 052 написана для повторного запу
 });
 
 test('bug_plan_items: поля пункта плана на месте',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ // На изолированном стенде цель клонируется из шаблона S24, а таблица пунктов
+ // появляется только в 052: доводим схему привилегированным соединением,
+ // которое выдаёт стенд (локально с готовой базой шаг пропускается).
+ if(hasPrivilegedSetup())await applyMigrationsThrough(52);
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const ws='bug_plan_schema_test';
  try{

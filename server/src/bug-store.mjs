@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {fail} from './tabel-access.mjs';
 import {normalizeBugReport,normalizeBugOperation,bugRateLimit,isBugReporterAllowed,STATUSES,ARCHIVE_STATUSES,CATEGORIES} from './bug-rules.mjs';
 import {recordBugEvent} from './bug-events.mjs';
@@ -114,12 +114,15 @@ export async function submitBugReport(pool,uid,input){
       : null;
     const saved=(await client.query(
       `INSERT INTO bug_reports(workspace_id,report_id,uid,author_name,author_role,referrer_uid,referrer_name,
-         screen,screen_title,kind,message,expected,tech,version,build,channel)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16)
+         screen,screen_title,kind,message,expected,tech,version,build,channel,plan_state)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17)
        RETURNING report_id`,
       [WS,bug.reportId,uid,author.display_name,author.role,referrer?.uid||null,referrer?.display_name||null,
        bug.screen,bug.screenTitle||null,bug.kind,bug.message,bug.expected||null,JSON.stringify(bug.tech),
-       bug.tech.version||null,bug.tech.build||null,bug.tech.channel||null])).rows[0];
+       bug.tech.version||null,bug.tech.build||null,bug.tech.channel||null,
+       // Пожелание ждёт вливания в пункт плана: служба плана берёт только
+       // строки с plan_state='new'. У жалобы пометки нет — её ведёт разборщик.
+       bug.kind==='plan'?'new':null])).rows[0];
     const number=Number((await client.query(NUMBER_QUERY,[WS,saved.report_id])).rows[0].n);
     const result={reportId:bug.reportId,number,status:'new',duplicate:false};
     await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[bug.reportId,JSON.stringify(result)]);
@@ -156,11 +159,14 @@ export async function readBugReports(pool,uid,query={}){
     const actor=await profile(client,uid);
     if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
     // Номер считается до фильтра: «Жалоба №12» — это место жалобы в общем
-    // списке, а не в выбранном статусе.
+    // списке, а не в выбранном статусе. Пожелания плана тоже занимают своё
+    // место (номер сообщения плана — «План №7»), но в сам список не попадают:
+    // у них своя карточка «План на будущее».
     const rows=(await client.query(
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
-        WHERE (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])))
+        WHERE kind<>'plan'
+          AND (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])))
             OR ($2::text<>'archive' AND archived_at IS NULL AND NOT (status=ANY($5::text[]))
                 AND ($2::text='' OR $2::text='all' OR status=$2)))
           AND ($4::text='' OR ($4::text='none' AND category IS NULL) OR category=$4)
@@ -195,7 +201,7 @@ export async function readBugReports(pool,uid,query={}){
                            AND (n.created_at,n.report_id)<=(d.created_at,d.report_id)),0) AS duplicate_of_number
            FROM bug_reports b
           WHERE b.workspace_id=$1 AND b.group_id=ANY($2::text[])
-            AND b.archived_at IS NULL AND NOT (b.status=ANY($3::text[]))
+            AND b.archived_at IS NULL AND NOT (b.status=ANY($3::text[])) AND b.kind<>'plan'
           ORDER BY b.created_at,b.report_id`,[WS,groupIds,ARCHIVE_STATUSES])).rows;
       for(const member of members){
         const list=groupMembers.get(member.group_id)||[];
@@ -233,7 +239,7 @@ export async function readBugReports(pool,uid,query={}){
             duplicate_of_number:member.duplicate_of_number===null?null:Number(member.duplicate_of_number)}))});
       }
     }
-    const countRows=(await client.query('SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY status',[WS])).rows;
+    const countRows=(await client.query("SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' GROUP BY status",[WS])).rows;
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
     for(const row of countRows)if(row.status in counts)counts[row.status]=Number(row.n);
     // Архив одним числом: явно закрытые плюс записи прошлых выпусков
@@ -242,7 +248,7 @@ export async function readBugReports(pool,uid,query={}){
     // Разбивка по категориям: сколько багов, предложений, критичных и сколько
     // ещё не разобрано («не определена»). Считается по всей базе, а не по
     // фильтру — иначе фильтр обнулял бы остальные счётчики.
-    const categoryRows=(await client.query('SELECT category,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 GROUP BY category',[WS])).rows;
+    const categoryRows=(await client.query("SELECT category,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' GROUP BY category",[WS])).rows;
     const categories=Object.fromEntries([...CATEGORIES,'none'].map(name=>[name,0]));
     for(const row of categoryRows){
       if(row.category===null)categories.none=Number(row.n);
@@ -258,20 +264,20 @@ export async function readBugReports(pool,uid,query={}){
               count(*) FILTER (WHERE status='working')::int AS working,
               count(*) FILTER (WHERE status='ready')::int AS waiting,
               count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[]))::int AS archived
-         FROM bug_reports WHERE workspace_id=$1`,[WS,ARCHIVE_STATUSES])).rows[0];
+         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan'`,[WS,ARCHIVE_STATUSES])).rows[0];
     const authors=(await client.query(
       `SELECT uid,(array_agg(author_name ORDER BY created_at DESC))[1] AS name,
               count(*)::int AS reports,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
               count(*) FILTER (WHERE status='released')::int AS released
-         FROM bug_reports WHERE workspace_id=$1
+         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan'
         GROUP BY uid ORDER BY reports DESC, released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name,reports:Number(row.reports),confirmed:Number(row.confirmed),released:Number(row.released)}));
     // Рейтинг тех, кто довёл жалобу до выпуска: решение владельца «Выпустить».
     const fixers=(await client.query(
       `SELECT decision->>'by' AS uid,decision->>'byName' AS name,
               count(*)::int AS released,
               round((avg(extract(epoch FROM (updated_at-created_at)))/3600.0)::numeric,1) AS avg_hours
-         FROM bug_reports WHERE workspace_id=$1 AND status='released' AND decision->>'type'='bug.release'
+         FROM bug_reports WHERE workspace_id=$1 AND status='released' AND kind<>'plan' AND decision->>'type'='bug.release'
         GROUP BY 1,2 ORDER BY released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name||row.uid,released:Number(row.released),avgHours:Number(row.avg_hours||0)}));
     const state=(await client.query('SELECT last_run_at,note FROM bug_worker_state WHERE workspace_id=$1',[WS])).rows[0];
     const worker={alive:false,lastRunAt:null,note:state?.note||null};
@@ -393,6 +399,49 @@ export async function readBatches(pool,uid,query={}){
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
+// План на будущее (договор §9, проект docs/superpowers/specs/2026-12-02-future-plan-design.md).
+// Один растущий список пунктов: номер пункта — его место по времени появления,
+// как номер жалобы, а не отдельное поле (миграция 052). Порядок чтения: сначала
+// то, что ждёт работы и уже в работе, потом сделанное и убранное — владельцу
+// нужен верх списка, а не архив.
+const PLAN_ITEMS_SQL=`SELECT t.*,
+    (SELECT count(*)::int FROM bug_plan_items n
+      WHERE n.workspace_id=t.workspace_id AND (n.created_at,n.item_id)<=(t.created_at,t.item_id)) AS number,
+    task.task_number,task.task_status
+  FROM bug_plan_items t
+  LEFT JOIN LATERAL (
+    SELECT b.status AS task_status,
+           (SELECT count(*)::int FROM bug_reports n
+             WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS task_number
+      FROM bug_reports b WHERE b.workspace_id=t.workspace_id AND b.report_id=t.task_report_id) task ON true
+  WHERE t.workspace_id=$1
+  ORDER BY CASE t.status WHEN 'planned' THEN 0 WHEN 'working' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
+           t.created_at,t.item_id`;
+
+export async function readPlan(pool,uid){
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const actor=await profile(client,uid);
+    // План ведёт владелец: читать его чужим нельзя, там пожелания бригады.
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    const rows=(await client.query(PLAN_ITEMS_SQL,[WS])).rows;
+    const counts={planned:0,working:0,done:0,dropped:0};
+    for(const row of rows)if(row.status in counts)counts[row.status]+=1;
+    await client.query('COMMIT');
+    return {format:'samosval-bugs-plan',version:1,counts,items:rows.map(row=>({
+      item_id:row.item_id,number:Number(row.number),title:row.title,detail:row.detail||'',
+      screen:row.screen||null,status:row.status,task_report_id:row.task_report_id||null,
+      // Номер и статус задачи — только у пункта, из которого её создали.
+      task_number:row.task_report_id&&row.task_number!==null?Number(row.task_number):null,
+      task_status:row.task_report_id?row.task_status||null:null,
+      // sources отдаём массивом как есть: он только дописывается, и карточка
+      // показывает все сообщения с авторами и датами.
+      sources:Array.isArray(row.sources)?row.sources:[],
+      created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()}))};
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 // Номер итерации: её место по времени среза, как у жалобы место по created_at
 // (миграция 048). В ленте и в событии нужен номер для человека, а не batchId.
 const BATCH_NUMBER=`SELECT count(*)::int AS n FROM bug_batches n JOIN bug_batches b
@@ -480,6 +529,63 @@ async function addToBatchOperation(client,uid,actor,op){
     reportCount:Number(counts.reports),taskCount:Number(counts.tasks)};
 }
 
+// Номер пункта плана: его место по времени появления, как номер жалобы.
+const PLAN_ITEM_NUMBER=`SELECT count(*)::int AS n FROM bug_plan_items n JOIN bug_plan_items i
+  ON i.workspace_id=n.workspace_id AND i.item_id=$2
+  WHERE n.workspace_id=$1 AND (n.created_at,n.item_id)<=(i.created_at,i.item_id)`;
+
+// «Приступить» (договор §9): из пункта плана рождается обычная жалоба-задача.
+// Дальше она идёт тем же путём, что и жалоба: разбор → работа → решение
+// владельца → выпуск. Никакой отдельной очереди у плана нет — иначе владелец
+// искал бы задачу в двух местах.
+async function startPlanItemOperation(client,uid,actor,op){
+  const item=(await client.query('SELECT * FROM bug_plan_items WHERE workspace_id=$1 AND item_id=$2 FOR UPDATE',
+    [WS,op.itemId])).rows[0];
+  if(!item)throw fail('bug-plan-item-not-found',409);
+  // Только из «записан»: у пункта в работе уже есть задача, а убранный пункт
+  // заново не берут — причина уже записана в его подробностях.
+  if(item.status!=='planned')throw fail('bug-plan-item-not-startable',409);
+  const itemNumber=Number((await client.query(PLAN_ITEM_NUMBER,[WS,op.itemId])).rows[0].n);
+  // Текст задачи — заголовок, подробности и авторы пожелания: исполнитель
+  // должен видеть, чего именно просили, не открывая карточку плана.
+  const sources=Array.isArray(item.sources)?item.sources:[];
+  const who=[...new Set(sources.map(source=>String(source?.author_name||'').trim()).filter(Boolean))];
+  const message=[item.title,item.detail&&item.detail!==item.title?item.detail:'',
+    who.length?`Просили: ${who.join(', ')}`:''].filter(Boolean).join('\n\n').slice(0,4000);
+  const reportId=`bug_${randomUUID().replaceAll('-','')}`;
+  await client.query(
+    `INSERT INTO bug_reports(workspace_id,report_id,uid,author_name,author_role,screen,kind,message,diagnosis,status,category)
+     VALUES ($1,$2,$3,$4,'admin',$5,'complaint',$6,$7::jsonb,'new','suggestion')`,
+    [WS,reportId,uid,actor.display_name,item.screen,message,JSON.stringify({plan:{item_id:op.itemId,number:itemNumber}})]);
+  await client.query(
+    `UPDATE bug_plan_items SET status='working',task_report_id=$3,updated_at=now()
+      WHERE workspace_id=$1 AND item_id=$2 AND status='planned'`,[WS,op.itemId,reportId]);
+  const taskNumber=Number((await client.query(NUMBER_QUERY,[WS,reportId])).rows[0].n);
+  // Лента «Ход работы» пишется по созданной задаче: у пункта плана своей ленты
+  // нет, а владелец должен видеть, кто и когда взял пожелание в работу.
+  await recordBugEvent(client,{reportId,reportNumber:taskNumber,reportTitle:shortMessage(message),
+    kind:'plan_start',title:`Взято в работу: ${item.title}`,detail:`Пункт плана ${itemNumber}`,
+    actorUid:uid,actorName:actor.display_name});
+  return {itemId:op.itemId,itemNumber,taskReportId:reportId,taskNumber,status:'working'};
+}
+
+// «Убрать» (договор §9): пункт остаётся в свёрнутом списке навсегда, поэтому
+// причина убирания дописывается к подробностям — отдельной колонки нет, а без
+// причины строка выглядела бы забытой. Задача, если она уже шла, не
+// останавливается: пункт убрали из плана, а не отменили работу.
+async function dropPlanItemOperation(client,uid,actor,op){
+  const item=(await client.query('SELECT * FROM bug_plan_items WHERE workspace_id=$1 AND item_id=$2 FOR UPDATE',
+    [WS,op.itemId])).rows[0];
+  if(!item)throw fail('bug-plan-item-not-found',409);
+  if(item.status!=='planned'&&item.status!=='working')throw fail('bug-plan-item-not-droppable',409);
+  const itemNumber=Number((await client.query(PLAN_ITEM_NUMBER,[WS,op.itemId])).rows[0].n);
+  const detail=[item.detail||'',`Убрано: ${op.note}`].filter(Boolean).join('\n\n');
+  await client.query(
+    `UPDATE bug_plan_items SET status='dropped',detail=$3,updated_at=now()
+      WHERE workspace_id=$1 AND item_id=$2 AND status IN ('planned','working')`,[WS,op.itemId,detail]);
+  return {itemId:op.itemId,itemNumber,status:'dropped',taskReportId:item.task_report_id||null};
+}
+
 export async function bugOperation(pool,uid,input){
   const op=normalizeBugOperation(input),hash=createHash('sha256').update(JSON.stringify(op)).digest('hex'),client=await pool.connect();
   try{
@@ -505,6 +611,18 @@ export async function bugOperation(pool,uid,input){
         [op.id,JSON.stringify(batchReceipt)]);
       await client.query('COMMIT');
       return batchReceipt;
+    }
+    // Пункт плана — отдельная ветка по той же причине: у операции нет
+    // reportId, её цель — строка bug_plan_items.
+    if(op.type==='plan.start'||op.type==='plan.drop'){
+      const result=op.type==='plan.start'
+        ?await startPlanItemOperation(client,uid,actor,op)
+        :await dropPlanItemOperation(client,uid,actor,op);
+      const planReceipt={outcome:'confirmed',operationId:op.id,result};
+      await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',
+        [op.id,JSON.stringify(planReceipt)]);
+      await client.query('COMMIT');
+      return planReceipt;
     }
     const target=(await client.query('SELECT * FROM bug_reports WHERE workspace_id=$1 AND report_id=$2 FOR UPDATE',[WS,op.reportId])).rows[0];
     if(!target)throw fail('bug-report-not-found',409);
