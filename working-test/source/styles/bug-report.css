@@ -209,6 +209,24 @@ body.tabel-open .bug-report-fab {
   word-break: break-word;
 }
 .bug-admin-verdict.is-empty { color: var(--muted); }
+/* Группа похожих жалоб: в шапке «№2 · вместе с №4, №5». Строка переносится
+   на узком экране, но читается как одна мысль, а не по слову. */
+.bug-admin-group { font-size: 11px; color: var(--muted); }
+/* Все тексты участников — внутри одной карточки: у каждого свой автор и
+   «ожидал», а слева тонкая линия вместо лишних рамок. */
+.bug-admin-members { display: flex; flex-direction: column; gap: 6px; }
+.bug-admin-member {
+  padding: 6px 8px;
+  border-left: 2px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  background: var(--card);
+}
+.bug-admin-member .bug-admin-meta b { color: var(--text); }
+/* Один общий вердикт на группу — главный вывод карточки. */
+.bug-admin-group-verdict { border-color: var(--primary); }
+/* Вердикты отдельных жалоб — только те, что отличаются от общего. */
+.bug-admin-member-verdicts { display: flex; flex-direction: column; gap: 6px; }
+.bug-admin-member-verdict .bug-admin-verdict { font-size: 11px; }
 /* Шаги работы по жалобе: видно, на каком шаге агент сейчас, без захода в
    OpenCode. Полоска не переносится по одному слову — на узком экране
    переносится целиком, чтобы читалось как путь, а не как каша. */

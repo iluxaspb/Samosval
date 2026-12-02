@@ -107,6 +107,77 @@
     return number > 0 ? '№' + number : '';
   }
 
+  // Группа похожих жалоб (задача 6 плана склейки). Сервер отдаёт состав в
+  // поле group: одна карточка вместо трёх, один общий вердикт, действия на всю
+  // группу. Жалоба без поля group — обычная карточка, как раньше.
+  function groupOf(report) {
+    const group = report && report.group;
+    if (!group || typeof group !== 'object') return null;
+    const id = String(group.group_id || '');
+    if (!id) return null;
+    const members = (Array.isArray(group.members) ? group.members : [])
+      .filter(member => member && typeof member === 'object' && Number(member.number) > 0)
+      .map(member => ({
+        number: Number(member.number),
+        author: String(member.author_name || ''),
+        message: String(member.message || ''),
+        expected: String(member.expected || ''),
+        duplicate: Number(member.duplicate_of_number) > 0 ? Number(member.duplicate_of_number) : 0
+      }))
+      .sort((a, b) => a.number - b.number);
+    // Группа из одной жалобы — это уже не группа: карточка выглядит как раньше.
+    if (members.length < 2) return null;
+    return {
+      id: id,
+      status: String(group.status || ''),
+      lead: Number(group.lead_number) || members[0].number,
+      members: members,
+      verdict: group.verdict && typeof group.verdict === 'object' ? group.verdict : null
+    };
+  }
+
+  function memberOf(group, number) {
+    return group.members.find(member => member.number === Number(number)) || null;
+  }
+
+  function reportsWord(count) {
+    const tens = count % 100;
+    const ones = count % 10;
+    if (tens >= 11 && tens <= 14) return 'жалоб';
+    if (ones === 1) return 'жалоба';
+    if (ones >= 2 && ones <= 4) return 'жалобы';
+    return 'жалоб';
+  }
+
+  // Подпись группы у кнопки: «Запустить (3 жалобы)». У одиночной жалобы
+  // подпись остаётся прежней — счётчика нет.
+  function groupSuffix(group) {
+    if (!group) return '';
+    return ' (' + group.members.length + ' ' + reportsWord(group.members.length) + ')';
+  }
+
+  // Одна карточка на группу: ведущая — самая старая жалоба (lead_number), её
+  // номер и текст показывает карточка. Если ведущей нет в текущей выборке
+  // (фильтр/архив), карточкой становится самый ранний из видимых участников.
+  function visibleReports(reports) {
+    const chosen = new Map();
+    for (const report of reports) {
+      const group = groupOf(report);
+      if (!group) continue;
+      const previous = chosen.get(group.id);
+      if (!previous) { chosen.set(group.id, report); continue; }
+      const previousLead = Number(previous.number) === group.lead;
+      const isLead = Number(report.number) === group.lead;
+      if (!previousLead && (isLead || Number(report.number) < Number(previous.number))) {
+        chosen.set(group.id, report);
+      }
+    }
+    return reports.filter(report => {
+      const group = groupOf(report);
+      return !group || chosen.get(group.id) === report;
+    });
+  }
+
   function newOperationId() {
     const cryptoApi = root.crypto;
     if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return 'bugop_' + cryptoApi.randomUUID().replace(/-/g, '');
@@ -289,7 +360,7 @@
   // Главное в карточке — вердикт проверяющего (решение владельца 02.12.2026):
   // категория, вердикт, важность и причина. Всё остальное (журнал, шаги) —
   // подробности ниже, чтобы не отвлекать от сути.
-  function verdictHtml(report) {
+  function verdictHtml(report, title) {
     const verdict = report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : null;
     const parts = [];
     const category = report.category ? (CATEGORY_LABELS[report.category] || report.category) : '';
@@ -301,7 +372,74 @@
     let text = parts.join(' · ');
     if (verdict && verdict.cause) text += '\nПричина: ' + String(verdict.cause);
     if (verdict && verdict.next_step) text += '\nЧто проверить: ' + String(verdict.next_step);
-    return '<div class="bug-admin-verdict"><b>Вердикт проверки</b><div>' + esc(text) + '</div></div>';
+    return '<div class="bug-admin-verdict"><b>' + esc(title || 'Вердикт проверки') + '</b><div>' + esc(text) + '</div></div>';
+  }
+
+  // Все тексты участников группы — под шапкой «вместе с …»: владелец читает
+  // формулировки людей, а не догадывается по одному заголовку. Дубль подписан
+  // номером и автором ведущей: «дубль №2 · Илья».
+  function groupMembersHtml(group) {
+    return '<div class="bug-admin-members">' + group.members.map(member => {
+      const lead = member.duplicate ? memberOf(group, member.duplicate) : null;
+      const label = '№' + member.number + (member.author ? ' · ' + member.author : '') +
+        (member.duplicate ? ' · дубль №' + member.duplicate + (lead && lead.author ? ' · ' + lead.author : '') : '');
+      return '<div class="bug-admin-member">' +
+        '<div class="bug-admin-meta"><b>' + esc(label) + '</b></div>' +
+        (member.message ? '<div class="bug-admin-text">' + esc(member.message) + '</div>' : '') +
+        (member.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(member.expected) + '</div>' : '') +
+        '</div>';
+    }).join('') + '</div>';
+  }
+
+  // Один общий вердикт на группу (задача 4): что общего, в чём причина, что
+  // делать и краткий вывод. Отдельные вердикты ниже — только если отличаются.
+  function groupVerdictHtml(group) {
+    const verdict = group.verdict;
+    if (!verdict) return '<div class="bug-admin-verdict bug-admin-group-verdict is-empty">Общего вердикта группы пока нет</div>';
+    const parts = [];
+    if (verdict.category) parts.push('категория: ' + (CATEGORY_LABELS[verdict.category] || verdict.category));
+    if (verdict.severity) parts.push('важность: ' + (SEVERITY_LABELS[verdict.severity] || verdict.severity));
+    let text = parts.join(' · ');
+    if (verdict.cause) text += '\nПричина: ' + String(verdict.cause);
+    if (verdict.next_step) text += '\nЧто делать: ' + String(verdict.next_step);
+    if (verdict.summary) text += '\nВывод: ' + String(verdict.summary);
+    return '<div class="bug-admin-verdict bug-admin-group-verdict"><b>Общий вердикт группы</b><div>' + esc(text) + '</div></div>';
+  }
+
+  function sameText(a, b) {
+    const norm = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return norm(a) === norm(b);
+  }
+
+  // Вердикт жалобы показываем, только если он правда отличается от общего:
+  // иначе одна и та же причина висела бы три раза подряд.
+  function verdictDiffers(verdict, groupVerdict) {
+    if (!verdict) return false;
+    const cause = String(verdict.cause || '');
+    const summary = String(verdict.summary || '');
+    if (!cause && !summary) return false;
+    if (!groupVerdict) return true;
+    if (cause && !sameText(cause, groupVerdict.cause)) return true;
+    if (summary && !sameText(summary, groupVerdict.summary)) return true;
+    if (cause && !groupVerdict.cause) return true;
+    if (summary && !groupVerdict.summary) return true;
+    return false;
+  }
+
+  function memberVerdictsHtml(group) {
+    const byNumber = new Map();
+    for (const report of data.reports || []) {
+      const number = Number(report && report.number);
+      if (number > 0) byNumber.set(number, report);
+    }
+    const rows = [];
+    for (const member of group.members) {
+      const report = byNumber.get(member.number);
+      const verdict = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : null;
+      if (!verdict || !verdictDiffers(verdict, group.verdict)) continue;
+      rows.push('<div class="bug-admin-member-verdict">' + verdictHtml(report, 'Вердикт по №' + member.number) + '</div>');
+    }
+    return rows.length ? '<div class="bug-admin-member-verdicts">' + rows.join('') + '</div>' : '';
   }
 
   // Шаги работы по жалобе (решение владельца 02.12.2026). Владелец не должен
@@ -461,12 +599,17 @@
   // Кнопки по стадии: админка не предлагает «выпустить» то, что ещё не
   // сделано, и не предлагает «запустить» закрытое. Сервер проверяет то же
   // самое (bug-store.mjs), это только удобство.
-  function actionsHtml(report, id) {
+  function actionsHtml(report, id, group) {
     const status = String(report.status || 'new');
     const archived = Boolean(report.archived_at) || ['archived', 'fixed', 'rejected', 'duplicate'].includes(status);
     const parts = [];
+    // Действия, которые сервер применяет ко всей группе: подпись честно
+    // говорит, сколько жалоб изменится. Оценка важности и возврат из архива —
+    // по одной жалобе, у них счётчика нет.
+    const GROUP_ACTIONS = ['analyze', 'launch', 'release', 'rework', 'done', 'reject', 'duplicate'];
     const button = (kind, label, style) => '<button type="button" class="btn ' + (style || 'btn-secondary') +
-      ' btn-small" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' + esc(label) + '</button>';
+      ' btn-small" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' +
+      esc(label + (GROUP_ACTIONS.includes(kind) ? groupSuffix(group) : '')) + '</button>';
     if (archived) {
       parts.push(button('restore', ACTIONS.restore, 'btn-quick'));
       return '<div class="bug-admin-actions">' + parts.join('') + '</div>';
@@ -484,6 +627,11 @@
     if (['new', 'checking', 'checked'].includes(status)) {
       parts.push(button('duplicate', ACTIONS.duplicate));
       parts.push(button('rescore', ACTIONS.rescore));
+    }
+    // Разделить можно только группу: одиночной жалобе делить нечего.
+    if (group) {
+      parts.push('<button type="button" class="btn btn-secondary btn-small" data-bug-action="split"' +
+        ' data-bug-id="' + esc(id) + '">Разделить</button>');
     }
     let html = '<div class="bug-admin-actions">' + parts.join('') + '</div>';
     if (editor.reportId === id && editor.kind) html += editorHtml(id, editor.kind, report);
@@ -512,9 +660,21 @@
     const number = reportNumber(report);
     const message = String(report.message || '');
     const short = message.length > 90 ? message.slice(0, 90) + '…' : message;
+    const group = groupOf(report);
+    // Дубль подписан номером и автором ведущей, а не сырым id: «дубль №2 · Илья».
+    const own = group ? memberOf(group, Number(report.number)) : null;
+    const duplicate = own && own.duplicate ? memberOf(group, own.duplicate) : null;
+    const numberHtml = duplicate
+      ? '<span class="bug-admin-item__num">дубль №' + duplicate.number +
+        (duplicate.author ? ' · ' + esc(duplicate.author) : '') + '</span>'
+      : (number ? '<span class="bug-admin-item__num">' + esc(number) + '</span>' : '');
+    const others = group
+      ? group.members.filter(member => member.number !== Number(report.number)).map(member => '№' + member.number)
+      : [];
     const head =
       '<button type="button" class="bug-admin-item__head" data-bug-toggle="' + esc(id) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
-      (number ? '<span class="bug-admin-item__num">' + esc(number) + '</span>' : '') +
+      numberHtml +
+      (others.length ? '<span class="bug-admin-group">· вместе с ' + esc(others.join(', ')) + '</span>' : '') +
       // Сбой приложения (кнопка «Отправить разработчику») помечаем ⚠️, чтобы
       // не путать с жалобами людей (договор п. 1.1).
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
@@ -527,20 +687,20 @@
     if (!isOpen) return '<div class="bug-admin-item">' + head + '</div>';
     const author = String(report.author_name || '—') + (report.author_role ? ' (' + report.author_role + ')' : '');
     const referrer = report.referrer_name ? ' · привёл: ' + report.referrer_name : '';
+    // У группы сначала все тексты участников и один общий вердикт, потом —
+    // отличные отдельные вердикты. У одиночной жалобы порядок прежний.
+    const main = group
+      ? groupMembersHtml(group) + groupVerdictHtml(group) + memberVerdictsHtml(group) +
+        workStepsHtml(report) + publishHtml(report) + candidateHtml(report) + decisionHtml(report)
+      : verdictHtml(report) + workStepsHtml(report) + publishHtml(report) + candidateHtml(report) +
+        decisionHtml(report) +
+        '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
+        '<div class="bug-admin-text">' + esc(message) + '</div>' +
+        (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '');
     const body =
       '<div class="bug-admin-item__body">' +
-      // Порядок важен: сначала вердикт проверяющего (что это и насколько
-      // важно), затем то, что подготовлено и что решил владелец, и только
-      // потом журнал и шаги проверки.
-      verdictHtml(report) +
-      workStepsHtml(report) +
-      publishHtml(report) +
-      candidateHtml(report) +
-      decisionHtml(report) +
-      '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
-      '<div class="bug-admin-text">' + esc(message) + '</div>' +
-      (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
-      actionsHtml(report, id) +
+      main +
+      actionsHtml(report, id, group) +
       '<div class="bug-admin-tech">' + techHtml(report) + '</div>' +
       stepsHtml(report) +
       valueHtml(report) +
@@ -602,7 +762,7 @@
     // стирать экран и сбрасывать выбранный фильтр.
     if (view !== 'list') return;
     const worker = workerLine(data.worker);
-    const reports = Array.isArray(data.reports) ? data.reports : [];
+    const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
@@ -696,11 +856,11 @@
     return true;
   }
 
-  async function operation(type, payload) {
+  async function operation(type, payload, okText) {
     try {
       await api('POST', '/api/v1/bugs/operations', Object.assign({ id: newOperationId(), type: type }, payload));
       editor = { reportId: '', kind: '', value: 3 };
-      toast('Жалоба обновлена');
+      toast(okText || 'Жалоба обновлена');
       await load();
     } catch (error) {
       const code = error && error.code;
@@ -740,12 +900,21 @@
     if (kind === 'restore') {
       if (!(await ask('Вернуть жалобу ' + number + ' из архива в работу?'))) return;
       await operation('bug.restore', { reportId: id });
+      return;
+    }
+    // «Разделить» — отмена ошибки машины: каждая жалоба снова живёт отдельно,
+    // разбор и вердикты остаются. Поэтому спрашиваем и называем номера.
+    if (kind === 'split') {
+      const group = report ? groupOf(report) : null;
+      const numbers = group ? group.members.map(member => '№' + member.number).join(', ') : number;
+      if (!(await ask('Жалобы ' + numbers + ' станут отдельными задачами. Разбор и вердикты сохранятся.'))) return;
+      await operation('bug.split', { reportId: id }, 'Жалобы разделены');
     }
   }
 
   function onAction(kind, id) {
     if (!id) return;
-    if (['analyze', 'launch', 'release', 'restore'].includes(kind)) { void runAction(kind, id); return; }
+    if (['analyze', 'launch', 'release', 'restore', 'split'].includes(kind)) { void runAction(kind, id); return; }
     if (editor.reportId === id && editor.kind === kind) {
       editor = { reportId: '', kind: '', value: 3 };
       paint();
