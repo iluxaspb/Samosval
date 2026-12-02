@@ -156,14 +156,24 @@ self.addEventListener('fetch', event => {
 // Push-уведомление чата (Web Push + VAPID, без Firebase). Тело приходит от
 // сервера: {title, body, tag, url}. Показываем системное уведомление; нажатие
 // обрабатывает notificationclick ниже.
+//
+// Две РАЗНЫЕ картинки, и путать их нельзя (исправлено 03.12.2026):
+//   icon  — крупная картинка в развёрнутом уведомлении, может быть цветной;
+//   badge — маленький значок в строке состояния/шапке телефона. Android
+//           оставляет от него только альфа-канал и красит всё в белый, поэтому
+//           туда годится ИСКЛЮЧИТЕЛЬНО белый силуэт на прозрачном фоне. Если
+//           подсунуть цветной PNG (раньше здесь стоял icon-192.png), Android
+//           превращает его в сплошной белый квадрат.
+const PUSH_ICON = './working-test/icons/icon-192.png';
+const PUSH_BADGE = './working-test/icons/icon-monochrome-192.png';
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (error) { data = {}; }
   const options = {
     body: data && data.body ? String(data.body) : 'Новое сообщение в чате',
     tag: data && data.tag ? String(data.tag) : 'chat',
-    icon: './working-test/icons/icon-192.png',
-    badge: './working-test/icons/icon-192.png',
+    icon: PUSH_ICON,
+    badge: PUSH_BADGE,
     data: { url: data && data.url ? String(data.url) : './index-working-test.html#chat' }
   };
   event.waitUntil(self.registration.showNotification(data && data.title ? String(data.title) : 'Чат', options));
