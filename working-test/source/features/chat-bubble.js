@@ -173,6 +173,13 @@
     if (detail && detail.unread !== undefined) setUnread(detail.unread);
   }
 
+  // Окно чата открылось или свернулось — перерисовываем иконку в тот же кадр,
+  // не дожидаясь секундной сверки. Функция стабильная (одна на модуль), поэтому
+  // повторный mount() не плодит обработчиков.
+  function onWindowEvent() {
+    try { paint(); } catch (error) { /* разметка ещё не готова — догонит сверка */ }
+  }
+
   function paint() {
     if (!node) return;
     const show = visible();
@@ -299,6 +306,7 @@
     root.addEventListener('orientationchange', reflow);
     document.addEventListener('visibilitychange', paint);
     document.addEventListener('wt-chat-unread', onUnreadEvent);
+    document.addEventListener('wt-chat-window', onWindowEvent);
     paint();
     // Вход и права приходят асинхронно, а переключение вкладок может идти мимо
     // switchTab. Раз в секунду сверяем только вид кнопки — без сети.

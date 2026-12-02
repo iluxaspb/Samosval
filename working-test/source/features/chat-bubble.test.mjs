@@ -5,8 +5,9 @@
 //   2. иконка не уходит за границы экрана, в том числе после поворота;
 //   3. короткое нажатие открывает чат, перетаскивание — нет;
 //   4. на иконке число непрочитанных: 1…99, дальше «99+», при нуле цифры нет;
-//   5. на вкладке чата, на экране входа и у человека без права на чат иконки нет;
-//   6. счётчик спрашивает сервер раз в 20 секунд и только когда страница видима.
+//   5. в открытом окне чата, на экране входа и у человека без права на чат иконки нет;
+//   6. счётчик спрашивает сервер раз в 20 секунд и только когда страница видима;
+//   7. событие окна wt-chat-window возвращает иконку сразу, без секундной сверки.
 //
 // Запуск: node --test working-test/source/features/chat-bubble.test.mjs
 import { test } from 'node:test';
@@ -133,8 +134,14 @@ function stand(options = {}) {
   delete globalThis.wtChatBubble;
 
   return {
-    nodes, created, calls, store, body, tabChat, authOverlay, windowListeners,
+    nodes, created, calls, store, body, tabChat, authOverlay, windowListeners, document,
     fireWindow(type) { for (const fn of windowListeners[type] || []) fn({}); },
+    // События документа: окно чата сообщает о себе через document.dispatchEvent,
+    // поэтому стенд умеет их доставлять подписчикам.
+    fireDocument(type, event) {
+      const list = [...(document.listeners[type] || [])];
+      for (const fn of list) fn(event || {});
+    },
     interval(ms) { return calls.intervals.filter(item => item.ms === ms).map(item => item.fn); },
     restore() {
       delete globalThis.document; delete globalThis.localStorage;
@@ -256,7 +263,7 @@ test('цифра на иконке: 1…99, дальше 99+, при нуле ц
   } finally { bench.restore(); }
 });
 
-test('на вкладке чата иконки нет, на остальных есть', () => {
+test('в открытом окне чата иконки нет, на остальных экранах есть', () => {
   const bench = stand({ tab: 'chat' });
   try {
     const bubble = load();
@@ -316,5 +323,48 @@ test('на вкладке чата тихий опрос останавлива�
     load();
     globalThis.switchTab('chat');
     assert.ok(bench.calls.cleared.length > 0, 'опрос счётчика снят');
+  } finally { bench.restore(); }
+});
+
+// Окно чата закрывается анимацией 220 мс и только потом снимает active с
+// #tab-chat и шлёт wt-chat-window. Раньше иконка ждала секундной сверки и
+// появлялась с заметной задержкой — теперь перерисовывается по событию.
+test('событие wt-chat-window сразу возвращает иконку, без секундного таймера', () => {
+  const bench = stand();
+  try {
+    load();
+    const node = globalThis.document.getElementById('chatBubble');
+    assert.equal(node.style.display, 'flex', 'до открытия окна иконка видна');
+
+    // Окно открылось: модуль окна ставит active и шлёт событие.
+    bench.tabChat.classList.add('active');
+    bench.fireDocument('wt-chat-window', { detail: { open: true } });
+    assert.equal(node.style.display, 'none', 'окно открыто — иконка скрыта сразу');
+
+    // Окно свернулось: класс active снят, пришло open:false.
+    bench.tabChat.classList.remove('active');
+    bench.fireDocument('wt-chat-window', { detail: { open: false } });
+    assert.equal(node.style.display, 'flex', 'иконка вернулась в тот же кадр');
+
+    // Секундную сверку не запускали: стенд только записывает таймеры и не
+    // выполняет их, поэтому вид выше выставлен именно событием.
+    const watch = bench.interval(1000);
+    assert.equal(watch.length, 1, 'секундная сверка осталась страховкой');
+  } finally { bench.restore(); }
+});
+
+// Обработчик события — одна стабильная функция модуля, поэтому повторный
+// mount() (его зовут при входе и из проверок) не плодит подписок.
+test('повторный mount() не плодит обработчиков события окна', () => {
+  const bench = stand();
+  try {
+    const bubble = load();
+    assert.equal((bench.document.listeners['wt-chat-window'] || []).length, 1,
+      'подписка на событие окна одна');
+    bubble.mount();
+    bubble.mount();
+    assert.equal((bench.document.listeners['wt-chat-window'] || []).length, 1,
+      'повторный mount() вторую подписку не добавил');
+    assert.equal(bench.document.getElementById('chatBubble').style.display, 'flex');
   } finally { bench.restore(); }
 });

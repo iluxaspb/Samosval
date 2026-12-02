@@ -185,45 +185,14 @@
     node.classList.toggle('is-error', !!isError);
   }
 
-  // Точка на кнопке нижнего меню и цифра на плавающей иконке (chat-bubble.js)
-  // питаются одним числом: событие избавляет иконку от второго источника правды.
+  // Цифра на плавающей иконке (chat-bubble.js) питается этим числом: событие
+  // избавляет иконку от второго источника правды. Значка в нижнем меню больше
+  // нет — кнопка «Чат» оттуда убрана вместе с переездом чата в окно.
   function setUnread(count) {
     const value = Math.max(0, Math.floor(Number(count) || 0));
-    const dot = byId('navChatBadge');
-    if (dot) dot.style.display = value > 0 ? '' : 'none';
     try {
       document.dispatchEvent(new CustomEvent('wt-chat-unread', { detail: { unread: value } }));
     } catch (error) { /* старый браузер без CustomEvent — иконка спросит сама */ }
-  }
-
-  // Верх вкладки — низ шапки. Высоту шапки знает только браузер (она зависит
-  // от темы и строки состояния), поэтому подставляем её в --chat-top.
-  function paintChrome() {
-    const tab = byId('tab-chat');
-    if (!tab) return;
-    const header = byId('mainHeader');
-    let top = 0;
-    try {
-      if (header && header.getBoundingClientRect().height > 0) top = Math.round(header.getBoundingClientRect().bottom);
-    } catch (error) { top = 0; }
-    tab.style.setProperty('--chat-top', Math.max(0, top) + 'px');
-  }
-
-  // Шапка растёт не только от поворота экрана: бегущая строка «Последнее
-  // действие» (statusTicker внутри #mainHeader) появляется, когда на линии
-  // что-то произошло, и прибавляет к шапке 38–66 px. Без пересчёта вкладка
-  // оставалась на старой высоте, и её заголовок с кнопками уезжал под строку
-  // (проверено на живом канале 1.17.24/1.17.25). Событие resize этого не
-  // ловит: экран не менялся.
-  let chromeObserver = null;
-  function watchChrome() {
-    if (chromeObserver || typeof root.ResizeObserver !== 'function') return;
-    const header = byId('mainHeader');
-    if (!header) return;
-    try {
-      chromeObserver = new root.ResizeObserver(() => { if (shown) paintChrome(); });
-      chromeObserver.observe(header);
-    } catch (error) { chromeObserver = null; }
   }
 
   function paintPermission() {
@@ -850,8 +819,6 @@
   // показом теперь командует окно, а лента отвечает на его событие.
   function show() {
     shown = true;
-    paintChrome();
-    watchChrome();
     paintPermission();
     paintPush();
     if (root.wtChatPush && typeof root.wtChatPush.probe === 'function') {
@@ -984,9 +951,8 @@
     document.addEventListener('wt-chat-push-state', paintPush);
     document.addEventListener('wt-chat-window', onWindowEvent);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && shown) { paintChrome(); refresh(); markRead(); }
+      if (document.visibilityState === 'visible' && shown) { refresh(); markRead(); }
     });
-    root.addEventListener('resize', () => { if (shown) paintChrome(); });
     if (root.navigator && root.navigator.serviceWorker && root.navigator.serviceWorker.addEventListener) {
       root.navigator.serviceWorker.addEventListener('message', onServiceMessage);
     }

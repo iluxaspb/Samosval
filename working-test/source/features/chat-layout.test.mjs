@@ -50,12 +50,22 @@ const rule = selector => {
 test('лента занимает высоту окна, а не место на экране', () => {
   const tab = rule('#tab-chat.active');
   assert.doesNotMatch(tab, /position:\s*fixed/, 'лента больше не висит на экране сама');
-  assert.doesNotMatch(tab, /--chat-top/, 'верх ленты задаёт окно, а не --chat-top');
+  assert.doesNotMatch(css, /--chat-top/, 'верха из --chat-top больше нет: его считало удалённое paintChrome');
   assert.match(tab, /display:\s*flex/, 'лента и поле ввода — колонка');
   assert.match(tab, /flex-direction:\s*column/, 'шапка, лента и поле ввода сверху вниз');
   assert.match(tab, /flex:\s*1 1 auto/, 'лента забирает остаток высоты окна');
   assert.match(tab, /min-height:\s*0/, 'без min-height: 0 лента не сжимается');
   assert.match(tab, /overflow:\s*hidden/, 'лишнее не вылезает за скругления окна');
+});
+
+// Раньше вкладка сама считала высоту шапки и писала её в --chat-top. Теперь
+// место окна задаёт chat-window.js, поэтому в ленте такого счёта быть не должно:
+// иначе следующий правщик снова начнёт двигать ленту мимо окна.
+test('лента не считает шапку сама — это дело окна', () => {
+  const chatJs = readFileSync(join(here, 'chat.js'), 'utf8');
+  assert.doesNotMatch(chatJs, /--chat-top/, 'в chat.js нет записи --chat-top');
+  assert.doesNotMatch(chatJs, /paintChrome|watchChrome/, 'счёта шапки в ленте нет');
+  assert.doesNotMatch(chatJs, /navChatBadge/, 'значка «Чат» в нижнем меню больше нет');
 });
 
 test('окно задаёт место на экране: под шапкой и до низа с отступом', () => {

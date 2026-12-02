@@ -9,7 +9,8 @@
 //   5. без #tab-chat окно не открывается и не падает;
 //   6. при prefers-reduced-motion окно показывается без анимации;
 //   7. каждое изменение состояния сообщается событием wt-chat-window;
-//   8. слой окна (10070) ниже окон подтверждения (10080).
+//   8. слой окна (10070) ниже окон подтверждения (10080), а сообщения чата
+//      (тост) видны поверх окна, но ниже подтверждений.
 //
 // Запуск: /home/iluxa/.local/node22/bin/node --test working-test/source/features/chat-window.test.mjs
 import { test } from 'node:test';
@@ -492,4 +493,29 @@ test('слой окна чата ниже окон подтверждения', 
   assert.equal(confirm[1], '10080', 'окна подтверждения — 10080');
 
   assert.ok(Number(panel[1]) < Number(confirm[1]), 'чат ниже подтверждения');
+});
+
+// Сообщения чата (fail/toast в features/chat.js) рисуются общим #toast. Пока
+// чат был вкладкой, тост был ярким; с окном и затемнением он оказался под
+// завесой и выглядел приглушённо. Теперь тост лежит между окном и
+// подтверждениями: виден поверх чата, но критическое действие главнее.
+test('сообщения чата видны поверх окна, но ниже окон подтверждения', () => {
+  const styles = join(here, '..', 'styles');
+  const chatCss = readFileSync(join(styles, 'chat.css'), 'utf8');
+  const confirmCss = readFileSync(join(styles, 'style-04.css'), 'utf8');
+
+  const toastRule = ruleBody(confirmCss, '.toast');
+  const toast = /z-index:\s*(\d+)/.exec(toastRule);
+  assert.ok(toast, 'у .toast в style-04.css есть z-index');
+  assert.equal(toast[1], '10075', 'тост — 10075, между окном и подтверждениями');
+  assert.match(toastRule, /pointer-events:\s*none/, 'тост не перехватывает нажатия');
+
+  const panel = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '.chat-window'));
+  const backdrop = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '.chat-window-backdrop'));
+  const confirm = /z-index:\s*(\d+)/.exec(ruleBody(confirmCss, '.pcm-overlay'));
+  assert.ok(panel && backdrop && confirm, 'слои окна и подтверждений на месте');
+
+  assert.ok(Number(toast[1]) > Number(backdrop[1]), 'тост выше затемнения чата');
+  assert.ok(Number(toast[1]) > Number(panel[1]), 'тост выше панели чата');
+  assert.ok(Number(toast[1]) < Number(confirm[1]), 'тост ниже окон подтверждения');
 });

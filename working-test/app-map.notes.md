@@ -49,7 +49,7 @@ modules: core, analytics-v2
 
 title: Чат
 purpose: Общий чат бригады — окно поверх экрана, открывается из плавающей иконки
-modules: chat, chat-push, chat-bubble
+modules: chat, chat-window, chat-push, chat-bubble
 
 ## Экран admin
 
@@ -74,12 +74,6 @@ modules: tabel-v2
 title: Кто сейчас онлайн
 purpose: Лист поверх экрана: кто в приложении, кто в какой смене, кто вышел
 modules: core
-
-## Экран chat
-
-title: Чат
-purpose: Общий канал бригады: сообщения, фото и файлы до 50 МБ, уведомления о новых сообщениях
-modules: chat, chat-push
 
 ---
 

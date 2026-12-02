@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-02T20:49:47.277Z",
-  "baseline_commit": "f355823e5d0908bb469b2e1601738e36ccab3c67",
+  "generated_at": "2026-12-02T21:56:44.247Z",
+  "baseline_commit": "5b38864fb8c8d6c46b4d428b8bac79c45a3fecdd",
   "tabs": [
     "line",
     "report",
@@ -69,6 +69,7 @@
       "purpose": "Общий чат бригады — окно поверх экрана, открывается из плавающей иконки",
       "modules": [
         "chat",
+        "chat-window",
         "chat-push",
         "chat-bubble"
       ]
@@ -106,15 +107,6 @@
       "purpose": "Лист поверх экрана: кто в приложении, кто в какой смене, кто вышел",
       "modules": [
         "core"
-      ]
-    },
-    {
-      "id": "chat",
-      "title": "Чат",
-      "purpose": "Общий канал бригады: сообщения, фото и файлы до 50 МБ, уведомления о новых сообщениях",
-      "modules": [
-        "chat",
-        "chat-push"
       ]
     }
   ],
