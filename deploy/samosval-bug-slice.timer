@@ -1,0 +1,13 @@
+[Unit]
+Description=Таймер среза жалоб «Самосвал» (рабочий тестовый канал, раз в 15 минут)
+
+[Timer]
+# Первый запуск через 5 минут после загрузки сервера, дальше — раз в 15 минут
+# после предыдущего запуска. Интервал среза задан планом пачечной обработки.
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+Unit=samosval-bug-slice.service
+
+[Install]
+WantedBy=timers.target

@@ -15,6 +15,10 @@
 // Что НЕ делает: не публикует ничего сам. Публикация — отдельная сессия,
 // которую запускает только решение владельца «Выпустить» (status='released').
 //
+// Жалобы итерации (batch_id IS NOT NULL) эта служба сама в работу не берёт: их
+// ведёт служба пачек (tools/bug-batch.mjs) в отдельных worktree. Здесь остаётся
+// только слежение за их сессиями — чтобы довести жалобу до «готово».
+//
 // Запуск: systemd-таймер раз в минуту, `node tools/bug-work.mjs --once`.
 // Проверка без действий: `node tools/bug-work.mjs --once --dry`.
 
@@ -128,7 +132,9 @@ function opencodeAuth() {
   return 'Basic ' + Buffer.from(`opencode:${password}`).toString('base64');
 }
 
-async function oc(method, pathname, body) {
+// Экспорт для диспетчера пачек (tools/bug-batch.mjs): он создаёт сессии в
+// своих worktree тем же способом, что и одиночная служба.
+export async function oc(method, pathname, body) {
   // Адрес читается при каждом запросе, а не один раз при загрузке: тесты
   // подставляют заведомо недоступный адрес и не могут случайно поднять
   // настоящую сессию агента.
@@ -159,23 +165,25 @@ export function skillAttachments(skills) {
 
 // Сессия создаётся с агентом и рабочей папкой. Права не расширяем: агент
 // работает по своей конфигурации — так же, как в обычном чате OpenCode.
-async function createSession(title) {
-  const data = await oc('POST', '/api/session', {
+// Папка и клиент API — параметры: диспетчер пачек запускает сессию в своём
+// worktree и подменяет клиента в тестах.
+export async function createSession(title, directory = WORKTREE, api = oc) {
+  const data = await api('POST', '/api/session', {
     title,
     agent: AGENT,
-    location: {directory: WORKTREE},
+    location: {directory},
   });
   const id = data?.data?.id || data?.id;
   if (!id) throw new Error('OpenCode не вернул идентификатор сессии');
   return id;
 }
 
-async function promptSession(sessionId, text, skills) {
+export async function promptSession(sessionId, text, skills, api = oc) {
   const attached = skillAttachments(skills);
-  await oc('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
+  await api('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
 }
 
-async function sessionState(sessionId) {
+export async function sessionState(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}`);
   const session = data?.data || data || {};
   return {
@@ -289,12 +297,18 @@ function analysisTask(report) {
   ].join('\n');
 }
 
-function workTask(report, reworkNote) {
+// Задача исполнителю. Экспорт для диспетчера пачек: задача итерации может
+// состоять из нескольких жалоб одной группы — их краткие описания идут подряд.
+export function workTask(report, reworkNote, extraBriefs = []) {
+  const extra = Array.isArray(extraBriefs) ? extraBriefs.filter(Boolean) : [];
   const lines = [
-    'Ты исправляешь жалобу пользователя тестового канала «Самосвалы».',
+    extra.length
+      ? 'Ты исправляешь жалобы пользователя тестового канала «Самосвалы».'
+      : 'Ты исправляешь жалобу пользователя тестового канала «Самосвалы».',
     '',
     reportBrief(report),
   ];
+  if (extra.length) lines.push('', extra.join('\n\n'), '', 'Это одна задача: исправь всё перечисленное');
   if (reworkNote) lines.push('', `Замечание владельца к предыдущей попытке: ${reworkNote}`);
   lines.push(
     '',
@@ -388,7 +402,14 @@ function publishDecision(report, patch) {
 
 // ───────────────────────── проход службы ─────────────────────────
 
-async function pickReport(pool, workspace, statuses) {
+// Выбор новой жалобы для сессии службы. Жалобы итерации (batch_id IS NOT NULL)
+// сюда не попадают: их ведёт служба пачек (tools/bug-batch.mjs) — каждая в своём
+// worktree. Если бы старая служба подняла по такой жалобе вторую сессию в общей
+// копии, две сессии правили бы один проект и мешали друг другу.
+// Исключение одно — выпуск: его запускает только решение владельца, и кнопка
+// «Выпустить» по жалобе итерации обязана работать так же, как по одиночной.
+// Поэтому выпуск зовёт pickReport с singlesOnly: false.
+export async function pickReport(pool, workspace, statuses, {singlesOnly = true} = {}) {
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
             b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
@@ -397,6 +418,7 @@ async function pickReport(pool, workspace, statuses) {
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
       WHERE b.workspace_id=$1 AND b.archived_at IS NULL AND b.status=ANY($2::text[])
+        ${singlesOnly ? 'AND b.batch_id IS NULL' : ''}
         AND (b.work_state IS NULL OR b.work_state IN ('idle','failed'))
       ORDER BY CASE WHEN b.category='critical' THEN 0 ELSE 1 END, b.updated_at ASC
       LIMIT 1`,
@@ -552,7 +574,12 @@ export async function trackStage(pool, workspace, report, messages) {
   return stage;
 }
 
-async function pollRunning(pool, workspace) {
+// Слежение за идущими сессиями. Здесь видны ВСЕ жалобы в работе, включая
+// жалобы итерации (batch_id IS NOT NULL): их сессии поднимает служба пачек, но
+// доводит до итога именно этот проход — иначе сессии итераций повисли бы
+// навсегда, а их задачи никогда не стали бы «готово» для вливания.
+// state/messages — параметры для тестов: подменяют живой OpenCode заглушкой.
+export async function pollRunning(pool, workspace, {state: readState = sessionState, messages: readMessages = sessionMessages} = {}) {
   const {rows} = await pool.query(
     `SELECT report_id, status, message, work_session_id, work_state, work_stage, decision, candidate,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
@@ -565,7 +592,7 @@ async function pollRunning(pool, workspace) {
       : report.status === 'released' ? 'publish' : 'work';
     let state;
     try {
-      state = await sessionState(report.work_session_id);
+      state = await readState(report.work_session_id);
     } catch (error) {
       // Сессию могли удалить вручную — это не повод держать жалобу вечно.
       await failReport(pool, workspace, report, `сессия недоступна: ${firstLine(error)}`, kind);
@@ -576,7 +603,7 @@ async function pollRunning(pool, workspace) {
     // не выдумываем итог, а пробуем в следующий проход.
     let messages;
     try {
-      messages = await sessionMessages(report.work_session_id);
+      messages = await readMessages(report.work_session_id);
     } catch (error) {
       log(`жалоба №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
       continue;
@@ -714,17 +741,24 @@ async function waitRelease(pool, workspace, report, number) {
 // и ждать он может только идущую сессию — она правит ту же папку. Разбор и
 // работа подождут следующего прохода таймера.
 export async function nextTask(pool, workspace) {
+  // Идущие сессии: только одиночные (batch_id IS NULL). Сессия итерации живёт в
+  // своём worktree и общую копию не трогает, поэтому выпуск её не ждёт — иначе
+  // пачечная сессия, идущая часами, держала бы выпуск вечно. И жалобы итерации
+  // в очередь этой службы не берутся: их ведёт служба пачек.
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.message, b.work_stage, b.decision,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
       WHERE b.workspace_id=$1 AND b.work_state='running' AND b.work_session_id IS NOT NULL
+        AND b.batch_id IS NULL
       ORDER BY b.updated_at ASC LIMIT 1`,
     [workspace],
   );
   const running = rows[0] || null;
-  const publish = await pickReport(pool, workspace, ['released']);
+  // Выпуск берёт и жалобы итерации: его запускает решение владельца, а не
+  // собственная инициатива службы (см. pickReport).
+  const publish = await pickReport(pool, workspace, ['released'], {singlesOnly: false});
   // Упавший выпуск сами не повторяем: каждая попытка — дорогая сессия агента.
   // Повтор запускает владелец кнопкой «Повторить выпуск» (сервер ставит
   // состояние «запрошен» заново).

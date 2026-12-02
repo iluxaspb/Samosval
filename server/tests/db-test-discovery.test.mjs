@@ -61,7 +61,10 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // задачу).
   // 128 = 127 + the bug group actions root (задача 5: действия по всей группе
   // и «Разделить»).
-  assert.equal(discovery.roots.length, 128);
+  // 130 = 128 + the owner-comment root (миграция 047: комментарий владельца к
+  // жалобе) and the batch-iteration root (миграция 048: срез, лента итераций,
+  // аренда файлов). Оба добавлены вместе с записями в реестре.
+  assert.equal(discovery.roots.length, 130);
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));

@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.19'
+REQUIRED_VERSION = '1.17.20'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -229,6 +229,19 @@ ALLOWED_NEW_FILES = {
     'version.json',
     'tools/build-working-test.py',
     'tools/verify-working-test.py',
+    # Пачечная обработка жалоб (решение владельца 02.12.2026): срез раз в
+    # 15 минут, параллельные агенты в отдельных worktree, интегратор и лента
+    # итераций в админке. Новые файлы задачи и их проверки.
+    'server/sql/048_bug_batches.sql',
+    'server/tests/bug-batch.test.mjs',
+    'tools/bug-batch.mjs',
+    'tools/bug-batch.test.mjs',
+    'tools/bug-slice.mjs',
+    'tools/systemd/samosval-bug-slice.service',
+    'tools/systemd/samosval-bug-slice.timer',
+    'tools/systemd/samosval-bug-cycle.service',
+    'tools/systemd/samosval-bug-cycle.timer',
+    'tests/global/bug-batch-browser.py',
     # 1.17.18: разбор жалоб по карте приложения и буфер обдумывания (решение
     # владельца 02.12.2026) — карта, два прохода понимания, склейка без
     # барьера экрана. Новые модули и их тесты.

@@ -1,0 +1,23 @@
+[Unit]
+Description=Цикл пачек жалоб «Самосвал» (working-test): запуск и вливание итераций
+# Без docker не прочитать окружение контейнера с параметрами базы; без сети не
+# достучаться ни до шлюза моделей, ни до GitHub.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Служба работает от владельца: у него есть доступ к docker без sudo,
+# к рабочей копии репозитория и к конфигурации OpenCode.
+User=iluxa
+# Каталог — рабочая копия с веткой release/working-test (тестовый канал).
+WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/testline-direction-material
+ExecStart=/usr/bin/node tools/bug-batch.mjs --cycle
+# Проход обычно короткий, но вливание прогоняет юнит-тесты и аудит сборки:
+# это минуты, а не секунды.
+TimeoutStartSec=1800
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target

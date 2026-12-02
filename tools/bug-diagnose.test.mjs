@@ -848,3 +848,112 @@ test('буфер: releaseReport снимает и mulling, и checking — жа�
   assert.equal(state.get('r3'), 'checked');
   assert.ok(calls[0].sql.includes("status IN ('mulling','checking')"));
 });
+
+// ───────────────────── разбор пачкой за проход ─────────────────────
+// Раньше проход брал ровно одну новую жалобу. Теперь за проход разбирается
+// пачка (до PASS_LIMIT), а ошибка одной жалобы не мешает остальным: она
+// возвращается в очередь, а проход идёт дальше.
+
+// Фейковый пул для прохода: помнит статусы жалоб и отвечает на запросы захвата
+// и возврата в очередь. Проверка и сохранение подменяются тестом — база и
+// модель здесь не нужны.
+function passPool(rows = []) {
+  const state = new Map(rows.map((row) => [row.report_id, {...row}]));
+  const calls = [];
+  const query = async (sql, params = []) => {
+    const text = sql.replace(/\s+/g, ' ').trim();
+    calls.push({sql: text, params});
+    if (/^(BEGIN|COMMIT|ROLLBACK)/.test(text)) return {rows: [], rowCount: 0};
+
+    // Захват новой жалобы: самая старая, кроме уже упавших в этом проходе.
+    if (text.startsWith('SELECT report_id, uid')) {
+      const [workspace, exclude = []] = params;
+      const next = [...state.values()]
+        .filter((row) => row.workspace_id === workspace && row.status === 'new' && !exclude.includes(row.report_id))
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || String(a.report_id).localeCompare(String(b.report_id)))[0];
+      return {rows: next ? [{...next}] : [], rowCount: next ? 1 : 0};
+    }
+
+    // Номер жалобы для человека — в тесте не важен.
+    if (text.includes('AS number')) return {rows: [{number: 1}], rowCount: 1};
+
+    if (text.startsWith("UPDATE bug_reports SET status='mulling'")) {
+      const row = state.get(params[1]);
+      if (row) row.status = 'mulling';
+      return {rows: [], rowCount: row ? 1 : 0};
+    }
+    if (text.startsWith("UPDATE bug_reports SET status='new'")) {
+      const row = state.get(params[1]);
+      if (row) row.status = 'new';
+      return {rows: [], rowCount: row ? 1 : 0};
+    }
+    return {rows: [], rowCount: 0};
+  };
+  return {
+    calls,
+    state,
+    pool: {query, async connect() { return {query, release() {}}; }},
+  };
+}
+
+const passReport = (id, over = {}) => ({
+  workspace_id: 'ws', report_id: id, number: Number(id.slice(1)), status: 'new',
+  category: 'bug', screen: 'line', author_role: 'master',
+  created_at: `2026-12-02T10:0${Number(id.slice(1)) % 10}:00Z`, ...over,
+});
+
+// Проверка и сохранение подменяются: важно, сколько жалоб проход взял и в каком
+// они остались статусе, а не сам разбор.
+const passChecks = async () => ({
+  steps: [], mulls: [],
+  diagnosis: {verdict: 'confirmed', severity: 'low', value: 1, files: [], steps: []},
+});
+const passSave = (db) => async (pool, workspace, report) => {
+  const row = db.state.get(report.report_id);
+  if (row?.fail) throw new Error('сохранение упало');
+  if (row) row.status = 'checked';
+};
+
+test('разбор пачкой: за один проход разбираются все новые жалобы, а не одна', async () => {
+  const {diagnosePass} = await import('./bug-diagnose.mjs');
+  const db = passPool([passReport('r1'), passReport('r2'), passReport('r3')]);
+
+  const result = await diagnosePass(db.pool, 'ws', {check: passChecks, save: passSave(db)});
+
+  assert.equal(result.checked, 3, 'разобраны все три жалобы за проход');
+  assert.deepEqual([...db.state.values()].map((row) => row.status), ['checked', 'checked', 'checked']);
+  assert.equal(db.calls.filter((call) => call.sql.startsWith('SELECT report_id, uid')).length, 4,
+    'три захвата и один пустой в конце');
+});
+
+test('разбор пачкой: предел прохода не даёт разбирать больше лимита', async () => {
+  const {diagnosePass} = await import('./bug-diagnose.mjs');
+  const rows = Array.from({length: 7}, (_, i) => passReport(`r${i + 1}`));
+  const db = passPool(rows);
+
+  const result = await diagnosePass(db.pool, 'ws', {limit: 5, check: passChecks, save: passSave(db)});
+
+  assert.equal(result.checked, 5, 'за проход — не больше пяти жалоб');
+  const statuses = [...db.state.values()].map((row) => row.status);
+  assert.equal(statuses.filter((status) => status === 'checked').length, 5);
+  assert.equal(statuses.filter((status) => status === 'new').length, 2, 'остальные ждут следующего прохода');
+});
+
+test('разбор пачкой: ошибка на одной жалобе не мешает разобрать следующие', async () => {
+  const {diagnosePass} = await import('./bug-diagnose.mjs');
+  const db = passPool([
+    passReport('r1', {fail: true}),
+    passReport('r2'),
+    passReport('r3'),
+  ]);
+
+  const result = await diagnosePass(db.pool, 'ws', {check: passChecks, save: passSave(db)});
+
+  assert.equal(result.checked, 2, 'две жалобы разобраны');
+  assert.equal(result.failed, 1, 'одна упала');
+  assert.equal(db.state.get('r1').status, 'new', 'упавшая жалоба вернулась в очередь');
+  assert.equal(db.state.get('r2').status, 'checked');
+  assert.equal(db.state.get('r3').status, 'checked');
+  assert.equal(db.calls.filter((call) => call.sql.startsWith('SELECT report_id, uid')).length, 4,
+    'упавшую жалобу повторно не берём — она не крутится до предела');
+});

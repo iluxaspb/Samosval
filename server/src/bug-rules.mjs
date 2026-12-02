@@ -10,6 +10,9 @@ export const STATUSES=Object.freeze(['new','mulling','checking','checked','analy
   // Старые значения с выпусков до 1.17.13: остаются в базе и в счётчиках,
   // чтобы сумма сходилась с числом строк. Новых записей с ними не бывает.
   'fixed','rejected','duplicate']);
+// Статусы итерации пачечной обработки: срез → работа агентов → вливание
+// веток → конец; cancelled — владелец остановил итерацию в окне отмены.
+export const BATCH_STATUSES=Object.freeze(['cut','running','integrating','done','cancelled']);
 // Что считается архивом: явно закрытые и всё, что закрыто по-старому.
 export const ARCHIVE_STATUSES=Object.freeze(['archived','fixed','rejected','duplicate']);
 // Что видно в обычном списке админки.
@@ -34,8 +37,15 @@ export const OPERATIONS=Object.freeze([
   'bug.split',     // разделить группу: каждая жалоба снова сама по себе
   'bug.restore',   // вернуть из архива (7 дней)
   'bug.rescore',   // только оценка важности, без смены статуса
+  // Итерация пачечной обработки (план 2026-12-02, задача 5). Это действия над
+  // пачкой, а не над одной жалобой: «остановить» адресуется итерацией, у неё
+  // жалобы может и не быть в запросе; «добавить срочную» — итерацией и жалобой.
+  'bug.batchCancel', // остановить итерацию в окне отмены: жалобы — в очередь
+  'bug.batchAdd',    // добавить готовую жалобу в открытую итерацию
 ]);
 const REPORT_ID=/^bug_[a-f0-9]{32}$/;
+// Итерация пачки: тот же вид идентификатора, что у жалобы (миграция 048).
+const BATCH_ID=/^bat_[a-f0-9]{32}$/;
 // Ссылка на жалобу-дубль: внутренний reportId или номер для человека («12»).
 const DUPLICATE_REF=/^(bug_[a-f0-9]{32}|[1-9]\d{0,8})$/;
 // В журнал приложения попадают только эти виды записей (договор §3): отладка и
@@ -126,8 +136,19 @@ export function normalizeBugReport(input){
 export function normalizeBugOperation(input){
   if(!map(input)||typeof input.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(input.id))throw fail('invalid-bug-operation');
   if(!OPERATIONS.includes(input.type))throw fail('invalid-bug-operation');
-  if(typeof input.reportId!=='string'||!REPORT_ID.test(input.reportId))throw fail('invalid-bug-operation');
-  const op={id:input.id,type:input.type,reportId:input.reportId};
+  // Операции итерации адресуются пачкой, а не одной жалобой. «Остановить» —
+  // только пачкой: reportId у неё необязателен (админка может прислать любую
+  // жалобу итерации как ориентир). «Добавить срочную» без жалобы бессмысленна,
+  // поэтому у неё обязательны оба идентификатора.
+  const batchOp=input.type==='bug.batchCancel'||input.type==='bug.batchAdd';
+  const hasReportId=typeof input.reportId==='string'&&REPORT_ID.test(input.reportId);
+  if(batchOp){
+    if(typeof input.batchId!=='string'||!BATCH_ID.test(input.batchId))throw fail('invalid-bug-operation');
+    if(input.type==='bug.batchAdd'&&!hasReportId)throw fail('invalid-bug-operation');
+  }else if(!hasReportId)throw fail('invalid-bug-operation');
+  const op={id:input.id,type:input.type};
+  if(hasReportId)op.reportId=input.reportId;
+  if(batchOp)op.batchId=input.batchId;
   if(input.type==='bug.rescore'){
     if(!Number.isInteger(input.valueScore)||input.valueScore<0||input.valueScore>5)throw fail('invalid-bug-operation');
     op.valueScore=input.valueScore;
