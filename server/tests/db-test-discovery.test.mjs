@@ -66,9 +66,11 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // аренда файлов). Оба добавлены вместе с записями в реестре.
   // 132 = 130 + the chat rules unit root and the chat store db root
   // (миграция 049: общий чат бригады).
-  assert.equal(discovery.roots.length, 132);
+  // 133 = 132 + the chat file storage unit root (каталог CHAT_FILES_DIR).
+  assert.equal(discovery.roots.length, 133);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-group-actions.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-events-schema.test.mjs'));
