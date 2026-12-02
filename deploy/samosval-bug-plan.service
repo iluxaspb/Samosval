@@ -1,0 +1,24 @@
+[Unit]
+Description=План на будущее «Самосвал» (working-test): сообщения с галочкой становятся пунктами плана
+# Без docker не прочитать окружение контейнера с параметрами базы; без сети не
+# достучаться до шлюза моделей.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Служба работает от владельца: у него есть доступ к docker без sudo,
+# к рабочей копии репозитория и к конфигурации OpenCode.
+User=iluxa
+# Каталог — рабочая копия с веткой release/working-test (тестовый канал), тот
+# же, что у среза жалоб (deploy/samosval-bug-slice.service).
+WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/testline-direction-material
+ExecStart=/usr/bin/node tools/bug-plan.mjs --once
+# Проход — до пяти сообщений; ответ модели ждёт не дольше 30 с, поэтому запас
+# в три минуты, чтобы таймер не наложил второй проход.
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target
