@@ -195,6 +195,39 @@ function permissionSandbox(overrides) {
   return sandbox;
 }
 
+test('сводка раскладывает жалобы по пользовательским этапам и исключает архив', () => {
+  const split = admin.SamosvalBugAdmin.dashboardSplit([
+    { report_id: 'a', status: 'ready' },
+    { report_id: 'b', status: 'new' },
+    { report_id: 'c', status: 'checking' },
+    { report_id: 'd', status: 'checked' },
+    { report_id: 'e', status: 'mulling' },
+    { report_id: 'f', status: 'analysis' },
+    { report_id: 'g', status: 'working' },
+    { report_id: 'h', status: 'released' },
+    { report_id: 'i', status: 'archived' },
+    { report_id: 'j', status: 'open' },
+    { report_id: 'k', status: 'fixed' }
+  ]);
+  const ids = list => list.map(item => item.report_id).join(',');
+  assert.equal(ids(split.action), 'a');
+  assert.equal(ids(split.queue), 'b,c,d,e');
+  assert.equal(ids(split.working), 'f,g');
+  assert.equal(ids(split.done), 'h');
+  assert.equal(ids(split.other), 'j');
+});
+
+test('сводка показывает диагноз и снимает техметку авто-сигнала', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([
+    { report_id: 'auto', number: 15, status: 'new', message: '[авто] js: TypeError: x', diagnosis: { what: 'Экран не открывается' } },
+    { report_id: 'long', number: 16, status: 'ready', message: 'x'.repeat(180) }
+  ], { new: 1, ready: 1 }, { total: 2 });
+  assert.match(html, /Экран не открывается/);
+  assert.doesNotMatch(html, /\[авто\]/);
+  assert.match(html, /data-dash-report="auto"/);
+  assert.match(html, /Показать все/);
+});
+
 test('право 🐞: администратор всегда, остальным — по личной галочке', () => {
   const adminOk = permissionSandbox({ currentUserRole: 'admin' });
   assert.equal(adminOk.canBugReport(), true, 'администратору кнопка видна всегда');

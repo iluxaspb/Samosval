@@ -71,7 +71,7 @@
   let categoryFilter = 'all';
   // Какой экран раздела открыт: список жалоб или лента «Ход работы».
   // Пока открыта лента, опрос списка её не перерисовывает.
-  let view = 'list';
+  let view = 'dashboard';
   // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
   // чтобы владелец читал то, что уже загружено, а не пустой экран.
   let offline = false;
@@ -97,6 +97,27 @@
   let editor = { reportId: '', kind: '', value: 3 };
 
   // ===================== помощники =====================
+
+  const DASH_STATUS_GROUPS = Object.freeze({
+    action: ['ready'],
+    queue: ['new', 'mulling', 'checking', 'checked'],
+    working: ['analysis', 'working'],
+    done: ['released']
+  });
+
+  function dashboardSplit(reports) {
+    const result = { action: [], queue: [], working: [], done: [], other: [] };
+    for (const report of Array.isArray(reports) ? reports : []) {
+      const status = String(report && report.status || '');
+      if (['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at) continue;
+      let matched = false;
+      for (const [group, statuses] of Object.entries(DASH_STATUS_GROUPS)) {
+        if (statuses.includes(status)) { result[group].push(report); matched = true; break; }
+      }
+      if (!matched && status) result.other.push(report);
+    }
+    return result;
+  }
 
   function esc(value) {
     if (typeof escapeHtml === 'function') return escapeHtml(value);
@@ -281,11 +302,15 @@
     if (loading || !isAdmin()) return;
     loading = true;
     try {
+      // Сводка и полный список используют один набор свежих данных; при запросе
+      // без фильтра сервер возвращает totals для групп и не прячет другие этапы.
+      const requestFilter = view === 'dashboard' ? 'all' : filter;
+      const requestCategory = view === 'dashboard' ? 'all' : categoryFilter;
       // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
       // нет таблицы), список жалоб всё равно обязан загрузиться.
       const [payload, batches] = await Promise.all([
-        api('GET', '/api/v1/bugs?status=' + encodeURIComponent(filter) +
-          '&category=' + encodeURIComponent(categoryFilter) + '&limit=100'),
+        api('GET', '/api/v1/bugs?status=' + encodeURIComponent(requestFilter) +
+          '&category=' + encodeURIComponent(requestCategory) + '&limit=100'),
         loadBatches(),
         // Счётчик у кнопки «План на будущее» берётся из самого плана, поэтому
         // читаем его вместе со списком. Сбой не ломает жалобы: план пустой.
@@ -1076,9 +1101,83 @@
       '</div>';
   }
 
+  function dashboardRow(report) {
+    const number = Number(report && report.number) || 0;
+    const id = reportIdOf(report);
+    const diagnosis = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {};
+    const summary = String(diagnosis.what || report.message || 'Без описания').replace(/^\[авто\]\s*/i, '').trim();
+    const text = summary.length > 150 ? summary.slice(0, 149).trimEnd() + '…' : summary;
+    const label = STATUS_LABELS[String(report && report.status || '')] || 'жалоба';
+    return '<button type="button" class="bug-dash-row" data-dash-report="' + esc(id) + '"' +
+      ' data-dash-status="' + esc(report && report.status || '') + '">' +
+      '<span class="bug-dash-row__number">' + (number ? '№' + number : '—') + '</span>' +
+      '<span class="bug-dash-row__main"><span class="bug-dash-row__text">' + esc(text) + '</span>' +
+      '<span class="bug-dash-row__status">' + esc(label) + '</span></span>' +
+      '<span class="bug-dash-row__chevron" aria-hidden="true">›</span></button>';
+  }
+
+  function dashboardHtml(reports, counts, stats) {
+    const groups = dashboardSplit(reports);
+    const definitions = [
+      ['action', 'Нужно ваше решение', 'ready'],
+      ['queue', 'Ждут разбора', 'new'],
+      ['working', 'В работе', 'working'],
+      ['done', 'Выпущено', 'released'],
+      ['other', 'Другие открытые', 'other']
+    ];
+    const total = stats && Number.isFinite(Number(stats.total))
+      ? Number(stats.total)
+      : Object.values(counts || {}).reduce((sum, value) => sum + (Number(value) || 0), 0);
+    const blocks = definitions.map(([key, title, status]) => {
+      const items = groups[key];
+      const filterStatus = key === 'other' ? 'all' : status;
+      return '<section class="bug-dash-block is-' + key + '">' +
+        '<button type="button" class="bug-dash-block__head" data-dash-filter="' + filterStatus + '">' +
+        '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + items.length + '</span></button>' +
+        (items.length ? '<div class="bug-dash-block__rows">' + items.slice(0, 5).map(dashboardRow).join('') + '</div>' +
+          '<button type="button" class="bug-dash-more" data-dash-filter="' + filterStatus + '">Показать все · ' + items.length + '</button>'
+          : '<div class="bug-dash-empty">Здесь пока пусто</div>') + '</section>';
+    }).join('');
+    const active = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+    return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
+      '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
+      '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
+      '<div class="bug-dashboard__grid">' + blocks + '</div>' +
+      '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
+      '<button type="button" class="bug-dashboard__list" data-dash-list="1">Открыть полный список жалоб</button>' +
+      '</section>';
+  }
+
+  function openDashboard() {
+    view = 'dashboard';
+    editor = { reportId: '', kind: '', value: 3 };
+    paint();
+  }
+
+  function openReportFromDashboard(id) {
+    const report = (data.reports || []).find(item => reportIdOf(item) === id);
+    if (!report) return;
+    const status = String(report.status || '');
+    filter = ['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at ? 'archive' : status || 'all';
+    categoryFilter = 'all';
+    expanded.add(id);
+    view = 'list';
+    paint();
+  }
+
+  function paintDashboard() {
+    const host = document.getElementById('bugAdminRoot');
+    if (!host || view !== 'dashboard') return;
+    const worker = workerLine(data.worker);
+    host.innerHTML = '<div class="bug-admin"><div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
+      barHtml() + dashboardHtml(data.reports, data.counts, data.stats) + '</div>';
+    bind(host);
+  }
+
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    if (view === 'dashboard') { paintDashboard(); return; }
     // Открыт план — рисуем его: опрос обновляет и карточку плана.
     if (view === 'plan') { paintPlan(); return; }
     // Открыта лента — её рисует bug-events-view.js: опрос списка не должен
@@ -1087,6 +1186,7 @@
     const worker = workerLine(data.worker);
     const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
     host.innerHTML = '<div class="bug-admin">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
       batchesHtml(data.batches, data.pending) +
@@ -1478,6 +1578,18 @@
     host.onclick = event => {
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-dash-list]')) { view = 'list'; void load(); return; }
+      const dashReport = target.closest('[data-dash-report]');
+      if (dashReport) { openReportFromDashboard(dashReport.dataset.dashReport); return; }
+      const dashFilter = target.closest('[data-dash-filter]');
+      if (dashFilter) {
+        filter = dashFilter.dataset.dashFilter || 'all';
+        categoryFilter = 'all';
+        view = 'list';
+        void load();
+        return;
+      }
+      if (target.closest('[data-bug-dashboard-back]')) { openDashboard(); return; }
       const toggle = target.closest('[data-bug-toggle]');
       if (toggle) {
         const id = toggle.dataset.bugToggle;
@@ -1643,6 +1755,8 @@
   root.renderBugAdmin = function () { void load(); };
   root.SamosvalBugAdmin = Object.freeze({
     refresh: load,
+    dashboardSplit: dashboardSplit,
+    dashboardHtml: dashboardHtml,
     stop: function () { stop(); stopBadge(); },
     sectionOpen: sectionOpen,
     // Какие кнопки карточка предложит: по ним проверяется, что админка не

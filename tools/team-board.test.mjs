@@ -53,6 +53,17 @@ test('взятие и освобождение файлов', (t) => {
   assert.equal(after.chats.length, 0);
 });
 
+test('claim с --session-id использует стабильный ключ сессии', (t) => {
+  const dir = makeDir(t);
+  const claim = run(dir, 'claim', '--chat', 'читаемое имя', '--session-id', 'ses-a', '--task', 'задача', '--files', 'src/a.js');
+  assert.equal(claim.code, 0, claim.all);
+  const board = readBoard(dir);
+  assert.ok(board.chats['ses-a']);
+  assert.equal(board.chats['ses-a'].chat, 'читаемое имя');
+  assert.equal(board.chats['ses-a'].sessionID, 'ses-a');
+  assert.equal(board.chats['читаемое имя'], undefined);
+});
+
 test('отказ при пересечении одинакового файла', (t) => {
   const dir = makeDir(t);
   assert.equal(run(dir, 'claim', '--chat', 'chat-a', '--task', 'таблица', '--files', 'src/a.js').code, 0);

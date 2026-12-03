@@ -142,6 +142,22 @@ test('относительный путь из OpenCode и запись доск
   }
 });
 
+test('собственная legacy-аренда под ключом имени чата не блокирует', async () => {
+  const board = makeBoard();
+  try {
+    board.write({ chats: { 'название чата': {
+      chat: 'название чата', sessionID: 'ses_a', files: ['working-test/src/tabel.js'],
+      claimedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), ttl: 45,
+    } } });
+    const { guard } = guardFor(board);
+    const event = editEvent('ses_a', [FILE_A]);
+    await guard.evaluate(event);
+    assert.equal(event.effect, 'allow', 'свою аренду не принимаем за чужую из-за ключа записи');
+  } finally {
+    board.clean();
+  }
+});
+
 test('своя аренда не блокирует', async () => {
   const board = makeBoard();
   try {

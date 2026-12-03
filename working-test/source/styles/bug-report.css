@@ -633,3 +633,46 @@ body.tabel-open .bug-report-fab {
 /* Кнопка-категория плана: стоит рядом с категориями жалоб, но это отдельный
    экран. Цвет — как у «предложения»: план и есть пожелания. */
 .bug-admin-cat.is-plan { color: var(--violet); }
+
+/* Сводка жалоб: очереди читаются как рабочие полосы, а не как четыре
+   одинаковые декоративные карточки. Цвет состояния остаётся смысловым. */
+.bug-dashboard { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.bug-dashboard__overview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-left: 3px solid var(--primary); background: var(--card); }
+.bug-dashboard__overview h2 { margin: 0; font-size: 17px; line-height: 1.2; }
+.bug-dashboard__overview p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.bug-dashboard__total { display: flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.bug-dashboard__total b { font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.bug-dashboard__total span { color: var(--muted); font-size: 11px; }
+.bug-dashboard__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.bug-dash-block { min-width: 0; border-top: 2px solid var(--border); }
+.bug-dash-block.is-action { border-color: var(--warning); }
+.bug-dash-block.is-working { border-color: var(--primary); }
+.bug-dash-block.is-done { border-color: var(--success); }
+.bug-dash-block__head { width: 100%; min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.bug-dash-block__head:focus-visible, .bug-dash-row:focus-visible, .bug-dash-more:focus-visible, .bug-dashboard__list:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-dash-block__title { font-size: 12px; font-weight: 700; }
+.bug-dash-block__count { min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 12px; background: var(--card); color: var(--text); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bug-dash-block.is-action .bug-dash-block__count { color: var(--warning); }
+.bug-dash-block.is-working .bug-dash-block__count { color: var(--primary); }
+.bug-dash-block.is-done .bug-dash-block__count { color: var(--success); }
+.bug-dash-block__rows { min-width: 0; }
+.bug-dash-row { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 5px 2px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.bug-dash-row:hover { background: var(--card); }
+.bug-dash-row__number { flex: 0 0 38px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.bug-dash-row__main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+.bug-dash-row__text { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+.bug-dash-row__status { color: var(--muted); font-size: 10px; }
+.bug-dash-row__chevron { color: var(--muted); font-size: 18px; }
+.bug-dash-empty { min-height: 42px; padding: 10px 2px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+.bug-dash-more, .bug-dashboard__list { min-height: 44px; padding: 7px 2px; border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.bug-dash-more { border-top: 1px solid var(--border); }
+.bug-dashboard__footer { color: var(--muted); font-size: 11px; }
+.bug-dashboard__list { align-self: flex-start; padding-inline: 12px; border: 1px solid var(--border); border-radius: 8px; }
+@media (max-width: 520px) {
+  .bug-dashboard__grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .bug-dashboard { gap: 8px; }
+  .bug-dashboard__overview { padding: 10px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bug-dash-row, .bug-dash-more, .bug-dashboard__list { scroll-behavior: auto; }
+}

@@ -289,11 +289,13 @@ export function checkAndClaim(options) {
 
     // Просроченные аренды не блокируют — убираем их сразу.
     for (const [key, lease] of Object.entries(board.chats)) {
-      if (key !== sessionID && leaseExpired(lease, now)) delete board.chats[key];
+      const ownerSessionID = lease.sessionID || key;
+      if (ownerSessionID !== sessionID && leaseExpired(lease, now)) delete board.chats[key];
     }
 
     for (const [key, lease] of Object.entries(board.chats)) {
-      if (key === sessionID) continue;
+      const ownerSessionID = lease.sessionID || key;
+      if (ownerSessionID === sessionID) continue;
       for (const want of wanted) {
         const held = lease.files.find((file) => filesIntersect(want, file));
         if (!held) continue;

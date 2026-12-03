@@ -282,6 +282,8 @@ function printConflict(conflict) {
 
 function cmdClaim(flags) {
   const chat = typeof flags.chat === 'string' ? flags.chat.trim() : '';
+  const sessionID = typeof flags['session-id'] === 'string' ? flags['session-id'].trim() : '';
+  const key = sessionID || chat;
   const task = typeof flags.task === 'string' ? flags.task.trim() : '';
   if (!chat) throw new Error('нужен --chat NAME');
   if (!task) throw new Error('нужен --task "что делаем"');
@@ -305,7 +307,7 @@ function cmdClaim(flags) {
 
     const conflicts = [];
     for (const [name, lease] of Object.entries(board.chats)) {
-      if (name === chat) continue;
+      if (name === key || lease.sessionID === sessionID) continue;
       for (const want of files) {
         const hit = lease.files.find((held) => filesIntersect(want, held));
         if (hit) conflicts.push({ name, lease, want, hit });
@@ -328,16 +330,21 @@ function cmdClaim(flags) {
     }
 
     const stamp = new Date(now).toISOString();
-    const existing = board.chats[chat];
+    const existing = board.chats[key];
     if (existing) {
+      existing.chat = chat;
+      existing.name = chat;
+      existing.sessionID = sessionID || existing.sessionID;
       existing.files = unique([...existing.files, ...files]);
       existing.task = task;
       existing.ttl = ttl;
       existing.heartbeatAt = stamp;
       existing.claimedAt = existing.claimedAt || stamp;
     } else {
-      board.chats[chat] = {
+      board.chats[key] = {
         chat,
+        name: chat,
+        ...(sessionID ? { sessionID } : {}),
         task,
         files,
         claimedAt: stamp,
