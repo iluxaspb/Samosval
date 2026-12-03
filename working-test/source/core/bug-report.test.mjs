@@ -221,11 +221,30 @@ test('сводка показывает диагноз и снимает тех�
   const html = admin.SamosvalBugAdmin.dashboardHtml([
     { report_id: 'auto', number: 15, status: 'new', message: '[авто] js: TypeError: x', diagnosis: { what: 'Экран не открывается' } },
     { report_id: 'long', number: 16, status: 'ready', message: 'x'.repeat(180) }
-  ], { new: 1, ready: 1 }, { total: 2 });
+  ], { new: 1, ready: 1, archive: 0 }, { total: 2, archived: 0 });
   assert.match(html, /Экран не открывается/);
   assert.doesNotMatch(html, /\[авто\]/);
   assert.match(html, /data-dash-report="auto"/);
   assert.match(html, /Показать все/);
+});
+
+test('сводка не выдаёт страницу API за полный список и даёт открыть полный набор', () => {
+  const reports = Array.from({ length: 100 }, (_, index) => ({
+    report_id: 'r' + index, number: index + 1, status: 'new', message: 'Жалоба ' + index
+  }));
+  const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { new: 137, archive: 0 }, { total: 137, archived: 0 });
+  assert.equal((html.match(/data-dash-report=/g) || []).length, 0, 'постраничные строки не выглядят как полный набор');
+  assert.match(html, /data-dash-filter="new"[^>]*>[\s\S]*?Показать все · 137/);
+  assert.match(adminSource, /limit=\x27 \+ requestLimit/);
+  assert.match(adminSource, /const requestLimit = view === 'dashboard' \? 200 : 100/);
+});
+
+test('архив открывается отдельно, а возврат из карточки предсказуемо сбрасывает категорию', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 12 });
+  assert.match(html, /data-dash-filter="archive"/);
+  assert.match(html, /Архив · 12/);
+  assert.match(html, /data-dash-filter="all"/);
+  assert.match(adminSource, /categoryFilter = 'all';[\s\S]*?function openDashboard/);
 });
 
 test('право 🐞: администратор всегда, остальным — по личной галочке', () => {

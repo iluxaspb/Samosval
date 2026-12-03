@@ -637,6 +637,7 @@ body.tabel-open .bug-report-fab {
 /* Сводка жалоб: очереди читаются как рабочие полосы, а не как четыре
    одинаковые декоративные карточки. Цвет состояния остаётся смысловым. */
 .bug-dashboard { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.bug-dashboard__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .bug-dashboard__overview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-left: 3px solid var(--primary); background: var(--card); }
 .bug-dashboard__overview h2 { margin: 0; font-size: 17px; line-height: 1.2; }
 .bug-dashboard__overview p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
@@ -665,6 +666,7 @@ body.tabel-open .bug-report-fab {
 .bug-dash-row__chevron { color: var(--muted); font-size: 18px; }
 .bug-dash-empty { min-height: 42px; padding: 10px 2px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
 .bug-dash-more, .bug-dashboard__list { min-height: 44px; padding: 7px 2px; border: 0; background: transparent; color: var(--primary); font: inherit; font-size: 12px; font-weight: 700; text-align: left; cursor: pointer; }
+.bug-dashboard__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .bug-dash-more { border-top: 1px solid var(--border); }
 .bug-dashboard__footer { color: var(--muted); font-size: 11px; }
 .bug-dashboard__list { align-self: flex-start; padding-inline: 12px; border: 1px solid var(--border); border-radius: 8px; }

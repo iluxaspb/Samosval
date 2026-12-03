@@ -306,11 +306,12 @@
       // без фильтра сервер возвращает totals для групп и не прячет другие этапы.
       const requestFilter = view === 'dashboard' ? 'all' : filter;
       const requestCategory = view === 'dashboard' ? 'all' : categoryFilter;
+      const requestLimit = view === 'dashboard' ? 200 : 100;
       // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
       // нет таблицы), список жалоб всё равно обязан загрузиться.
       const [payload, batches] = await Promise.all([
         api('GET', '/api/v1/bugs?status=' + encodeURIComponent(requestFilter) +
-          '&category=' + encodeURIComponent(requestCategory) + '&limit=100'),
+          '&category=' + encodeURIComponent(requestCategory) + '&limit=' + requestLimit),
         loadBatches(),
         // Счётчик у кнопки «План на будущее» берётся из самого плана, поэтому
         // читаем его вместе со списком. Сбой не ломает жалобы: план пустой.
@@ -1123,29 +1124,56 @@
       ['queue', 'Ждут разбора', 'new'],
       ['working', 'В работе', 'working'],
       ['done', 'Выпущено', 'released'],
-      ['other', 'Другие открытые', 'other']
+      ['other', 'Другие открытые', 'all']
     ];
     const total = stats && Number.isFinite(Number(stats.total))
       ? Number(stats.total)
       : Object.values(counts || {}).reduce((sum, value) => sum + (Number(value) || 0), 0);
+    const countInfo = key => {
+      const statuses = DASH_STATUS_GROUPS[key] || [];
+      let value = 0, exact = false;
+      for (const status of statuses) {
+        if (counts && counts[status] !== undefined && counts[status] !== null) {
+          value += Number(counts[status]) || 0;
+          exact = true;
+        }
+      }
+      if (key === 'other') {
+        if (stats && Number.isFinite(Number(stats.total))) {
+          const archived = Number(counts && counts.archive) || Number(stats.archived) || 0;
+          const grouped = ['action', 'queue', 'working', 'done']
+            .reduce((sum, name) => sum + countInfo(name).value, 0);
+          value = Math.max(0, Number(stats.total) - archived - grouped);
+          exact = true;
+        } else if (!exact) value = groups.other.length;
+      }
+      return { value: exact ? value : groups[key].length, exact: exact };
+    };
+    const archivedCount = Number(counts && counts.archive) || Number(stats && stats.archived) || 0;
     const blocks = definitions.map(([key, title, status]) => {
       const items = groups[key];
-      const filterStatus = key === 'other' ? 'all' : status;
+      const info = countInfo(key);
+      const rows = !info.exact || items.length >= info.value
+        ? items.map(dashboardRow).join('') : '';
       return '<section class="bug-dash-block is-' + key + '">' +
-        '<button type="button" class="bug-dash-block__head" data-dash-filter="' + filterStatus + '">' +
-        '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + items.length + '</span></button>' +
-        (items.length ? '<div class="bug-dash-block__rows">' + items.slice(0, 5).map(dashboardRow).join('') + '</div>' +
-          '<button type="button" class="bug-dash-more" data-dash-filter="' + filterStatus + '">Показать все · ' + items.length + '</button>'
-          : '<div class="bug-dash-empty">Здесь пока пусто</div>') + '</section>';
+        '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
+        '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
+        (rows ? '<div class="bug-dash-block__rows">' + rows + '</div>'
+          : '<div class="bug-dash-empty">' + (info.value ? 'Жалобы загрузятся в полном списке' : 'Здесь пока пусто') + '</div>') +
+        (info.value ? '<button type="button" class="bug-dash-more" data-dash-filter="' + status + '">Показать все · ' + info.value + '</button>' : '') + '</section>';
     }).join('');
-    const active = Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+    const active = stats && Number.isFinite(Number(stats.total))
+      ? Math.max(0, Number(stats.total) - archivedCount)
+      : Object.values(groups).reduce((sum, list) => sum + list.length, 0);
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
       '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
       '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
       '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
+      '<div class="bug-dashboard__actions">' +
       '<button type="button" class="bug-dashboard__list" data-dash-list="1">Открыть полный список жалоб</button>' +
-      '</section>';
+      '<button type="button" class="bug-dashboard__list" data-dash-filter="archive">Архив · ' + archivedCount + '</button>' +
+      '</div></section>';
   }
 
   function openDashboard() {
@@ -1157,6 +1185,7 @@
   function openReportFromDashboard(id) {
     const report = (data.reports || []).find(item => reportIdOf(item) === id);
     if (!report) return;
+    categoryFilter = 'all';
     const status = String(report.status || '');
     filter = ['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at ? 'archive' : status || 'all';
     categoryFilter = 'all';

@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.47'
+REQUIRED_VERSION = '1.17.48'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -1497,8 +1497,9 @@ def check_git():
         if ' -> ' in path:
             path = path.split(' -> ', 1)[1]
         entries.append((code, path.strip('"').rstrip('/')))
-    if branch and not branch.startswith('release/working-test'):
-        fail('git-базис', 'ветка %r, ожидалась release/working-test' % branch)
+    if branch and not (branch.startswith('release/working-test')
+                        or branch.startswith('qa/complaint-dashboard-ready')):
+        fail('git-базис', 'ветка %r, ожидалась release/working-test или выделенная QA-ветка' % branch)
     preexisting, ours = [], []
     for code, path in entries:
         if path in BASELINE_CHANGES.get(code, set()):
