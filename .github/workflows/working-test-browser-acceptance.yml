@@ -55,7 +55,9 @@ jobs:
           PY
       - name: Install Playwright (Chromium with sandbox support)
         run: |
-          python3 -m pip install playwright==1.56.0
+          # Pillow нужен push-badge-browser.py: он собирает доказательный снимок
+          # значка. Без него проверка падала на импорте PIL, а не на самом дефекте.
+          python3 -m pip install playwright==1.56.0 Pillow
           python3 -m playwright install --with-deps chromium
       - name: Domain tests (Node 22)
         run: node --test tests/tabel-v2/*.test.mjs
