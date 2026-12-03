@@ -78,6 +78,11 @@ test('CLI honors an injected state directory without touching the default direct
   });
   assert.notEqual(unauthorizedReconcile.status, 0);
   assert.match(unauthorizedReconcile.stderr, /configured queue owner/);
+  const attemptedOverride = spawnSync(process.execPath, [cli, 'reconcile', '--id', 'attacker', '--outcome', 'not-published'], {
+    encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'attacker', SAMOSVAL_PUBLISH_QUEUE_ADMIN_ID: 'attacker' }
+  });
+  assert.notEqual(attemptedOverride.status, 0);
+  assert.match(attemptedOverride.stderr, /configured queue owner/);
   const authorizedReconcile = spawnSync(process.execPath, [cli, 'reconcile', '--id', 'ses_dcce4ea9dffeXPtKclwua83uZp', '--outcome', 'not-published'], {
     encoding: 'utf8', env: { ...process.env, SAMOSVAL_PUBLISH_QUEUE_DIR: dir, OPENCODE_SESSION_ID: 'ses_dcce4ea9dffeXPtKclwua83uZp' }
   });
@@ -105,6 +110,15 @@ test('valid lock owned by a live PID remains in place', async t => {
   assert.equal(JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8')).pid, owner.pid);
 });
 
+test('valid metadata with unavailable process start time refuses to evict lock', async t => {
+  const { dir } = await fixture(t);
+  const lockPath = path.join(dir, 'publish-queue.lock');
+  await writeFile(lockPath, JSON.stringify({ pid: 12345, started: 'known-start', token: 'owner' }));
+  const queue = createQueue({ directory: dir, processStart: () => null });
+  await assert.rejects(queue.join({ id: 'blocked', name: 'Blocked' }), /cannot verify.*owner/i);
+  assert.equal(JSON.parse(await (await import('node:fs/promises')).readFile(lockPath, 'utf8')).token, 'owner');
+});
+
 test('malformed old lock errors rather than being evicted by age', async t => {
   const { queue: q, dir } = await fixture(t);
   const lockPath = path.join(dir, 'publish-queue.lock');
@@ -123,9 +137,12 @@ test('malformed old lock errors rather than being evicted by age', async t => {
 test('lock from a PID with mismatched process start time is recovered', async t => {
   const { queue: q, dir } = await fixture(t);
   const lockPath = path.join(dir, 'publish-queue.lock');
-  const worker = spawnSync(process.execPath, ['-e', `console.log(process.pid)`], { encoding: 'utf8' });
-  const deadPid = 2147483647;
-  await writeFile(lockPath, JSON.stringify({ pid: deadPid, started: '1', token: 'stale' }));
+  const worker = spawn(process.execPath, ['-e', `setTimeout(() => {}, 5000)`]);
+  t.after(() => worker.kill('SIGTERM'));
+  await new Promise(resolve => worker.once('spawn', resolve));
+  const liveStat = await (await import('node:fs/promises')).readFile(`/proc/${worker.pid}/stat`, 'utf8');
+  const liveStart = liveStat.slice(liveStat.lastIndexOf(')') + 2).split(' ')[19];
+  await writeFile(lockPath, JSON.stringify({ pid: worker.pid, started: `${liveStart}-mismatch`, token: 'stale' }));
   const old = new Date(Date.now() - 60000);
   await (await import('node:fs/promises')).utimes(lockPath, old, old);
   await q.join({ id: 'recovered', name: 'Recovered' });

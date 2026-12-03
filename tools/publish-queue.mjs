@@ -15,10 +15,10 @@ function processStart(pid) {
   } catch { return null; }
 }
 
-async function withLock(directory, fn) {
+async function withLock(directory, fn, getProcessStart) {
   await mkdir(directory, { recursive: true });
   const lockPath = path.join(directory, lockFileName);
-  const token = { pid: process.pid, started: processStart(process.pid), token: randomUUID() };
+  const token = { pid: process.pid, started: getProcessStart(process.pid), token: randomUUID() };
   for (;;) {
     try {
       const handle = await open(lockPath, 'wx');
@@ -29,9 +29,10 @@ async function withLock(directory, fn) {
       if (error.code !== 'EEXIST') throw error;
       let owner;
       try { owner = JSON.parse(await readFile(lockPath, 'utf8')); } catch { owner = null; }
-      const actualStart = owner && processStart(owner.pid);
+      const actualStart = owner && getProcessStart(owner.pid);
       if (owner && Number.isInteger(owner.pid) && owner.started) {
-        if (actualStart && actualStart === owner.started) {
+        if (!actualStart) throw new Error('Cannot verify lock owner process; refusing to evict possible live owner');
+        if (actualStart === owner.started) {
           await new Promise(resolve => setTimeout(resolve, 20));
           continue;
         }
@@ -61,13 +62,13 @@ async function save(directory, data) {
   await rename(temp, target);
 }
 
-export function createQueue({ directory = defaultDirectory } = {}) {
+export function createQueue({ directory = defaultDirectory, processStart: getProcessStart = processStart } = {}) {
   const mutate = fn => withLock(directory, async () => {
     const data = await load(directory);
     const result = await fn(data);
     await save(directory, data);
     return result;
-  });
+  }, getProcessStart);
   return {
     join: ({ id, name }) => mutate(data => {
       if (!id || !name) throw new Error('id and name are required');
@@ -123,7 +124,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
         const caller = process.env.OPENCODE_SESSION_ID;
         if (!caller) throw new Error('OPENCODE_SESSION_ID is required');
         if (command === 'reconcile') {
-          const admin = process.env.SAMOSVAL_PUBLISH_QUEUE_ADMIN_ID || 'ses_dcce4ea9dffeXPtKclwua83uZp';
+          const admin = 'ses_dcce4ea9dffeXPtKclwua83uZp';
           if (caller !== admin || args.id !== admin) throw new Error('Reconciliation is restricted to the configured queue owner identity');
         } else if (args.id !== caller) throw new Error('The supplied --id must match OPENCODE_SESSION_ID');
       }
