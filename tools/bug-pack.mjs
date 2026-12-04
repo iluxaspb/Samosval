@@ -26,7 +26,7 @@ import {
   createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
   reportBrief, parseCandidate, closeReadyReports, readRelease,
   publishTask, publishDecision, finishWork, failReport, liveRelease, closeReleasedRequests,
-  NO_QUESTIONS, RESULT_FORMAT, isFinalAnswer, runStale,
+  NO_QUESTIONS, RESULT_FORMAT, isFinalAnswer, runStale, attachShot,
 } from './bug-work.mjs';
 
 // Тесты пачки импортируют эти правила из bug-pack.mjs: держим один источник.
@@ -643,7 +643,7 @@ async function startPublish(pool, workspace, report, {dry = DRY, api = null} = {
       await apiInterrupt(api, sessionId);
       throw new Error('слот задачи уже принадлежит другому процессу');
     }
-    await promptSession(sessionId, publishTask(report), ['verification-before-completion']);
+    await promptSession(sessionId, publishTask(attachShot(report)), ['verification-before-completion']);
     prompted = true;
   } catch (error) {
     const reason = firstLine(error);

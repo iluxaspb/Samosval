@@ -39,7 +39,7 @@ import {groupCandidate, groupPrompt, parseGroupAnswer, isNearDuplicate, filesOve
 // со всем подряд».
 import {loadMap, indexMap} from './app-map.mjs';
 import {sightsPrompt, parseSights, closePrompt, parseClose,
-  SIGHTS_TOKENS, SIGHTS_TIMEOUT_MS, CLOSE_TOKENS, CLOSE_TIMEOUT_MS,
+  SIGHTS_TOKENS, SIGHTS_TIMEOUT_MS, CLOSE_TOKENS, CLOSE_TIMEOUT_MS, GROUP_TOKENS,
   essenceSimilarity} from './bug-understand.mjs';
 
 // Лента «Ход работы»: склейка должна быть видна владельцу, а не только в шагах
@@ -538,17 +538,32 @@ async function stepTest(files) {
 // Один запрос к шлюзу Hermes: ключ, модель и температура одинаковые для
 // полной проверки и для короткой сортировки по категориям. Ошибка шлюза
 // возвращается исключением — вызывающий сам решает, что записать в шаг.
-async function askGateway(messages, maxTokens = 1200, timeoutMs = 60000) {
-  const key = await readGatewayKey();
-  const response = await fetch(GATEWAY_URL, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json', Authorization: `Bearer ${key}`},
-    body: JSON.stringify({model: 'oc-general', max_tokens: maxTokens, temperature: 0.2, messages}),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) throw new Error(`шлюз ответил ${response.status}`);
-  const body = await response.json();
-  return body?.choices?.[0]?.message?.content || '';
+//
+// Жалоба №53 (05.12.2026): шлюз считает скрытые рассуждения модели внутри
+// max_tokens (в ответе это completion_thinking_tokens). Если запаса мало,
+// ответ обрывается посреди JSON, разбор пишет «ответ не разобрался как JSON»,
+// а карточка — «модель не дала ответа», хотя модель ответила. Поэтому
+// обрезанный ответ (finish_reason: length) переспрашивается один раз с двойным
+// запасом, а если и его мало — шаг получает честную причину.
+export async function askGateway(messages, maxTokens = 1200, timeoutMs = 60000, {fetchImpl = fetch, key = null} = {}) {
+  const auth = key || await readGatewayKey();
+  const ask = async tokens => {
+    const response = await fetchImpl(GATEWAY_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: `Bearer ${auth}`},
+      body: JSON.stringify({model: 'oc-general', max_tokens: tokens, temperature: 0.2, messages}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) throw new Error(`шлюз ответил ${response.status}`);
+    const body = await response.json();
+    const choice = body?.choices?.[0] || {};
+    return {content: choice.message?.content || '', truncated: choice.finish_reason === 'length'};
+  };
+  const first = await ask(maxTokens);
+  if (!first.truncated) return first.content;
+  const second = await ask(maxTokens * 2);
+  if (second.truncated) throw new Error('ответ модели обрезан по лимиту токенов');
+  return second.content;
 }
 
 // ───────────────────────── склейка похожих жалоб ─────────────────────────
@@ -843,7 +858,7 @@ async function classifyCategory(report) {
       '{"category":"bug|suggestion|critical"}',
     ].filter(Boolean).join('\n')},
   ];
-  const raw = await askGateway(messages, 200, 20000);
+  const raw = await askGateway(messages, GROUP_TOKENS, 20000);
   return parseAiAnswer(raw).category;
 }
 

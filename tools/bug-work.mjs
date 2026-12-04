@@ -32,7 +32,7 @@
 import {spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
-import {readFileSync, appendFileSync, mkdirSync} from 'node:fs';
+import {readFileSync, appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 
 import {detectStage, publishEvent} from './bug-stages.mjs';
@@ -292,6 +292,31 @@ async function interrupt(sessionId) {
 
 const CATEGORY_WORDS = {bug: 'баг', suggestion: 'предложение', critical: 'критическая ошибка'};
 
+// Снимок с обводкой из окна жалобы (жалоба №53, 05.12.2026). Раньше картинка
+// лежала только строкой base64 в tech.shot: агент получал текст и не видел, что
+// человек обвёл, — на вопрос «дошёл ли снимок» ответить было нечем. Теперь
+// снимок сохраняется файлом, а в задании появляется путь: картинку можно
+// открыть и посмотреть.
+export const SHOT_DIR = process.env.SAMOSVAL_BUG_SHOT_DIR || '/tmp/opencode/bug-shots';
+
+export function attachShot(report, {dir = SHOT_DIR} = {}) {
+  const tech = report?.tech || {};
+  const shot = typeof tech.shot === 'string' ? tech.shot : '';
+  const match = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/.exec(shot);
+  if (!match) return report;
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const tail = String(report.report_id || '').replace(/^bug_/, '').slice(0, 12) || 'shot';
+  const file = path.join(dir, `bug-${report.number || 'x'}-${tail}.${ext}`);
+  try {
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(file, Buffer.from(match[2].replace(/\s+/g, ''), 'base64'));
+  } catch (error) {
+    log(`жалоба №${report.number}: снимок не сохранён файлом — ${firstLine(error)}`);
+    return report;
+  }
+  return {...report, shotPath: file};
+}
+
 // Экспорт для теста: комментарии владельца обязаны попадать в задачу
 // исполнителю (тест tools/bug-work.test.mjs), а не только в промпт службы.
 export function reportBrief(report) {
@@ -302,6 +327,11 @@ export function reportBrief(report) {
     `Что не так: ${report.message}`,
   ];
   if (report.expected) lines.push(`Что ожидалось: ${report.expected}`);
+  // Снимок с обводкой: без пути агент видит только текст и не может сказать,
+  // что человек обвёл (жалоба №53, 05.12.2026).
+  if (report.shotPath) {
+    lines.push(`Скриншот с обводкой: ${report.shotPath} (открой файл — на нём видно, что человек обвёл красным)`);
+  }
   // Комментарии владельца (миграция 047): исполнитель обязан их видеть — по ним
   // служба перечитывает жалобу. Пустой список строку не добавляет.
   const notes = Array.isArray(report.notes)
@@ -610,9 +640,11 @@ export async function taskReportIds(pool, workspace, report) {
 
 async function startWork(pool, workspace, report, kind, {lease = null} = {}) {
   const title = `Жалоба №${report.number}: ${String(report.message).slice(0, 60)}`;
-  const text = kind === 'analysis' ? analysisTask(report)
-    : kind === 'publish' ? publishTask(report)
-      : workTask(report, report.decision?.rework?.note || '');
+  // Снимок с обводкой кладём файлом и отдаём путь в задании (жалоба №53).
+  const briefed = attachShot(report);
+  const text = kind === 'analysis' ? analysisTask(briefed)
+    : kind === 'publish' ? publishTask(briefed)
+      : workTask(briefed, report.decision?.rework?.note || '');
   const skills = kind === 'analysis'
     ? ['systematic-debugging']
     : kind === 'publish' ? ['verification-before-completion']

@@ -4,9 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseAiAnswer, buildMatches, parseDockerEnv, moscowStamp,
-  formatStep, channelLabel, formatReport, buildMarkdown, stepGroup, saveResult,
+  formatStep, channelLabel, formatReport, buildMarkdown, stepGroup, saveResult, askGateway,
 } from './bug-diagnose.mjs';
 import {normalizeText} from './bug-groups.mjs';
+import {SIGHTS_TOKENS, CLOSE_TOKENS, GROUP_TOKENS} from './bug-understand.mjs';
 
 test('ответ нейросети: чистый JSON, ```json-обёртка и текст вокруг разбираются', () => {
   const expected = {verdict: 'confirmed', severity: 'high', value: 4, cause: 'Сломан выбор рейса', next_step: 'Проверить line-store'};
@@ -1016,4 +1017,51 @@ test('разбор пачкой: ошибка на одной жалобе не 
   assert.equal(db.state.get('r3').status, 'checked');
   assert.equal(db.calls.filter((call) => call.sql.startsWith('SELECT report_id, uid')).length, 4,
     'упавшую жалобу повторно не берём — она не крутится до предела');
+});
+
+// ---------- жалоба №53: обрезанный ответ модели — не «модель не дала ответа» ----------
+
+test('шлюз: ответ, обрезанный по лимиту токенов, повторяется с запасом', async () => {
+  // В ответе шлюза скрытые рассуждения модели входят в max_tokens
+  // (completion_thinking_tokens). При 400 токенах на «прицел» рассуждения
+  // съедали больше половины, JSON обрывался посреди строки, разбор писал
+  // «ответ не разобрался как JSON», а карточка — «модель не дала ответа»
+  // (жалоба №53, 05.12.2026). Обрезанный ответ нужно переспросить, а не
+  // выбрасывать.
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.max_tokens);
+    const cut = calls.length === 1;
+    const content = cut
+      ? '{"candidates":[{"element":"bug-admin-card","why":"обрезано на середине'
+      : '{"candidates":[{"element":"bug-admin-card","why":"полный ответ"}]}';
+    return {ok: true, json: async () => ({choices: [{message: {content}, finish_reason: cut ? 'length' : 'stop'}]})};
+  };
+  const raw = await askGateway([{role: 'user', content: 'разбери'}], 400, 5000, {fetchImpl, key: 'test-key'});
+  assert.equal(calls.length, 2, 'обрезанный ответ переспрошен один раз');
+  assert.ok(calls[1] > calls[0], 'повтор идёт с большим запасом токенов');
+  assert.match(raw, /полный ответ/, 'возвращается полный ответ, а не обрезанный');
+});
+
+test('шлюз: два обрезанных ответа подряд дают честную причину, а не пустоту', async () => {
+  // Если запаса не хватило и повтор тоже обрезан, шаг обязан сказать
+  // «ответ обрезан по лимиту», чтобы причина была видна в карточке.
+  const fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({choices: [{message: {content: '{"candidates":[{"element":"x"'}, finish_reason: 'length'}]}),
+  });
+  await assert.rejects(
+    () => askGateway([{role: 'user', content: 'разбери'}], 400, 5000, {fetchImpl, key: 'test-key'}),
+    /обрезан/,
+    'причина отказа называет обрезку по лимиту',
+  );
+});
+
+test('разбор: запас токенов учитывает скрытые рассуждения модели', () => {
+  // Рассуждения модели тратят тот же лимит, что и ответ: на «прицел» и
+  // «разбор» нужен запас, иначе JSON снова оборвётся (жалоба №53).
+  assert.ok(SIGHTS_TOKENS >= 900, 'на «прицел» не меньше 900 токенов, сейчас ' + SIGHTS_TOKENS);
+  assert.ok(CLOSE_TOKENS >= 1600, 'на «разбор» не меньше 1600 токенов, сейчас ' + CLOSE_TOKENS);
+  assert.ok(GROUP_TOKENS >= 500, 'на «одна ли это задача» не меньше 500 токенов, сейчас ' + GROUP_TOKENS);
 });

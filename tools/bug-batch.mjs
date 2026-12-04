@@ -30,7 +30,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 
-import {createSession, promptSession, workTask, reportBrief, sessionState, readRelease, oc as realOc} from './bug-work.mjs';
+import {createSession, promptSession, workTask, reportBrief, attachShot, sessionState, readRelease, oc as realOc} from './bug-work.mjs';
 import {
   claimTask, setTaskSession, releaseTask, readTaskLease, reconcileTask, normalizeTaskCap, isLeaseActive,
 } from './bug-task-lease.mjs';
@@ -385,8 +385,9 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
       const title = `Итерация №${batch.number}, жалоба №${first.number}: ${String(first.message || '').slice(0, 50)}`;
       // Несколько жалоб одной задачи — одно задание: их краткие описания идут
       // подряд, чтобы агент видел весь список.
-      const text = workTask(first, first.decision?.rework?.note || '',
-        task.reports.slice(1).map(reportBrief));
+      // Снимок с обводкой — файлом и путём в задании (жалоба №53).
+      const text = workTask(attachShot(first), first.decision?.rework?.note || '',
+        task.reports.slice(1).map(report => reportBrief(attachShot(report))));
       const sessionId = await createSession(title, worktreePath, api);
       // session ID фиксируем сразу после создания, до prompt: crash-window
       // «сессия есть, ссылки нет» сужается до одного вызова.

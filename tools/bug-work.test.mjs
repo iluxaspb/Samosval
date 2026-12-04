@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
   reportBrief, pickReport, pollRunning, ownerQuestion, waitOwner, analysisTask, workTask, publishTask, createSession,
-  taskReportIds, liveRelease, closeReleasedRequests,
+  taskReportIds, liveRelease, closeReleasedRequests, attachShot,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -961,4 +962,44 @@ test('выпуск закрывает и старые released без запро
   }});
   const closed = await closeReleasedRequests(pool, 'ws', {version: '1.17.54', build: 'abc123'});
   assert.equal(closed, 2);
+});
+
+// ---------- жалоба №53: снимок с обводкой доходит до агента ----------
+
+test('№53: снимок из жалобы сохраняется файлом, а путь попадает в задание', async () => {
+  // Владелец обвёл место на снимке и спросил: «дошёл ли он до OpenCode?».
+  // Раньше картинка лежала только строкой base64 в tech.shot: агент получал
+  // текст и не видел, что обведено. Теперь снимок — файл, а в задании путь.
+  const dir = '/tmp/opencode/bug-shot-test-' + process.pid;
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
+  const report = {
+    number: 53, report_id: 'bug_478e5d5819a6c71f9aafc530b1bfbcfb', category: 'bug',
+    screen: 'admin', screen_title: 'Админ', author_name: 'Илья', author_role: 'admin',
+    message: 'Проверка обводка дошла до опенкода?',
+    tech: {shot: 'data:image/jpeg;base64,' + bytes.toString('base64'), shotNote: 'обведено вручную'},
+  };
+  const briefed = attachShot(report, {dir});
+  assert.ok(briefed.shotPath, 'путь к снимку появился');
+  assert.match(briefed.shotPath, /\.jpg$/, 'JPEG сохранён с расширением .jpg');
+  const written = readFileSync(briefed.shotPath);
+  assert.deepEqual([...written], [...bytes], 'в файле те же байты, что пришли с жалобой');
+  const brief = reportBrief(briefed);
+  assert.match(brief, /Скриншот с обводкой: /, 'задание называет снимок');
+  assert.ok(brief.includes(briefed.shotPath), 'в задании есть путь к файлу');
+});
+
+test('№53: без снимка в задании нет пустой строки про скриншот', () => {
+  const report = {number: 54, category: 'bug', screen: 'admin', screen_title: 'Админ',
+    author_name: 'Илья', author_role: 'admin', message: 'кнопка не нажимается', tech: {}};
+  assert.equal(attachShot(report, {dir: '/tmp/opencode/bug-shot-test-none'}).shotPath, undefined,
+    'снимка нет — путь не выдумывается');
+  assert.doesNotMatch(reportBrief(report), /Скриншот с обводкой/, 'строки про снимок нет');
+});
+
+test('№53: негодная строка вместо картинки не роняет задание', () => {
+  const report = {number: 55, report_id: 'bug_bad', category: 'bug', screen: 'admin',
+    message: 'текст', tech: {shot: 'data:image/jpeg;base64,%%%не base64%%%'}};
+  const briefed = attachShot(report, {dir: '/tmp/opencode/bug-shot-test-bad'});
+  assert.equal(briefed.shotPath, undefined, 'битая картинка пропускается без исключения');
+  assert.match(reportBrief(briefed), /Что не так: текст/, 'задание собирается как обычно');
 });
