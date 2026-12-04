@@ -178,7 +178,10 @@ test('общий showError не создаёт жалобу; opt-in только
   const technical = readFileSync(join(here, '06-app-settings.js'), 'utf8');
   assert.doesNotMatch(technical, /autoReport/, 'catch сохранения настроек не включает автоотчёт');
   assert.match(technical, /catch\(e\)\s*\{\s*showError\(e\.message\);?\s*\}/, 'ошибка сохранения остаётся обычным сообщением');
-  assert.match(configState, /status >= 500\)[\s\S]{0,240}__wtAutoError\?\.\('net'/, 'сетевой слой сам сообщает о 5xx и отсутствии ответа');
+  assert.match(configState, /__wtAutoError\?\.\('net', detail\)/, 'сетевой слой сам сообщает о 5xx и отсутствии ответа');
+  // Обрыв связи (api-unreachable) сначала проверяется пробой /health/live:
+  // иначе сон телефона превращается в ложную жалобу (жалобы №23, №24, №26).
+  assert.match(configState, /connectionLost[\s\S]{0,160}__wtConfirmOutage/, 'обрыв связи подтверждается пробой сервера');
   const sessionClient = readFileSync(join(here, '..', '..', 'synology', 'session-client.mjs'), 'utf8');
   assert.match(sessionClient, /finally\{[\s\S]*__wtLogRequest/, 'каждый запрос, включая ошибку, попадает в сетевой журнал');
   // Единственный opt-in — сбой отрисовки PNG (canvas/html2pdf): сетевого слоя

@@ -1148,3 +1148,34 @@ test('стили карточки плана — на переменных те�
   assert.doesNotMatch(css.slice(css.indexOf('.bug-plan-card')), /#[0-9a-fA-F]{3,6}/,
     'жёстких цветов в стилях плана нет — иначе светлая тема ломается');
 });
+
+// Жалобы №23, №24, №26 (04.12.2026): «нет ответа» на разные адреса — это один
+// и тот же отказ связи, а не три разных дефекта. Одна карточка на класс сбоя,
+// а адрес и код остаются в «что ожидалось» — подробности не теряются.
+test('автоловля: «нет ответа» уходит одной карточкой, адрес — в подробностях', async () => {
+  const { module, requests } = autoSandbox({});
+  assert.equal((await module.SamosvalBugReport.autoReport('net', 'POST /api/v1/presence → нет ответа')).status, 'sent');
+  const second = await module.SamosvalBugReport.autoReport('net', 'GET /api/v2/shifts → нет ответа');
+  assert.equal(second.status, 'already_sent', 'другой адрес — тот же отказ связи');
+  assert.equal(requests.length, 1, 'вторая карточка не создаётся');
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.message, '[авто] net: нет ответа от сервера', 'заголовок карточки не зависит от адреса');
+  assert.match(body.expected, /POST \/api\/v1\/presence → нет ответа/, 'адрес виден в подробностях');
+});
+
+test('автоловля: 5xx по-прежнему называет адрес в заголовке', async () => {
+  const { module, requests } = autoSandbox({});
+  await module.SamosvalBugReport.autoReport('net', 'POST /api/v1/admin/settings → 500');
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.message, '[авто] net: POST /api/v1/admin/settings → 500');
+  assert.equal(body.expected, '', 'у ответа сервера подробностей не нужно');
+});
+
+test('автоловля: таймаут медленного маршрута — отдельная карточка с адресом', async () => {
+  const { module, requests } = autoSandbox({});
+  await module.SamosvalBugReport.autoReport('net', 'GET /api/v1/archive/snapshot → нет ответа (таймаут)');
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.message, '[авто] net: GET /api/v1/archive/snapshot → нет ответа (таймаут)',
+    'медленный маршрут не склеивается с обрывом связи');
+  assert.equal(body.expected, '');
+});

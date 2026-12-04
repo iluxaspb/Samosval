@@ -141,12 +141,6 @@ const firebaseConfig = {
 
   // Запросы к серверу: session-client.mjs зовёт это после каждого ответа или
   // ошибки. Только метод, путь без query, код и время — ни тел, ни токенов.
-  //
-  // Возврат на экран (жалобы №23–26, 04.12.2026): пока телефон в фоне, браузер
-  // придерживает запросы, а обрывает их уже после возврата — когда страница
-  // снова видна. Поэтому помним, когда страница скрылась и когда вернулась:
-  // без этого проверка «в фоне» такие обрывы не узнавала. Отметки живут на
-  // самой функции: подписка на visibilitychange ставится при первом запросе.
   function __wtLogRequest(info) {
     try {
       if (!info || typeof info !== 'object') return;
@@ -180,40 +174,69 @@ const firebaseConfig = {
       // фоне, — не сбой приложения.
       const deliberate = code === 'api-aborted' || code === 'request-aborted' ||
         code === 'session-changed';
-      const now = Date.now();
       const background = typeof document !== 'undefined' && document.hidden === true;
-      // Запрос жил в фоне (начался, пока страница была скрыта) или упал сразу
-      // после возврата на экран — это последствие сна телефона, а не отказ
-      // сервера: в журнале сервера такого запроса часто нет вовсе.
-      const RESUME_GRACE_MS = 15000;
-      const hiddenAt = __wtLogRequest.hiddenAt || 0;
-      const resumedAt = __wtLogRequest.resumedAt || 0;
-      const sleptInBackground = (code === 'api-timeout' || code === 'api-unreachable') &&
-        ((hiddenAt > 0 && now - ms >= hiddenAt) ||
-          (resumedAt > 0 && now - resumedAt <= RESUME_GRACE_MS));
       const presence = /presence|heartbeat/i.test(path);
-      const quiet = deliberate || sleptInBackground ||
+      const quiet = deliberate ||
         (background && (code === 'api-timeout' || code === 'api-unreachable')) ||
         (code === 'api-timeout' && presence);
       if ((!status || status >= 500) && !quiet) {
-        try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
+        // Таймаут и обрыв связи — разные сбои: первый означает «сервер ответил
+        // поздно», второй — «связи не было». Поэтому в тексте они различимы,
+        // иначе медленный маршрут склеился бы с обрывом в одну карточку.
+        const reason = status ? String(status) : code === 'api-timeout' ? 'нет ответа (таймаут)' : 'нет ответа';
+        const detail = method + ' ' + (path || '—') + ' → ' + reason;
+        const report = () => {
+          try { window.__wtAutoError?.('net', detail); } catch (e) { /* автоловля не критична */ }
+        };
+        // «Нет ответа» — не доказательство отказа сервера (жалобы №23, №24,
+        // №26, 04.12.2026). Пока телефон в фоне или меняет сеть, браузер
+        // обрывает начатые запросы сам, а приходит это как api-unreachable.
+        // Поэтому такой обрыв сначала проверяем пробой /health/live: ответил
+        // — связь есть, жалоба была бы ложной. Таймаут пробы не ждёт: сервер
+        // ответил поздно, значит маршрут действительно медленный.
+        const connectionLost = !status && (code === 'api-unreachable' || !code);
+        if (connectionLost && typeof window.__wtConfirmOutage === 'function') window.__wtConfirmOutage(report);
+        else report();
       }
     } catch(e) {}
   }
   window.__wtLogRequest = __wtLogRequest;
 
-  // Отметки «когда страница скрылась / вернулась» ставим сразу при загрузке,
-  // а не при первом запросе: иначе уход в фон до первого запроса потерялся бы.
-  // Держим их на самой функции, чтобы __wtLogRequest оставался самодостаточным.
-  __wtLogRequest.hiddenAt = typeof document !== 'undefined' && document.hidden === true ? Date.now() : 0;
-  __wtLogRequest.resumedAt = 0;
-  try {
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden === true) { __wtLogRequest.hiddenAt = Date.now(); __wtLogRequest.resumedAt = 0; return; }
-      __wtLogRequest.hiddenAt = 0;
-      __wtLogRequest.resumedAt = Date.now();
-    });
-  } catch(e) { /* без события остаются проверки по document.hidden */ }
+  // Проба связи перед авто-жалобой «нет ответа». Дешёвый GET /health/live без
+  // токена: сервер отвечает «жив» и тогда местный обрыв запроса — не его сбой.
+  // Не ответил за четыре секунды или ответил ошибкой — недоступность настоящая,
+  // и жалоба уходит. Ошибка самой пробы тоже считается недоступностью: лучше
+  // лишняя жалоба о реальном сбое, чем молчание о нём.
+  const SERVER_PROBE_MS = 4000;
+  window.__wtConfirmOutage = function (report) {
+    let settled = false;
+    let timer = 0;
+    const done = alive => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      timer = 0;
+      if (alive) return;
+      try { report(); } catch (e) { /* автоловля не критична */ }
+    };
+    try {
+      const base = typeof nasApiBase === 'function' ? String(nasApiBase() || '') : '';
+      if (!base || typeof fetch !== 'function') { done(false); return; }
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      timer = setTimeout(() => {
+        try { if (controller) controller.abort(); } catch (e) { /* уже отменён */ }
+        done(false);
+      }, SERVER_PROBE_MS);
+      fetch(base + '/health/live', {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        ...(controller ? { signal: controller.signal } : {})
+      }).then(response => done(Boolean(response && response.ok)), () => done(false));
+    } catch (e) { done(false); }
+  };
 
   // Исключения JS и необработанные отказы обещаний: сначала строка в журнал
   // консоли (как раньше), затем авто-жалоба. Два разных вызова, потому что

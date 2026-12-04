@@ -345,11 +345,18 @@
       if (/\[авто\]/i.test(body)) return notSent('auto_report');
       if (source === 'js' && !/\b(?:Error|Exception|rejected|Uncaught)\b/i.test(body)) return notSent('not_exception');
       if (kind === 'net' && !(/(?:→|:|\s)(?:5\d\d|нет ответа|network|api-timeout)/i.test(body))) return notSent('not_server_error');
+      // Один класс сбоя — одна карточка (жалобы №23, №24, №26, 04.12.2026):
+      // «нет ответа» на разные адреса — это один и тот же отказ связи, а не
+      // три разных дефекта. Поэтому у такого сбоя заголовок постоянный, а
+      // адрес и код уходят в «что ожидалось»: подробности не теряются, но
+      // админка не получает по карточке на каждый URL.
+      const noAnswer = kind === 'net' && /→\s*нет ответа\s*$/i.test(body);
+      const message = noAnswer ? '[авто] net: нет ответа от сервера' : '[авто] ' + kind + ': ' + body;
       // Право 🐞 личное: без него сервер всё равно ответит отказом.
       if (!allowed()) return notSent('no_permission');
       if (root.navigator && root.navigator.onLine === false) return notSent('offline');
       if (autoSent >= AUTO_SESSION_MAX) return notSent('session_limit');
-      const mark = await autoFingerprint(kind, body);
+      const mark = await autoFingerprint(kind, noAnswer ? message : body);
       const marks = readAutoMarks();
       if (marks[mark] && Date.now() - marks[mark] < AUTO_TTL) return { status: 'already_sent' };
       // Отпечаток фиксируем ДО отправки: пока идёт запрос, второй такой же
@@ -363,8 +370,8 @@
         kind: 'error',
         screen: screen,
         screenTitle: screenTitle(screen),
-        message: '[авто] ' + kind + ': ' + body,
-        expected: '',
+        message: message,
+        expected: noAnswer ? 'Запрос: ' + body : '',
         tech: collectTech()
       };
       try {
@@ -829,7 +836,11 @@
       const fresh = counters.new;
       paintBadge(node, busy.length, fresh, stages);
       node.dataset.bugCounters = counters.new + ' · ' + counters.working + ' · ' + counters.waiting;
-      node.title = 'Новые: ' + counters.new + ' · В работе: ' + counters.working + ' · Ждут ответа: ' + counters.waiting;
+      // Число на кнопке и подпись должны говорить одно и то же: «в работе» —
+      // это задачи запущенных итераций (busy), а не счётчик статуса жалобы.
+      // Раньше подпись брала counters.working и показывала «В работе: 0» рядом
+      // с бейджем «3» (проверка tests/global/bug-auto-errors-browser.py).
+      node.title = 'Новые: ' + fresh + ' · В работе: ' + busy.length + ' · Ждут ответа: ' + counters.waiting;
       node.setAttribute('aria-label', node.title);
     } catch (error) {
       /* значок не критичен */
