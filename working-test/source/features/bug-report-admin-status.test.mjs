@@ -213,3 +213,26 @@ test('проверенная жалоба предлагает «Запусти�
   };
   assert.ok(admin.actionKinds(checked).includes('launch'), 'запуск в работу доступен');
 });
+
+test('пользовательский статус не раскрывает внутренние этапы службы', () => {
+  assert.equal(admin.userStatus({ status: 'new' }).label, 'Принято');
+  assert.equal(admin.userStatus({ status: 'checking' }).label, 'Разбираем');
+  assert.equal(admin.userStatus({ status: 'working' }).label, 'Исправляем');
+  assert.equal(admin.userStatus({ status: 'ready' }).label, 'Ждём решения');
+  assert.equal(admin.userStatus({ status: 'released' }).label, 'Выпускаем');
+  assert.equal(admin.userStatus({ status: 'archived' }).label, 'Закрыто');
+});
+
+test('верхняя строка центра обращений честно показывает свежесть сигнала', () => {
+  const fresh = admin.centerStatusHtml({
+    worker: {status: 'working', message: 'OpenCode разбирает обращения'},
+    events: [{at: Date.now() - 2 * 60 * 1000, title: 'Проверка начата'}]
+  });
+  assert.match(fresh, /OpenCode разбирает обращения/);
+  assert.match(fresh, /Последний сигнал/);
+  const stale = admin.centerStatusHtml({
+    worker: {status: 'working', message: 'OpenCode работает'},
+    events: [{at: Date.now() - 20 * 60 * 1000, title: 'Старый сигнал'}]
+  });
+  assert.match(stale, /нет свежего сигнала/);
+});

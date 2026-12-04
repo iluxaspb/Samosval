@@ -1122,6 +1122,35 @@
     };
   }
 
+  // Пользовательский слой статусов не повторяет внутренние этапы проверки,
+  // анализа и выпуска. Он короткий и одинаково понятен в списке и карточке.
+  function userStatus(report) {
+    const status = String(report && report.status || 'new');
+    if (isArchivedReport(report) || ['archived', 'fixed', 'rejected', 'duplicate'].includes(status)) {
+      return { key: 'closed', label: 'Закрыто' };
+    }
+    if (['ready', 'released'].includes(status)) {
+      return { key: status === 'ready' ? 'decision' : 'release', label: status === 'ready' ? 'Ждём решения' : 'Выпускаем' };
+    }
+    if (['analysis', 'working'].includes(status)) return { key: 'working', label: 'Исправляем' };
+    if (['checking', 'checked', 'mulling'].includes(status)) return { key: 'review', label: 'Разбираем' };
+    return { key: 'received', label: 'Принято' };
+  }
+
+  function centerStatusHtml(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const worker = opts.worker && typeof opts.worker === 'object' ? opts.worker : {};
+    const events = Array.isArray(opts.events) ? opts.events : [];
+    const last = events.filter(event => event && timeOf(event.at)).sort((a, b) => timeOf(b.at) - timeOf(a.at))[0];
+    const age = last ? Math.max(0, Math.round((Date.now() - timeOf(last.at)) / 60000)) : null;
+    const fresh = age !== null && age <= 10;
+    const message = String(worker.message || (worker.status === 'working' ? 'OpenCode работает' : 'Система ожидает работы'));
+    const signal = fresh ? 'Последний сигнал ' + age + ' мин назад' : 'нет свежего сигнала';
+    return '<section class="bug-center-status ' + (fresh ? 'is-fresh' : 'is-stale') + '" data-bug-center-status role="status" aria-live="polite">' +
+      '<div class="bug-center-status__title"><span class="bug-center-status__dot" aria-hidden="true"></span><b>Статус работы</b><span class="bug-center-status__signal">' + esc(signal) + '</span></div>' +
+      '<div class="bug-center-status__message">' + esc(message) + '</div></section>';
+  }
+
   // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
   // отмены». Номер и время дают владельцу привязку ко времени, а не к id.
   // Статус — отдельной меткой: цвет несёт смысл (окно отмены, готово), а сам
@@ -1818,7 +1847,7 @@
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
+      '<span class="bug-admin-status is-' + esc(status) + '" data-user-status="' + esc(userStatus(report).key) + '">' + esc(userStatus(report).label) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
       '</button>';
@@ -2247,6 +2276,7 @@
     if (!host || view !== 'dashboard') return;
     const worker = workerLine(data.worker);
     host.innerHTML = '<div class="bug-admin">' +
+      centerStatusHtml({ worker: data.worker, events: data.events }) +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       serviceHtml(service, { admin: isAdmin() }) +
       packHtml() +
@@ -2988,6 +3018,8 @@
     // первым текстом карточки, крупный итог «всё обработано» и строка
     // последнего события. Проверяются без DOM.
     statusLabel: statusLabel,
+    userStatus: userStatus,
+    centerStatusHtml: centerStatusHtml,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

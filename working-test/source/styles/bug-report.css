@@ -150,6 +150,22 @@ body.tabel-open .bug-report-fab {
 
 /* ===== Админский раздел «Жалобы» ===== */
 .bug-admin { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bug-center-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--success);
+  border-radius: 10px;
+  background: var(--card);
+}
+.bug-center-status.is-stale { border-left-color: var(--warning); }
+.bug-center-status__title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.bug-center-status__dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--success); }
+.bug-center-status.is-stale .bug-center-status__dot { background: var(--warning); }
+.bug-center-status__signal { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.bug-center-status__message { min-width: 0; color: var(--text); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .bug-admin-worker { font-size: 12px; line-height: 1.35; color: var(--success); }
 .bug-admin-worker.is-down { color: var(--danger); }
 .bug-admin-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
@@ -371,6 +387,11 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-fixed { color: var(--muted); }
 .bug-admin-status.is-rejected { color: var(--muted); }
 .bug-admin-status.is-duplicate { color: var(--muted); }
+.bug-admin-status[data-user-status="received"] { color: var(--warning); }
+.bug-admin-status[data-user-status="review"] { color: var(--primary); }
+.bug-admin-status[data-user-status="decision"] { color: var(--violet); }
+.bug-admin-status[data-user-status="release"] { color: var(--success); }
+.bug-admin-status[data-user-status="closed"] { color: var(--muted); }
 /* Сбой приложения (⚠️) в общем списке — не путать с жалобами людей. */
 .bug-admin-kind { font-size: 11px; font-weight: 600; color: var(--warning); }
 
@@ -924,6 +945,46 @@ body.tabel-open .bug-report-fab {
 .bug-pack__cancel:focus-visible,
 .bug-pack__release input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-pack .bug-admin-note.is-bad { color: var(--danger); }
+
+/* Мобильный центр обращений: целевой диапазон Samsung S25 Ultra 360–430 px.
+   Сетка не превращается в таблицу, а служебные подписи всегда переносятся. */
+@media (max-width: 430px) {
+  .bug-admin { gap: 8px; }
+  .bug-center-status { padding: 9px 10px; }
+  .bug-center-status__title { align-items: flex-start; flex-wrap: wrap; }
+  .bug-center-status__signal { flex: 1 1 100%; margin-left: 14px; }
+  .bug-admin-bar { align-items: stretch; }
+  .bug-admin-bar > .btn { min-height: 48px; }
+  .bug-admin-counts { gap: 5px; }
+  .bug-admin-count { flex: 1 1 calc(50% - 5px); min-height: 34px; }
+  .bug-admin-filter { align-items: center; flex-wrap: nowrap; }
+  .bug-admin-filter > span { flex: 0 0 auto; }
+  .bug-admin-select { min-height: 34px; width: 100%; }
+  .bug-admin-item__head { min-height: 64px; padding: 10px 9px; gap: 5px; align-items: flex-start; }
+  .bug-admin-item__text { flex-basis: 100%; line-height: 1.35; }
+  .bug-admin-actions .btn,
+  .bug-bulk__actions .btn,
+  .bug-pack__actions .btn { min-height: 48px; }
+  .bug-admin-actions { gap: 6px; }
+  .bug-admin-actions .btn { flex: 1 1 140px; }
+  .bug-dash-block__head { min-height: 56px; }
+  .bug-dash-block__rows { overflow: hidden; }
+  .bug-admin-batch__head { min-height: 56px; }
+  .bug-events-list { gap: 5px; }
+  .bug-event { padding: 8px; }
+  .bug-event__head { flex-wrap: wrap; gap: 4px 7px; }
+  .bug-event__title { flex-basis: calc(100% - 48px); }
+  .bug-event__kind { margin-left: 0; }
+}
+
+@media (max-width: 360px) {
+  .bug-admin-count { flex-basis: 100%; }
+  .bug-admin-item__head { padding-inline: 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bug-report-fab, .bug-admin * { transition: none !important; animation: none !important; }
+}
 
 /* Жалобы №6, №9, №10 (04.12.2026): в архиве первым читается итог работ,
    сводка крупно говорит «всё обработано», а строка «Ход работы сейчас»
