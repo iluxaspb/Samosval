@@ -137,7 +137,11 @@
 
   const DASH_STATUS_GROUPS = Object.freeze({
     action: ['ready'],
-    queue: ['new', 'mulling', 'checking', 'checked'],
+    queue: ['new', 'mulling', 'checking'],
+    // «Проверено» — не разбор, а готовность к запуску (жалобы №23–26,
+    // 04.12.2026): у такой жалобы доступна кнопка «Запустить», и держать её
+    // в разделе разбора значит прятать от владельца готовую работу.
+    verified: ['checked'],
     working: ['analysis', 'working'],
     done: ['released']
   });
@@ -216,7 +220,7 @@
     // Шум/карантин — отдельная полка, а не «другая открытая» жалоба. Записи с
     // archived_at исключаются из пользовательских групп, даже если status ещё
     // живой: дата закрытия — авторитетный признак архива.
-    const result = { action: [], queue: [], working: [], done: [], other: [], noise: [] };
+    const result = { action: [], queue: [], verified: [], working: [], done: [], other: [], noise: [] };
     for (const report of Array.isArray(reports) ? reports : []) {
       const status = String(report && report.status || '');
       if (isArchivedReport(report)) continue;
@@ -2049,6 +2053,7 @@
     const definitions = [
       ['action', 'Нужно ваше решение', 'ready'],
       ['queue', 'Ждут разбора', 'new'],
+      ['verified', 'Проверено — можно запустить', 'checked'],
       ['working', 'В работе', 'working'],
       ['done', 'Ждут выпуска', 'released'],
       ['other', 'Другие открытые', 'all']

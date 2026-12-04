@@ -98,13 +98,16 @@ test('finishPlan: published без галочки не делает жалобу
 // берёт работающая служба пачек: без заявки она смотрит запрос выпуска.
 import {publishRequestDue, publishTitle, runPass} from './bug-pack.mjs';
 
-function packPool({run = null, publish = null, paused = false, lease = null} = {}) {
+function packPool({run = null, publish = null, paused = false, lease = null, reports = []} = {}) {
   const calls = [];
   return {
     calls,
     async query(sql, params = []) {
       calls.push({sql, params});
       if (sql.includes('FROM bug_runs')) return {rows: run ? [run] : [], rowCount: run ? 1 : 0};
+      if (sql.includes('FROM bug_reports b') && sql.includes('report_id=ANY')) {
+        return {rows: reports, rowCount: reports.length};
+      }
       if (sql.includes('FROM bug_service_state')) return {rows: [{paused, note: null}], rowCount: 1};
       if (sql.includes('FROM bug_task_lease')) return {rows: lease ? [lease] : [], rowCount: lease ? 1 : 0};
       if (sql.includes("(b.decision->'publish'->>'requested')='true'")) {
@@ -228,4 +231,37 @@ test('push о версии: выпущено — версия в заголов�
   await notifyPackResult(pool, 'ws', {eventKey: 'pack:r2', published: false, version: '1.17.54', count: 2});
   assert.equal(calls[1][2], 'Версия 1.17.54 ждёт вашего подтверждения');
   assert.match(calls[1][3], /нажмите «Выпустить»/);
+});
+
+// Жалобы №20–22 (04.12.2026): владелец нажал «Выпустить», а следом «Запустить»
+// для других проверенных жалоб. Заявка пачки видела занятый выпуском слот и
+// возвращала busy, поэтому результат выпуска никто не забирал: слот оставался
+// занятым, а жалобы висели «выпускается» и «ждут выпуска».
+test('выпуск, занявший слот, доводится раньше очереди пачки', async () => {
+  const pool = packPool({
+    run: {run_id: 'run_q', status: 'queued', report_ids: ['r1'], release_after: true},
+    reports: [{report_id: 'r1', status: 'checked'}],
+    publish: releaseRequest({work_state: 'running', work_session_id: 'ses_pub'}),
+    lease: {
+      workspace_id: 'ws', kind: 'publish', report_ids: ['r_pub'], state: 'running',
+      session_id: 'ses_pub', fencing_token: 7,
+    },
+  });
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.notEqual(result.state, 'busy', 'занятый выпуском слот не должен прятать его итог');
+  assert.equal(result.reportId, 'bug_' + 'a'.repeat(32), 'проход занялся именно выпуском');
+});
+
+test('чужая работа по-прежнему держит очередь пачки', async () => {
+  const pool = packPool({
+    run: {run_id: 'run_q', status: 'queued', report_ids: ['r1'], release_after: true},
+    reports: [{report_id: 'r1', status: 'checked'}],
+    lease: {
+      workspace_id: 'ws', kind: 'pack', report_ids: ['r1'], state: 'running',
+      session_id: 'ses_pack', fencing_token: 3,
+    },
+  });
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'busy');
+  assert.equal(result.runId, 'run_q');
 });

@@ -211,7 +211,8 @@ test('сводка раскладывает жалобы по пользоват
   ]);
   const ids = list => list.map(item => item.report_id).join(',');
   assert.equal(ids(split.action), 'a');
-  assert.equal(ids(split.queue), 'b,c,d,e');
+  assert.equal(ids(split.queue), 'b,c,e');
+  assert.equal(ids(split.verified), 'd', 'проверенное — отдельно от разбора');
   assert.equal(ids(split.working), 'f,g');
   assert.equal(ids(split.done), 'h');
   assert.equal(ids(split.other), 'j');

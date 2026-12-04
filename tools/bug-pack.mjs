@@ -459,6 +459,15 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   const run = await readRun(pool, workspace);
   if (!run) return runPublishPass(pool, workspace, {dry, api});
 
+  // Выпуск, занявший слот, доводим первым (жалобы №20–22, 04.12.2026). Иначе
+  // заявка пачки видит занятый слот и возвращает busy, результат выпуска никто
+  // не забирает: слот не освобождается, а очередь ждёт вечно.
+  const activeLease = await readTaskLease(pool, workspace);
+  if (activeLease && activeLease.kind === 'publish' && isLeaseActive(activeLease)) {
+    const published = await runPublishPass(pool, workspace, {dry, api});
+    if (published.state !== 'idle') return published;
+  }
+
   const reports = await readPackReports(pool, workspace, run.report_ids);
   // Пауза службы: заявка ждёт, сессия не поднимается. Уже идущую сессию
   // доводим — пауза останавливает новую работу, а не начатую.

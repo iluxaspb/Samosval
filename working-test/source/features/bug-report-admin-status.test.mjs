@@ -186,3 +186,30 @@ test('сводка показывает итерации и статистику
   assert.match(html, /bug-admin-stats/, 'статистика видна в сводке');
   assert.match(html, /Все жалобы и фильтры/, 'полный список — фильтр сводки, а не второй центр');
 });
+
+// Жалобы №23–26 (04.12.2026): проверенная жалоба — это «можно запустить», а не
+// «ждёт разбора». Владелец видел проверенные заявки в разделе разбора и не
+// понимал, что с ними уже можно работать.
+test('проверенная жалоба лежит в «Проверено — можно запустить», а не в разборе', () => {
+  const checked = {
+    ...published(), report_id: 'bug_' + 'c'.repeat(32), number: 23, status: 'checked',
+    archived_at: null, archived_reason: null, archive_note: null,
+    work_state: 'idle', decision: {},
+  };
+  const fresh = {
+    ...checked, report_id: 'bug_' + 'd'.repeat(32), number: 25, status: 'new',
+  };
+  const html = admin.dashboardHtml([checked, fresh], {checked: 1, new: 1}, {total: 2}, {admin: true});
+  assert.match(html, /Проверено — можно запустить<\/span><span class="bug-dash-block__count">1/,
+    'проверенная жалоба стоит в своём разделе');
+  assert.match(html, /Ждут разбора<\/span><span class="bug-dash-block__count">1/,
+    'в разборе осталась только новая жалоба');
+});
+
+test('проверенная жалоба предлагает «Запустить», а не только разбор', () => {
+  const checked = {
+    ...published(), report_id: 'bug_' + 'c'.repeat(32), number: 23, status: 'checked',
+    archived_at: null, decision: {}, work_state: 'idle',
+  };
+  assert.ok(admin.actionKinds(checked).includes('launch'), 'запуск в работу доступен');
+});
