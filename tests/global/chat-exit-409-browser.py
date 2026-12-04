@@ -269,15 +269,16 @@ def main():
         message = errors[0]
         assert 'история ревизий' in message, 'причина не объяснена: ' + message
         assert '409' not in message and 'api-http' not in message, 'технический код в тексте: ' + message
-        page.evaluate("""(text) => {
-          const box = document.createElement('div');
-          box.className = 'toast';
-          box.id = 'qaPurgeToast';
-          box.textContent = text;
-          box.style.cssText = 'position:fixed;left:8px;right:8px;top:120px;z-index:99999;'
-            + 'background:#7f1d1d;color:#fff;padding:12px;border-radius:10px;font:14px sans-serif';
-          document.body.appendChild(box);
-        }""", message)
+        # Показываем этот же текст настоящим окном приложения — так его увидит
+        # человек, и снимок доказывает не только строку в переменной.
+        page.evaluate("(text) => window.showError(text)", message)
+        page.wait_for_timeout(400)
+        shown = page.evaluate("""() => {
+          const node = document.getElementById('errorPanel')
+            || document.querySelector('.pcm-card, .modal-content, .toast');
+          return node ? node.innerText : document.body.innerText.slice(0, 400);
+        }""")
+        assert 'история ревизий' in shown, 'окно приложения не показало причину: ' + shown[:200]
         page.screenshot(path=str(EVIDENCE / 'trash-409.png'))
         print('OK   409 корзины: «%s»' % message)
 
