@@ -261,7 +261,14 @@ def main():
         page.wait_for_selector('.bug-report-form')
         assert page.locator('[data-bug-message]').is_visible(), 'поле «Что не так?» не видно'
         assert page.locator('[data-bug-expected]').count() == 0, 'поле «Что вы ожидали?» осталось в окне'
-        assert page.locator('[data-bug-tech]').is_checked(), 'галочка техданных не включена по умолчанию'
+        # Жалоба №47 (04.12.2026): галочки техданных больше нет — они уходят
+        # всегда. Вместо неё «Скриншот» и «Указать на объект», а второй
+        # «Отмены» внизу нет: окно закрывает верхняя «Закрыть».
+        assert page.locator('[data-bug-tech]').count() == 0, 'галочка техданных осталась в окне'
+        assert page.locator('[data-bug-shot]').is_visible(), 'нет кнопки «Скриншот»'
+        assert page.locator('[data-bug-mark]').is_visible(), 'нет кнопки «Указать на объект»'
+        assert page.locator('.bug-report-actions [data-bug-cancel]').count() == 0, \
+            'внизу осталась вторая кнопка «Отмена»'
         assert page.locator('.bug-report-head [data-bug-cancel]').inner_text().strip() == 'Закрыть', \
             'сверху нет кнопки «Закрыть»'
         assert page.locator('.bug-report-actions [data-bug-send]').inner_text().strip() == 'Отправить', \

@@ -127,6 +127,69 @@ body.tabel-open .bug-report-fab {
 }
 .bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
 .bug-report-tech input { width: 18px; height: 18px; accent-color: var(--primary); }
+/* Жалоба №47 (04.12.2026): две быстрые кнопки вместо галочки техданных и
+   второй «Отмены». Кнопки маленькие: окно остаётся компактным. */
+.bug-report-shotbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.bug-report-shotbar .btn { flex: 0 0 auto; min-height: 34px; padding: 0 10px; font-size: 12px; }
+.bug-report-shot-preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.bug-report-shot-preview[hidden] { display: none !important; }
+.bug-report-shot-preview img {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.bug-report-shot-note { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); }
+.bug-report-shot-remove {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* Разметка снимка пальцем: снимок на весь экран, сверху «Готово»/«Отмена».
+   Слой выше окна жалобы (10070), иначе рисовать было бы негде. */
+.bug-report-mark {
+  position: fixed;
+  inset: 0;
+  z-index: 10080;
+  display: flex;
+  flex-direction: column;
+  background: rgba(2, 6, 23, 0.94);
+}
+.bug-report-mark__bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.bug-report-mark__hint { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--muted); }
+.bug-report-mark__canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  touch-action: none;
+  cursor: crosshair;
+}
 .bug-report-hint { font-size: 11px; line-height: 1.35; color: var(--muted); }
 /* Внизу две маленькие кнопки справа, а не полоса во всю ширину окна.
    У администратора кнопок три (добавилась «Жалобы»), поэтому строка умеет
@@ -372,8 +435,11 @@ body.tabel-open .bug-report-fab {
 /* Путь работы по жалобе (решение владельца 02.12.2026): каждая стадия своим
    цветом, чтобы в списке было видно, где что стоит, не раскрывая карточку. */
 /* Жалоба №45 (04.12.2026): «обдумывается» — тоже рабочая стадия, поэтому у
-   неё свой цвет и такая же обводка прогресса, как у «на анализе» и «в работе». */
-.bug-admin-status.is-mulling { color: var(--violet); }
+   неё такая же обводка прогресса, как у «на анализе» и «в работе».
+   Жалоба №48 (04.12.2026): цвет — нейтральный цвет темы (в тёмной теме почти
+   белый, в светлой — тёмный), а не фиолетовый: рядом стоит фиолетовая метка
+   «предложение», и два фиолетовых рядом сливались. */
+.bug-admin-status.is-mulling { color: var(--text); }
 .bug-admin-status.is-analysis { color: var(--primary); border-style: dashed; }
 .bug-admin-status.is-working { color: var(--warning); }
 .bug-admin-status.is-ready { color: var(--danger); }
@@ -382,6 +448,7 @@ body.tabel-open .bug-report-fab {
    обводка прогресса — видно, что дело движется, не раскрывая карточку.
    Кольцо рисует псевдоэлемент вращающимся градиентом; сама рамка статуса
    становится прозрачной, чтобы не спорить с обводкой. */
+.bug-admin-status.is-checking,
 .bug-admin-status.is-analysis,
 .bug-admin-status.is-working,
 .bug-admin-status.is-mulling {
@@ -392,6 +459,7 @@ body.tabel-open .bug-report-fab {
   position: relative;
   border-color: transparent;
 }
+.bug-admin-status.is-checking::after,
 .bug-admin-status.is-analysis::after,
 .bug-admin-status.is-working::after,
 .bug-admin-status.is-mulling::after {
@@ -413,11 +481,46 @@ body.tabel-open .bug-report-fab {
    в сторону от текста. */
 @property --bug-status-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 @keyframes bug-status-spin { to { --bug-status-angle: 360deg; } }
-/* «Уменьшить движение»: обводка остаётся видимой, но не вращается. */
+/* Жалоба №50 (04.12.2026): два разных состояния нельзя путать.
+   Работа идёт — ободок крутится (выше). Нужен шаг владельца («новая»,
+   «проверена», «ждёт решения», «ждёт выпуска») — ободок плавно пульсирует:
+   он зовёт нажать кнопку, а не сообщает о движении. Пульсация — прозрачность
+   и лёгкое расширение кольца, без прыжков текста. */
+.bug-admin-status.is-new,
+.bug-admin-status.is-checked,
+.bug-admin-status.is-ready,
+.bug-admin-status.is-released {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+.bug-admin-status.is-new::before,
+.bug-admin-status.is-checked::before,
+.bug-admin-status.is-ready::before,
+.bug-admin-status.is-released::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid currentColor;
+  pointer-events: none;
+  animation: bug-status-pulse 1.6s ease-in-out infinite;
+}
+@keyframes bug-status-pulse {
+  0%, 100% { opacity: 0.18; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.06); }
+}
+/* «Уменьшить движение»: обводка остаётся видимой, но не вращается и не
+   пульсирует — ровное кольцо. */
 @media (prefers-reduced-motion: reduce) {
+  .bug-admin-status.is-checking::after,
   .bug-admin-status.is-analysis::after,
   .bug-admin-status.is-working::after,
   .bug-admin-status.is-mulling::after { animation: none; }
+  .bug-admin-status.is-new::before,
+  .bug-admin-status.is-checked::before,
+  .bug-admin-status.is-ready::before,
+  .bug-admin-status.is-released::before { animation: none; opacity: 0.5; }
 }
 .bug-admin-status.is-archived { color: var(--muted); }
 .bug-admin-status.is-fixed { color: var(--muted); }
@@ -460,6 +563,18 @@ body.tabel-open .bug-report-fab {
 .bug-admin-meta { color: var(--muted); font-size: 11px; }
 .bug-admin-text { white-space: pre-wrap; word-break: break-word; }
 .bug-admin-tech { font-size: 11px; line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+/* Скриншот жалобы (№47): картинка на всю ширину карточки, но не выше 220 px —
+   список остаётся списком, а не галереей. */
+.bug-admin-shot { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; color: var(--text); }
+.bug-admin-shot img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
 /* Жалоба №39 (04.12.2026): техника не мешает читать карточку — она свёрнута
    под «Подробнее» и раскрывается нажатием. */
 .bug-admin-more { border-top: 1px solid var(--border); padding-top: 4px; }
@@ -1192,3 +1307,46 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 .bug-release-alert__text b { font-size: 15px; line-height: 1.2; }
 .bug-release-alert__text span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .bug-release-alert__go { flex: 0 0 auto; }
+
+/* Откат тестовой версии (жалоба №50, 04.12.2026): кнопка в самом низу сводки
+   и окно «Прошлые версии» с историей. Окно использует стили release-dialog,
+   поэтому здесь только строки версий. */
+.bug-rollback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.bug-rollback__state { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.bug-rollback-dialog .release-body { max-height: 70vh; overflow-y: auto; }
+.bug-rollback-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.bug-rollback-item:last-of-type { border-bottom: 0; }
+.bug-rollback-item__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bug-rollback-item__head b { font-size: 14px; color: var(--text); }
+.bug-rollback-item__date { font-size: 11px; color: var(--muted); }
+.bug-rollback-item__now {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--success);
+  border: 1px solid var(--success);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.bug-rollback-item__head .btn { margin-left: auto; }
+.bug-rollback-item__title { font-size: 12px; line-height: 1.4; color: var(--text); }
+.bug-rollback-item ul { margin: 2px 0 0 16px; padding: 0; }
+.bug-rollback-item li { font-size: 11px; line-height: 1.45; color: var(--muted); }

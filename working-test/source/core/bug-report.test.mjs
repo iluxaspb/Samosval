@@ -138,17 +138,20 @@ test('окно ошибки шлёт ту же жалобу с kind=error и б�
 });
 
 // Жалоба №12 (решение владельца 02.12.2026): окно «Сообщить об ошибке» должно
-// быть маленьким, в одну строчку, с одним чекбоксом техданных, кнопкой
-// «Закрыть» сверху и маленькими «Отмена»/«Отправить» внизу. Поля «Что вы
-// ожидали?» больше нет: в договоре оно осталось только у сервера и уходит
-// пустым. Окно двигается за заголовок, чтобы, пока рассказываешь, видеть экран.
-test('окно жалобы компактное: одна строка, чекбокс, «Закрыть» сверху', () => {
+// быть маленьким, в одну строчку, с кнопкой «Закрыть» сверху и маленькой
+// «Отправить» внизу. Жалоба №47 (04.12.2026): галочки техданных и второй
+// кнопки «Отмена» больше нет, зато есть «Скриншот» и «Указать на объект».
+// Поля «Что вы ожидали?» тоже нет: в договоре оно осталось только у сервера и
+// уходит пустым. Окно двигается за заголовок, чтобы видеть экран.
+test('окно жалобы компактное: одна строка, «Закрыть» сверху, скриншот', () => {
   assert.match(reportSource, /data-bug-message/, 'поле «Что вы делали и что пошло не так» осталось');
   assert.doesNotMatch(reportSource, /data-bug-expected/, 'поля «Что вы ожидали?» больше нет');
   assert.doesNotMatch(reportSource, /Как должно было быть/, 'подсказки второго поля больше нет');
-  assert.match(reportSource, /data-bug-tech checked> Приложить технические данные/, 'один чекбокс техданных');
+  assert.doesNotMatch(reportSource, /data-bug-tech/, 'галочки техданных больше нет — они всегда с жалобой');
   assert.match(reportSource, /data-bug-cancel>Закрыть</, 'кнопка «Закрыть» сверху');
-  assert.match(reportSource, /data-bug-cancel>Отмена</, 'кнопка «Отмена» внизу');
+  assert.doesNotMatch(reportSource, /data-bug-cancel>Отмена</, 'второй кнопки «Отмена» внизу нет');
+  assert.match(reportSource, /data-bug-shot=/, 'кнопка «Скриншот»');
+  assert.match(reportSource, /data-bug-mark=/, 'кнопка «Указать на объект»');
   assert.match(reportSource, /data-bug-send>Отправить</, 'кнопка «Отправить» внизу');
   // Ожидание остаётся в теле жалобы (договор п. 5): в окне поля нет, уходит пусто.
   assert.match(reportSource, /expected: expected,/, 'поле expected по-прежнему в теле жалобы');
@@ -1238,4 +1241,51 @@ test('сводка: числа идут первыми, напоминание �
     { total: 2, archived: 0, waiting: 1, awaitingRelease: 1 });
   assert.ok(html.indexOf('data-bug-summary') < html.indexOf('bug-release-alert'),
     'сводка чисел стоит вплотную к кнопкам запуска');
+});
+
+// ---------- жалоба №47: окно без лишних галочек, со скриншотом ----------
+
+test('№47: техданные прикладываются всегда — галочки «Приложить технические данные» больше нет', () => {
+  assert.doesNotMatch(reportSource, /data-bug-tech/, 'галочка техданных убрана из окна');
+  // Отправка не спрашивает галочку: технические данные собираются всегда.
+  assert.match(reportSource, /tech:\s*collectTech\(\)/, 'техданные уходят с каждой жалобой');
+  assert.doesNotMatch(reportSource, /techNode\s*&&\s*techNode\.checked/, 'условия «приложить или нет» больше нет');
+});
+
+test('№47: внизу окна нет второй кнопки «Отмена» — закрывает верхняя «Закрыть»', () => {
+  const actions = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource);
+  assert.ok(actions, 'разметка окна найдена');
+  assert.doesNotMatch(actions[1], /data-bug-cancel>Отмена/, 'кнопки «Отмена» в нижнем ряду нет');
+  assert.match(actions[1], /data-bug-cancel>Закрыть/, 'верхняя кнопка «Закрыть» осталась');
+});
+
+test('№47: в окне есть «Скриншот» и «Указать на объект»', () => {
+  assert.match(reportSource, /data-bug-shot/, 'кнопка скриншота');
+  assert.match(reportSource, /data-bug-mark/, 'кнопка «Указать на объект»');
+  assert.match(reportSource, /Скриншот/, 'подпись кнопки скриншота');
+  assert.match(reportSource, /Указать на объект/, 'подпись кнопки разметки');
+});
+
+test('№47: скриншот принимается только как картинка и не раздувает тело жалобы', () => {
+  const allowed = report.SamosvalBugReport.shotAllowed;
+  assert.equal(typeof allowed, 'function', 'есть проверка скриншота');
+  const small = 'data:image/jpeg;base64,' + 'A'.repeat(2000);
+  assert.equal(allowed(small), true, 'маленький JPEG принимается');
+  assert.equal(allowed('data:image/png;base64,' + 'A'.repeat(2000)), true, 'PNG тоже принимается');
+  assert.equal(allowed('data:text/html;base64,PHNjcmlwdD4='), false, 'не картинка — отказ');
+  assert.equal(allowed('javascript:alert(1)'), false, 'скрипт вместо картинки — отказ');
+  assert.equal(allowed('data:image/jpeg;base64,' + 'A'.repeat(40000)), false, 'слишком большая картинка — отказ');
+  assert.equal(allowed(''), false, 'пустое значение — отказ');
+});
+
+test('№47: в карточке админки скриншот виден картинкой', () => {
+  const shot = 'data:image/jpeg;base64,' + 'A'.repeat(1200);
+  const reportOne = {
+    report_id: 'bug_' + 'e'.repeat(32), number: 47, status: 'new', message: 'Кнопка не работает',
+    author_name: 'Илья', author_role: 'admin', screen: 'admin', created_at: Date.parse('2026-12-04T12:00:00+03:00'),
+    tech: {version: '1.17.67', build: 'abc', screen: 'admin', role: 'admin', console: [], net: [], shot}
+  };
+  const html = admin.SamosvalBugAdmin.itemHtml(reportOne, true);
+  assert.match(html, /<img[^>]+src="data:image\/jpeg;base64,/, 'скриншот показан картинкой');
+  assert.match(html, /Скриншот/, 'у картинки есть подпись');
 });

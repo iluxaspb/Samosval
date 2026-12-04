@@ -215,3 +215,20 @@ test('операции плана адресуются пунктом, а не �
   assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.drop',itemId:ITEM}),{code:'invalid-bug-operation'});
   assert.throws(()=>normalizeBugOperation({id:'op_1',type:'plan.drop',itemId:ITEM,note:'   '}),{code:'invalid-bug-operation'});
 });
+
+// Жалоба №47 (04.12.2026): к жалобе прикладывается скриншот — только картинка
+// data URL и не больше 20 КБ. Всё остальное (javascript:, чужой адрес, гигантская
+// строка) — отказ, а не «сохраним как есть»: админка ставит это в src картинки.
+test('скриншот жалобы: картинка data URL принимается, скрипт и перебор — нет',()=>{
+  const shot='data:image/jpeg;base64,'+'A'.repeat(2000);
+  const bug=normalizeBugReport(report({tech:{version:'1.17.67',shot,shotNote:'обведено вручную'}}));
+  assert.equal(bug.tech.shot,shot);
+  assert.equal(bug.tech.shotNote,'обведено вручную');
+  assert.equal(normalizeBugReport(report({tech:{shot:'data:image/png;base64,'+'A'.repeat(100)}})).tech.shot,
+    'data:image/png;base64,'+'A'.repeat(100));
+  assert.throws(()=>normalizeBugReport(report({tech:{shot:'javascript:alert(1)'}})),{code:'invalid-bug-report'});
+  assert.throws(()=>normalizeBugReport(report({tech:{shot:'data:text/html;base64,PHNjcmlwdD4='}})),{code:'invalid-bug-report'});
+  assert.throws(()=>normalizeBugReport(report({tech:{shot:'data:image/jpeg;base64,'+'A'.repeat(21000)}})),{code:'invalid-bug-report'});
+  // Пустой снимок — это «без снимка», а не ошибка.
+  assert.equal(normalizeBugReport(report({tech:{shot:''}})).tech.shot,undefined);
+});

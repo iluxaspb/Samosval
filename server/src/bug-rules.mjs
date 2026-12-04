@@ -241,6 +241,16 @@ function normalizeTech(value){
   out.console=normalizeConsole(value.console);
   out.net=normalizeNet(value.net);
   if(map(value.context))out.context=value.context;
+  // Скриншот жалобы (жалоба №47, 04.12.2026): только картинка data URL и не
+  // больше 20 КБ — тело всей жалобы ограничено 32 КБ. Строку проверяем целиком,
+  // чтобы в src на стороне админки не попал javascript: или чужой адрес.
+  if(value.shot!==undefined&&value.shot!==null&&value.shot!==''){
+    if(typeof value.shot!=='string'||value.shot.length>20*1024||
+      !/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(value.shot))throw fail('invalid-bug-report');
+    out.shot=value.shot;
+    const note=text(value.shotNote,60);
+    if(note)out.shotNote=note;
+  }
   return out;
 }
 export function normalizeBugReport(input){

@@ -20,6 +20,10 @@
   const QUEUE_MAX = 20;
   const MESSAGE_MIN = 5;
   const MESSAGE_MAX = 4000;
+  // Скриншот жалобы (жалоба №47, 04.12.2026): картинка уходит вместе с
+  // техданными. Тело жалобы — 32 КБ, поэтому снимок держим до 18 КБ: иначе
+  // текст жалобы и журнал уже не помещались бы в один запрос.
+  const SHOT_MAX = 18 * 1024;
   // Предел поля «ожидание» остался в договоре с сервером (п. 1): самого поля в
   // окне больше нет (жалоба №12), оно уходит пустым.
   const EXPECTED_MAX = 2000;
@@ -58,9 +62,15 @@
   const NET_LINE = /^([A-Z]+)\s+(\S+)\s+→\s+(нет ответа|\d+)\s+·\s+(\d+)\s*мс/;
 
   // Окно жалобы — маленькая плавающая карточка (жалоба №12, решение владельца
-  // 02.12.2026): заголовок с «Закрыть», одно поле в одну строку, один чекбокс
-  // техданных и две маленькие кнопки внизу. Поля «Что вы ожидали?» больше нет:
-  // в договоре с сервером оно осталось и уходит пустым.
+  // 02.12.2026): заголовок с «Закрыть», одно поле в одну строку и две
+  // маленькие кнопки внизу. Поля «Что вы ожидали?» больше нет: в договоре с
+  // сервером оно осталось и уходит пустым.
+  //
+  // Жалоба №47 (04.12.2026): технические данные прикладываются всегда, поэтому
+  // галочки «Приложить технические данные» больше нет. Второй кнопки «Отмена»
+  // тоже нет — окно закрывает верхняя «Закрыть». Вместо них две быстрые
+  // кнопки: «Скриншот» снимает текущий экран без окна, «Указать на объект»
+  // даёт обвести нужное место пальцем.
   //
   // Вторая галочка — «Это не жалоба, а план на будущее» (договор, раздел 9).
   // Она не открывает второе окно: то же поле, только подсказка и заголовок
@@ -73,12 +83,19 @@
     '<textarea class="form-control bug-report-message" data-bug-message rows="1" maxlength="' + MESSAGE_MAX + '"',
     ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-plan> Это не жалоба, а план на будущее</label>',
-    '<label class="bug-report-tech"><input type="checkbox" data-bug-tech checked> Приложить технические данные</label>',
+    '<div class="bug-report-shotbar">',
+    '<button type="button" class="btn btn-secondary btn-small" data-bug-shot="1">📷 Скриншот</button>',
+    '<button type="button" class="btn btn-secondary btn-small" data-bug-mark="1">✏️ Указать на объект</button>',
+    '</div>',
+    '<div class="bug-report-shot-preview" data-bug-shot-preview hidden>',
+    '<img data-bug-shot-img alt="Скриншот жалобы">',
+    '<span class="bug-report-shot-note" data-bug-shot-note></span>',
+    '<button type="button" class="bug-report-shot-remove" data-bug-shot-remove="1" aria-label="Убрать скриншот">×</button>',
+    '</div>',
     '<div class="bug-report-actions">',
     // «Жалобы» — только администратору (задача 2026-12-02, часть 4): из окна
     // жалобы сразу в раздел «Жалобы» админки, без поиска вкладки.
     '<button type="button" class="btn btn-secondary" data-bug-admin hidden>Жалобы</button>',
-    '<button type="button" class="btn btn-secondary" data-bug-cancel>Отмена</button>',
     '<button type="button" class="btn btn-quick" data-bug-send>Отправить</button>',
     '</div>',
     '</form>'
@@ -99,6 +116,11 @@
   // Бейдж на 🐞: таймер и защита от наложения запросов.
   let badgeTimer = null;
   let badgeBusy = false;
+  // Скриншот жалобы (жалоба №47): data URL картинки, подпись и защита от
+  // второго снимка, пока первый готовится.
+  let shot = '';
+  let shotNote = '';
+  let capturing = false;
 
   // ===================== мелкие помощники =====================
 
@@ -227,6 +249,202 @@
       net: netTail(),
       context: contextInfo()
     };
+  }
+
+  // ===================== скриншот жалобы (№47) =====================
+
+  // Принимаем только картинку и только до 18 КБ. Это не косметика: тело
+  // жалобы целиком ограничено 32 КБ, а текст и журнал тоже занимают место.
+  function shotAllowed(value) {
+    if (typeof value !== 'string' || !value || value.length > SHOT_MAX) return false;
+    return /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+  }
+
+  // Снимок экрана через html2pdf: он уже загружен в оболочке и умеет отрисовать
+  // страницу в canvas. Окно жалобы на время снимка прячем — владелец просил
+  // «скриншот текущего экрана без открытого окна».
+  async function captureCanvas() {
+    const factory = root.html2pdf;
+    if (typeof factory !== 'function') return null;
+    const width = Math.max(1, Number(root.innerWidth) || 360);
+    const height = Math.max(1, Number(root.innerHeight) || 640);
+    const previous = dialog ? dialog.style.visibility : '';
+    if (dialog && dialog.open) dialog.style.visibility = 'hidden';
+    try {
+      const worker = factory().set({
+        margin: 0,
+        pagebreak: {mode: []},
+        html2canvas: {
+          scale: 1,
+          useCORS: true,
+          logging: false,
+          backgroundColor: root.getComputedStyle(document.body).backgroundColor || '#0f172a',
+          width: width,
+          height: height,
+          windowWidth: width,
+          windowHeight: height,
+          scrollX: 0,
+          scrollY: 0
+        }
+      }).from(document.body).toContainer();
+      const canvas = await worker.toCanvas().get('canvas');
+      return canvas && canvas.width ? canvas : null;
+    } catch (error) {
+      return null;
+    } finally {
+      if (dialog) dialog.style.visibility = previous;
+    }
+  }
+
+  // Из canvas — JPEG нужного размера. Ширину и качество уменьшаем, пока
+  // картинка не влезет в SHOT_MAX. Так снимок 393 px весит около 10–12 КБ.
+  function shotFromCanvas(canvas) {
+    if (!canvas || !canvas.width) return '';
+    const widths = [420, 360, 300, 240];
+    const qualities = [0.6, 0.5, 0.42, 0.34];
+    for (const width of widths) {
+      const scale = Math.min(1, width / canvas.width);
+      const out = document.createElement('canvas');
+      out.width = Math.max(1, Math.round(canvas.width * scale));
+      out.height = Math.max(1, Math.round(canvas.height * scale));
+      const ctx = out.getContext('2d');
+      if (!ctx) return '';
+      ctx.drawImage(canvas, 0, 0, out.width, out.height);
+      for (const quality of qualities) {
+        const url = out.toDataURL('image/jpeg', quality);
+        if (shotAllowed(url)) return url;
+      }
+    }
+    return '';
+  }
+
+  // «Указать на объект»: тот же снимок, но поверх него можно обвести место
+  // пальцем. Рисуем прямо на копии снимка и возвращаем готовую картинку.
+  function annotate(base) {
+    return new Promise(resolve => {
+      const layer = document.createElement('div');
+      layer.className = 'bug-report-mark';
+      layer.setAttribute('role', 'dialog');
+      layer.setAttribute('aria-label', 'Обведите объект пальцем');
+      const bar = document.createElement('div');
+      bar.className = 'bug-report-mark__bar';
+      const hint = document.createElement('span');
+      hint.className = 'bug-report-mark__hint';
+      hint.textContent = 'Обведите объект пальцем';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn btn-secondary btn-small';
+      cancel.textContent = 'Отмена';
+      const done = document.createElement('button');
+      done.type = 'button';
+      done.className = 'btn btn-quick btn-small';
+      done.textContent = 'Готово';
+      bar.append(hint, cancel, done);
+      const canvas = document.createElement('canvas');
+      canvas.width = base.width;
+      canvas.height = base.height;
+      canvas.className = 'bug-report-mark__canvas';
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.drawImage(base, 0, 0);
+      layer.append(bar, canvas);
+      document.body.append(layer);
+
+      let drawing = false;
+      let last = null;
+      const point = event => {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        return {
+          x: (event.clientX - rect.left) * canvas.width / rect.width,
+          y: (event.clientY - rect.top) * canvas.height / rect.height
+        };
+      };
+      const stroke = (from, to) => {
+        if (!ctx) return;
+        ctx.strokeStyle = '#ff3b30';
+        ctx.lineWidth = Math.max(3, Math.round(canvas.width / 130));
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+      };
+      const down = event => {
+        const at = point(event);
+        if (!at) return;
+        drawing = true;
+        last = at;
+        try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* без захвата тоже рисует */ }
+        event.preventDefault();
+      };
+      const move = event => {
+        if (!drawing) return;
+        const at = point(event);
+        if (!at) return;
+        stroke(last, at);
+        last = at;
+        event.preventDefault();
+      };
+      const up = () => { drawing = false; last = null; };
+      canvas.addEventListener('pointerdown', down);
+      canvas.addEventListener('pointermove', move);
+      canvas.addEventListener('pointerup', up);
+      canvas.addEventListener('pointercancel', up);
+
+      const finish = result => {
+        layer.remove();
+        resolve(result);
+      };
+      cancel.addEventListener('click', () => finish(''));
+      done.addEventListener('click', () => finish(shotFromCanvas(canvas)));
+      canvas.focus?.();
+    });
+  }
+
+  function paintShotPreview() {
+    const box = field('[data-bug-shot-preview]');
+    if (!box) return;
+    const image = field('[data-bug-shot-img]');
+    const note = field('[data-bug-shot-note]');
+    if (shot) {
+      if (image) image.src = shot;
+      if (note) note.textContent = shotNote;
+      box.hidden = false;
+    } else {
+      if (image) image.removeAttribute('src');
+      if (note) note.textContent = '';
+      box.hidden = true;
+    }
+  }
+
+  function setShot(dataUrl, note) {
+    shot = shotAllowed(dataUrl) ? dataUrl : '';
+    shotNote = shot ? String(note || '') : '';
+    paintShotPreview();
+  }
+
+  function clearShot() {
+    shot = '';
+    shotNote = '';
+    paintShotPreview();
+  }
+
+  async function takeShot(mark) {
+    if (capturing || !dialog) return;
+    capturing = true;
+    const buttons = dialog.querySelectorAll('[data-bug-shot],[data-bug-mark]');
+    buttons.forEach(node => { node.disabled = true; });
+    try {
+      const base = await captureCanvas();
+      if (!base) { fail('Скриншот на этом устройстве недоступен'); return; }
+      const dataUrl = mark ? await annotate(base) : shotFromCanvas(base);
+      if (!dataUrl) { fail('Не удалось подготовить скриншот'); return; }
+      setShot(dataUrl, mark ? 'обведено вручную' : 'снимок экрана');
+    } finally {
+      capturing = false;
+      buttons.forEach(node => { node.disabled = false; });
+    }
   }
 
   // ===================== идентификатор и очередь =====================
@@ -486,7 +704,10 @@
     const steps = [
       () => { body.tech.console = body.tech.console.slice(-10); body.tech.net = body.tech.net.slice(-5); },
       () => { body.tech.console = []; body.tech.net = []; },
-      () => { body.expected = String(body.expected || '').slice(0, 500); }
+      () => { body.expected = String(body.expected || '').slice(0, 500); },
+      // Скриншот снимаем последним: без него жалоба остаётся понятной по
+      // тексту, а без текста она бессмысленна.
+      () => { delete body.tech.shot; delete body.tech.shotNote; }
     ];
     for (const step of steps) {
       if (JSON.stringify(body).length <= BODY_LIMIT) break;
@@ -587,6 +808,9 @@
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
       if (target.closest('[data-bug-send]')) { void submit(); return; }
+      if (target.closest('[data-bug-shot]')) { void takeShot(false); return; }
+      if (target.closest('[data-bug-mark]')) { void takeShot(true); return; }
+      if (target.closest('[data-bug-shot-remove]')) { clearShot(); return; }
       if (target.closest('[data-bug-admin]')) { openAdminBugs(); return; }
       if (target.closest('[data-bug-cancel]')) { dialog.close(); return; }
     });
@@ -645,7 +869,6 @@
     }
     reportId = newReportId();
     const message = field('[data-bug-message]');
-    const tech = field('[data-bug-tech]');
     // Галочка плана сбрасывается: новое окно всегда начинает с жалобы.
     const plan = field('[data-bug-plan]');
     // «Жалобы» видит только администратор: остальным эта кнопка не нужна и
@@ -653,8 +876,9 @@
     const adminButton = field('[data-bug-admin]');
     if (adminButton) adminButton.hidden = !isAdminNow();
     if (message) message.value = '';
-    if (tech) tech.checked = true;
     if (plan) plan.checked = false;
+    // Скриншот прошлой жалобы не переносится в новую.
+    clearShot();
     syncPlanMode(false);
     if (typeof dialog.show === 'function') { try { dialog.show(); } catch (error) { dialog.setAttribute('open', ''); } }
     else dialog.setAttribute('open', '');
@@ -665,7 +889,6 @@
   async function submit() {
     if (sending) return;
     const messageNode = field('[data-bug-message]');
-    const techNode = field('[data-bug-tech]');
     const planNode = field('[data-bug-plan]');
     const isPlan = !!(planNode && planNode.checked);
     const message = String(messageNode && messageNode.value || '').trim();
@@ -677,6 +900,13 @@
       return;
     }
     if (message.length > MESSAGE_MAX) { fail('Слишком длинный текст жалобы'); return; }
+    // Технические данные прикладываются всегда (жалоба №47): галочки больше
+    // нет. Скриншот — необязательная картинка рядом с ними.
+    const tech = collectTech();
+    if (shotAllowed(shot)) {
+      tech.shot = shot;
+      if (shotNote) tech.shotNote = shotNote;
+    }
     const payload = {
       reportId: reportId || newReportId(),
       // Пожелание уходит своим видом: в списке жалоб его не будет, а план в
@@ -686,7 +916,7 @@
       screenTitle: '',
       message: message,
       expected: expected,
-      tech: techNode && techNode.checked === false ? {} : collectTech()
+      tech: tech
     };
     payload.screenTitle = screenTitle(payload.screen);
     sending = true;
@@ -962,6 +1192,8 @@
     // планом (без журнала и запросов) и подтверждается «План №N добавлен».
     fitBody: fitBody,
     sentText: sentText,
+    // Скриншот жалобы (№47): проверка картинки и ограничение размера.
+    shotAllowed: shotAllowed,
     // Автоловля (часть 1) и бейдж (часть 4): по ним проверяются ограничители —
     // дедупликация по отпечатку, лимит за сессию и число на кнопке.
     autoReport: autoReport,
