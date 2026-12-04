@@ -232,8 +232,16 @@ def main():
         reload()
 
         # 1. Три жалобы одной группы — одна карточка, и в шапке честно видно состав.
-        heads = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-admin-item__head'))
-                                             .map(e => e.textContent.replace(/\\s+/g, ' ').trim())""")
+        # Жалобы №36–37 (04.12.2026): номер и метки стоят в верхней полосе
+        # карточки, поэтому шапку читаем вместе с ней.
+        heads = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-admin-item'))
+                                             .map(item => {
+                                               const top = item.querySelector('.bug-admin-item__top');
+                                               const head = item.querySelector('.bug-admin-item__head');
+                                               return ((top ? top.textContent : '') + ' ' +
+                                                       (head ? head.textContent : ''))
+                                                 .replace(/\\s+/g, ' ').trim();
+                                             })""")
         group_head = next((line for line in heads if 'вместе с' in line), '')
         assert group_head, 'ни одна шапка не помечена группой: ' + repr(heads)
         assert '№2' in group_head, 'шапка группы обязана вестись ведущей №2: ' + group_head

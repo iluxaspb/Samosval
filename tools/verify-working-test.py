@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.62'
+REQUIRED_VERSION = '1.17.63'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -526,6 +526,12 @@ ALLOWED_NEW_FILES = {
     'working-test/source/styles/bug-report.css',
     'working-test/source/features/bug-report-admin.js',
     'working-test/source/features/bug-report-admin-status.test.mjs',
+    # 1.17.63 (жалобы №35–40, 04.12.2026): верх админки компактнее — итог и ход
+    # работы внутри блока запуска, метки сверху карточки, чекбокс внутри неё,
+    # спойлер «Подробнее» и прокручиваемые плитки.
+    'working-test/source/features/bug-report-admin-compact.test.mjs',
+    # Жалоба №40: ряд разделов админки стал одной прокручиваемой строкой.
+    'working-test/source/features/admin-compact.js',
     'working-test/source/features/release-history.js',
     'working-test/source/features/working-test-release.js',
     'working-test/source/shell.html',

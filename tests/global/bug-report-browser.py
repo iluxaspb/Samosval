@@ -409,6 +409,18 @@ def main():
         assert page.locator('[data-bug-summary]').count() == 1, 'числа сводки — один блок'
         assert page.locator('.bug-dash-chips .bug-dash-chip').count() >= 9, 'все счётчики в одном блоке'
         assert page.locator('[data-bug-category="plan"]').count() == 1, 'план недоступен из сводки'
+        # Жалобы №35 и №38 (04.12.2026): «Ход работы сейчас» живёт в верхнем
+        # блоке запуска, а не отдельной строкой ниже.
+        live = page.locator('.bug-pack .bug-pack__live')
+        assert live.count() == 1, 'строки «Ход работы сейчас» нет в блоке запуска'
+        assert 'Ход работы сейчас' in live.inner_text(), live.inner_text()
+        assert page.locator('.bug-dash-live').count() == 0, 'строка хода работы дублируется ниже'
+        # Жалоба №40 (04.12.2026): плитки сводки идут одной прокручиваемой строкой.
+        chips_style = page.evaluate("""() => {
+          const s = getComputedStyle(document.querySelector('.bug-dash-chips'));
+          return [s.flexWrap, s.overflowX];
+        }""")
+        assert chips_style == ['nowrap', 'auto'], chips_style
         page.screenshot(path=str(SHOTS / 'bug-dashboard-summary.png'), full_page=True)
         print('OK   сводка: счётчики 6/4/2/2 в одном блоке, секции 1/2/0/1/1/0, шум 1, '
               '«в работе сейчас: 5», плашка «Ждут выпуска: 2» с кнопкой')
@@ -422,23 +434,34 @@ def main():
         page.wait_for_selector('.bug-dashboard')
         print('OK   «План на будущее» открывается из сводки и возвращает в неё')
 
-        # 5.1. Жалоба №34 (04.12.2026): карточка раскрывается прямо в сводке,
-        # без второго экрана. В заголовке — номер, цветной статус, дата, метка.
+        # 5.1. Жалобы №34, №36, №37, №39 (04.12.2026): карточка раскрывается
+        # прямо в сводке. Метки категории и статуса — сверху карточки, чекбокс
+        # выбора — внутри неё рядом с номером, техника — под «Подробнее».
         head = page.locator('[data-bug-toggle="%s"]' % REPORT['report_id'])
         assert head.count() == 1, 'карточки жалобы нет в сводке'
-        head_text = head.inner_text()
-        assert '№7' in head_text and 'ждёт решения' in head_text, head_text
-        assert 'критическая ошибка' in head_text, 'нет метки категории в карточке'
+        parts = page.evaluate("""(id) => {
+          const head = document.querySelector('[data-bug-toggle="' + id + '"]');
+          const card = head.closest('.bug-admin-item');
+          const top = card.querySelector('.bug-admin-item__top');
+          return {head: (top ? top.innerText + ' ' : '') + head.innerText,
+                  top: top ? top.innerText : '',
+                  select: card.querySelectorAll('.bug-admin-item__top [data-bug-select]').length,
+                  outer: card.querySelectorAll('.bug-dash-item--card').length};
+        }""", REPORT['report_id'])
+        assert '№7' in parts['head'], parts['head']
+        assert 'ждёт решения' in parts['top'], parts['top']
+        assert 'критическая ошибка' in parts['top'], 'нет метки категории в верхней полосе'
+        assert parts['select'] == 1, 'чекбокс выбора не внутри карточки'
+        assert parts['outer'] == 0, 'карточка всё ещё за внешней обёрткой выбора'
         head.click()
         page.wait_for_selector('.bug-admin-item__body')
         assert page.locator('.bug-dashboard').count() == 1, 'открылся второй экран вместо карточки'
-        text = page.locator('#bugAdminRoot').inner_text()
-        assert 'Проверка работает' in text, text[:300]
-        assert 'Иван Петров' in text and 'Пётр Админов' in text, 'нет автора и пригласившего'
-        assert 'Нажал «Погрузку»' in text, 'нет текста жалобы'
-        assert 'подтверждается' in text, 'нет вердикта'
-        assert 'критическая ошибка' in text, 'нет метки категории'
-        print('OK   карточка жалобы раскрывается в сводке, второй экран не открывается')
+        body = page.locator('.bug-admin-item__body').inner_text()
+        assert 'Иван Петров' in body and 'Пётр Админов' in body, 'нет автора и пригласившего'
+        assert 'Нажал «Погрузку»' in body, 'нет текста жалобы'
+        assert body.index('Вердикт проверки') < body.index('Нажал «Погрузку»'), 'оригинал выше вердикта'
+        assert page.locator('details.bug-admin-more > summary').inner_text() == 'Подробнее'
+        print('OK   карточка раскрывается в сводке: метки сверху, чекбокс внутри, техника под «Подробнее»')
         # Полный список с фильтрами остаётся отдельной кнопкой.
         page.click('[data-dash-list]')
         page.wait_for_selector('[data-bug-category="critical"]')
@@ -452,6 +475,10 @@ def main():
         assert any('category=critical' in url for url in gets), gets[-3:]
         print('OK   полный список открывается кнопкой; категории: фильтр, category=critical')
         page.wait_for_timeout(300)
+        # Жалоба №39 (04.12.2026): шаги и техника спрятаны под «Подробнее» —
+        # раскрываем спойлер, как это сделает владелец.
+        page.locator('details.bug-admin-more > summary').first.click()
+        page.wait_for_timeout(100)
         details = page.locator('#bugAdminRoot').inner_text()
         assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'
         assert 'Проверить блокировку' in details, 'нет следующего шага'

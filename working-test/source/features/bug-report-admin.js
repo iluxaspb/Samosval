@@ -664,10 +664,21 @@
       : '';
     return '<div class="bug-pack" data-bug-pack>' +
       '<div class="bug-pack__head">' +
-      '<span class="bug-pack__count" data-bug-pack-count>Готовы к работе: ' + ready + ' ' + reportsWord(ready) + '</span>' +
+      // Жалоба №35 (04.12.2026): итог «всё обработано» — заголовок самого
+      // верхнего блока, а не отдельная карточка ниже. Число готовых и итог не
+      // спорят друг с другом: когда всё обработано, готовых быть не может.
+      (opts.allDone === true
+        ? '<span class="bug-pack__count is-clear" data-bug-pack-count>' +
+          '<b>Все жалобы обработаны</b>' +
+          '<span>0 текущих · выполненные заявки в архиве</span></span>'
+        : '<span class="bug-pack__count" data-bug-pack-count>Готовы к работе: ' + ready + ' ' + reportsWord(ready) + '</span>') +
       (status ? '<span class="bug-pack__state" data-bug-pack-state>' + esc(status) + '</span>' : '') +
       '</div>' +
       serviceRow +
+      // Жалоба №38 (04.12.2026): «Ход работы сейчас» — тоже в верхнем блоке,
+      // одной строкой. Длинный текст уезжает бегущей строкой, высота блока
+      // остаётся прежней.
+      (Array.isArray(opts.live) ? packLiveHtml(opts.live) : '') +
       (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
       (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
       '<label class="bug-pack__release"><input type="checkbox" data-bug-pack-release="1"' +
@@ -688,8 +699,9 @@
       '</div>';
   }
 
-  function packHtml() {
-    return packHtmlFor(pack, isAdmin(), { service: service });
+  function packHtml(extra) {
+    const opts = extra && typeof extra === 'object' ? extra : {};
+    return packHtmlFor(pack, isAdmin(), Object.assign({ service: service }, opts));
   }
 
   // Отправка заявки: одно нажатие — одна заявка. Подтверждение говорит, будет
@@ -1837,7 +1849,7 @@
       (rows.length ? '<div>' + esc(rows.join('\n')) + '</div>' : '') + restore + '</div>';
   }
 
-  function itemHtml(report, forceOpen) {
+  function itemHtml(report, forceOpen, selectable) {
     const id = reportIdOf(report);
     const status = String(report.status || 'new');
     const isOpen = forceOpen === true || expanded.has(id);
@@ -1859,33 +1871,51 @@
     const others = group
       ? group.members.filter(member => member.number !== Number(report.number)).map(member => '№' + member.number)
       : [];
+    // Жалобы №36 и №37 (04.12.2026): категория и статус — цветной полосой
+    // сверху карточки, а чекбокс массового выбора — там же рядом с номером.
+    // Раньше чекбокс стоял отдельной колонкой снаружи и сужал карточку.
+    const badges =
+      (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
+        esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
+      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>';
+    const selectHtml = selectable === true && id
+      ? '<label class="bug-dash-select" title="Выбрать жалобу">' +
+        '<input type="checkbox" data-bug-select="' + esc(id) + '"' + (selected.has(id) ? ' checked' : '') +
+        ' aria-label="' + esc('Выбрать жалобу ' + (number ? '№' + number : id)) + '">' +
+        '</label>'
+      : '';
+    // Чекбокс стоит вплотную к номеру жалобы: «☐ №35 · баг · ждёт решения».
+    // Верхняя полоса есть у каждой карточки: номер, метки и выбор всегда сверху,
+    // чтобы список читался одинаково (жалобы №36, №37).
+    const topBadges = '<div class="bug-admin-item__top">' + selectHtml + numberHtml +
+      '<div class="bug-admin-item__badges">' + badges + '</div></div>';
     const head =
       '<button type="button" class="bug-admin-item__head" data-bug-toggle="' + esc(id) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' +
-      numberHtml +
       (others.length ? '<span class="bug-admin-group">· вместе с ' + esc(others.join(', ')) + '</span>' : '') +
       // Сбой приложения (кнопка «Отправить разработчику») помечаем ⚠️, чтобы
       // не путать с жалобами людей (договор п. 1.1).
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
-      (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
-        esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
       '</button>';
-    if (!isOpen) return '<div class="bug-admin-item">' + head + '</div>';
+    if (!isOpen) return '<div class="bug-admin-item">' + topBadges + head + '</div>';
     const author = String(report.author_name || '—') + (report.author_role ? ' (' + report.author_role + ')' : '');
     const referrer = report.referrer_name ? ' · привёл: ' + report.referrer_name : '';
-    // У группы сначала все тексты участников и один общий вердикт, потом —
-    // отличные отдельные вердикты. У одиночной жалобы порядок прежний.
+    // Жалоба №39 (04.12.2026): сначала вердикт проверки, потом оригинальный
+    // текст. Шаги, выпуск и решение — ниже: они нужны для разбора, а не для
+    // первого взгляда. У группы — общий вердикт, затем тексты участников.
     const main = group
-      ? groupMembersHtml(group) + groupVerdictHtml(group) + memberVerdictsHtml(group) +
+      ? groupVerdictHtml(group) + memberVerdictsHtml(group) + groupMembersHtml(group) +
         workStepsHtml(report) + publishHtml(report) + candidateHtml(report) + decisionHtml(report)
-      : ownerQuestionHtml(report) + verdictHtml(report) + workStepsHtml(report) + publishHtml(report) +
-        candidateHtml(report) + decisionHtml(report) +
+      : ownerQuestionHtml(report) + verdictHtml(report) +
         '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
         '<div class="bug-admin-text">' + esc(message) + '</div>' +
         (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
-        notesHtml(report);
+        notesHtml(report) +
+        workStepsHtml(report) + publishHtml(report) + candidateHtml(report) + decisionHtml(report);
+    // Жалоба №39: техническая информация не мешает читать карточку — она
+    // свёрнута под «Подробнее» и раскрывается нажатием.
+    const more = techHtml(report) || stepsHtml(report) || valueHtml(report) || report.duplicate_of;
     const body =
       '<div class="bug-admin-item__body">' +
       outcomeHtml(report) +
@@ -1893,12 +1923,16 @@
       quarantineHtml(report) +
       main +
       actionsHtml(report, id, group) +
-      '<div class="bug-admin-tech">' + techHtml(report) + '</div>' +
-      stepsHtml(report) +
-      valueHtml(report) +
-      (report.duplicate_of ? '<div class="bug-admin-meta">Дубль: ' + esc(report.duplicate_of) + '</div>' : '') +
+      (more
+        ? '<details class="bug-admin-more"><summary>Подробнее</summary>' +
+          '<div class="bug-admin-tech">' + techHtml(report) + '</div>' +
+          stepsHtml(report) +
+          valueHtml(report) +
+          (report.duplicate_of ? '<div class="bug-admin-meta">Дубль: ' + esc(report.duplicate_of) + '</div>' : '') +
+          '</details>'
+        : '') +
       '</div>';
-    return '<div class="bug-admin-item">' + head + body + '</div>';
+    return '<div class="bug-admin-item">' + topBadges + head + body + '</div>';
   }
 
   function statTile(label, value) {
@@ -1966,22 +2000,10 @@
   // Жалоба №34 (04.12.2026): в сводке та же карточка, что и в полном списке —
   // номер, цветной статус, дата, метка баг/предложение, вердикт. Клик по
   // заголовку раскрывает её на месте: второго экрана для одной жалобы нет.
+  // Жалоба №37: чекбокс массового выбора встроен внутрь карточки, поэтому она
+  // больше не сужается отдельной колонкой.
   function dashboardCard(report, selectable) {
-    const card = itemHtml(report);
-    // Массовый выбор (Task 7): только рабочие секции и только администратору.
-    // Чекбокс стоит отдельно от заголовка, иначе нажатие одновременно выбирало
-    // бы жалобу и раскрывало карточку.
-    const id = reportIdOf(report);
-    if (!selectable || !id) return card;
-    const number = reportNumber(report);
-    const checked = selected.has(id) ? ' checked' : '';
-    const aria = 'Выбрать жалобу ' + (number ? '№' + number : id);
-    return '<div class="bug-dash-item bug-dash-item--card">' +
-      '<label class="bug-dash-select">' +
-      '<input type="checkbox" data-bug-select="' + esc(id) + '"' + checked +
-      ' aria-label="' + esc(aria) + '">' +
-      '<span class="bug-dash-select__box" aria-hidden="true"></span>' +
-      '</label>' + card + '</div>';
+    return itemHtml(report, false, selectable === true);
   }
 
   // Плитка счётчика. null — «—», а не 0: сервер ещё не отдал число.
@@ -2088,18 +2110,34 @@
   // Строка состояния «что происходит сейчас» (жалоба №9). Показывает последнее
   // по времени событие службы простыми словами: время и краткое описание.
   // Это не дубль ленты «Ход работы», а её свежая строка прямо в сводке.
-  function liveHtml(events) {
+  // Текст последнего события службы. Один источник для строки в сводке и
+  // строки в верхнем блоке запуска (жалоба №38).
+  function liveText(events) {
     const list = Array.isArray(events) ? events : [];
     const last = list
       .filter(event => event && event.title)
       .sort((a, b) => timeOf(b.at) - timeOf(a.at))[0] || null;
-    const text = last
+    return last
       ? '<b>' + hhmm(timeOf(last.at)) + '</b> · ' + esc(String(last.title)) +
         (last.detail ? ' — ' + esc(String(last.detail)) : '')
       : 'Пока событий нет';
+  }
+
+  // Строка «Ход работы сейчас» в верхнем блоке запуска. Внутренняя обёртка
+  // нужна бегущей строке: при нехватке места она сдвигается, а не ломает
+  // высоту блока.
+  function packLiveHtml(events) {
+    return '<div class="bug-pack__live">' +
+      '<span class="bug-pack__live-label">Ход работы сейчас</span>' +
+      '<span class="bug-pack__live-text" data-bug-live>' +
+      '<span class="bug-pack__live-inner">' + liveText(events) + '</span>' +
+      '</span></div>';
+  }
+
+  function liveHtml(events) {
     return '<div class="bug-dash-live" aria-live="polite">' +
       '<span class="bug-dash-live__label">Ход работы сейчас</span>' +
-      '<span class="bug-dash-live__text" data-bug-live>' + text + '</span>' +
+      '<span class="bug-dash-live__text" data-bug-live>' + liveText(events) + '</span>' +
       '</div>';
   }
 
@@ -2127,6 +2165,20 @@
         ? '<button type="button" class="btn btn-primary btn-small bug-release-alert__go" data-bug-release-all="1">Выпустить · ' + readyCount + '</button>'
         : '') +
       '</section>';
+  }
+
+  // Сколько жалоб сейчас в работе (без архива) и известно ли это число.
+  // Один источник для сводки и верхнего блока запуска: «Все жалобы обработаны»
+  // нельзя показывать, когда сервер не отдал статистику (жалоба №35).
+  function activeInfo(stats, counts) {
+    const s = stats && typeof stats === 'object' ? stats : {};
+    const c = counts && typeof counts === 'object' ? counts : {};
+    const archived = Number(c.archive) || Number(s.archived) || 0;
+    const known = Number.isFinite(Number(s.total)) || Boolean(counts && Object.keys(counts).length);
+    const active = Number.isFinite(Number(s.total))
+      ? Math.max(0, Number(s.total) - archived)
+      : null;
+    return { known: known, active: active, allDone: known && active === 0 };
   }
 
   function dashboardHtml(reports, counts, stats, options) {
@@ -2210,11 +2262,14 @@
       // плитки статистики, ссылки) с повторяющимися числами.
       summaryHtml(counters, stats, counts, opts.plan || plan, total) +
       releaseAlertHtml(stats, counts, groups, opts.admin) +
-      liveHtml(opts.events) +
-      (activeKnown && active === 0
-        ? '<div class="bug-dash-clear" role="status"><b>Все жалобы обработаны</b>' +
-          '<span>0 текущих · выполненные заявки в архиве</span></div>'
-        : '') +
+      // Жалобы №35 и №38 (04.12.2026): когда верхний блок запуска уже
+      // показывает «Ход работы сейчас» и «Все жалобы обработаны», сводка их
+      // не повторяет. Без блока запуска (не админ) они остаются здесь.
+      (opts.liveInPack === true ? '' : liveHtml(opts.events)) +
+      (opts.liveInPack === true || !activeKnown || active !== 0
+        ? ''
+        : '<div class="bug-dash-clear" role="status"><b>Все жалобы обработаны</b>' +
+          '<span>0 текущих · выполненные заявки в архиве</span></div>') +
       (opts.admin === true ? bulkBarHtml(opts.selected) : '') +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
       // Итерации и статистика жили только в старом списке: владелец видел две
@@ -2324,9 +2379,10 @@
     if (!host || view !== 'dashboard') return;
     const worker = workerLine(data.worker);
     // Жалоба №29 (04.12.2026): запуск, «Ход работы» и квадратик Play/Пауза —
-    // один блок. Без блока запуска (не админ или сервер не умеет заявки)
-    // остаются прежняя строка службы и отдельная кнопка «Ход работы».
-    const packBlock = packHtml();
+    // один блок. Жалобы №35 и №38: итог «всё обработано» и строка «Ход работы
+    // сейчас» живут в этом же верхнем блоке.
+    const info = activeInfo(data.stats, data.counts);
+    const packBlock = packHtml({ live: data.events, allDone: info.allDone });
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       (packBlock || serviceHtml(service, { admin: isAdmin() })) +
@@ -2339,9 +2395,30 @@
         pending: data.pending,
         plan: plan,
         selected: [...selected],
-        admin: isAdmin()
+        admin: isAdmin(),
+        liveInPack: Boolean(packBlock)
       }) + '</div>';
+    markLiveMarquee(host);
     bind(host);
+  }
+
+  // Бегущая строка «Хода работы» (жалоба №38): включаем прокрутку только когда
+  // текст шире места. Так короткое событие стоит спокойно, а длинное видно
+  // целиком и не растягивает верхний блок.
+  function markLiveMarquee(host) {
+    try {
+      host.querySelectorAll('[data-bug-live]').forEach(node => {
+        const inner = node.firstElementChild || node;
+        const shift = inner.scrollWidth - node.clientWidth;
+        if (shift > 2) {
+          node.classList.add('is-scrolling');
+          node.style.setProperty('--shift', shift + 'px');
+        } else {
+          node.classList.remove('is-scrolling');
+          node.style.removeProperty('--shift');
+        }
+      });
+    } catch (error) { /* прокрутка не критична */ }
   }
 
   function paint() {

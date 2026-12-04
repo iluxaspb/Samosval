@@ -341,13 +341,21 @@ body.tabel-open .bug-report-fab {
   border-radius: 10px;
   overflow: hidden;
 }
+.bug-admin-item__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px 0;
+}
+.bug-admin-item__badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .bug-admin-item__head {
   width: 100%;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 10px;
+  padding: 6px 10px 10px;
   border: 0;
   background: none;
   color: var(--text);
@@ -408,6 +416,22 @@ body.tabel-open .bug-report-fab {
 .bug-admin-meta { color: var(--muted); font-size: 11px; }
 .bug-admin-text { white-space: pre-wrap; word-break: break-word; }
 .bug-admin-tech { font-size: 11px; line-height: 1.45; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+/* Жалоба №39 (04.12.2026): техника не мешает читать карточку — она свёрнута
+   под «Подробнее» и раскрывается нажатием. */
+.bug-admin-more { border-top: 1px solid var(--border); padding-top: 4px; }
+.bug-admin-more > summary {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bug-admin-more[open] > summary { margin-bottom: 4px; }
+.bug-admin-more .bug-admin-tech,
+.bug-admin-more .bug-admin-steps,
+.bug-admin-more .bug-admin-meta { margin-top: 4px; }
 .bug-admin-steps { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.45; color: var(--muted); }
 .bug-admin-steps .is-bad { color: var(--danger); }
 .bug-admin-verdict {
@@ -482,7 +506,16 @@ body.tabel-open .bug-report-fab {
 }
 .bug-admin-decision { white-space: pre-wrap; }
 .bug-admin-hint { font-size: 11px; color: var(--muted); }
-.bug-admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bug-admin-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Жалоба №39 (04.12.2026): кнопки карточки — аккуратные и компактные. Цель
+   нажатия остаётся не меньше 34 px, чтобы палец не промахивался. */
+.bug-admin-actions .btn {
+  min-height: 34px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.2;
+}
 .bug-admin-editor {
   display: flex;
   flex-direction: column;
@@ -688,19 +721,33 @@ body.tabel-open .bug-report-fab {
 .bug-dash-summary {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
   border-radius: 8px;
   background: var(--card);
 }
-.bug-dash-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+/* Жалоба №40 (04.12.2026): верх админки компактнее. Плитки чисел не
+   раздувают страницу на несколько строк — они идут одной строкой и
+   прокручиваются влево-вправо. */
+.bug-dash-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px 6px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
 .bug-dash-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
+  flex: 0 0 auto;
   max-width: 100%;
   min-height: 24px;
   padding: 2px 7px;
@@ -801,18 +848,20 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
    по верхнему краю, карточка занимает всю оставшуюся ширину. */
 .bug-dash-item--card { align-items: flex-start; }
 .bug-dash-item--card .bug-admin-item { flex: 1 1 auto; min-width: 0; }
+/* Жалоба №37 (04.12.2026): чекбокс стоит внутри карточки рядом с номером.
+   Он небольшой и не отнимает у карточки отдельную колонку шириной 44 px. */
 .bug-dash-select {
   display: flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 28px;
+  min-height: 28px;
   cursor: pointer;
 }
 .bug-dash-select input {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   margin: 0;
   cursor: pointer;
 }
@@ -953,6 +1002,11 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 }
 .bug-pack__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
 .bug-pack__count { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+/* Жалоба №35 (04.12.2026): когда все жалобы обработаны, итог встаёт на место
+   строки «Готовы к работе» — одним заголовком, без второй карточки. */
+.bug-pack__count.is-clear { display: flex; flex-direction: column; gap: 1px; font-weight: 400; }
+.bug-pack__count.is-clear b { font-size: 14px; line-height: 1.2; color: var(--success); }
+.bug-pack__count.is-clear span { font-size: 11px; color: var(--muted); font-weight: 400; }
 .bug-pack__state { flex: 1 1 100%; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .bug-pack__release {
   display: flex;
@@ -988,6 +1042,31 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 .bug-pack__service { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .bug-pack__service-text { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .bug-pack__hint { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+/* Жалобы №35 и №38 (04.12.2026): «Все жалобы обработаны» и «Ход работы
+   сейчас» — внутри верхнего блока запуска, одной компактной строкой. Длинный
+   текст хода работы уезжает бегущей строкой, а не растягивает блок. */
+.bug-pack__live {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.bug-pack__live-label { flex: 0 0 auto; font-weight: 700; color: var(--text); }
+.bug-pack__live-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.bug-pack__live-inner { display: inline-block; }
+.bug-pack__live-text.is-scrolling .bug-pack__live-inner {
+  animation: bug-pack-shift 9s linear infinite alternate;
+}
+@keyframes bug-pack-shift {
+  from { transform: translateX(0); }
+  to { transform: translateX(calc(-1 * var(--shift, 0px))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bug-pack__live-text.is-scrolling .bug-pack__live-inner { animation: none; }
+}
 .bug-pack__run:focus-visible,
 .bug-pack__events:focus-visible,
 .bug-pack__pause:focus-visible,

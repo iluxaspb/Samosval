@@ -139,9 +139,10 @@ def main():
         page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2")
         page.wait_for_timeout(300)
 
-        # 1. Обе метки стоят в шапке одной карточки — ровно так, как видел владелец.
-        head = page.locator('.bug-admin-item__head', has_text='№8')
-        colors = head.evaluate("""node => {
+        # 1. Обе метки стоят в верхней полосе одной карточки — ровно так, как
+        # видел владелец. Жалоба №36 (04.12.2026): метки вынесены наверх.
+        card = page.locator('.bug-admin-item', has_text='№8').first
+        colors = card.evaluate("""node => {
           const pick = selector => {
             const el = node.querySelector(selector);
             if (!el) return null;
@@ -177,13 +178,13 @@ def main():
               % (theme['violet'], theme['primary']))
 
         # 3. Критичная ошибка осталась красной: развели только «предложение».
-        critical = page.locator('.bug-admin-item__head', has_text='№9') \
+        critical = page.locator('.bug-admin-item', has_text='№9').first \
             .evaluate("node => getComputedStyle(node.querySelector('.bug-admin-category.is-critical')).color")
         assert critical == 'rgb(239, 68, 68)', critical
         assert critical != category['color'], critical
         print('OK   критичная ошибка по-прежнему красная: %s' % critical)
 
-        head.screenshot(path=str(SHOTS / 'bug-admin-category-colors.png'))
+        card.screenshot(path=str(SHOTS / 'bug-admin-category-colors.png'))
 
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'горизонтальная прокрутка 393×852'
         assert not errors, 'ошибки страницы: ' + '; '.join(errors[:3])
