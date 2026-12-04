@@ -222,3 +222,14 @@
 - Договор `docs/bug-report-20261201.md` §1.1/§1.2/§6, `docs/opyt-oshibok.md`
   §143, запись истории `1.17.49` обновлены.
 - Кандидат пересобран: build `ad95c09bf588a6a0`, 160 assets.
+
+## Выпуск (04.12.2026, 07:05–07:25)
+
+Владелец: «публикуй тогда в релиз». Тестовая линия `1.17.49` выпущена.
+
+- Ветка `release/working-test`: коммит `6ebbbdf1`, отправлен в GitHub.
+- CI `working-test-browser-acceptance` на этом коммите — зелёный.
+- Тестовая база `samosval_test_clean`: применены `052`, `053`, `054`, `055` (до выпуска было только до `051`); дамп до миграций — `/tmp/opencode/backups/samosval_test_clean_pre_11749.sql.gz`.
+- API канала пересобран: образ `samosval-working-test:wt-1.17.49-ad95c09`, старый контейнер `samosval-api-working-test-prev-1.17.32` остановлен; `/health/ready` = 200, новый маршрут `/api/v1/bugs/service` отвечает 401 без токена.
+- Сайт канала: коммит `57f81f7`, live `version.json` = `1.17.49` / `ad95c09bf588a6a0`, build-manifest 160 assets, 0 расхождений SHA-256, SW-кэш `samosval-working-test-shell-ad95c09bf588a6a0`, страница открывается без ошибок.
+- Не включено выпуском: таймеры службы жалоб (`samosval-bug-*.timer`) выключены с 03.12 — отдельное решение владельца.
