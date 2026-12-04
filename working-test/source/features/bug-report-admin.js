@@ -99,6 +99,9 @@
   // Читается тем же разделом, но живёт отдельной карточкой: в списке жалоб
   // пожеланий нет вовсе (kind='plan').
   let plan = { counts: {}, items: [] };
+  // Откуда открыли «План на будущее»: сводка или полный список. Возврат ведёт
+  // туда же — иначе из сводки владелец попадал в старый список (жалоба №18).
+  let planBack = 'list';
   const expanded = new Set();
   // Раскрытые пункты плана и свёрнутый хвост «сделано и убрано».
   const planOpen = new Set();
@@ -496,6 +499,19 @@
     const kind = bulk.lastKind || 'release';
     if (kind === 'reject' && !String(bulk.lastNote || '').trim()) { openBulkReason(); return; }
     await runBulk(kind, ids, bulk.lastNote || '');
+  }
+
+  // Кнопка верхней плашки: все готовые жалобы уходят в выпуск одной операцией.
+  // Список берём из загруженных данных: статус ready — исправление готово, но
+  // владелец ещё не нажал «Выпустить».
+  async function releaseAllReady() {
+    if (bulk.pending) return;
+    const ids = (Array.isArray(data.reports) ? data.reports : [])
+      .filter(report => String(report && report.status || '') === 'ready' && !isArchivedReport(report))
+      .map(reportIdOf).filter(Boolean);
+    if (!ids.length) { toast('Готовых к выпуску жалоб нет'); return; }
+    if (!(await ask(bulkConsequence('release', ids.length)))) return;
+    await runBulk('release', ids, '');
   }
 
   function esc(value) {
@@ -1884,6 +1900,16 @@
       '</div>';
   }
 
+  // План на будущее был доступен только в старом списке — из сводки до него
+  // было не добраться (жалоба №18). Одна кнопка в едином центре.
+  function planButtonHtml() {
+    const live = (Number(plan.counts.planned) || 0) + (Number(plan.counts.working) || 0);
+    return '<div class="bug-admin-bar">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-category="plan"' +
+      ' data-bug-plan-open="dashboard">' +
+      '💡 План на будущее · ' + live + '</button></div>';
+  }
+
   function dashboardRow(report, selectable) {
     const number = Number(report && report.number) || 0;
     const id = reportIdOf(report);
@@ -1986,6 +2012,32 @@
       '</div>';
   }
 
+  // Верхняя плашка «Ждут выпуска» (жалоба №17, 04.12.2026). Раньше ждущие
+  // выпуска терялись среди плиток и секций, и владелец не видел, что от него
+  // ждут решения. Плашка стоит первой и называет точное число; кнопка
+  // «Выпустить» отправляет все готовые жалобы одной операцией.
+  function releaseAlertHtml(stats, counts, groups, admin) {
+    const s = stats && typeof stats === 'object' ? stats : {};
+    const c = counts && typeof counts === 'object' ? counts : {};
+    const ready = firstCount(s.waiting, c.ready, groups && groups.action ? groups.action.length : null);
+    const awaiting = firstCount(s.awaitingRelease, c.awaitingRelease, c.released,
+      groups && groups.done ? groups.done.length : null);
+    const readyCount = ready === null ? 0 : ready;
+    const awaitingCount = awaiting === null ? 0 : awaiting;
+    const total = readyCount + awaitingCount;
+    if (!total) return '';
+    const parts = [];
+    if (readyCount) parts.push(readyCount + ' ' + pluralRu(readyCount, 'готова', 'готовы', 'готовы') + ' к выпуску');
+    if (awaitingCount) parts.push(awaitingCount + ' ' + pluralRu(awaitingCount, 'выпускается', 'выпускаются', 'выпускаются'));
+    return '<section class="bug-release-alert" data-bug-release-alert role="status">' +
+      '<div class="bug-release-alert__text"><b>Ждут выпуска: ' + total + '</b>' +
+      '<span>' + esc(parts.join(' · ')) + '. Выпуск — одна сборка на всю тестовую версию.</span></div>' +
+      (admin === true && readyCount
+        ? '<button type="button" class="btn btn-primary btn-small bug-release-alert__go" data-bug-release-all="1">Выпустить · ' + readyCount + '</button>'
+        : '') +
+      '</section>';
+  }
+
   function dashboardHtml(reports, counts, stats, options) {
     const opts = options && typeof options === 'object' ? options : {};
     const groups = dashboardSplit(reports);
@@ -2057,6 +2109,7 @@
     const activeKnown = Boolean(stats && Number.isFinite(Number(stats.total))) ||
       Boolean(counts && Object.keys(counts).length);
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
+      releaseAlertHtml(stats, counts, groups, opts.admin) +
       '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
       '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
       liveHtml(opts.events) +
@@ -2067,10 +2120,14 @@
       countersHtml(counters) +
       (opts.admin === true ? bulkBarHtml() : '') +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
+      // Итерации и статистика жили только в старом списке: владелец видел две
+      // разные картины. Теперь это часть единой сводки (жалоба №18).
+      (opts.batches ? batchesHtml(opts.batches, opts.pending) : '') +
+      statsHtml(stats) +
       noiseHtml(noise, opts.quarantine && opts.quarantine.items, opts.admin) +
       '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
       '<div class="bug-dashboard__actions">' +
-      '<button type="button" class="bug-dashboard__list" data-dash-list="1">Открыть полный список жалоб</button>' +
+      '<button type="button" class="bug-dashboard__list" data-dash-list="1">Все жалобы и фильтры</button>' +
       '<button type="button" class="bug-dashboard__list" data-dash-filter="archive">Архив · ' + archivedCount + '</button>' +
       '</div></section>' +
       (opts.admin === true && bulk.reasonOpen ? bulkReasonHtml() : '');
@@ -2189,10 +2246,13 @@
       serviceHtml(service, { admin: isAdmin() }) +
       packHtml() +
       barHtml() +
+      planButtonHtml() +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
         events: data.events,
+        batches: data.batches,
+        pending: data.pending,
         admin: isAdmin()
       }) + '</div>';
     bind(host);
@@ -2214,9 +2274,9 @@
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
       packHtml() +
-      batchesHtml(data.batches, data.pending) +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
+      batchesHtml(data.batches, data.pending) +
       (reports.length ? reports.map(itemHtml).join('') : '<div class="bug-admin-note">Жалоб нет.</div>') +
       statsHtml(data.stats) +
       '</div>';
@@ -2380,7 +2440,8 @@
 
   // Открыть план: свой экран, как лента «Ход работы». Данные перечитываем
   // сразу — карточка должна быть свежей, а не с прошлого опроса.
-  function openPlan() {
+  function openPlan(back) {
+    planBack = back === 'dashboard' ? 'dashboard' : 'list';
     view = 'plan';
     planLoading = !plan.items.length;
     paintPlan();
@@ -2391,7 +2452,7 @@
   }
 
   function closePlan() {
-    view = 'list';
+    view = planBack === 'dashboard' ? 'dashboard' : 'list';
     void load();
   }
 
@@ -2633,6 +2694,7 @@
       const bulkRun = target.closest('[data-bug-bulk-run]');
       if (bulkRun) { void startBulk(bulkRun.dataset.bugBulkRun); return; }
       if (target.closest('[data-bug-bulk-retry]')) { void retryBulk(); return; }
+      if (target.closest('[data-bug-release-all]')) { void releaseAllReady(); return; }
       if (target.closest('[data-bug-select-clear]')) { selected = new Set(); paint(); return; }
       // Пауза службы: кнопка только у админа; pending/ошибка не меняют
       // видимое состояние, после ответа статус перечитывается с сервера.
@@ -2710,7 +2772,7 @@
         const key = categoryButton.dataset.bugCategory || 'all';
         // «План на будущее» — не фильтр категорий, а отдельная карточка:
         // в списке жалоб пожеланий нет вовсе.
-        if (key === 'plan') { openPlan(); return; }
+        if (key === 'plan') { openPlan(categoryButton.dataset.bugPlanOpen || ''); return; }
         categoryFilter = key;
         void load();
         return;
@@ -2830,7 +2892,14 @@
       typeof root.navigator.serviceWorker.addEventListener === 'function') {
       root.navigator.serviceWorker.addEventListener('message', event => {
         const message = event && event.data;
-        if (!message || message.type !== 'open-bugs') return;
+        if (!message) return;
+        if (message.type === 'open-url') {
+          // Жалоба №16 (04.12.2026): уведомление со своим адресом открывает
+          // именно его, а не чат. «#admin» — раздел жалоб в админке.
+          if (String(message.hash || '') === '#admin') openAdminBugsSection();
+          return;
+        }
+        if (message.type !== 'open-bugs') return;
         focusFromHashId(String(message.reportId || ''));
       });
     }
@@ -2867,6 +2936,9 @@
     refresh: load,
     dashboardSplit: dashboardSplit,
     dashboardHtml: dashboardHtml,
+    // Верхняя плашка «Ждут выпуска» (жалоба №17): чистая разметка, чтобы тест
+    // проверил точное число и кнопку без браузера.
+    releaseAlertHtml: releaseAlertHtml,
     // Счётчики и состояние службы: юнит-тест проверяет, что админка берёт
     // авторитетные числа сервера и не переключает паузу до ответа.
     dashboardCounters: dashboardCounters,

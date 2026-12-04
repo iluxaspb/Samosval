@@ -203,7 +203,7 @@ self.addEventListener('pushsubscriptionchange', event => {
 });
 
 // Нажатие на уведомление: закрыть его, найти уже открытое окно приложения и
-// попросить его переключиться на чат; иначе открыть приложение заново.
+// попросить его перейти по адресу уведомления; иначе открыть приложение заново.
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const address = (event.notification.data && event.notification.data.url) || './index-working-test.html#chat';
@@ -211,10 +211,16 @@ self.addEventListener('notificationclick', event => {
   // Куда ведёт нажатие, решает адрес уведомления (жалобы №7–8, 04.12.2026):
   // «#bugs=bug_…» — карточка жалобы, «#chat» — чат. Раньше любое уведомление
   // просило открыть чат, и push о жалобе уводил не туда.
+  //
+  // Жалоба №16 (04.12.2026): адрес «#admin» от старого сервера тоже уводил в
+  // чат — под «не чат» подразумевался чат. Теперь всё, что не «#chat»,
+  // открывается своим адресом: приложение само разберёт hash.
   const bug = /^#bugs(?:=([A-Za-z0-9_-]+))?$/.exec(target.hash || '');
   const message = bug
     ? { type: 'open-bugs', reportId: bug[1] || '' }
-    : { type: 'open-chat' };
+    : (target.hash === '' || target.hash === '#chat')
+      ? { type: 'open-chat' }
+      : { type: 'open-url', hash: target.hash };
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {

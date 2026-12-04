@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.53'
+REQUIRED_VERSION = '1.17.54'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -505,6 +505,33 @@ ALLOWED_NEW_FILES = {
     # /api/v1/bugs/run, сторож на хосте с таймером, блок в админке с галочкой
     # «сразу выпустить», юнит- и браузерная проверки.
     'server/sql/056_bug_runs.sql',
+    # 1.17.54 (жалобы №12–18, 04.12.2026): один чат на все жалобы
+    # (миграция 057), push называет версию, старые released закрываются
+    # подтверждённым выпуском, сводка стала единым центром управления.
+    'server/sql/057_bug_single_chat.sql',
+    'server/src/bug-service-state.mjs',
+    'server/tests/bug-service-state.test.mjs',
+    'server/scripts/isolated-db/legacy-guards.mjs',
+    'server/tests/migration-registry.test.mjs',
+    'working-test/source/core/56-push-click-routing.test.mjs',
+    'working-test/source/service-worker.js',
+    'working-test/source/styles/bug-report.css',
+    'working-test/source/features/bug-report-admin.js',
+    'working-test/source/features/bug-report-admin-status.test.mjs',
+    'working-test/source/features/release-history.js',
+    'working-test/source/features/working-test-release.js',
+    'working-test/source/shell.html',
+    'working-test/source/core/00-config-state.js',
+    'working-test/source/core/console-log.test.mjs',
+    'working-test/synology/session-client.mjs',
+    'tools/bug-batch.mjs',
+    'tools/bug-batch.test.mjs',
+    'tools/bug-pack.mjs',
+    'tools/bug-pack.test.mjs',
+    'tools/bug-work.mjs',
+    'tools/bug-work.test.mjs',
+    'tools/verify-working-test.py',
+
     'server/src/bug-runs.mjs',
     'server/src/index.mjs',
     'server/tests/bug-runs.test.mjs',

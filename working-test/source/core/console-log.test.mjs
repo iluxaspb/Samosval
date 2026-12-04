@@ -17,7 +17,7 @@ const source = readFileSync(join(here, '00-config-state.js'), 'utf8');
 
 // Мини-окружение браузера: DOM подменяем заглушками, таймеры — ручные,
 // localStorage — карта в памяти.
-function createApp({ storage = new Map(), share = null, clipboard = true, view = null } = {}) {
+function createApp({ storage = new Map(), share = null, clipboard = true, view = null, hidden = false } = {}) {
   const toasts = [];
   const listeners = {};
   const timers = new Map();
@@ -43,6 +43,7 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
     localStorage: store,
     window: windowStub,
     document: {
+      hidden,
       getElementById: id => (id === 'consoleView' ? viewStub : null),
       querySelectorAll: () => []
     },
@@ -299,4 +300,42 @@ test('свой обрыв (api-aborted) не заводит авто-жалоб�
   assert.equal(complaints.length, 1, 'настоящий таймаут остаётся поводом для жалобы');
   assert.equal(complaints[0].kind, 'net');
   assert.match(complaints[0].text, /GET \/api\/v2\/shifts → нет ответа/);
+});
+
+// Жалобы №12–13 (04.12.2026): «[авто] net: GET /api/v1/session → нет ответа» и
+// «POST /api/v2/presence/heartbeat → нет ответа» приходили, когда телефон был
+// в фоне: сеть засыпала, клиент обрывал запрос, а приложение считало это
+// сбоем. Авто-жалоба на таймаут в фоне и на отметку присутствия — ложная.
+test('таймаут в фоне и таймаут отметки присутствия не заводят авто-жалобу', () => {
+  const background = createApp({ hidden: true });
+  const bgComplaints = [];
+  background.context.window.__wtAutoError = (kind, text) => bgComplaints.push(text);
+  background.run(`__wtLogRequest({ method: 'GET', path: '/api/v1/session', status: 0, ms: 20000, code: 'api-timeout' })`);
+  assert.match(background.logs()[0].text, /GET \/api\/v1\/session → нет ответа/, 'журнал всё равно пишет строку');
+  assert.deepEqual(bgComplaints, [], 'телефон в фоне — не сбой приложения');
+
+  const visible = createApp();
+  const complaints = [];
+  visible.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  visible.run(`__wtLogRequest({ method: 'POST', path: '/api/v2/presence/heartbeat', status: 0, ms: 20000, code: 'api-timeout' })`);
+  assert.deepEqual(complaints, [], 'отметка присутствия — служебный фон, а не сбой');
+
+  visible.run(`__wtLogRequest({ method: 'GET', path: '/api/v1/session', status: 0, ms: 20000, code: 'api-timeout' })`);
+  assert.equal(complaints.length, 1, 'на экране настоящий таймаут по-прежнему виден');
+});
+
+// Браузер отвергает fetch с «signal is aborted without reason», когда клиент
+// сам закрывает запрос. Это отмена, а не исключение: в журнале строка остаётся
+// спокойной (info), авто-жалоба не уходит.
+test('отмена запроса (AbortError) не считается ошибкой приложения', () => {
+  const app = createApp();
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  const handlers = app.listeners.unhandledrejection || [];
+  assert.ok(handlers.length > 0, 'обработчик отказов обещаний установлен');
+  handlers.forEach(fn => fn({ reason: { name: 'AbortError', message: 'signal is aborted without reason' } }));
+  assert.deepEqual(complaints, [], 'отмена не превращается в жалобу');
+  const entry = app.logs().at(-1);
+  assert.equal(entry.type, 'info', 'в журнале запись спокойная');
+  assert.match(entry.text, /aborted/);
 });

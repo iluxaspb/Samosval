@@ -917,7 +917,7 @@ test('живая сверка: канал недоступен — назван�
 
 test('подтверждённый выпуск закрывает и другие жалобы, ждавшие этой же версии', async () => {
   const pool = leasePool({handler: sql => {
-    if (sql.includes("(decision->'publish'->>'requested')='true'")) return [{report_id: 'r5', decision: {}}];
+    if (sql.includes("status='released' AND archived_at IS NULL")) return [{report_id: 'r5', decision: {}}];
     return [];
   }});
   const closed = await closeReleasedRequests(pool, 'ws', {version: '1.17.52', build: 'abc123'});
@@ -926,4 +926,20 @@ test('подтверждённый выпуск закрывает и други
     && call.sql.includes('archived_at=now()'));
   assert.ok(update, 'ждавшая выпуска жалоба закрывается, а не висит «выпуск запрошен»');
   assert.equal(update.params[0], 'ws');
+});
+
+// Жалоба №17 (04.12.2026): старые released-жалобы без поля publish.requested
+// висели в текущих, хотя их исправления уже в живом канале. Выборка больше не
+// требует requested=true — закрывается всё, что released и не в архиве.
+test('выпуск закрывает и старые released без запроса публикации', async () => {
+  const pool = leasePool({handler: sql => {
+    if (sql.includes("status='released' AND archived_at IS NULL")) {
+      assert.doesNotMatch(sql, /\(decision->'publish'->>'requested'\)='true'/,
+        'старый released без publish.requested тоже должен попадать в выборку');
+      return [{report_id: 'old1', decision: {}}, {report_id: 'old2', decision: {publish: {requested: true}}}];
+    }
+    return [];
+  }});
+  const closed = await closeReleasedRequests(pool, 'ws', {version: '1.17.54', build: 'abc123'});
+  assert.equal(closed, 2);
 });

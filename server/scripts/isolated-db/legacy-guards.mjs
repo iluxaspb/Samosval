@@ -69,6 +69,9 @@ const definitions = {
   // же, что у 051–055: две тестовые базы, замена подставляет имя временной
   // базы вместо последнего литерала.
   '056_bug_runs.sql': ['2e2c5a0462dec2a50d71332bb77390843678e72e291aeda76d774c2484b5b5b4', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 057 — один чат на все жалобы (bug_service_state.work_session_id,
+  // bug_runs.session_mark). Guard тот же, что у 051–056.
+  '057_bug_single_chat.sql': ['3d08149ea9fd573f9280de37d4e281c01edd8387e7ad45a04d90b58f98b2e6b8', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

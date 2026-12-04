@@ -972,3 +972,22 @@ body.tabel-open .bug-report-fab {
 }
 .bug-dash-clear b { font-size: 20px; line-height: 1.2; }
 .bug-dash-clear span { font-size: 12px; color: var(--muted); }
+
+/* Верхняя плашка «Ждут выпуска» (жалоба №17): видна первой, называет точное
+   число и даёт одну кнопку выпуска. Только переменные темы. */
+.bug-release-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--primary);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: var(--card);
+}
+.bug-release-alert__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bug-release-alert__text b { font-size: 15px; line-height: 1.2; }
+.bug-release-alert__text span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.bug-release-alert__go { flex: 0 0 auto; }

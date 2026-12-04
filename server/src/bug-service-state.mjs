@@ -128,3 +128,38 @@ export async function setBugServicePaused(pool, workspace, options = {}) {
 export async function isBugServicePaused(pool, workspace) {
   return (await readBugServiceState(pool, workspace)).paused === true;
 }
+
+// Один чат на все жалобы (жалоба №15, 04.12.2026). Служба запоминает сессию
+// OpenCode и продолжает её в следующий раз, а не создаёт новый чат на каждую
+// пачку. Нет колонки (миграция 057 ещё не применена) — работаем как раньше:
+// вернуть null, и служба создаст обычную сессию.
+export async function readWorkSession(pool, workspace) {
+  try {
+    const {rows} = await pool.query(
+      'SELECT work_session_id FROM bug_service_state WHERE workspace_id=$1', [workspace]);
+    return rows[0]?.work_session_id || null;
+  } catch (error) {
+    if (error?.code === '42P01' || error?.code === '42703') return null;
+    throw error;
+  }
+}
+
+// Запоминаем чат. Пауза и прочие поля строки не меняются: upsert трогает
+// только work_session_id. Отсутствие таблицы/колонки не роняет службу —
+// задание всё равно выполнится, просто в новой сессии.
+export async function writeWorkSession(pool, workspace, sessionId) {
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!id) return false;
+  try {
+    await pool.query(
+      `INSERT INTO bug_service_state(workspace_id, work_session_id, updated_at)
+       VALUES ($1,$2,now())
+       ON CONFLICT (workspace_id) DO UPDATE
+          SET work_session_id=EXCLUDED.work_session_id, updated_at=now()`,
+      [workspace, id]);
+    return true;
+  } catch (error) {
+    if (error?.code === '42P01' || error?.code === '42703') return false;
+    throw error;
+  }
+}

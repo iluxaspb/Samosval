@@ -156,10 +156,22 @@ const firebaseConfig = {
       appLog(status && status < 400 ? 'log' : 'warn', 'net', text);
       // Запрос без ответа или 5xx — повод для авто-жалобы (задача 2026-12-02,
       // часть 1). 4xx не ловим: это отказ по правилам (нет права, конфликт),
-      // а не сбой приложения. Свой штатный abort (`api-aborted`, status=0) —
-      // тоже не сбой: это отмена по смене эпохи/размонтированию, и жалоба на
-      // него была бы ложной. Свои ограничители — в features/bug-report.js.
-      if ((!status || status >= 500) && code !== 'api-aborted') {
+      // а не сбой приложения. Свои ограничители — в features/bug-report.js.
+      //
+      // Жалобы №12–13 (04.12.2026): авто-жалобы «GET /api/v1/session → нет
+      // ответа» и «POST /api/v2/presence/heartbeat → нет ответа» приходили,
+      // когда телефон уходил в фон, а приложение по команде само обрывало
+      // запросы. Это не сбой: отмену делает сам клиент, а сервер тут ни при
+      // чём. Поэтому авто-жалоба не заводится на:
+      //   • собственный обрыв (`api-aborted`, `request-aborted`, `session-changed`);
+      //   • таймаут в фоне (страница скрыта — сеть телефона засыпает);
+      //   • таймаут отметки присутствия: сервер сам знает, что человек ушёл.
+      const deliberate = code === 'api-aborted' || code === 'request-aborted' ||
+        code === 'session-changed';
+      const background = typeof document !== 'undefined' && document.hidden === true;
+      const presence = /presence|heartbeat/i.test(path);
+      const quiet = deliberate || (code === 'api-timeout' && (background || presence));
+      if ((!status || status >= 500) && !quiet) {
         try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
       }
     } catch(e) {}
@@ -177,8 +189,16 @@ const firebaseConfig = {
   window.addEventListener('unhandledrejection', (e) => {
     const r = e.reason;
     const text = '[Promise rejection] ' + (r?.message || r || 'unknown');
-    _addConsoleEntry('error', [text], 'error');
-    try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+    // Отмена собственного запроса — не сбой приложения (жалобы №12–13,
+    // 04.12.2026). Браузер отвергает fetch с «signal is aborted without
+    // reason», когда клиент сам закрывает запрос при возврате на экран или
+    // уходе телефона в фон. В журнале строка остаётся, но авто-жалобы на неё
+    // быть не должно: иначе каждая отмена выглядит как ошибка.
+    const aborted = r?.name === 'AbortError' || /aborted without reason|AbortError/i.test(text);
+    _addConsoleEntry(aborted ? 'info' : 'error', [text], aborted ? 'app' : 'error');
+    if (!aborted) {
+      try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+    }
   });
 
   function renderConsoleIfActive() {

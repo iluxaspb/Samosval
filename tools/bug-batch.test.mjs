@@ -3,8 +3,14 @@ import test from 'node:test';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 
 import {sliceBatch, fileOverlap, planTasks, leaseTasks, dispatchBatch, integrateBatch, cancelBatch, runCycle} from './bug-batch.mjs';
+
+// Версия берётся из собранной линии, а не пишется числом: иначе каждый выпуск
+// ломал бы проверку там, где всё в порядке.
+const RELEASE_VERSION = /version:'([^']+)'/.exec(
+  readFileSync(new URL('../working-test/source/features/working-test-release.js', import.meta.url), 'utf8'))[1];
 
 // pg берём так же, как сама служба: из server/node_modules.
 const require = createRequire(new URL('../server/package.json', import.meta.url));
@@ -548,8 +554,10 @@ test('интегратор: влитая итерация ставит увед�
   const push = pool.calls.find(call => call.sql.includes('INSERT INTO bug_push_outbox'));
   assert.ok(push, 'уведомление о готовности не поставлено');
   assert.equal(push.params[1], 'batch:bat_1', 'ключ события — итерация, повтор не задвоит');
-  assert.equal(push.params[2], 'Обновление готово');
+  assert.equal(push.params[2], `Версия ${RELEASE_VERSION} готова к выпуску`);
   assert.match(push.params[3], /Итерация №2: исправлено жалоб 1/);
+  assert.ok(push.params[3].includes(`Версия ${RELEASE_VERSION} ждёт вашего подтверждения`),
+    push.params[3]);
   const event = pool.calls.find(call => call.sql.includes('INSERT INTO bug_events'));
   assert.ok(event, 'строка в ленте «Ход работы» не записана');
   assert.equal(event.params[4], 'release_ready', 'вид события — обновление готово');

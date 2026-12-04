@@ -151,3 +151,33 @@ test('в списке статусов ждущее выпуска подпис�
   assert.match(html, /ждёт выпуска · 2/, 'фильтр не называет ждущие выпуска выпущенными');
   assert.doesNotMatch(html, /выпущена · 5/);
 });
+
+// Жалоба №17 (04.12.2026): ждущие выпуска должны быть видны сверху сводки, а не
+// теряться среди плиток. Кнопка выпуска — только администратору.
+test('верхняя плашка называет точное число ждущих выпуска', () => {
+  const html = admin.releaseAlertHtml({waiting: 2, awaitingRelease: 1}, {}, null, true);
+  assert.match(html, /Ждут выпуска: 3/);
+  assert.match(html, /2 готовы к выпуску/);
+  assert.match(html, /data-bug-release-all="1"/, 'кнопка выпуска есть у администратора');
+  assert.match(html, /Выпустить · 2/);
+});
+
+test('без ждущих выпуска плашки нет, а без прав — нет кнопки', () => {
+  assert.equal(admin.releaseAlertHtml({waiting: 0, awaitingRelease: 0}, {}, null, true), '');
+  const html = admin.releaseAlertHtml({waiting: 1}, {}, null, false);
+  assert.match(html, /Ждут выпуска: 1/);
+  assert.doesNotMatch(html, /data-bug-release-all/);
+});
+
+// Жалоба №18 (04.12.2026): сводка — единый центр. Итерации и статистика
+// больше не живут только в старом списке.
+test('сводка показывает итерации и статистику вместе с секциями', () => {
+  const html = admin.dashboardHtml([], {}, {total: 0, archived: 0}, {
+    admin: true,
+    batches: [{batchId: 'bat_1', number: 3, status: 'running', reports: 2, tasks: 2, tasksDone: 0}],
+    pending: [],
+  });
+  assert.match(html, /Итерация №3/, 'лента итераций видна в сводке');
+  assert.match(html, /bug-admin-stats/, 'статистика видна в сводке');
+  assert.match(html, /Все жалобы и фильтры/, 'полный список — фильтр сводки, а не второй центр');
+});

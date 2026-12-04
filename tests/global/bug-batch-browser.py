@@ -317,8 +317,8 @@ def main():
             page.goto(origin + '/', wait_until='load')
             page.evaluate(SETUP)
             page.evaluate(OPEN)
-            # Сводка открывается первой: лента итераций и карточки живут в
-            # полном списке жалоб.
+            # Сводка открывается первой; полный список — её фильтр, там же
+            # карточки жалоб и действия итерации.
             page.wait_for_selector('[data-dash-list]')
             page.click('[data-dash-list]')
             page.wait_for_function(

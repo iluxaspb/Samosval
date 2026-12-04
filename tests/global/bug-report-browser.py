@@ -103,6 +103,12 @@ NEW2 = dict(NEW, report_id='bug_' + 'b8' * 16, number=8,
 WORKING = dict(REPORT, report_id='bug_' + 'e5' * 16, number=10, status='working',
                message='В работе: строка состояния перекрывает кнопки', category='bug',
                candidate=None, decision=None, work_state='running')
+# Жалоба №17 (04.12.2026): исправление готово и выпущено в живой канал, но
+# отметки о публикации нет — такая жалоба обязана быть видна в «Ждут выпуска»
+# и попадать в верхнюю плашку, а не теряться.
+RELEASED = dict(REPORT, report_id='bug_' + '9f' * 16, number=14, status='released',
+                message='Исправлено: кнопка «Погрузка» больше не дублирует отметку',
+                category='bug', candidate=None, decision=None, work_state='done')
 
 QUARANTINE = {
     'counts': {'quarantined': 1, 'recovered': 1},
@@ -128,8 +134,8 @@ LIST = {
     # Авторитетные счётчики Task 5: сводка берёт числа отсюда, а не считает
     # строки текущей страницы.
     'counters': {'unique': 6, 'human': 4, 'auto': 2, 'new': 2, 'quarantined': 1},
-    'reports': [REPORT, NEW, NEW2, WORKING, ARCHIVED],
-    'stats': {'total': 6, 'confirmed': 5, 'working': 1, 'waiting': 1, 'released': 1, 'archived': 1,
+    'reports': [REPORT, NEW, NEW2, WORKING, RELEASED, ARCHIVED],
+    'stats': {'total': 6, 'confirmed': 5, 'working': 1, 'waiting': 1, 'released': 2, 'archived': 1,
               'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'released': 3}],
               'fixers': [{'uid': 'debug_admin', 'name': 'Пётр Админов', 'released': 4, 'avgHours': 2.5}]}
 }
@@ -218,9 +224,11 @@ def main():
                 if state['pause_fail']:
                     return route.fulfill(status=500, content_type='application/json',
                                          body=json.dumps({'error': 'server-error'}))
-                # Небольшая задержка: пока ответа нет, кнопка обязана быть
-                # выключена и подписана «переключаю…».
-                time.sleep(0.35)
+                # Задержка заметно больше одного кадра: пока ответа нет, кнопка
+                # обязана быть выключена и подписана «переключаю…». На 350 мс
+                # под нагрузкой ответ успевал прийти до проверки, и тест падал
+                # не на дефекте, а на гонке.
+                time.sleep(1.2)
                 state['service'] = dict(SERVICE_PAUSED)
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(state['service']))
@@ -362,7 +370,7 @@ def main():
           .map(e => [e.querySelector('.bug-dash-block__title').textContent.trim(),
                      e.querySelector('.bug-dash-block__count').textContent.trim()])""")
         assert sections == [['Нужно ваше решение', '1'], ['Ждут разбора', '2'], ['В работе', '1'],
-                            ['Выпущено', '1'], ['Другие открытые', '0']], sections
+                            ['Ждут выпуска', '1'], ['Другие открытые', '0']], sections
         noise = page.evaluate("""() => {
           const box = document.querySelector('.bug-dash-noise');
           return {count: box.querySelector('.bug-dash-noise__count').textContent.trim(),
@@ -371,8 +379,28 @@ def main():
         assert noise == {'count': '1', 'known': '1'}, noise
         assert 'В работе сейчас: 5' in dash, 'нет строки «в работе сейчас»: ' + dash[-300:]
         assert 'Выбрано: 0' in dash, 'нет панели массовых решений'
+        # Жалоба №17 (04.12.2026): ждущие выпуска видны сверху сводки, с одной
+        # кнопкой выпуска. Жалоба №18: итерации, план и статистика — тоже здесь.
+        alert = page.locator('.bug-release-alert')
+        assert alert.count() == 1, 'нет верхней плашки «Ждут выпуска»'
+        alert_text = alert.inner_text()
+        assert 'Ждут выпуска: 2' in alert_text, alert_text
+        assert alert.locator('[data-bug-release-all]').count() == 1, 'нет кнопки «Выпустить»'
+        assert 'Выпустить · 1' in alert_text, alert_text
+        assert page.locator('.bug-admin-stats').count() == 1, 'статистика не видна в сводке'
+        assert page.locator('[data-bug-category="plan"]').count() == 1, 'план недоступен из сводки'
         page.screenshot(path=str(SHOTS / 'bug-dashboard-summary.png'), full_page=True)
-        print('OK   сводка: счётчики 6/4/2/2, секции 1/2/1/1/0, шум 1, «в работе сейчас: 5»')
+        print('OK   сводка: счётчики 6/4/2/2, секции 1/2/1/1/0, шум 1, «в работе сейчас: 5», '
+              'плашка «Ждут выпуска: 2» с кнопкой')
+
+        # 5.0. Жалоба №18 (04.12.2026): «План на будущее» открывается прямо из
+        # сводки, и возврат ведёт обратно в неё же, а не в старый список.
+        page.click('[data-bug-category="plan"]')
+        page.wait_for_selector('.bug-plan-card')
+        assert 'ПЛАН НА БУДУЩЕЕ' in page.locator('.bug-plan-card').inner_text()
+        page.click('[data-bug-plan-back]')
+        page.wait_for_selector('.bug-dashboard')
+        print('OK   «План на будущее» открывается из сводки и возвращает в неё')
 
         # 5.1. Строка сводки открывает карточку жалобы в полном списке.
         page.click('[data-dash-report="%s"]' % REPORT['report_id'])
@@ -463,14 +491,13 @@ def main():
         page.wait_for_selector('[data-bug-service-pause]')
         page.click('[data-bug-service-pause]')
         # Пока ответа нет — кнопка выключена и подписана «переключаю…».
-        # Ждём именно подпись: под нагрузкой (несколько Chromium сразу) 350 мс
-        # ответа мока могло хватить, чтобы «disabled» прочитался уже после
-        # смены состояния, и проверка ложно падала.
+        # Подпись «переключаю…» и выключенная кнопка проверяются одним
+        # ожиданием: иначе между двумя запросами ответ мока успевал прийти.
         page.wait_for_function("""() => {
           const box = document.querySelector('[data-bug-service]');
-          return !!box && box.textContent.includes('переключаю');
+          const b = document.querySelector('[data-bug-service-pause]');
+          return !!box && box.textContent.includes('переключаю') && !!b && b.disabled;
         }""", timeout=3000)
-        assert page.evaluate("() => { const b = document.querySelector('[data-bug-service-pause]'); return !!b && b.disabled; }"), 'кнопка паузы не заблокирована'
         page.wait_for_selector('[data-bug-service-play]', timeout=5000)
         assert 'остановлена' in page.locator('[data-bug-service]').inner_text(), 'пауза не показана'
         page.screenshot(path=str(SHOTS / 'bug-dashboard-paused.png'))

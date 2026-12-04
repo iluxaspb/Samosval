@@ -32,11 +32,18 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
   // После сворачивания приложения сокет и таймеры могут «умереть»: снаружи
   // нужен способ разорвать зависшие запросы и разбудить текущую подписку.
   let subscriptionWake=null;
+  // Причина обрыва видна в консоли и в журнале: без неё браузер пишет
+  // «signal is aborted without reason» (жалобы №12–13, 04.12.2026), и отмена
+  // выглядит как поломка приложения.
+  const abortReason=(text,name='AbortError')=>new DOMException(text,name);
   function abortInflight(){
     // Наш собственный обрыв (возврат на экран, смена сети) — не сбой связи.
     // Помечаем контроллеры, чтобы request() не выдавал его за api-timeout:
     // иначе каждое пробуждение телефона показывало «Ошибка загрузки».
-    for(const controller of controllers){controller.deliberateAbort=true;controller.abort();}
+    for(const controller of controllers){
+      controller.deliberateAbort=true;
+      controller.abort(abortReason('запрос отменён приложением'));
+    }
   }
   function wake(){if(subscriptionWake)subscriptionWake();}
   // Generation of the single-writer authority, learned from every session read.
@@ -80,7 +87,7 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
     // Capture before awaiting credentials. Never regenerate an ID on retry.
     const body=write?JSON.stringify(operation):undefined;
     const controller=new AbortController(); controllers.add(controller);
-    const timer=setTimeout(()=>controller.abort(),timeoutMs);
+    const timer=setTimeout(()=>controller.abort(abortReason('сервер не ответил вовремя','TimeoutError')),timeoutMs);
     let phase='credentials',httpStatus=0,responseType='',logCode='';
     const startedAt=Date.now();
     const invalidResponse=problem=>{
@@ -258,7 +265,7 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
     guard();
     const deadline=Number.isSafeInteger(timeout)&&timeout>=1000&&timeout<=120000?timeout:8000;
     const controller=new AbortController();controllers.add(controller);
-    const timer=setTimeout(()=>controller.abort(),deadline);
+    const timer=setTimeout(()=>controller.abort(abortReason('сервер не ответил вовремя','TimeoutError')),deadline);
     let phase='credentials';
     try {
       guard();phase='credentials';
@@ -366,7 +373,7 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
     }
     subscriptionWake=wake;void tick();return close;
   }
-  function stop(){stopped=true;readCache.clear();for(const close of subscriptions)close();for(const controller of controllers){controller.deliberateAbort=true;controller.abort();}}
+  function stop(){stopped=true;readCache.clear();for(const close of subscriptions)close();for(const controller of controllers){controller.deliberateAbort=true;controller.abort(abortReason('клиент остановлен'));}}
   const validatePhones=x=>record(x)&&x.source==='ubuntu'&&Array.isArray(x.phones)&&x.phones.every(r=>record(r)&&typeof r.truckId==='string'&&/^\+[1-9][0-9]{7,14}$/.test(r.phone)&&(r.driverName===undefined||r.driverName===null||typeof r.driverName==='string'));
   const readTruckPhones=()=>request('/api/v1/truck-phones',{validate:validatePhones});
   const submitTruckPhone=operation=>request('/api/v1/truck-phones',{operation,validate:validatePhones});

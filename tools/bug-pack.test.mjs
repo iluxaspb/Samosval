@@ -173,3 +173,59 @@ test('publishTitle: номер жалобы и время в подписи', ()
   assert.match(title, /№11/);
   assert.match(title, /10:05/);
 });
+
+// Жалоба №15 (04.12.2026): один чат «Жалобы самосвалы» на все пачки и выпуски.
+import {BUG_CHAT_TITLE, ensureWorkSession, answerFromSince, hasFresh, notifyPackResult} from './bug-pack.mjs';
+
+test('один чат: сохранённая сессия переиспользуется, новая не создаётся', async () => {
+  const pool = {query: async () => ({rows: [{work_session_id: 'ses_shared'}], rowCount: 1})};
+  const calls = [];
+  const api = async (method, pathname) => { calls.push([method, pathname]); return {data: {id: 'ses_shared'}}; };
+  let created = 0;
+  const id = await ensureWorkSession(pool, 'ws', {api, create: async () => { created += 1; return 'ses_new'; }});
+  assert.equal(id, 'ses_shared');
+  assert.equal(created, 0, 'второй чат не создаётся');
+  assert.deepEqual(calls, [['GET', '/api/session/ses_shared']]);
+});
+
+test('один чат: удалённая сессия заменяется новым чатом с тем же именем', async () => {
+  const writes = [];
+  const pool = {
+    query: async (sql, params = []) => {
+      if (sql.includes('SELECT work_session_id')) return {rows: [{work_session_id: 'ses_gone'}], rowCount: 1};
+      if (sql.includes('INSERT INTO bug_service_state')) { writes.push(params); return {rows: [], rowCount: 1}; }
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const api = async () => { throw new Error('OpenCode GET /api/session/ses_gone: HTTP 404 — not found'); };
+  let title = '';
+  const id = await ensureWorkSession(pool, 'ws', {api, create: async value => { title = value; return 'ses_new'; }});
+  assert.equal(id, 'ses_new');
+  assert.equal(title, BUG_CHAT_TITLE);
+  assert.equal(BUG_CHAT_TITLE, 'Жалобы самосвалы');
+  assert.equal(writes[0][1], 'ses_new', 'новый чат запомнен');
+});
+
+test('общий чат: прошлый ответ не считается итогом нового задания', () => {
+  const messages = [
+    {type: 'assistant', time: {created: 100}, content: [{type: 'text', text: 'старый итог'}]},
+    {type: 'user', time: {created: 200}, content: [{type: 'text', text: 'новое задание'}]},
+  ];
+  assert.equal(hasFresh(messages, 150), true);
+  assert.equal(hasFresh(messages, 250), false, 'пока нового ответа нет — ждём');
+  assert.equal(answerFromSince(messages, 150), '', 'старый ответ не выдаётся за новый');
+  const fresh = messages.concat([{type: 'assistant', time: {created: 300}, content: [{type: 'text', text: 'новый итог'}]}]);
+  assert.equal(answerFromSince(fresh, 150), 'новый итог');
+});
+
+test('push о версии: выпущено — версия в заголовке; готово — просьба подтвердить', async () => {
+  const calls = [];
+  const pool = {query: async (sql, params = []) => { calls.push(params); return {rows: [{event_key: params[1]}], rowCount: 1}; }};
+  await notifyPackResult(pool, 'ws', {eventKey: 'pack:r1', published: true, version: '1.17.54', count: 7});
+  assert.equal(calls[0][2], 'Версия 1.17.54 выпущена');
+  assert.match(calls[0][3], /Жалоб: 7/);
+  assert.match(calls[0][3], /уже в тестовой версии/);
+  await notifyPackResult(pool, 'ws', {eventKey: 'pack:r2', published: false, version: '1.17.54', count: 2});
+  assert.equal(calls[1][2], 'Версия 1.17.54 ждёт вашего подтверждения');
+  assert.match(calls[1][3], /нажмите «Выпустить»/);
+});

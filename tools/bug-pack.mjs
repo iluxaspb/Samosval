@@ -28,16 +28,20 @@ import {
   NO_QUESTIONS, RESULT_FORMAT,
 } from './bug-work.mjs';
 import {readConnection, loadPg} from './bug-batch.mjs';
-import {readBugServiceState} from '../server/src/bug-service-state.mjs';
+import {readBugServiceState, readWorkSession, writeWorkSession} from '../server/src/bug-service-state.mjs';
 import {
   claimTask, setTaskSession, releaseTask, readTaskLease, isLeaseActive,
 } from './bug-task-lease.mjs';
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+import {queueBugPush} from '../server/src/bug-push.mjs';
 
 const DRY = process.argv.includes('--dry');
 const SERVICE_UID = 'service';
 const SERVICE_NAME = 'Служба';
 const WORK_SKILLS = ['systematic-debugging', 'test-driven-development', 'verification-before-completion'];
+// Один чат на все жалобы и действия (жалоба №15, 04.12.2026). Имя постоянное:
+// по нему владелец находит работу в списке сессий OpenCode.
+export const BUG_CHAT_TITLE = 'Жалобы самосвалы';
 // Итоговый ответ сессии может быть длинным: в карточку кладём только сводку,
 // полный текст остаётся в сессии.
 const NOTE_LIMIT = 1000;
@@ -50,6 +54,55 @@ function log(message) {
 function firstLine(error) {
   const text = String(error?.stderr || error?.message || error || '').trim();
   return text.split('\n')[0].slice(0, 300);
+}
+
+// ───────────────────────── один чат и свежий ответ ─────────────────────────
+
+// Сессия для задания: продолжаем сохранённый чат «Жалобы самосвалы», если он
+// ещё существует; иначе создаём один новый и запоминаем. Так владелец видит
+// одну ленту, а не десяток «Пачка жалоб» (жалоба №15).
+export async function ensureWorkSession(pool, workspace, {api = null, create = createSession} = {}) {
+  const saved = await readWorkSession(pool, workspace).catch(() => null);
+  if (saved) {
+    try {
+      const get = typeof api === 'function' ? api : oc;
+      await get('GET', `/api/session/${saved}`);
+      return saved;
+    } catch (error) {
+      // Сессию удалили/архивировали — это не сбой: поднимем новый чат.
+      if (!/HTTP 404/.test(String(error?.message || ''))) log(`чат ${saved} недоступен: ${firstLine(error)}`);
+    }
+  }
+  const sessionId = await create(BUG_CHAT_TITLE);
+  await writeWorkSession(pool, workspace, sessionId).catch(error =>
+    log(`чат ${sessionId} не запомнен: ${firstLine(error)}`));
+  return sessionId;
+}
+
+// Ответ только из свежих сообщений. В переиспользуемом чате прошлый итог
+// остаётся в истории, и без отсечки служба приняла бы его за новый.
+export function answerFromSince(messages, sinceMs) {
+  const list = (Array.isArray(messages) ? messages : [])
+    .filter(message => Number(message?.time?.created) > Number(sinceMs || 0));
+  return answerFrom(list);
+}
+
+export function hasFresh(messages, sinceMs) {
+  return (Array.isArray(messages) ? messages : [])
+    .some(message => Number(message?.time?.created) > Number(sinceMs || 0));
+}
+
+// Уведомление о готовности/выпуске (жалоба №14): в тексте обязана быть версия,
+// иначе владелец не понимает, что именно вышло и что ждёт его решения.
+export async function notifyPackResult(pool, workspace, {eventKey, published, version, count}) {
+  const n = Number(count) || 0;
+  const v = String(version || '').trim();
+  const label = v ? `Версия ${v}` : 'Обновление';
+  const title = published ? `${label} выпущена` : `${label} ждёт вашего подтверждения`;
+  const body = published
+    ? `Жалоб: ${n}. ${v ? 'Версия ' + v + ' уже в тестовой версии.' : 'Обновление уже в тестовой версии.'}`
+    : `Жалоб: ${n}. Исправления готовы — нажмите «Выпустить» в разделе «Жалобы».`;
+  return queueBugPush(pool, {eventKey, title, body, workspaceId: workspace});
 }
 
 // ───────────────────────── тексты и чистые правила ─────────────────────────
@@ -282,8 +335,10 @@ async function startPublish(pool, workspace, report, {dry = DRY, api = null} = {
   }
   let sessionId = null;
   let prompted = false;
+  // Время начала задания: в общем чате прошлый ответ не должен стать итогом.
+  const mark = Date.now();
   try {
-    sessionId = await createSession(publishTitle(report.number));
+    sessionId = await ensureWorkSession(pool, workspace, {api});
     const saved = await setTaskSession(pool, workspace, claim.fencingToken, sessionId);
     if (!saved.updated) {
       await apiInterrupt(api, sessionId);
@@ -305,7 +360,7 @@ async function startPublish(pool, workspace, report, {dry = DRY, api = null} = {
             decision=$4::jsonb, updated_at=now()
       WHERE workspace_id=$1 AND report_id=$2`,
     [workspace, report.report_id, sessionId,
-      JSON.stringify(publishDecision(report, {state: 'building'}))],
+      JSON.stringify(publishDecision(report, {state: 'building', mark}))],
   );
   try {
     await recordBugEvent(pool, {
@@ -352,8 +407,16 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
     return {state: 'waiting', reportId: report.report_id};
   }
   let text;
+  const mark = Number(report && report.decision && report.decision.publish && report.decision.publish.mark) || 0;
   try {
-    text = answerFrom(await sessionMessages(report.work_session_id));
+    const messages = await sessionMessages(report.work_session_id);
+    // В общем чате прошлый ответ остаётся в истории: без свежего сообщения
+    // исход нового задания ещё не наступил, даже если сессия уже завершалась.
+    if (mark && !hasFresh(messages, mark)) {
+      log(`выпуск по жалобе №${report.number}: нового ответа пока нет, жду`);
+      return {state: 'waiting', reportId: report.report_id};
+    }
+    text = answerFromSince(messages, mark);
   } catch (error) {
     log(`выпуск по жалобе №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
     return {state: 'waiting', reportId: report.report_id};
@@ -444,8 +507,10 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     }
     let sessionId = null;
     let prompted = false;
+    // Время начала задания в общем чате: прошлый ответ не должен стать итогом.
+    const mark = Date.now();
     try {
-      sessionId = await createSession(packTitle(reports.length));
+      sessionId = await ensureWorkSession(pool, workspace, {api});
       const saved = await setTaskSession(pool, workspace, claim.fencingToken, sessionId);
       if (!saved.updated) {
         await apiInterrupt(api, sessionId);
@@ -470,9 +535,10 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
       return {state: 'failed', runId: run.run_id, reason};
     }
     await pool.query(
-      `UPDATE bug_runs SET status='running', session_id=$3, lease_token=$4, started_at=now(), note=$5
+      `UPDATE bug_runs SET status='running', session_id=$3, lease_token=$4, started_at=now(),
+              session_mark=$6, note=$5
         WHERE workspace_id=$1 AND run_id=$2`,
-      [workspace, run.run_id, sessionId, claim.fencingToken, `в работе ${reports.length}`],
+      [workspace, run.run_id, sessionId, claim.fencingToken, `в работе ${reports.length}`, mark],
     );
     await pool.query(
       `UPDATE bug_reports SET status='working', work_state='running', work_session_id=$3,
@@ -512,7 +578,14 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     log(`заявка ${run.run_id}: сообщения не прочитаны — ${firstLine(error)}`);
     return {state: 'waiting', runId: run.run_id};
   }
-  const text = answerFrom(messages);
+  // Общий чат: сессия уже завершалась в прошлый раз, поэтому её outcome сам по
+  // себе не итог. Ждём сообщение, созданное после начала этого задания.
+  const mark = Number(run.session_mark) || new Date(run.created_at).getTime();
+  if (!hasFresh(messages, mark)) {
+    log(`заявка ${run.run_id}: нового ответа в чате пока нет, жду`);
+    return {state: 'waiting', runId: run.run_id};
+  }
+  const text = answerFromSince(messages, mark);
   if (state.succeeded !== true) {
     const reason = `сессия завершилась с исходом ${state.outcome || 'неизвестно'}`;
     if (!dry) {
@@ -537,6 +610,15 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     return {state: 'would-finish', runId: run.run_id};
   }
   const result = await writePackResult(pool, workspace, reports, candidate, {release: run.release_after === true});
+  // Жалоба №14: владелец должен понимать по уведомлению, что вышло, а что ждёт
+  // его решения. Версия берётся из собранной линии, а не из ответа агента.
+  const releaseInfo = readRelease();
+  await notifyPackResult(pool, workspace, {
+    eventKey: `pack:${run.run_id}`,
+    published: result.published === true,
+    version: releaseInfo.version || candidate?.version || '',
+    count: reports.length,
+  }).catch(error => log(`заявка ${run.run_id}: уведомление о версии не поставлено — ${firstLine(error)}`));
   await closeRun(pool, workspace, run, 'done',
     result.published ? `выпущено${candidate?.version ? ' ' + candidate.version : ''}`
       : result.note + (result.closed ? `; закрыто готовых: ${result.closed}` : ''));

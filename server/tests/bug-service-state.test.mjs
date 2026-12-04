@@ -234,3 +234,34 @@ test('правило «начало работы»: запуск, доработ
     assert.equal(startsBugWork(type), false, type);
   }
 });
+
+// Один чат на все жалобы (жалоба №15, 04.12.2026): служба запоминает сессию
+// OpenCode и продолжает её, а не создаёт новый чат на каждую пачку.
+import {readWorkSession, writeWorkSession} from '../src/bug-service-state.mjs';
+
+test('один чат: сохранённая сессия читается, отсутствие строки — null', async () => {
+  const saved = {query: async () => ({rows: [{work_session_id: 'ses_shared'}], rowCount: 1})};
+  assert.equal(await readWorkSession(saved, 'ws'), 'ses_shared');
+  const empty = {query: async () => ({rows: [], rowCount: 0})};
+  assert.equal(await readWorkSession(empty, 'ws'), null);
+});
+
+test('один чат: без колонки (миграция отстала) служба работает как раньше', async () => {
+  const stale = {query: async () => { throw Object.assign(new Error('column does not exist'), {code: '42703'}); }};
+  assert.equal(await readWorkSession(stale, 'ws'), null);
+  assert.equal(await writeWorkSession(stale, 'ws', 'ses_new'), false);
+  const missing = {query: async () => { throw Object.assign(new Error('no table'), {code: '42P01'}); }};
+  assert.equal(await readWorkSession(missing, 'ws'), null);
+});
+
+test('один чат: новая сессия записывается upsert-ом, пауза не сбрасывается', async () => {
+  const calls = [];
+  const pool = {query: async (sql, params = []) => { calls.push({sql: String(sql), params}); return {rows: [], rowCount: 1}; }};
+  assert.equal(await writeWorkSession(pool, 'ws', ' ses_shared '), true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /ON CONFLICT \(workspace_id\) DO UPDATE/);
+  assert.doesNotMatch(calls[0].sql, /paused/, 'пауза и её автор не перезаписываются');
+  assert.deepEqual(calls[0].params, ['ws', 'ses_shared'], 'id обрезан по краям');
+  assert.equal(await writeWorkSession(pool, 'ws', ''), false, 'пустой id не пишется');
+  assert.equal(calls.length, 1);
+});

@@ -787,12 +787,16 @@ export async function closeReadyReports(pool, workspace, {version = null, build 
 // навсегда остались бы «выпуск запрошен» при уже вышедшей версии (жалоба №11,
 // 04.12.2026). Жалобу, которая прямо сейчас собирается, не трогаем: её
 // закрывает собственная сессия.
+//
+// Жалоба №17 (04.12.2026): раньше здесь были только явно запрошенные выпуски.
+// Жалобы, помеченные released до появления поля publish.requested, висели в
+// текущих вечно, хотя их исправления уже вошли в живую сборку. Подтверждённый
+// выпуск закрывает все такие жалобы: сборка одна, и она их содержит.
 export async function closeReleasedRequests(pool, workspace, {version = null, build = null, at = new Date().toISOString()} = {}) {
   const {rows} = await pool.query(
     `SELECT report_id, message, decision FROM bug_reports
       WHERE workspace_id=$1 AND status='released' AND archived_at IS NULL
         AND kind<>'plan' AND quarantined_at IS NULL
-        AND (decision->'publish'->>'requested')='true'
         AND coalesce(decision->'publish'->>'done','false')<>'true'
         AND coalesce(decision->'publish'->>'state','')<>'building'`,
     [workspace],

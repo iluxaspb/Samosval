@@ -30,7 +30,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 
-import {createSession, promptSession, workTask, reportBrief, sessionState, oc as realOc} from './bug-work.mjs';
+import {createSession, promptSession, workTask, reportBrief, sessionState, readRelease, oc as realOc} from './bug-work.mjs';
 import {
   claimTask, setTaskSession, releaseTask, readTaskLease, reconcileTask, normalizeTaskCap, isLeaseActive,
 } from './bug-task-lease.mjs';
@@ -604,10 +604,14 @@ export async function integrateBatch(pool, workspace, batchId, {repo = null, run
     const lead = tasks.find(task => merged.includes(task.key));
     const first = lead && lead.reports[0];
     try {
+      // Жалоба №14: в уведомлении о готовности обязательно версия — иначе
+      // непонятно, что именно ждёт подтверждения.
+      const version = readRelease().version || '';
+      const label = version ? `Версия ${version}` : 'Обновление';
       const queued = await queueBugPush(pool, {
         eventKey: `batch:${batchId}`,
-        title: 'Обновление готово',
-        body: `Итерация №${batch.number}: исправлено жалоб ${fixed}, нужно выпустить`,
+        title: `${label} готова к выпуску`,
+        body: `Итерация №${batch.number}: исправлено жалоб ${fixed}. ${label} ждёт вашего подтверждения.`,
         workspaceId: workspace,
       });
       if (queued.queued && first) {
