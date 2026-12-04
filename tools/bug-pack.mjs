@@ -25,8 +25,11 @@ import {
   createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
   reportBrief, parseCandidate, closeReadyReports, readRelease,
   publishTask, publishDecision, finishWork, failReport, liveRelease, closeReleasedRequests,
-  NO_QUESTIONS, RESULT_FORMAT,
+  NO_QUESTIONS, RESULT_FORMAT, isFinalAnswer, runStale,
 } from './bug-work.mjs';
+
+// Тесты пачки импортируют эти правила из bug-pack.mjs: держим один источник.
+export {isFinalAnswer, runStale};
 import {readConnection, loadPg} from './bug-batch.mjs';
 import {readBugServiceState, readWorkSession, writeWorkSession} from '../server/src/bug-service-state.mjs';
 import {
@@ -430,6 +433,12 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
     log(`выпуск по жалобе №${report.number}: ${reason}`);
     return {state: 'failed', reportId: report.report_id, reason};
   }
+  // Жалоба №30–31: без итогового блока выпуск не подтверждён — ждём, а не
+  // объявляем провал по тексту середины работы.
+  if (!isFinalAnswer(text)) {
+    log(`выпуск по жалобе №${report.number}: итогового ответа пока нет, жду`);
+    return {state: 'waiting', reportId: report.report_id};
+  }
   if (dry) {
     log(`[dry] записал бы итог выпуска по жалобе №${report.number}`);
     return {state: 'would-finish-publish', reportId: report.report_id};
@@ -575,6 +584,21 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     log(`заявка ${run.run_id}: сессия работает`);
     return {state: 'running', runId: run.run_id};
   }
+  // Слишком долго без итога: видимый провал лучше вечного «в работе».
+  if (runStale(run)) {
+    const reason = 'сессия не дала итоговый ответ за 6 часов';
+    if (!dry) {
+      await pool.query(
+        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [workspace, reports.map(report => report.report_id), reason],
+      ).catch(() => {});
+      await closeRun(pool, workspace, run, 'failed', reason);
+      await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
+    }
+    log(`заявка ${run.run_id}: ${reason}`);
+    return {state: 'failed', runId: run.run_id, reason};
+  }
   // Исхода нет — не выдумываем ни готово, ни провал: ждём следующего тика.
   if (state.terminal !== true) {
     log(`заявка ${run.run_id}: исход сессии не подтверждён, жду`);
@@ -611,6 +635,12 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   }
   if (!text.trim()) {
     log(`заявка ${run.run_id}: пустой ответ сессии, жду следующего прохода`);
+    return {state: 'waiting', runId: run.run_id};
+  }
+  // Жалоба №30–31: текст середины работы — не итог. Без итогового блока заявка
+  // ждёт, иначе жалоба получала «ждёт выпуска», пока её ещё правили.
+  if (!isFinalAnswer(text)) {
+    log(`заявка ${run.run_id}: итогового ответа в чате пока нет, жду`);
     return {state: 'waiting', runId: run.run_id};
   }
   const candidate = parseCandidate(text);

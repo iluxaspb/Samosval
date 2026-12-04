@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.61'
+REQUIRED_VERSION = '1.17.62'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -538,6 +538,11 @@ ALLOWED_NEW_FILES = {
     'tools/bug-pack.test.mjs',
     'tools/bug-work.mjs',
     'tools/bug-work.test.mjs',
+    # 1.17.62 (жалобы №30–31, 04.12.2026): переиспользуемый чат «Жалобы
+    # самосвалы» держит outcome от прошлого запуска — проверка, что работающая
+    # сессия не считается завершённой, и итог принимается только по итоговому
+    # блоку.
+    'tools/bug-session-contract.test.mjs',
     'tools/verify-working-test.py',
 
     'server/src/bug-runs.mjs',

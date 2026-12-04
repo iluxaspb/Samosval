@@ -246,6 +246,17 @@ def main():
         assert page.locator('.bug-admin-item').count() >= 1, 'полный список не открылся'
         print('OK   заголовок секции открывает полный список')
 
+        # 8. Жалоба №32 (04.12.2026): после обновления открыта та же вкладка.
+        page.evaluate("() => switchTab('analytics', document.getElementById('nav-analytics'))")
+        saved = page.evaluate("() => localStorage.getItem('wt-last-tab')")
+        assert saved == 'analytics', saved
+        page.reload(wait_until='load')
+        page.evaluate(SETUP)
+        page.wait_for_function(
+            "() => document.getElementById('tab-analytics').classList.contains('active')",
+            timeout=5000)
+        print('OK   после обновления открыта та же вкладка «Аналитика»')
+
         assert not logs['pageErrors'], f'pageerror: {logs["pageErrors"]}'
         # Чужие разделы (чат, Firebase) здесь намеренно не замоканы: важно, что
         # все файлы самой страницы загрузились.

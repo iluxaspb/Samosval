@@ -30,7 +30,7 @@
   <!-- Кнопка 🐞, окно жалобы и админский раздел «Жалобы». -->
   <!-- TEST-MODULE:bug-report-style -->
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.17.61">
+  <meta name="working-test-version" content="1.17.62">
   <meta name="working-test-build" content="0000000000000000">
   <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
        Страница приходит по сети (network-first), поэтому этот кусок всегда
@@ -96,7 +96,7 @@
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.61</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.62</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -183,7 +183,7 @@
          нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
          «Диагностика» (решение владельца 01.12.2026). -->
     <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.61</span>
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.62</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
       <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>
@@ -371,26 +371,28 @@
   <div id="tab-admin" class="tab-content">
     <div class="section-title">👑 Админ-панель</div>
     <div class="admin-tabs">
-      <button class="admin-tab-btn" onclick="switchAdminTab('server', this)">🖥 Сервер</button>
-      <button class="admin-tab-btn active" onclick="switchAdminTab('requests', this)">Заявки</button>
-      <!-- «Жалобы» — кнопка 🐞 на экранах приложения и разбор жалоб
+      <!-- «Жалобы» — первый раздел админки (жалоба №33, 04.12.2026):
+           кнопка 🐞 на экранах приложения и разбор жалоб
            (договор docs/bug-report-20261201.md, раздел 8). -->
-      <button class="admin-tab-btn" onclick="switchAdminTab('bugs', this)">🐞 Жалобы</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('users', this)">Юзеры</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('permissions', this)">Права</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('lobby', this)">🏠 Лобби</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('share', this)">📤 Поделиться</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('plugins', this)">🧩 Расширения</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('console', this)">🖥 Консоль</button>
-      <button class="admin-tab-btn" onclick="switchAdminTab('appsettings', this)">⚙️ Настройки</button>
+      <button class="admin-tab-btn active" data-admin-tab="bugs" onclick="switchAdminTab('bugs', this)">🐞 Жалобы</button>
+      <button class="admin-tab-btn" data-admin-tab="requests" onclick="switchAdminTab('requests', this)">Заявки</button>
+      <button class="admin-tab-btn" data-admin-tab="server" onclick="switchAdminTab('server', this)">🖥 Сервер</button>
+      <button class="admin-tab-btn" data-admin-tab="users" onclick="switchAdminTab('users', this)">Юзеры</button>
+      <button class="admin-tab-btn" data-admin-tab="permissions" onclick="switchAdminTab('permissions', this)">Права</button>
+      <button class="admin-tab-btn" data-admin-tab="lobby" onclick="switchAdminTab('lobby', this)">🏠 Лобби</button>
+      <button class="admin-tab-btn" data-admin-tab="share" onclick="switchAdminTab('share', this)">📤 Поделиться</button>
+      <button class="admin-tab-btn" data-admin-tab="plugins" onclick="switchAdminTab('plugins', this)">🧩 Расширения</button>
+      <button class="admin-tab-btn" data-admin-tab="console" onclick="switchAdminTab('console', this)">🖥 Консоль</button>
+      <button class="admin-tab-btn" data-admin-tab="appsettings" onclick="switchAdminTab('appsettings', this)">⚙️ Настройки</button>
     </div>
     
-    <div id="admin-sub-server" class="admin-section"><div id="server-control-root"></div></div>
-    <div id="admin-sub-requests" class="admin-section active"><div id="requestsListContainer"></div></div>
+    <!-- Жалобы пользователей: первый раздел админки (жалоба №33, 04.12.2026).
+         Содержимое рисует features/bug-report-admin.js, обновление включается
+         при открытии этой вкладки. -->
+    <div id="admin-sub-bugs" class="admin-section active"><div id="bugAdminRoot"></div></div>
 
-    <!-- Жалобы пользователей: содержимое рисует features/bug-report-admin.js,
-         обновление включается при открытии этой вкладки. -->
-    <div id="admin-sub-bugs" class="admin-section"><div id="bugAdminRoot"></div></div>
+    <div id="admin-sub-requests" class="admin-section"><div id="requestsListContainer"></div></div>
+    <div id="admin-sub-server" class="admin-section"><div id="server-control-root"></div></div>
     
     <div id="admin-sub-users" class="admin-section">
       <div class="form-card">

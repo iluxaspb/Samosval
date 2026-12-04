@@ -78,7 +78,8 @@
         "core/52-lobby-settings.js",
         "core/53-lobby-routes.js",
         "core/54-share-app.js",
-        "core/55-close-target.js"
+        "core/55-close-target.js",
+        "core/56-last-tab.js"
       ]
     },
     {

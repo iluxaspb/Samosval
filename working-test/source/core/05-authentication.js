@@ -704,8 +704,14 @@
   function switchAdminTab(tab, btn) {
     document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.admin-section').forEach(s => s.classList.remove('active'));
+    // Кнопку можно не передавать (служебный вызов): находим её по разделу,
+    // иначе активной осталась бы кнопка по умолчанию.
+    if(!btn) btn = document.querySelector('.admin-tab-btn[data-admin-tab="' + tab + '"]');
     if(btn) btn.classList.add('active');
     document.getElementById('admin-sub-' + tab).classList.add('active');
+    // Жалоба №32 (04.12.2026): запоминаем подраздел, чтобы обновление вернуло
+    // человека туда же, где он был.
+    try { if (window.WorkingTestLastTab) window.WorkingTestLastTab.saveAdmin(window.localStorage, tab); } catch (error) { /* не критично */ }
     if (tab === 'server') openServerControl();
     if (tab === 'permissions') renderPermissionsMatrix();
     if (tab === 'requests' || tab === 'users') renderAdminPanel();

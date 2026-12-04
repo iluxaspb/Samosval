@@ -483,7 +483,8 @@
         "working-test/source/core/52-lobby-settings.js",
         "working-test/source/core/53-lobby-routes.js",
         "working-test/source/core/54-share-app.js",
-        "working-test/source/core/55-close-target.js"
+        "working-test/source/core/55-close-target.js",
+        "working-test/source/core/56-last-tab.js"
       ]
     },
     {

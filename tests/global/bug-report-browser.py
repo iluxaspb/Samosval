@@ -351,8 +351,21 @@ def main():
 
         # 5. Админский раздел «Жалобы»: сначала сводка. Проверяем счётчики,
         # секции, шум и общую строку — это новая разметка дашборда.
+        # Жалоба №33 (04.12.2026): при открытии «Админ» первым разделом идут
+        # «Жалобы», и подраздел включается сам, без ручного вызова.
         page.evaluate("""() => {
           document.getElementById('authOverlay').style.display = 'none';
+          switchTab('admin', document.getElementById('nav-admin'));
+        }""")
+        page.wait_for_selector('.bug-dashboard')
+        first_tab = page.evaluate("""() => {
+          const b = document.querySelector('.admin-tab-btn');
+          return [b.textContent.trim(), b.classList.contains('active'), b.dataset.adminTab,
+                  document.getElementById('admin-sub-bugs').classList.contains('active')];
+        }""")
+        assert first_tab == ['🐞 Жалобы', True, 'bugs', True], first_tab
+        print('OK   «Админ» открывается на разделе «Жалобы»')
+        page.evaluate("""() => {
           document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*=\"bugs\"]'));
@@ -409,24 +422,35 @@ def main():
         page.wait_for_selector('.bug-dashboard')
         print('OK   «План на будущее» открывается из сводки и возвращает в неё')
 
-        # 5.1. Строка сводки открывает карточку жалобы в полном списке.
-        page.click('[data-dash-report="%s"]' % REPORT['report_id'])
+        # 5.1. Жалоба №34 (04.12.2026): карточка раскрывается прямо в сводке,
+        # без второго экрана. В заголовке — номер, цветной статус, дата, метка.
+        head = page.locator('[data-bug-toggle="%s"]' % REPORT['report_id'])
+        assert head.count() == 1, 'карточки жалобы нет в сводке'
+        head_text = head.inner_text()
+        assert '№7' in head_text and 'ждёт решения' in head_text, head_text
+        assert 'критическая ошибка' in head_text, 'нет метки категории в карточке'
+        head.click()
         page.wait_for_selector('.bug-admin-item__body')
+        assert page.locator('.bug-dashboard').count() == 1, 'открылся второй экран вместо карточки'
         text = page.locator('#bugAdminRoot').inner_text()
         assert 'Проверка работает' in text, text[:300]
         assert 'Иван Петров' in text and 'Пётр Админов' in text, 'нет автора и пригласившего'
         assert 'Нажал «Погрузку»' in text, 'нет текста жалобы'
         assert 'подтверждается' in text, 'нет вердикта'
+        assert 'критическая ошибка' in text, 'нет метки категории'
+        print('OK   карточка жалобы раскрывается в сводке, второй экран не открывается')
+        # Полный список с фильтрами остаётся отдельной кнопкой.
+        page.click('[data-dash-list]')
+        page.wait_for_selector('[data-bug-category="critical"]')
         # Категории (решение владельца 02.12.2026): метка у записи, отдельный
         # ряд фильтров и запрос к серверу с выбранным фильтром.
-        assert 'критическая ошибка' in text, 'нет метки категории'
         chips = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-category]'))"
                               ".map(e => e.dataset.bugCategory)")
         assert chips == ['all', 'bug', 'suggestion', 'critical', 'none', 'plan'], chips
         page.evaluate("() => document.querySelector('[data-bug-category=\"critical\"]').click()")
         page.wait_for_timeout(800)
         assert any('category=critical' in url for url in gets), gets[-3:]
-        print('OK   строка сводки открывает карточку; категории: метка, фильтр, category=critical')
+        print('OK   полный список открывается кнопкой; категории: фильтр, category=critical')
         page.wait_for_timeout(300)
         details = page.locator('#bugAdminRoot').inner_text()
         assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'

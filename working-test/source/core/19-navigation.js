@@ -1538,6 +1538,16 @@
     if (name !== 'tabel-v2' && globalThis.__tabelV2Instance) { try { globalThis.__tabelV2Instance.hide(); } catch(e){} }
     let t = document.getElementById('tab-'+name); if(t) t.classList.add('active');
     if(btn) btn.classList.add('active');
+    // Жалоба №32 (04.12.2026): запоминаем раздел, чтобы после обновления
+    // вернуться туда же, а не всегда на «Линию».
+    try { if (window.WorkingTestLastTab) window.WorkingTestLastTab.saveTab(window.localStorage, name); } catch (error) { /* не критично */ }
+    // Жалоба №33 (04.12.2026): открытие админки включает её подраздел. По
+    // умолчанию «Жалобы», а если человек уже выбирал другой — возвращаем его.
+    if (name === 'admin' && typeof switchAdminTab === 'function') {
+      const saved = window.WorkingTestLastTab ? window.WorkingTestLastTab.readAdmin(window.localStorage) : '';
+      const adminTab = saved || 'bugs';
+      switchAdminTab(adminTab, document.querySelector('.admin-tab-btn[data-admin-tab="' + adminTab + '"]'));
+    }
     window.scrollTo(0,0);
     // Always open Summary on the regular truck sheet; GAI is opt-in per visit.
     if (name === 'report') showGAITable = false;

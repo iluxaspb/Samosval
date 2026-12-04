@@ -215,15 +215,20 @@ export async function sessionState(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}`);
   const session = data?.data || data || {};
   const outcome = typeof session.outcome === 'string' ? session.outcome : null;
-  const terminal = outcome !== null;
   const busyAt = session.time?.busy;
   const idleAt = session.time?.idle;
-  const finishedByTime = typeof idleAt === 'number' && typeof busyAt === 'number' && idleAt > busyAt;
+  const numericBusy = typeof busyAt === 'number';
+  const finishedByTime = numericBusy && typeof idleAt === 'number' && idleAt > busyAt;
+  // Чат «Жалобы самосвалы» переиспользуется, поэтому outcome остаётся от
+  // прошлого запуска. Работу определяем по времени: числовой busy без более
+  // позднего idle — сессия ещё работает, и её итог не подтверждён (№30–31).
+  const busy = numericBusy && !finishedByTime;
+  const terminal = outcome !== null && !busy;
   return {
     outcome,
     terminal,
     succeeded: outcome === 'succeeded',
-    busy: !terminal && typeof busyAt === 'number' && !finishedByTime,
+    busy,
     cost: Number(session.cost || 0),
   };
 }
@@ -424,6 +429,28 @@ export function parseCandidate(text) {
     } catch { /* пробуем следующее */ }
   }
   return {summary: source.slice(0, LOG_LIMIT), files: [], tests: [], checks: [], version: null, build: null, published: false, parsed: false};
+}
+
+// Итог сессии — только ответ, который ЗАКАНЧИВАЕТСЯ итоговым JSON-блоком
+// (RESULT_FORMAT: «в самом конце ответа»). Жалобы №30–31 (04.12.2026): служба
+// приняла текст середины работы за итог и поставила жалобе «ждёт выпуска»,
+// хотя работа ещё шла. JSON в середине ответа — черновик, а не итог.
+export function isFinalAnswer(text) {
+  const source = String(text || '').trimEnd();
+  if (!source) return false;
+  if (!parseCandidate(source).parsed) return false;
+  return /```json\s*[\s\S]*?```$/i.test(source) || /\}\s*$/.test(source);
+}
+
+// Заявка без итогового ответа старше шести часов закрывается видимым провалом:
+// иначе забытый чат держал бы жалобу «в работе» вечно. Шесть часов — с запасом
+// на долгую правку и браузерные прогоны.
+const RUN_STALE_MS = 6 * 60 * 60 * 1000;
+
+export function runStale(run, now = Date.now()) {
+  const created = Date.parse(String((run && run.created_at) || ''));
+  if (!Number.isFinite(created)) return false;
+  return Number(now) - created > RUN_STALE_MS;
 }
 
 // ─────────────────── вопрос владельцу без окна-опросника ───────────────────
@@ -794,11 +821,14 @@ export async function closeReadyReports(pool, workspace, {version = null, build 
 // выпуск закрывает все такие жалобы: сборка одна, и она их содержит.
 export async function closeReleasedRequests(pool, workspace, {version = null, build = null, at = new Date().toISOString()} = {}) {
   const {rows} = await pool.query(
-    `SELECT report_id, message, decision FROM bug_reports
-      WHERE workspace_id=$1 AND status='released' AND archived_at IS NULL
-        AND kind<>'plan' AND quarantined_at IS NULL
-        AND coalesce(decision->'publish'->>'done','false')<>'true'
-        AND coalesce(decision->'publish'->>'state','')<>'building'`,
+    `SELECT b.report_id, b.message, b.decision,
+            (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b
+      WHERE b.workspace_id=$1 AND b.status='released' AND b.archived_at IS NULL
+        AND b.kind<>'plan' AND b.quarantined_at IS NULL
+        AND coalesce(b.decision->'publish'->>'done','false')<>'true'
+        AND coalesce(b.decision->'publish'->>'state','')<>'building'`,
     [workspace],
   );
   for (const row of rows) {
@@ -937,7 +967,8 @@ export async function pollRunning(pool, workspace, {
   const {rows} = await pool.query(
     `SELECT report_id, status, batch_id, message, work_session_id, work_state, work_stage, decision, candidate,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
-               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number,
+            b.created_at
        FROM bug_reports b WHERE b.workspace_id=$1 AND work_state='running' AND work_session_id IS NOT NULL`,
     [workspace],
   );
@@ -989,7 +1020,27 @@ export async function pollRunning(pool, workspace, {
       if (writeLease) await failLeaseForReport(pool, workspace, report, reason);
       continue;
     }
-    const finished = await finishWork(pool, workspace, report, answerFrom(messages), kind);
+    const answer = answerFrom(messages);
+    // Жалоба №30–31: текст середины работы — не итог. Пока ответ не
+    // заканчивается итоговым блоком, задача остаётся в работе. Совсем
+    // зависшая заявка закрывается видимым провалом, а не молчанием.
+    // Блок «НУЖНО РЕШЕНИЕ ВЛАДЕЛЬЦА» — законный итог, его принимаем.
+    if (!isFinalAnswer(answer) && !ownerQuestion(answer)) {
+      if (runStale(report)) {
+        const reason = 'сессия не дала итоговый ответ за 6 часов';
+        log(`жалоба №${report.number}: ${reason} — нужен разбор`);
+        await failReport(pool, workspace, report, reason, kind);
+        if (writeLease) await failLeaseForReport(pool, workspace, report, reason);
+        continue;
+      }
+      log(`жалоба №${report.number}: итогового ответа пока нет, остаётся в работе`);
+      if (writeLease) {
+        await pool.query('UPDATE bug_reports SET work_note=$3, updated_at=updated_at WHERE workspace_id=$1 AND report_id=$2',
+          [workspace, report.report_id, 'ждёт итогового ответа']);
+      }
+      continue;
+    }
+    const finished = await finishWork(pool, workspace, report, answer, kind);
     if (writeLease) await settleLeaseAfterFinish(pool, workspace, report, finished);
   }
 }

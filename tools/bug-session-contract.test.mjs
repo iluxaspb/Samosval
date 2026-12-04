@@ -122,3 +122,21 @@ test('pollRunning не финализирует задачу без подтве
   });
   assert.equal(pool.calls.some(call => /work_state='done'|work_state='failed'/.test(call.sql)), false);
 });
+
+// Жалоба №30–31 (04.12.2026): чат «Жалобы самосвалы» переиспользуется, и поле
+// outcome остаётся от прошлого запуска. Из-за этого служба считала работающую
+// сессию завершённой и закрывала заявку текстом середины работы.
+test('переиспользуемый чат: outcome от прошлого запуска не делает сессию завершённой', async () => {
+  const state = await withFetch({data: {outcome: 'succeeded', time: {busy: 300, idle: 200}}},
+    () => sessionState('ses_reused'));
+  assert.equal(state.busy, true, 'busy новее idle — сессия ещё работает');
+  assert.equal(state.terminal, false, 'пока сессия работает, итог не подтверждён');
+  assert.equal(state.succeeded, true, 'исход прошлого запуска не теряем');
+});
+
+test('переиспользуемый чат: после остановки итог снова подтверждён', async () => {
+  const state = await withFetch({data: {outcome: 'succeeded', time: {busy: 200, idle: 300}}},
+    () => sessionState('ses_reused_done'));
+  assert.equal(state.busy, false);
+  assert.equal(state.terminal, true);
+});

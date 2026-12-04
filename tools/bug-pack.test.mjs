@@ -265,3 +265,37 @@ test('чужая работа по-прежнему держит очередь 
   assert.equal(result.state, 'busy');
   assert.equal(result.runId, 'run_q');
 });
+
+// Жалоба №30–31 (04.12.2026): служба закрыла заявку по жалобе №29 в середине
+// работы — приняла мой же текст «Теперь тесты на сводку…» за итог, потому что
+// у переиспользуемого чата `outcome` остаётся от прошлого запуска. Итогом
+// считается только ответ, который заканчивается итоговым JSON-блоком.
+import {isFinalAnswer, runStale} from './bug-pack.mjs';
+
+test('isFinalAnswer: текст середины работы — не итог', () => {
+  assert.equal(isFinalAnswer('Теперь тесты на сводку и категорию плана:'), false);
+  assert.equal(isFinalAnswer('Сейчас поправлю CSS и прогоню тесты.'), false);
+  assert.equal(isFinalAnswer(''), false);
+});
+
+test('isFinalAnswer: итоговый блок в конце ответа — итог', () => {
+  const answer = 'Готово.\n```json\n{"summary":"исправлено","files":[],"tests":[],"published":false}\n```';
+  assert.equal(isFinalAnswer(answer), true);
+});
+
+test('isFinalAnswer: JSON в середине, а после него текст — ещё не итог', () => {
+  const text = '```json\n{"summary":"черновик"}\n```\nДальше проверю сборку и напишу итог.';
+  assert.equal(isFinalAnswer(text), false);
+});
+
+test('isFinalAnswer: голый JSON в самом конце тоже принимается', () => {
+  assert.equal(isFinalAnswer('Итог: {"summary":"готово","files":[]}'), true);
+});
+
+test('runStale: старая заявка без итога закрывается, свежая ждёт', () => {
+  const created = '2026-12-04T10:00:00.000Z';
+  const sixHours = 6 * 60 * 60 * 1000;
+  assert.equal(runStale({created_at: created}, Date.parse(created) + 60 * 1000), false);
+  assert.equal(runStale({created_at: created}, Date.parse(created) + sixHours + 60 * 1000), true);
+  assert.equal(runStale({}, Date.now()), false, 'без даты не гадаем');
+});

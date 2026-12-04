@@ -797,6 +797,10 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
   flex: 1 1 auto;
   min-width: 0;
 }
+/* Жалоба №34: в сводке — та же карточка, что в списке. Чекбокс выравниваем
+   по верхнему краю, карточка занимает всю оставшуюся ширину. */
+.bug-dash-item--card { align-items: flex-start; }
+.bug-dash-item--card .bug-admin-item { flex: 1 1 auto; min-width: 0; }
 .bug-dash-select {
   display: flex;
   align-items: center;

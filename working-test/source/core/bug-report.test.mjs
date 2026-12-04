@@ -220,12 +220,19 @@ test('сводка раскладывает жалобы по пользоват
 
 test('сводка показывает диагноз и снимает техметку авто-сигнала', () => {
   const html = admin.SamosvalBugAdmin.dashboardHtml([
-    { report_id: 'auto', number: 15, status: 'new', message: '[авто] js: TypeError: x', diagnosis: { what: 'Экран не открывается' } },
+    { report_id: 'auto', number: 15, status: 'new', category: 'bug', created_at: '2026-12-04T10:00:00.000Z', message: '[авто] js: TypeError: x', diagnosis: { what: 'Экран не открывается' } },
     { report_id: 'long', number: 16, status: 'ready', message: 'x'.repeat(180) }
   ], { new: 1, ready: 1, archive: 0 }, { total: 2, archived: 0 });
   assert.match(html, /Экран не открывается/);
   assert.doesNotMatch(html, /\[авто\]/);
-  assert.match(html, /data-dash-report="auto"/);
+  // Жалоба №34 (04.12.2026): в сводке та же карточка, что на детальном экране,
+  // а не сокращённая строка со вторым экраном.
+  assert.match(html, /data-bug-toggle="auto"/);
+  assert.doesNotMatch(html, /data-dash-report=/);
+  assert.match(html, /bug-admin-item__num[^>]*>№15</, 'номер жалобы в карточке');
+  assert.match(html, /bug-admin-status is-new[^>]*>/, 'цветной статус в карточке');
+  assert.match(html, /bug-admin-meta/, 'дата в карточке');
+  assert.match(html, /bug-admin-category/, 'метка баг/предложение в карточке');
   // Жалоба №29 (04.12.2026): «Показать все · N» дублировало число из заголовка
   // секции. Полный список открывает сам заголовок — он и есть кнопка.
   assert.match(html, /bug-dash-block__head[^>]*data-dash-filter="ready"/, 'заголовок секции открывает список');
@@ -638,6 +645,31 @@ test('вкладка «🐞 Жалобы» есть в админке и вкл�
   assert.match(shell, /id="bugAdminRoot"/, 'место для списка жалоб');
   assert.match(auth, /tab === 'bugs' && typeof window\.renderBugAdmin === 'function'/, 'переключение вкладки грузит жалобы');
   assert.match(adminSource, /root\.renderBugAdmin = function/, 'модуль отдаёт renderBugAdmin');
+});
+
+// Жалоба №33 (04.12.2026): при открытии «Админ» первым разделом идут «Жалобы».
+test('«Жалобы» — первый и активный раздел админки', () => {
+  const bugsAt = shell.indexOf("switchAdminTab('bugs'");
+  const serverAt = shell.indexOf("switchAdminTab('server'");
+  assert.ok(bugsAt > 0 && serverAt > 0, 'обе кнопки есть');
+  assert.ok(bugsAt < serverAt, 'кнопка «Жалобы» стоит первой');
+  assert.match(shell, /class="admin-tab-btn active"[^>]*switchAdminTab\('bugs', this\)/,
+    '«Жалобы» активны по умолчанию');
+  assert.doesNotMatch(shell, /class="admin-tab-btn active"[^>]*switchAdminTab\('requests', this\)/,
+    'старый раздел «Заявки» больше не активен по умолчанию');
+  const bugsSub = shell.indexOf('id="admin-sub-bugs"');
+  const requestsSub = shell.indexOf('id="admin-sub-requests"');
+  assert.ok(bugsSub > 0 && bugsSub < requestsSub, 'раздел «Жалобы» идёт первым');
+  assert.match(shell, /id="admin-sub-bugs" class="admin-section active"/,
+    'раздел «Жалобы» открыт по умолчанию');
+});
+
+// Открытие админки должно само включать активный подраздел: раньше
+// switchAdminTab не вызывался и «Жалобы» оставались пустыми.
+test('switchTab(admin) включает активный подраздел админки', () => {
+  const nav = read('19-navigation.js');
+  assert.match(nav, /name === 'admin'[\s\S]{0,600}?switchAdminTab\(/,
+    'при открытии админки подраздел включается');
 });
 
 // ---------- сборка ----------

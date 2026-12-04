@@ -917,7 +917,7 @@ test('живая сверка: канал недоступен — назван�
 
 test('подтверждённый выпуск закрывает и другие жалобы, ждавшие этой же версии', async () => {
   const pool = leasePool({handler: sql => {
-    if (sql.includes("status='released' AND archived_at IS NULL")) return [{report_id: 'r5', decision: {}}];
+    if (sql.includes("status='released' AND b.archived_at IS NULL")) return [{report_id: 'r5', decision: {}}];
     return [];
   }});
   const closed = await closeReleasedRequests(pool, 'ws', {version: '1.17.52', build: 'abc123'});
@@ -928,12 +928,31 @@ test('подтверждённый выпуск закрывает и други
   assert.equal(update.params[0], 'ws');
 });
 
+// Жалоба №30 (04.12.2026): событие выпуска писало «Выпущено: №undefined» —
+// в выборке closeReleasedRequests не было номера жалобы.
+test('событие выпуска называет номер жалобы, а не undefined', async () => {
+  const pool = leasePool({handler: sql => {
+    if (sql.includes("status='released' AND b.archived_at IS NULL")) {
+      // Номер приходит только если он есть в самой выборке — как в живой БД.
+      return [sql.includes('AS number')
+        ? {report_id: 'r5', message: 'x', decision: {}, number: 5}
+        : {report_id: 'r5', message: 'x', decision: {}}];
+    }
+    return [];
+  }});
+  await closeReleasedRequests(pool, 'ws', {version: '1.17.62', build: 'abc123'});
+  const event = eventCalls(pool).find(call => call.params[4] === 'released');
+  assert.ok(event, 'событие выпуска должно быть записано');
+  assert.equal(event.params[6], 'Выпущено: №5');
+  assert.doesNotMatch(event.params[6], /undefined/);
+});
+
 // Жалоба №17 (04.12.2026): старые released-жалобы без поля publish.requested
 // висели в текущих, хотя их исправления уже в живом канале. Выборка больше не
 // требует requested=true — закрывается всё, что released и не в архиве.
 test('выпуск закрывает и старые released без запроса публикации', async () => {
   const pool = leasePool({handler: sql => {
-    if (sql.includes("status='released' AND archived_at IS NULL")) {
+    if (sql.includes("status='released' AND b.archived_at IS NULL")) {
       assert.doesNotMatch(sql, /\(decision->'publish'->>'requested'\)='true'/,
         'старый released без publish.requested тоже должен попадать в выборку');
       return [{report_id: 'old1', decision: {}}, {report_id: 'old2', decision: {publish: {requested: true}}}];

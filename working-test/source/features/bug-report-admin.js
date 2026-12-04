@@ -1843,7 +1843,11 @@
     const isOpen = forceOpen === true || expanded.has(id);
     const number = reportNumber(report);
     const message = String(report.message || '');
-    const short = message.length > 90 ? message.slice(0, 90) + '…' : message;
+    // В заголовке карточки — краткий диагноз, если он есть: техметку
+    // авто-сигнала «[авто]» не показываем (жалоба №34).
+    const diagnosis = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {};
+    const headline = String(diagnosis.what || message).replace(/^\[авто\]\s*/i, '').trim();
+    const short = headline.length > 90 ? headline.slice(0, 90) + '…' : headline;
     const group = groupOf(report);
     // Дубль подписан номером и автором ведущей, а не сырым id: «дубль №2 · Илья».
     const own = group ? memberOf(group, Number(report.number)) : null;
@@ -1959,31 +1963,25 @@
       '</div>';
   }
 
-  function dashboardRow(report, selectable) {
-    const number = Number(report && report.number) || 0;
-    const id = reportIdOf(report);
-    const diagnosis = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {};
-    const summary = String(diagnosis.what || report.message || 'Без описания').replace(/^\[авто\]\s*/i, '').trim();
-    const text = summary.length > 150 ? summary.slice(0, 149).trimEnd() + '…' : summary;
-    const label = statusLabel(report);
-    const row = '<button type="button" class="bug-dash-row" data-dash-report="' + esc(id) + '"' +
-      ' data-dash-status="' + esc(report && report.status || '') + '">' +
-      '<span class="bug-dash-row__number">' + (number ? '№' + number : '—') + '</span>' +
-      '<span class="bug-dash-row__main"><span class="bug-dash-row__text">' + esc(text) + '</span>' +
-      '<span class="bug-dash-row__status">' + esc(label) + '</span></span>' +
-      '<span class="bug-dash-row__chevron" aria-hidden="true">›</span></button>';
+  // Жалоба №34 (04.12.2026): в сводке та же карточка, что и в полном списке —
+  // номер, цветной статус, дата, метка баг/предложение, вердикт. Клик по
+  // заголовку раскрывает её на месте: второго экрана для одной жалобы нет.
+  function dashboardCard(report, selectable) {
+    const card = itemHtml(report);
     // Массовый выбор (Task 7): только рабочие секции и только администратору.
-    // Чекбокс стоит отдельно от кнопки раскрытия, иначе нажатие на строку
-    // одновременно выбирало бы жалобу и открывало карточку.
-    if (!selectable || !id) return row;
+    // Чекбокс стоит отдельно от заголовка, иначе нажатие одновременно выбирало
+    // бы жалобу и раскрывало карточку.
+    const id = reportIdOf(report);
+    if (!selectable || !id) return card;
+    const number = reportNumber(report);
     const checked = selected.has(id) ? ' checked' : '';
     const aria = 'Выбрать жалобу ' + (number ? '№' + number : id);
-    return '<div class="bug-dash-item">' +
+    return '<div class="bug-dash-item bug-dash-item--card">' +
       '<label class="bug-dash-select">' +
       '<input type="checkbox" data-bug-select="' + esc(id) + '"' + checked +
       ' aria-label="' + esc(aria) + '">' +
       '<span class="bug-dash-select__box" aria-hidden="true"></span>' +
-      '</label>' + row + '</div>';
+      '</label>' + card + '</div>';
   }
 
   // Плитка счётчика. null — «—», а не 0: сервер ещё не отдал число.
@@ -2179,7 +2177,7 @@
       const info = countInfo(key);
       const selectable = opts.admin === true && BULK_SECTIONS.includes(key) && items.length > 0;
       const rows = !info.exact || items.length >= info.value
-        ? items.map(item => dashboardRow(item, selectable)).join('') : '';
+        ? items.map(item => dashboardCard(item, selectable)).join('') : '';
       const ids = items.map(reportIdOf).filter(Boolean);
       const allOn = selectable && ids.length > 0 && ids.every(id => selected.has(id));
       const selectAll = selectable
@@ -2232,18 +2230,6 @@
   function openDashboard() {
     view = 'dashboard';
     editor = { reportId: '', kind: '', value: 3 };
-    paint();
-  }
-
-  function openReportFromDashboard(id) {
-    const report = (data.reports || []).find(item => reportIdOf(item) === id);
-    if (!report) return;
-    categoryFilter = 'all';
-    const status = String(report.status || '');
-    filter = isArchivedReport(report) ? 'archive' : status || 'all';
-    categoryFilter = 'all';
-    expanded.add(id);
-    view = 'list';
     paint();
   }
 
@@ -2805,8 +2791,6 @@
       if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
       if (target.closest('[data-bug-pack-cancel]')) { void cancelPack(); return; }
       if (target.closest('[data-dash-list]')) { view = 'list'; void load(); return; }
-      const dashReport = target.closest('[data-dash-report]');
-      if (dashReport) { openReportFromDashboard(dashReport.dataset.dashReport); return; }
       const dashFilter = target.closest('[data-dash-filter]');
       if (dashFilter) {
         filter = dashFilter.dataset.dashFilter || 'all';
