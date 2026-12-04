@@ -22,6 +22,10 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
   const listeners = {};
   const timers = new Map();
   let timerId = 0;
+  // Часы подменяем: возврат на экран и срок «тишины» после него проверяются
+  // без настоящего ожидания (жалобы №23–26, 04.12.2026).
+  const clock = { now: 1_800_000_000_000 };
+  class FakeDate extends Date { static now() { return clock.now; } }
   const store = {
     getItem: key => (storage.has(key) ? storage.get(key) : null),
     setItem: (key, value) => { storage.set(key, String(value)); },
@@ -38,15 +42,18 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
     localStorage: store
   };
   const viewStub = view || null;
+  const documentStub = {
+    hidden,
+    addEventListener(type, fn) { (listeners['document:' + type] = listeners['document:' + type] || []).push(fn); },
+    getElementById: id => (id === 'consoleView' ? viewStub : null),
+    querySelectorAll: () => []
+  };
   const context = vm.createContext({
     console: { log() {}, warn() {}, error() {}, info() {} },
     localStorage: store,
     window: windowStub,
-    document: {
-      hidden,
-      getElementById: id => (id === 'consoleView' ? viewStub : null),
-      querySelectorAll: () => []
-    },
+    document: documentStub,
+    Date: FakeDate,
     navigator,
     requestAnimationFrame: () => 0,
     setTimeout: (fn) => { const id = ++timerId; timers.set(id, fn); return id; },
@@ -62,7 +69,14 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
     listeners,
     run: code => vm.runInContext(code, context),
     logs: () => vm.runInContext('appConsoleLogs.slice()', context),
-    flushTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); }
+    flushTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
+    // Телефон ушёл в фон или вернулся на экран: браузер сам сообщает об этом
+    // событием visibilitychange.
+    setHidden(value) {
+      documentStub.hidden = value;
+      (listeners['document:visibilitychange'] || []).forEach(fn => fn());
+    },
+    advance(ms) { clock.now += ms; }
   };
 }
 
@@ -365,4 +379,41 @@ test('отмена запроса (AbortError) не считается ошиб�
   const entry = app.logs().at(-1);
   assert.equal(entry.type, 'info', 'в журнале запись спокойная');
   assert.match(entry.text, /aborted/);
+});
+
+// Жалобы №23–26 (04.12.2026): «POST /api/v1/presence → нет ответа» за 63 с,
+// «GET /api/v2/shifts → нет ответа» за 91 с и «GET /api/v2/presence/overview →
+// нет ответа» за 149 мс. По журналу Caddy этих запросов в те секунды нет:
+// телефон был в фоне, запросы стояли в очереди, а браузер оборвал их уже после
+// возврата на экран. В этот момент document.hidden уже false, поэтому прежняя
+// проверка «страница скрыта» их пропускала и заводила ложную авто-жалобу.
+test('запрос, проживший в фоне, не заводит авто-жалобу после возврата на экран', () => {
+  const app = createApp({ hidden: true });
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  app.setHidden(false);
+  app.run("__wtLogRequest({ method: 'POST', path: '/api/v1/presence', status: 0, ms: 63083, code: 'api-unreachable' })");
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 91045, code: 'api-unreachable' })");
+  assert.deepEqual(complaints, [], 'запросы держал в фоне сам телефон — это не отказ сервера');
+  assert.match(app.logs()[0].text, /POST \/api\/v1\/presence → нет ответа/);
+  assert.match(app.logs()[0].text, /код api-unreachable/);
+});
+
+test('первые неудачи сразу после возврата на экран тоже не повод для жалобы', () => {
+  const app = createApp({ hidden: true });
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  app.setHidden(false);
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/presence/overview', status: 0, ms: 149, code: 'api-unreachable' })");
+  assert.deepEqual(complaints, [], 'сеть телефона ещё поднимается после сна');
+});
+
+test('если сервер недоступен и после возврата на экран — жалоба приходит', () => {
+  const app = createApp({ hidden: true });
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  app.setHidden(false);
+  app.advance(30000);
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 300, code: 'api-unreachable' })");
+  assert.equal(complaints.length, 1, 'настоящая недоступность сервера видна и после возврата');
 });

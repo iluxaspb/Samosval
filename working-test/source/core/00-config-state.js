@@ -141,6 +141,12 @@ const firebaseConfig = {
 
   // Запросы к серверу: session-client.mjs зовёт это после каждого ответа или
   // ошибки. Только метод, путь без query, код и время — ни тел, ни токенов.
+  //
+  // Возврат на экран (жалобы №23–26, 04.12.2026): пока телефон в фоне, браузер
+  // придерживает запросы, а обрывает их уже после возврата — когда страница
+  // снова видна. Поэтому помним, когда страница скрылась и когда вернулась:
+  // без этого проверка «в фоне» такие обрывы не узнавала. Отметки живут на
+  // самой функции: подписка на visibilitychange ставится при первом запросе.
   function __wtLogRequest(info) {
     try {
       if (!info || typeof info !== 'object') return;
@@ -174,9 +180,19 @@ const firebaseConfig = {
       // фоне, — не сбой приложения.
       const deliberate = code === 'api-aborted' || code === 'request-aborted' ||
         code === 'session-changed';
+      const now = Date.now();
       const background = typeof document !== 'undefined' && document.hidden === true;
+      // Запрос жил в фоне (начался, пока страница была скрыта) или упал сразу
+      // после возврата на экран — это последствие сна телефона, а не отказ
+      // сервера: в журнале сервера такого запроса часто нет вовсе.
+      const RESUME_GRACE_MS = 15000;
+      const hiddenAt = __wtLogRequest.hiddenAt || 0;
+      const resumedAt = __wtLogRequest.resumedAt || 0;
+      const sleptInBackground = (code === 'api-timeout' || code === 'api-unreachable') &&
+        ((hiddenAt > 0 && now - ms >= hiddenAt) ||
+          (resumedAt > 0 && now - resumedAt <= RESUME_GRACE_MS));
       const presence = /presence|heartbeat/i.test(path);
-      const quiet = deliberate ||
+      const quiet = deliberate || sleptInBackground ||
         (background && (code === 'api-timeout' || code === 'api-unreachable')) ||
         (code === 'api-timeout' && presence);
       if ((!status || status >= 500) && !quiet) {
@@ -185,6 +201,19 @@ const firebaseConfig = {
     } catch(e) {}
   }
   window.__wtLogRequest = __wtLogRequest;
+
+  // Отметки «когда страница скрылась / вернулась» ставим сразу при загрузке,
+  // а не при первом запросе: иначе уход в фон до первого запроса потерялся бы.
+  // Держим их на самой функции, чтобы __wtLogRequest оставался самодостаточным.
+  __wtLogRequest.hiddenAt = typeof document !== 'undefined' && document.hidden === true ? Date.now() : 0;
+  __wtLogRequest.resumedAt = 0;
+  try {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden === true) { __wtLogRequest.hiddenAt = Date.now(); __wtLogRequest.resumedAt = 0; return; }
+      __wtLogRequest.hiddenAt = 0;
+      __wtLogRequest.resumedAt = Date.now();
+    });
+  } catch(e) { /* без события остаются проверки по document.hidden */ }
 
   // Исключения JS и необработанные отказы обещаний: сначала строка в журнал
   // консоли (как раньше), затем авто-жалоба. Два разных вызова, потому что
