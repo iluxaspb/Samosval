@@ -157,7 +157,7 @@ def main():
         assert category, 'метка категории «предложение» не отрисована'
         assert status, 'статус «на анализе» не отрисован'
         assert category['text'] == 'предложение', category
-        assert status['text'] == 'Исправляем', status
+        assert status['text'] == 'на анализе', status
         assert category['color'] != status['color'], (
             'категория и стадия одного цвета — жалоба №8 не исправлена: '
             + category['color'] + ' / ' + status['color'])

@@ -345,18 +345,11 @@
       if (/\[авто\]/i.test(body)) return notSent('auto_report');
       if (source === 'js' && !/\b(?:Error|Exception|rejected|Uncaught)\b/i.test(body)) return notSent('not_exception');
       if (kind === 'net' && !(/(?:→|:|\s)(?:5\d\d|нет ответа|network|api-timeout)/i.test(body))) return notSent('not_server_error');
-      // Один класс сбоя — одна карточка (жалобы №23, №24, №26, 04.12.2026):
-      // «нет ответа» на разные адреса — это один и тот же отказ связи, а не
-      // три разных дефекта. Поэтому у такого сбоя заголовок постоянный, а
-      // адрес и код уходят в «что ожидалось»: подробности не теряются, но
-      // админка не получает по карточке на каждый URL.
-      const noAnswer = kind === 'net' && /→\s*нет ответа\s*$/i.test(body);
-      const message = noAnswer ? '[авто] net: нет ответа от сервера' : '[авто] ' + kind + ': ' + body;
       // Право 🐞 личное: без него сервер всё равно ответит отказом.
       if (!allowed()) return notSent('no_permission');
       if (root.navigator && root.navigator.onLine === false) return notSent('offline');
       if (autoSent >= AUTO_SESSION_MAX) return notSent('session_limit');
-      const mark = await autoFingerprint(kind, noAnswer ? message : body);
+      const mark = await autoFingerprint(kind, body);
       const marks = readAutoMarks();
       if (marks[mark] && Date.now() - marks[mark] < AUTO_TTL) return { status: 'already_sent' };
       // Отпечаток фиксируем ДО отправки: пока идёт запрос, второй такой же
@@ -370,8 +363,8 @@
         kind: 'error',
         screen: screen,
         screenTitle: screenTitle(screen),
-        message: message,
-        expected: noAnswer ? 'Запрос: ' + body : '',
+        message: '[авто] ' + kind + ': ' + body,
+        expected: '',
         tech: collectTech()
       };
       try {
@@ -807,16 +800,6 @@
     node.setAttribute('aria-label', node.title);
   }
 
-  function countersFromPayload(bugs) {
-    // Контракт старого бейджа: новые обращения берутся из bugs.counts.new.
-    const counts = bugs && bugs.counts && typeof bugs.counts === 'object' ? bugs.counts : {};
-    return {
-      new: Math.max(0, Number(counts.new) || 0),
-      working: Math.max(0, Number(counts.working || counts.analysis) || 0),
-      waiting: Math.max(0, Number(counts.waiting || counts.ready) || 0)
-    };
-  }
-
   async function refreshBadge() {
     const node = button;
     if (!node) return;
@@ -832,16 +815,8 @@
       const list = batches && Array.isArray(batches.batches) ? batches.batches : [];
       const busy = list.filter(batch => BATCH_BUSY.includes(String(batch && batch.status || '')));
       const stages = [...new Set(busy.map(batch => BATCH_STAGE_LABELS[String(batch.status)]).filter(Boolean))];
-      const counters = countersFromPayload(bugs);
-      const fresh = counters.new;
+      const fresh = Number(bugs && bugs.counts && bugs.counts.new) || 0;
       paintBadge(node, busy.length, fresh, stages);
-      node.dataset.bugCounters = counters.new + ' · ' + counters.working + ' · ' + counters.waiting;
-      // Число на кнопке и подпись должны говорить одно и то же: «в работе» —
-      // это задачи запущенных итераций (busy), а не счётчик статуса жалобы.
-      // Раньше подпись брала counters.working и показывала «В работе: 0» рядом
-      // с бейджем «3» (проверка tests/global/bug-auto-errors-browser.py).
-      node.title = 'Новые: ' + fresh + ' · В работе: ' + busy.length + ' · Ждут ответа: ' + counters.waiting;
-      node.setAttribute('aria-label', node.title);
     } catch (error) {
       /* значок не критичен */
     } finally {
@@ -992,7 +967,6 @@
     autoReport: autoReport,
     autoFingerprint: autoFingerprint,
     refreshBadge: refreshBadge,
-    countersFromPayload: countersFromPayload,
     openAdminBugs: openAdminBugs
   });
   // Окно ошибки (18-line-ui.js, кнопка «Отправить разработчику») зовёт эту

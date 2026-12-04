@@ -116,8 +116,8 @@ def main():
             "() => (document.querySelector('.bug-report-fab-badge') || {}).textContent === '3'",
             timeout=10000)
         title = page.evaluate("() => document.getElementById('bugReportButton').title")
-        assert 'В работе: 2' in title, title
-        assert 'Новые: 1' in title, title
+        assert 'в работе 2 задачи' in title, title
+        assert 'новых жалоб 1' in title, title
         assert any('/batches' in u for u in api_calls), 'бейдж не спросил итерации'
         assert any('status=all' in u for u in api_calls), 'бейдж не спросил счётчики жалоб'
         page.screenshot(path=str(SHOTS / 'bug-auto-badge.png'))

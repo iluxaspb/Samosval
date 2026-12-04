@@ -58,7 +58,6 @@
   pointer-events: none;
 }
 .bug-report-fab-badge[hidden] { display: none !important; }
-.bug-report-fab[data-bug-counters]::after { content: attr(data-bug-counters); position: absolute; right: -4px; bottom: -7px; padding: 2px 4px; border: 1px solid var(--card); border-radius: 6px; background: var(--card); color: var(--text); font-size: 8px; line-height: 1; white-space: pre; }
 
 /* Открыт табель: его нижняя строка состояния (46 px) и свои вкладки (38 px)
    лежат в тех же 100 px над меню, поэтому кнопка поднимается выше них —
@@ -151,60 +150,6 @@ body.tabel-open .bug-report-fab {
 
 /* ===== Админский раздел «Жалобы» ===== */
 .bug-admin { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bug-mobile-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
-.bug-mobile-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; }
-.bug-mobile-card__head span { color: var(--primary); font-size: 12px; font-weight: 700; }
-.bug-mobile-card__author { color: var(--muted); font-size: 12px; }
-.bug-mobile-card__message { min-width: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.bug-mobile-card__field { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; border-top: 1px solid var(--border); font-size: 12px; }
-.bug-mobile-card__field span { color: var(--muted); }
-.bug-mobile-card__field b { text-align: right; overflow-wrap: anywhere; }
-.bug-mobile-card__engineering { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-left: 3px solid var(--primary); background: var(--bg); font-size: 12px; line-height: 1.35; }
-.bug-mobile-card__engineering span { color: var(--muted); overflow-wrap: anywhere; }
-.bug-center-status {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--success);
-  border-radius: 10px;
-  background: var(--card);
-}
-.bug-center-status.is-stale { border-left-color: var(--warning); }
-.bug-center-status__title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
-.bug-center-status__dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--success); }
-.bug-center-status.is-stale .bug-center-status__dot { background: var(--warning); }
-.bug-center-status__signal { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
-.bug-center-status__message { min-width: 0; color: var(--text); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
-.bug-queue { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
-.bug-queue__item { min-width: 0; min-height: 52px; padding: 7px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.bug-queue__item b { display: block; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
-.bug-queue__item span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.15; overflow-wrap: anywhere; }
-.bug-mobile-center { display: flex; flex-direction: column; gap: 10px; }
-.bug-center-queues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-.bug-center-queue { min-height: 58px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--card) 92%, white 8%), var(--card)); color: var(--text); box-shadow: 0 3px 0 color-mix(in srgb, var(--border) 80%, black 20%), 0 7px 14px rgba(0,0,0,.16); font: inherit; text-align: left; cursor: pointer; }
-.bug-center-queue:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--border), 0 3px 8px rgba(0,0,0,.14); }
-.bug-center-queue b { display: block; font-size: 20px; line-height: 1; font-variant-numeric: tabular-nums; }
-.bug-center-queue span { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
-.bug-center-feed { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px rgba(0,0,0,.14); }
-.bug-center-feed__head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); font-size: 14px; }
-.bug-center-feed__head span { color: var(--muted); font-size: 12px; }
-.bug-center-feed .bug-admin-item { border: 0; border-radius: 0; border-bottom: 1px solid var(--border); }
-.bug-center-feed .bug-admin-item:last-child { border-bottom: 0; }
-.bug-mobile-detail { position: fixed; z-index: 10080; left: 8px; right: 8px; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); max-height: min(72dvh, 620px); display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 18px; border: 1px solid var(--border); border-radius: 20px; background: var(--card); color: var(--text); box-shadow: 0 12px 34px rgba(0,0,0,.38); overflow: auto; }
-.bug-mobile-detail__grab { align-self: center; width: 42px; height: 4px; border-radius: 999px; background: var(--muted); opacity: .6; }
-.bug-mobile-detail__close { position: absolute; top: 10px; right: 12px; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--bg); color: var(--text); font-size: 24px; line-height: 1; cursor: pointer; }
-.bug-mobile-detail header { display: flex; align-items: center; justify-content: space-between; padding-right: 42px; font-size: 17px; }
-.bug-mobile-detail header span { color: var(--primary); font-size: 12px; font-weight: 700; }
-.bug-mobile-detail__message { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-.bug-mobile-detail__meta { color: var(--muted); font-size: 12px; }
-.bug-mobile-detail__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.bug-mobile-detail__actions .btn { min-height: 48px; border-radius: 12px; box-shadow: 0 3px 0 color-mix(in srgb, var(--border) 80%, black 20%); }
-.bug-mobile-detail__actions .btn:first-child { grid-column: 1 / -1; }
-.bug-mobile-detail__history { padding: 10px; border-radius: 12px; background: var(--bg); font-size: 12px; }
-.bug-mobile-detail__history ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
-.bug-mobile-detail__engineering { padding: 9px 10px; border-left: 3px solid var(--primary); background: var(--bg); font-size: 12px; }
 .bug-admin-worker { font-size: 12px; line-height: 1.35; color: var(--success); }
 .bug-admin-worker.is-down { color: var(--danger); }
 .bug-admin-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
@@ -426,11 +371,6 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-fixed { color: var(--muted); }
 .bug-admin-status.is-rejected { color: var(--muted); }
 .bug-admin-status.is-duplicate { color: var(--muted); }
-.bug-admin-status[data-user-status="received"] { color: var(--warning); }
-.bug-admin-status[data-user-status="review"] { color: var(--primary); }
-.bug-admin-status[data-user-status="decision"] { color: var(--violet); }
-.bug-admin-status[data-user-status="release"] { color: var(--success); }
-.bug-admin-status[data-user-status="closed"] { color: var(--muted); }
 /* Сбой приложения (⚠️) в общем списке — не путать с жалобами людей. */
 .bug-admin-kind { font-size: 11px; font-weight: 600; color: var(--warning); }
 
@@ -984,71 +924,6 @@ body.tabel-open .bug-report-fab {
 .bug-pack__cancel:focus-visible,
 .bug-pack__release input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-pack .bug-admin-note.is-bad { color: var(--danger); }
-
-/* Мобильный центр обращений: целевой диапазон Samsung S25 Ultra 360–430 px.
-   Сетка не превращается в таблицу, а служебные подписи всегда переносятся. */
-@media (max-width: 430px) {
-  .bug-admin { gap: 8px; }
-  .bug-center-status { padding: 9px 10px; }
-  .bug-center-status__title { align-items: flex-start; flex-wrap: wrap; }
-  .bug-center-status__signal { flex: 1 1 100%; margin-left: 14px; }
-  .bug-admin-bar { align-items: stretch; }
-  .bug-admin-bar > .btn { min-height: 48px; }
-  .bug-admin-counts { gap: 5px; }
-  .bug-admin-count { flex: 1 1 calc(50% - 5px); min-height: 34px; }
-  .bug-admin-filter { align-items: center; flex-wrap: nowrap; }
-  .bug-admin-filter > span { flex: 0 0 auto; }
-  .bug-admin-select { min-height: 34px; width: 100%; }
-  .bug-admin-item__head { min-height: 64px; padding: 10px 9px; gap: 5px; align-items: flex-start; }
-  .bug-admin-item__text { flex-basis: 100%; line-height: 1.35; }
-  .bug-admin-actions .btn,
-  .bug-bulk__actions .btn,
-  .bug-pack__actions .btn { min-height: 48px; }
-  .bug-admin-actions { gap: 6px; }
-  .bug-admin-actions .btn { flex: 1 1 140px; }
-  .bug-dash-block__head { min-height: 56px; }
-  .bug-dash-block__rows { overflow: hidden; }
-  .bug-admin-batch__head { min-height: 56px; }
-  .bug-events-list { gap: 5px; }
-  .bug-event { padding: 8px; }
-  .bug-event__head { flex-wrap: wrap; gap: 4px 7px; }
-  .bug-event__title { flex-basis: calc(100% - 48px); }
-  .bug-event__kind { margin-left: 0; }
-  .bug-dashboard__overview { padding: 9px 10px; }
-  .bug-dashboard__overview h2 { font-size: 15px; }
-  .bug-dashboard__overview p { font-size: 11px; }
-  .bug-dash-live,
-  .bug-dash-counters,
-  .bug-bulk,
-  .bug-dashboard__footer,
-  .bug-dash-noise,
-  .bug-dashboard__grid .bug-dash-block.is-empty,
-  .bug-dashboard__actions .bug-dashboard__list[data-dash-filter="archive"] { display: none; }
-  .bug-admin > .bug-admin-worker,
-  .bug-admin > .bug-service,
-  .bug-admin > .bug-pack,
-  .bug-admin > .bug-admin-bar,
-  .bug-admin > .bug-plan-button,
-  .bug-admin > .bug-queue,
-  .bug-admin > .bug-dashboard { display: none; }
-  .bug-mobile-center { display: flex; }
-  .bug-dashboard__grid { display: flex; flex-direction: column; gap: 0; }
-  .bug-dash-block { border-top: 1px solid var(--border); }
-  .bug-dash-block__head { min-height: 48px; padding-inline: 2px; }
-  .bug-dash-block__rows { display: block; }
-  .bug-dash-block:not(.is-empty) .bug-dash-empty { display: none; }
-  .bug-dashboard__actions { margin-top: 2px; }
-  .bug-dashboard__list { min-height: 44px; }
-}
-
-@media (max-width: 360px) {
-  .bug-admin-count { flex-basis: 100%; }
-  .bug-admin-item__head { padding-inline: 7px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bug-report-fab, .bug-admin * { transition: none !important; animation: none !important; }
-}
 
 /* Жалобы №6, №9, №10 (04.12.2026): в архиве первым читается итог работ,
    сводка крупно говорит «всё обработано», а строка «Ход работы сейчас»

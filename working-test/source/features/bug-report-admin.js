@@ -103,7 +103,6 @@
   // туда же — иначе из сводки владелец попадал в старый список (жалоба №18).
   let planBack = 'list';
   const expanded = new Set();
-  let mobileDetailId = '';
   // Раскрытые пункты плана и свёрнутый хвост «сделано и убрано».
   const planOpen = new Set();
   let planDoneOpen = false;
@@ -1123,123 +1122,6 @@
     };
   }
 
-  // Пользовательский слой статусов не повторяет внутренние этапы проверки,
-  // анализа и выпуска. Он короткий и одинаково понятен в списке и карточке.
-  function userStatus(report) {
-    const status = String(report && report.status || 'new');
-    if (isArchivedReport(report) || ['archived', 'fixed', 'rejected', 'duplicate'].includes(status)) {
-      return { key: 'closed', label: 'Закрыто' };
-    }
-    if (['ready', 'released'].includes(status)) {
-      return { key: status === 'ready' ? 'decision' : 'release', label: status === 'ready' ? 'Ждём решения' : 'Выпускаем' };
-    }
-    if (['analysis', 'working'].includes(status)) return { key: 'working', label: 'Исправляем' };
-    if (['checking', 'checked', 'mulling'].includes(status)) return { key: 'review', label: 'Разбираем' };
-    return { key: 'received', label: 'Принято' };
-  }
-
-  function centerStatusHtml(options) {
-    const opts = options && typeof options === 'object' ? options : {};
-    const worker = opts.worker && typeof opts.worker === 'object' ? opts.worker : {};
-    const events = Array.isArray(opts.events) ? opts.events : [];
-    const last = events.filter(event => event && timeOf(event.at)).sort((a, b) => timeOf(b.at) - timeOf(a.at))[0];
-    const age = last ? Math.max(0, Math.round((Date.now() - timeOf(last.at)) / 60000)) : null;
-    const fresh = age !== null && age <= 10;
-    const message = String(worker.message || (worker.status === 'working' ? 'OpenCode работает' : 'Система ожидает работы'));
-    const signal = fresh ? 'Последний сигнал ' + age + ' мин назад' : 'нет свежего сигнала';
-    return '<section class="bug-center-status ' + (fresh ? 'is-fresh' : 'is-stale') + '" data-bug-center-status role="status" aria-live="polite">' +
-      '<div class="bug-center-status__title"><span class="bug-center-status__dot" aria-hidden="true"></span><b>Статус работы</b><span class="bug-center-status__signal">' + esc(signal) + '</span></div>' +
-      '<div class="bug-center-status__message">' + esc(message) + '</div></section>';
-  }
-
-  function queueCounts(reports, options) {
-    const opts = options && typeof options === 'object' ? options : {};
-    const uid = String(opts.uid || '');
-    const now = Number(opts.now) || Date.now();
-    const list = Array.isArray(reports) ? reports : [];
-    return list.reduce((out, report) => {
-      if (!report || isArchivedReport(report)) return out;
-      if (uid && String(report.assignee_uid || report.assigneeUid || '') === uid) out.mine += 1;
-      if (report.waiting_for === 'requester' || report.waitingFor === 'requester') out.waiting += 1;
-      const due = timeOf(report.due_at || report.dueAt);
-      if (due && due < now) out.overdue += 1;
-      return out;
-    }, { mine: 0, waiting: 0, overdue: 0 });
-  }
-
-  function mobileCardHtml(report) {
-    const item = report && typeof report === 'object' ? report : {};
-    const number = Number(item.number) > 0 ? '№' + Number(item.number) : 'Обращение';
-    const author = String(item.author_name || item.authorName || 'Не указан');
-    const assignee = String(item.assignee_name || item.assigneeName || 'Не назначен');
-    return '<article class="bug-mobile-card" data-bug-mobile-card>' +
-      '<header class="bug-mobile-card__head"><b>' + esc(number) + '</b><span>' + esc(userStatus(item).label) + '</span></header>' +
-      '<div class="bug-mobile-card__author">' + esc(author) + '</div>' +
-      '<div class="bug-mobile-card__message">' + esc(item.message || 'Без описания') + '</div>' +
-      '<div class="bug-mobile-card__field"><span>Ответственный</span><b>' + esc(assignee) + '</b></div>' +
-      '<section class="bug-mobile-card__engineering"><b>Инженерная работа</b><span>Проверка → анализ → OpenCode → выпуск</span></section>' +
-      '</article>';
-  }
-
-  function queueHtml(reports, options) {
-    const queues = queueCounts(reports, options);
-    return '<div class="bug-queue" aria-label="Очереди обращений" data-bug-queues>' +
-      '<button type="button" class="bug-queue__item" data-bug-queue="mine"><b>' + queues.mine + '</b><span>Мои</span></button>' +
-      '<button type="button" class="bug-queue__item" data-bug-queue="waiting"><b>' + queues.waiting + '</b><span>Ждут ответа</span></button>' +
-      '<button type="button" class="bug-queue__item" data-bug-queue="overdue"><b>' + queues.overdue + '</b><span>Просрочены</span></button>' +
-      '</div>';
-  }
-
-  function fabCountersHtml(counts) {
-    const source = counts && typeof counts === 'object' ? counts : {};
-    const value = key => Math.max(0, Number(source[key]) || 0);
-    return '<div class="bug-fab-counters" aria-label="Счётчики обращений">' +
-      '<span>Новые<b>' + value('new') + '</b></span>' +
-      '<span>В работе<b>' + value('working') + '</b></span>' +
-      '<span>Ждут ответа<b>' + value('waiting') + '</b></span>' +
-      '</div>';
-  }
-
-  function mobileCenterHtml(reports, counts, options) {
-    const list = Array.isArray(reports) ? reports : [];
-    const queues = queueCounts(list, options);
-    const source = counts && typeof counts === 'object' ? counts : {};
-    const count = key => Math.max(0, Number(source[key]) || 0);
-    const chips = [
-      ['new', 'Новые', count('new')],
-      ['mine', 'Мои', queues.mine],
-      ['waiting', 'Ждут ответа', queues.waiting],
-      ['working', 'В работе', count('working')],
-      ['overdue', 'Просрочены', queues.overdue]
-    ].map(([key, label, value]) => '<button type="button" class="bug-center-queue" data-bug-queue="' + key + '"><b>' + value + '</b><span>' + label + '</span></button>').join('');
-    const rows = visibleReports(list).map(report => itemHtml(report, false)).join('');
-    return '<section class="bug-mobile-center" aria-label="Центр обращений">' +
-      '<div class="bug-center-queues">' + chips + '</div>' +
-      '<div class="bug-center-feed"><div class="bug-center-feed__head"><b>Обращения</b><span>' + list.length + '</span></div>' +
-      (rows || '<div class="bug-dash-empty">Обращений пока нет</div>') + '</div></section>';
-  }
-
-  function mobileDetailHtml(report) {
-    const item = report && typeof report === 'object' ? report : {};
-    const id = reportIdOf(item);
-    const notes = Array.isArray(item.notes) ? item.notes : [];
-    const noteHtml = notes.length ? notes.map(note => '<li>' + esc(note.text || note.message || '') + '</li>').join('') : '<li>Событий пока нет</li>';
-    const kinds = actionKinds(item, groupOf(item));
-    const labels = { analyze: 'На анализ', launch: 'Запустить в OpenCode', release: 'Выпустить', rework: 'Вернуть на доработку', comment: 'Добавить комментарий', done: 'Закрыть как сделано', cancel: 'Отменить жалобу' };
-    const actionButtons = kinds.filter(kind => labels[kind]).map(kind =>
-      '<button type="button" class="btn ' + (['analyze', 'launch', 'release'].includes(kind) ? 'btn-primary' : 'btn-secondary') + '" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' + labels[kind] + '</button>'
-    ).join('');
-    return '<section class="bug-mobile-detail" data-bug-mobile-detail>' +
-      '<div class="bug-mobile-detail__grab" aria-hidden="true"></div><button type="button" class="bug-mobile-detail__close" data-bug-mobile-close aria-label="Закрыть карточку">×</button>' +
-      '<header><b>№' + (Number(item.number) || '—') + '</b><span>' + esc(userStatus(item).label) + '</span></header>' +
-      '<div class="bug-mobile-detail__message">' + esc(item.message || 'Без описания') + '</div>' +
-      '<div class="bug-mobile-detail__meta">Автор: ' + esc(item.author_name || 'Не указан') + '</div>' +
-      '<div class="bug-mobile-detail__actions">' + actionButtons + '</div>' +
-      '<section class="bug-mobile-detail__history"><b>История</b><ul>' + noteHtml + '</ul></section>' +
-      '<details class="bug-mobile-detail__engineering"><summary>Инженерная работа</summary><span>Проверка → анализ → OpenCode → выпуск</span></details>' +
-      '</section>';
-  }
-
   // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
   // отмены». Номер и время дают владельцу привязку ко времени, а не к id.
   // Статус — отдельной меткой: цвет несёт смысл (окно отмены, готово), а сам
@@ -1936,7 +1818,7 @@
       (report.kind === 'error' ? '<span class="bug-admin-kind" title="сбой приложения">⚠️ сбой приложения</span>' : '') +
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '" data-user-status="' + esc(userStatus(report).key) + '">' + esc(userStatus(report).label) + '</span>' +
+      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
       '<span class="bug-admin-meta">' + esc(dateTime(timeOf(report.created_at || report.createdAt))) + '</span>' +
       '<span class="bug-admin-item__text">' + esc(short) + '</span>' +
       '</button>';
@@ -2216,7 +2098,7 @@
           '<input type="checkbox" data-bug-select-all="' + key + '"' + (allOn ? ' checked' : '') +
           ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>Выбрать все</span></label></div>'
         : '';
-      return '<section class="bug-dash-block is-' + key + (info.value ? '' : ' is-empty') + '">' +
+      return '<section class="bug-dash-block is-' + key + '">' +
         '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
         '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
         selectAll +
@@ -2365,15 +2247,11 @@
     if (!host || view !== 'dashboard') return;
     const worker = workerLine(data.worker);
     host.innerHTML = '<div class="bug-admin">' +
-      centerStatusHtml({ worker: data.worker, events: data.events }) +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       serviceHtml(service, { admin: isAdmin() }) +
       packHtml() +
       barHtml() +
       planButtonHtml() +
-      queueHtml(data.reports, { uid: root.currentUid }) +
-      mobileCenterHtml(data.reports, data.counts, { uid: root.currentUid, now: Date.now() }) +
-      (mobileDetailId ? mobileDetailHtml(reportById(mobileDetailId)) : '') +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
@@ -2842,11 +2720,9 @@
         return;
       }
       if (target.closest('[data-bug-dashboard-back]')) { openDashboard(); return; }
-      if (target.closest('[data-bug-mobile-close]')) { mobileDetailId = ''; paint(); return; }
       const toggle = target.closest('[data-bug-toggle]');
       if (toggle) {
         const id = toggle.dataset.bugToggle;
-        if (view === 'dashboard') { mobileDetailId = id; paint(); return; }
         if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
         paint();
         return;
@@ -3112,14 +2988,6 @@
     // первым текстом карточки, крупный итог «всё обработано» и строка
     // последнего события. Проверяются без DOM.
     statusLabel: statusLabel,
-    userStatus: userStatus,
-    centerStatusHtml: centerStatusHtml,
-    queueCounts: queueCounts,
-    mobileCardHtml: mobileCardHtml,
-    queueHtml: queueHtml,
-    fabCountersHtml: fabCountersHtml,
-    mobileCenterHtml: mobileCenterHtml,
-    mobileDetailHtml: mobileDetailHtml,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

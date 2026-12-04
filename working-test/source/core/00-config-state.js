@@ -180,63 +180,11 @@ const firebaseConfig = {
         (background && (code === 'api-timeout' || code === 'api-unreachable')) ||
         (code === 'api-timeout' && presence);
       if ((!status || status >= 500) && !quiet) {
-        // Таймаут и обрыв связи — разные сбои: первый означает «сервер ответил
-        // поздно», второй — «связи не было». Поэтому в тексте они различимы,
-        // иначе медленный маршрут склеился бы с обрывом в одну карточку.
-        const reason = status ? String(status) : code === 'api-timeout' ? 'нет ответа (таймаут)' : 'нет ответа';
-        const detail = method + ' ' + (path || '—') + ' → ' + reason;
-        const report = () => {
-          try { window.__wtAutoError?.('net', detail); } catch (e) { /* автоловля не критична */ }
-        };
-        // «Нет ответа» — не доказательство отказа сервера (жалобы №23, №24,
-        // №26, 04.12.2026). Пока телефон в фоне или меняет сеть, браузер
-        // обрывает начатые запросы сам, а приходит это как api-unreachable.
-        // Поэтому такой обрыв сначала проверяем пробой /health/live: ответил
-        // — связь есть, жалоба была бы ложной. Таймаут пробы не ждёт: сервер
-        // ответил поздно, значит маршрут действительно медленный.
-        const connectionLost = !status && (code === 'api-unreachable' || !code);
-        if (connectionLost && typeof window.__wtConfirmOutage === 'function') window.__wtConfirmOutage(report);
-        else report();
+        try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
       }
     } catch(e) {}
   }
   window.__wtLogRequest = __wtLogRequest;
-
-  // Проба связи перед авто-жалобой «нет ответа». Дешёвый GET /health/live без
-  // токена: сервер отвечает «жив» и тогда местный обрыв запроса — не его сбой.
-  // Не ответил за четыре секунды или ответил ошибкой — недоступность настоящая,
-  // и жалоба уходит. Ошибка самой пробы тоже считается недоступностью: лучше
-  // лишняя жалоба о реальном сбое, чем молчание о нём.
-  const SERVER_PROBE_MS = 4000;
-  window.__wtConfirmOutage = function (report) {
-    let settled = false;
-    let timer = 0;
-    const done = alive => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      timer = 0;
-      if (alive) return;
-      try { report(); } catch (e) { /* автоловля не критична */ }
-    };
-    try {
-      const base = typeof nasApiBase === 'function' ? String(nasApiBase() || '') : '';
-      if (!base || typeof fetch !== 'function') { done(false); return; }
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      timer = setTimeout(() => {
-        try { if (controller) controller.abort(); } catch (e) { /* уже отменён */ }
-        done(false);
-      }, SERVER_PROBE_MS);
-      fetch(base + '/health/live', {
-        method: 'GET',
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        ...(controller ? { signal: controller.signal } : {})
-      }).then(response => done(Boolean(response && response.ok)), () => done(false));
-    } catch (e) { done(false); }
-  };
 
   // Исключения JS и необработанные отказы обещаний: сначала строка в журнал
   // консоли (как раньше), затем авто-жалоба. Два разных вызова, потому что

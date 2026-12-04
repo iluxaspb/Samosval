@@ -17,8 +17,7 @@ const source = readFileSync(join(here, '00-config-state.js'), 'utf8');
 
 // Мини-окружение браузера: DOM подменяем заглушками, таймеры — ручные,
 // localStorage — карта в памяти.
-function createApp({ storage = new Map(), share = null, clipboard = true, view = null, hidden = false,
-                    fetch: fetchStub = null, apiBase = 'https://api.test' } = {}) {
+function createApp({ storage = new Map(), share = null, clipboard = true, view = null, hidden = false } = {}) {
   const toasts = [];
   const listeners = {};
   const timers = new Map();
@@ -48,11 +47,6 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
       getElementById: id => (id === 'consoleView' ? viewStub : null),
       querySelectorAll: () => []
     },
-    // Проба связи перед авто-жалобой «нет ответа» (жалобы №23, №24, №26).
-    // Адрес API и сеть подменяются: настоящий сервер в юнит-прогоне не нужен.
-    nasApiBase: () => apiBase,
-    AbortController,
-    ...(fetchStub ? { fetch: fetchStub } : {}),
     navigator,
     requestAnimationFrame: () => 0,
     setTimeout: (fn) => { const id = ++timerId; timers.set(id, fn); return id; },
@@ -68,9 +62,7 @@ function createApp({ storage = new Map(), share = null, clipboard = true, view =
     listeners,
     run: code => vm.runInContext(code, context),
     logs: () => vm.runInContext('appConsoleLogs.slice()', context),
-    flushTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); },
-    // Проба связи отвечает обещанием: даём ему дойти до конца.
-    settle: async () => { for (let i = 0; i < 6; i += 1) await new Promise(resolve => setImmediate(resolve)); }
+    flushTimers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(fn => fn()); }
   };
 }
 
@@ -373,100 +365,4 @@ test('отмена запроса (AbortError) не считается ошиб�
   const entry = app.logs().at(-1);
   assert.equal(entry.type, 'info', 'в журнале запись спокойная');
   assert.match(entry.text, /aborted/);
-});
-
-// Жалобы №23, №24, №26 (04.12.2026): «нет ответа» — не доказательство отказа
-// сервера. Пока телефон в фоне или меняет сеть, браузер обрывает начатые
-// запросы сам, и такой обрыв приходит как api-unreachable уже на экране.
-// Поэтому перед авто-жалобой идёт короткая проба /health/live: ответил —
-// связь есть, обрыв был местный, жалобы нет (строка в журнале остаётся).
-test('«нет ответа» без подтверждения сервера жалобы не заводит', () => {
-  const app = createApp();
-  const complaints = [];
-  const probes = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.context.window.__wtConfirmOutage = report => { probes.push(report); };
-  app.run("__wtLogRequest({ method: 'POST', path: '/api/v1/presence', status: 0, ms: 63083, code: 'api-unreachable' })");
-  assert.equal(probes.length, 1, 'перед жалобой спрашиваем сервер');
-  assert.deepEqual(complaints, [], 'проба ещё не ответила — жалобы пока нет');
-  assert.match(app.logs()[0].text, /POST \/api\/v1\/presence → нет ответа/);
-});
-
-test('проба сервера не ответила — жалоба приходит', () => {
-  const app = createApp();
-  const complaints = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.context.window.__wtConfirmOutage = report => report();
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 90000, code: 'api-unreachable' })");
-  assert.deepEqual(complaints, ['GET /api/v2/shifts → нет ответа'], 'сервер недоступен — это настоящий сбой');
-});
-
-test('5xx не ждёт пробы: сервер сам ответил ошибкой', () => {
-  const app = createApp();
-  const complaints = [];
-  const probes = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.context.window.__wtConfirmOutage = report => { probes.push(report); };
-  app.run("__wtLogRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 500, ms: 12 })");
-  assert.deepEqual(probes, [], 'пятисотка — ответ сервера, проверять связь незачем');
-  assert.deepEqual(complaints, ['POST /api/v1/admin/settings → 500']);
-});
-
-test('проба связи: живой сервер отменяет жалобу «нет ответа»', async () => {
-  const calls = [];
-  const app = createApp({ fetch: async url => { calls.push(url); return { ok: true, status: 200 }; } });
-  const complaints = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/presence/overview', status: 0, ms: 149, code: 'api-unreachable' })");
-  await app.settle();
-  assert.deepEqual(calls, ['https://api.test/health/live'], 'проба идёт на дешёвый /health/live без токена');
-  assert.deepEqual(complaints, [], 'сервер жив — обрыв был местный, жалоба была бы ложной');
-});
-
-test('проба связи: недоступный сервер подтверждает жалобу', async () => {
-  const app = createApp({ fetch: async () => { throw new TypeError('Failed to fetch'); } });
-  const complaints = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 300, code: 'api-unreachable' })");
-  await app.settle();
-  assert.deepEqual(complaints, ['GET /api/v2/shifts → нет ответа'], 'сервер не ответил и на пробу — сбой настоящий');
-});
-
-test('проба связи: 503 на /health/live тоже считается недоступностью', async () => {
-  const app = createApp({ fetch: async () => ({ ok: false, status: 503 }) });
-  const complaints = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 300, code: 'api-unreachable' })");
-  await app.settle();
-  assert.equal(complaints.length, 1, 'сервер не готов — жалоба уходит');
-});
-
-test('проба связи: молчащий сервер не держит жалобу дольше четырёх секунд', async () => {
-  const app = createApp({
-    fetch: (url, init) => new Promise((resolve, reject) => {
-      init.signal.addEventListener('abort', () => reject(new Error('aborted')));
-    })
-  });
-  const complaints = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 300, code: 'api-unreachable' })");
-  await app.settle();
-  assert.deepEqual(complaints, [], 'пока проба идёт, жалобы нет');
-  app.flushTimers();
-  await app.settle();
-  assert.equal(complaints.length, 1, 'через четыре секунды молчания — жалоба');
-});
-
-// Таймаут — другой случай: сервер ответил, но слишком поздно. Это настоящий
-// признак медленного или зависшего маршрута, поэтому проба связи его не
-// отменяет (проба ответит «жив», а маршрут всё равно не уложился).
-test('таймаут на экране жалобу не отменяет и пробы не ждёт', () => {
-  const app = createApp();
-  const complaints = [];
-  const probes = [];
-  app.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  app.context.window.__wtConfirmOutage = report => { probes.push(report); };
-  app.run("__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 20000, code: 'api-timeout' })");
-  assert.deepEqual(probes, [], 'таймаут — не обрыв связи');
-  assert.equal(complaints.length, 1, 'медленный маршрут по-прежнему виден');
 });
