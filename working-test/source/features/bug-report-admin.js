@@ -1199,6 +1199,25 @@
       '</div>';
   }
 
+  function mobileCenterHtml(reports, counts, options) {
+    const list = Array.isArray(reports) ? reports : [];
+    const queues = queueCounts(list, options);
+    const source = counts && typeof counts === 'object' ? counts : {};
+    const count = key => Math.max(0, Number(source[key]) || 0);
+    const chips = [
+      ['new', 'Новые', count('new')],
+      ['mine', 'Мои', queues.mine],
+      ['waiting', 'Ждут ответа', queues.waiting],
+      ['working', 'В работе', count('working')],
+      ['overdue', 'Просрочены', queues.overdue]
+    ].map(([key, label, value]) => '<button type="button" class="bug-center-queue" data-bug-queue="' + key + '"><b>' + value + '</b><span>' + label + '</span></button>').join('');
+    const rows = visibleReports(list).map(report => itemHtml(report, false)).join('');
+    return '<section class="bug-mobile-center" aria-label="Центр обращений">' +
+      '<div class="bug-center-queues">' + chips + '</div>' +
+      '<div class="bug-center-feed"><div class="bug-center-feed__head"><b>Обращения</b><span>' + list.length + '</span></div>' +
+      (rows || '<div class="bug-dash-empty">Обращений пока нет</div>') + '</div></section>';
+  }
+
   // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
   // отмены». Номер и время дают владельцу привязку ко времени, а не к id.
   // Статус — отдельной меткой: цвет несёт смысл (окно отмены, готово), а сам
@@ -2331,6 +2350,7 @@
       barHtml() +
       planButtonHtml() +
       queueHtml(data.reports, { uid: root.currentUid }) +
+      mobileCenterHtml(data.reports, data.counts, { uid: root.currentUid, now: Date.now() }) +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
@@ -3073,6 +3093,7 @@
     mobileCardHtml: mobileCardHtml,
     queueHtml: queueHtml,
     fabCountersHtml: fabCountersHtml,
+    mobileCenterHtml: mobileCenterHtml,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

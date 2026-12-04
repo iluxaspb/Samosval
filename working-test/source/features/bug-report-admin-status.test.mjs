@@ -271,3 +271,13 @@ test('сводка помечает пустые очереди для комп�
   assert.match(html, /bug-dash-block is-queue is-empty/);
   assert.match(html, /bug-dash-block is-working is-empty/);
 });
+
+test('мобильный центр показывает пять рабочих очередей и единую ленту', () => {
+  const html = admin.mobileCenterHtml([
+    {number: 7, report_id: 'bug_7', status: 'new', message: 'Не сохраняется рейс'},
+    {number: 8, report_id: 'bug_8', status: 'working', message: 'Пропала машина'}
+  ], {new: 1, working: 1}, {uid: 'me', now: Date.now()});
+  for (const label of ['Новые', 'Мои', 'Ждут ответа', 'В работе', 'Просрочены']) assert.match(html, new RegExp(label));
+  assert.match(html, /Не сохраняется рейс/);
+  assert.match(html, /Пропала машина/);
+});

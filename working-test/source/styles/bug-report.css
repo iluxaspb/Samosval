@@ -181,6 +181,17 @@ body.tabel-open .bug-report-fab {
 .bug-queue__item { min-width: 0; min-height: 52px; padding: 7px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .bug-queue__item b { display: block; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
 .bug-queue__item span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.15; overflow-wrap: anywhere; }
+.bug-mobile-center { display: flex; flex-direction: column; gap: 10px; }
+.bug-center-queues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.bug-center-queue { min-height: 58px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: linear-gradient(180deg, color-mix(in srgb, var(--card) 92%, white 8%), var(--card)); color: var(--text); box-shadow: 0 3px 0 color-mix(in srgb, var(--border) 80%, black 20%), 0 7px 14px rgba(0,0,0,.16); font: inherit; text-align: left; cursor: pointer; }
+.bug-center-queue:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--border), 0 3px 8px rgba(0,0,0,.14); }
+.bug-center-queue b { display: block; font-size: 20px; line-height: 1; font-variant-numeric: tabular-nums; }
+.bug-center-queue span { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.bug-center-feed { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--card); box-shadow: 0 4px 14px rgba(0,0,0,.14); }
+.bug-center-feed__head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.bug-center-feed__head span { color: var(--muted); font-size: 12px; }
+.bug-center-feed .bug-admin-item { border: 0; border-radius: 0; border-bottom: 1px solid var(--border); }
+.bug-center-feed .bug-admin-item:last-child { border-bottom: 0; }
 .bug-admin-worker { font-size: 12px; line-height: 1.35; color: var(--success); }
 .bug-admin-worker.is-down { color: var(--danger); }
 .bug-admin-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
@@ -1000,6 +1011,14 @@ body.tabel-open .bug-report-fab {
   .bug-dash-noise,
   .bug-dashboard__grid .bug-dash-block.is-empty,
   .bug-dashboard__actions .bug-dashboard__list[data-dash-filter="archive"] { display: none; }
+  .bug-admin > .bug-admin-worker,
+  .bug-admin > .bug-service,
+  .bug-admin > .bug-pack,
+  .bug-admin > .bug-admin-bar,
+  .bug-admin > .bug-plan-button,
+  .bug-admin > .bug-queue,
+  .bug-admin > .bug-dashboard { display: none; }
+  .bug-mobile-center { display: flex; }
   .bug-dashboard__grid { display: flex; flex-direction: column; gap: 0; }
   .bug-dash-block { border-top: 1px solid var(--border); }
   .bug-dash-block__head { min-height: 48px; padding-inline: 2px; }
