@@ -16,14 +16,69 @@ const pg = await import(pathToFileURL(require.resolve('pg')).href).then(mod => m
 // вызовов — так тест не ломается от лишнего служебного запроса.
 function fakePool(handler = () => []) {
   const calls = [];
+  // Одна строка общего слота задачи: тесты диспетчера проверяют, что он его
+  // занимает и освобождает. Настоящий row lock здесь не нужен — конкурентность
+  // проверяется отдельно в tools/bug-task-lease.test.mjs.
+  let leaseRow = null;
+  const cloneLease = value => (value ? {...value, report_ids: [...value.report_ids]} : null);
+  const stateGuard = text => {
+    const match = String(text).match(/state IN \(([^)]*)\)/);
+    return match ? [...match[1].matchAll(/'([^']+)'/g)].map(item => item[1]) : null;
+  };
+  const leaseQuery = (sql, params) => {
+    const text = String(sql).replace(/\s+/g, ' ').trim();
+    if (text.includes('INSERT INTO bug_task_lease')) {
+      if (leaseRow) return {rows: [], rowCount: 0};
+      leaseRow = {
+        workspace_id: params[0], task_key: params[1], kind: params[2],
+        report_ids: JSON.parse(params[3]), state: 'claimed', session_id: null,
+        fencing_token: Number(params[4]), reason: null, claimed_at: params[5],
+      };
+      return {rows: [cloneLease(leaseRow)], rowCount: 1};
+    }
+    if (text.includes('FROM bug_task_lease')) return {rows: leaseRow ? [cloneLease(leaseRow)] : [], rowCount: leaseRow ? 1 : 0};
+    if (text.includes('UPDATE bug_task_lease')) {
+      if (text.includes("state IN ('free','closed')")) {
+        if (!leaseRow || !['free', 'closed'].includes(leaseRow.state)) return {rows: [], rowCount: 0};
+        leaseRow = {
+          ...leaseRow, task_key: params[1], kind: params[2], report_ids: JSON.parse(params[3]),
+          state: 'claimed', session_id: null, fencing_token: Number(params[4]), reason: null, claimed_at: params[5],
+        };
+        return {rows: [cloneLease(leaseRow)], rowCount: 1};
+      }
+      if (text.includes('session_id=COALESCE')) {
+        const guard = stateGuard(text);
+        if (!leaseRow || Number(leaseRow.fencing_token) !== Number(params[1])
+          || (guard && !guard.includes(leaseRow.state))) return {rows: [], rowCount: 0};
+        leaseRow = {...leaseRow, state: params[2], reason: params[3],
+          session_id: params[4] === null || params[4] === undefined ? leaseRow.session_id : params[4]};
+        return {rows: [cloneLease(leaseRow)], rowCount: 1};
+      }
+      if (text.includes('session_id=$3') && text.includes("state IN ('claimed','running')")) {
+        if (!leaseRow || Number(leaseRow.fencing_token) !== Number(params[1])
+          || !['claimed', 'running'].includes(leaseRow.state)) return {rows: [], rowCount: 0};
+        leaseRow = {...leaseRow, session_id: params[2], state: 'running'};
+        return {rows: [cloneLease(leaseRow)], rowCount: 1};
+      }
+      if (text.includes("SET state='running'")) {
+        if (!leaseRow || Number(leaseRow.fencing_token) !== Number(params[1])) return {rows: [], rowCount: 0};
+        leaseRow = {...leaseRow, state: 'running'};
+        return {rows: [cloneLease(leaseRow)], rowCount: 1};
+      }
+    }
+    return null;
+  };
   const query = async (sql, params = []) => {
     calls.push({sql, params});
+    const leased = leaseQuery(sql, params);
+    if (leased) return leased;
     const rows = handler(sql, params) || [];
     return {rows, rowCount: rows.length};
   };
   return {
     calls,
     query,
+    lease: () => cloneLease(leaseRow),
     async connect() {
       return {calls, query, release() { calls.push({sql: 'RELEASE', params: []}); }};
     },
@@ -274,7 +329,7 @@ test('диспетчер: dry ничего не пишет в базу и воз
   const pool = dispatchPool(rows);
   const {api} = stubOc();
   const plan = await dispatchBatch(pool, 'main_workspace', 'bat_1', {dry: true, oc: api, skipWorktree: true});
-  assert.deepEqual(plan, {planned: 3, leased: 2, queued: 1});
+  assert.deepEqual(plan, {planned: 3, leased: 1, queued: 2});
   assert.equal(pool.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).length, 0,
     'пробный прогон не меняет базу');
 });
@@ -311,22 +366,32 @@ test('диспетчер: итерация переходит в running с чи
   assert.deepEqual(JSON.parse(update.params[3]), ['tools/a.mjs'], 'в note — занятые файлы');
 });
 
-test('диспетчер: сбой одной задачи не роняет остальные', async () => {
+test('диспетчер: сбой одной задачи не блокирует следующую', async () => {
   const bad = taskRow({group_id: 'grp_bad', diagnosis: {files: ['tools/a.mjs']}});
   const good = taskRow({group_id: 'grp_good', diagnosis: {files: ['tools/b.mjs']}});
   const pool = dispatchPool([bad, good]);
-  // Первая сессия падает, вторая проходит: диспетчер обязан продолжить.
+  // Первая сессия падает, вторая проходит: диспетчер обязан освободить слот и
+  // дать следующему проходу поднять следующую задачу.
   let attempt = 0;
   const api = async (method, pathname) => {
     if (pathname === '/api/session' && attempt++ === 0) throw new Error('OpenCode недоступен');
     return {data: {id: 'ses_fake'}};
   };
-  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
-  assert.deepEqual(result, {started: 1, failed: 1, queued: 0});
+  const first = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  assert.deepEqual(first, {started: 0, failed: 1, queued: 1});
   const failed = pool.calls.find(call => call.sql.includes("work_state='failed'"));
   assert.ok(failed, 'упавшая задача не помечена сбоем');
   assert.deepEqual(failed.params[1], [bad.report_id]);
   assert.match(String(failed.params[2]), /запуск не удался/);
+  assert.equal(pool.lease().state, 'closed', 'слот освобождён после сбоя запуска');
+
+  // Фейковая база не меняет строки сама: отмечаем упавшую задачу закрытой так,
+  // как это сделал бы UPDATE в настоящей базе.
+  bad.work_state = 'failed';
+  const second = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true});
+  assert.deepEqual(second, {started: 1, failed: 0, queued: 0}, 'следующая задача поднялась');
+  assert.equal(pool.lease().state, 'running');
+  assert.equal(pool.lease().task_key, 'batch:bat_1:grp_good');
 });
 
 test('диспетчер: отменённую итерацию в работу не поднимает', async () => {
@@ -349,30 +414,42 @@ test('диспетчер: жалобам задачи ставится status=wo
   assert.match(update.sql, /status='working'/);
 });
 
-// Дозапуск слотов: работающая задача второй сессии не получает, а свободных
-// мест берётся ровно «потолок минус задачи в работе».
-test('диспетчер: дозапуск берёт только ждущие задачи и считает слоты', async () => {
+// Глобальный слот один: работающая задача не даёт поднять вторую, даже если
+// в аргументе пришёл больший cap. Две сессии на одной машине мешают друг другу.
+test('диспетчер: при работающей задаче новый слот не занимается', async () => {
   const busy = taskRow({group_id: 'grp_busy', work_state: 'running', status: 'working', diagnosis: {files: ['tools/a.mjs']}});
   const waitA = taskRow({group_id: 'grp_a', diagnosis: {files: ['tools/b.mjs']}});
   const waitB = taskRow({group_id: 'grp_b', diagnosis: {files: ['tools/c.mjs']}});
   const pool = dispatchPool([busy, waitA, waitB], {status: 'running'});
   const {calls, api} = stubOc();
   const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true, cap: 3});
-  assert.deepEqual(result, {started: 2, failed: 0, queued: 0}, '3 слота, один занят — добрали два');
-  assert.equal(calls.filter(call => call.pathname === '/api/session').length, 2, 'две новые сессии, не три');
-  const updates = pool.calls.filter(call => call.sql.includes("work_state='running'"));
-  assert.equal(updates.length, 2, 'работающая задача не получила вторую сессию');
-  const ids = updates.flatMap(call => call.params[1]);
-  assert.ok(!ids.includes(busy.report_id), 'жалоба работающей задачи не перезапущена');
-  const batchUpdate = pool.calls.find(call => call.sql.includes('UPDATE bug_batches'));
-  assert.equal(batchUpdate.params[4], 3, 'agent_count — все агенты итерации');
+  assert.deepEqual(result, {started: 0, failed: 0, queued: 2}, 'слот занят — новые сессии не поднимаются');
+  assert.equal(calls.filter(call => call.pathname === '/api/session').length, 0, 'вторая сессия не создавалась');
+  assert.equal(pool.calls.filter(call => call.sql.includes("work_state='running'")).length, 0);
 });
 
-test('диспетчер: при полном потолке ждущие задачи остаются в очереди', async () => {
+// cap>1 не превращается в несколько глобальных задач: при свободном слоте
+// поднимается ровно одна, остальные ждут следующего прохода.
+test('диспетчер: cap>1 поднимает не больше одной задачи', async () => {
+  const rows = [
+    taskRow({group_id: 'grp_a', diagnosis: {files: ['tools/a.mjs']}}),
+    taskRow({group_id: 'grp_b', diagnosis: {files: ['tools/b.mjs']}}),
+    taskRow({group_id: 'grp_c', diagnosis: {files: ['tools/c.mjs']}}),
+  ];
+  const pool = dispatchPool(rows);
+  const {calls, api} = stubOc();
+  const result = await dispatchBatch(pool, 'main_workspace', 'bat_1', {oc: api, skipWorktree: true, cap: 3});
+  assert.deepEqual(result, {started: 1, failed: 0, queued: 2});
+  assert.equal(calls.filter(call => call.pathname === '/api/session').length, 1, 'только одна сессия');
+  assert.equal(pool.calls.filter(call => call.sql.includes("work_state='running'")).length, 1);
+  const lease = pool.lease();
+  assert.equal(lease.state, 'running');
+  assert.equal(lease.task_key, 'batch:bat_1:grp_a');
+});
+
+test('диспетчер: при занятом слоте ждущие задачи остаются в очереди', async () => {
   const rows = [
     taskRow({group_id: 'grp_1', work_state: 'running', diagnosis: {files: ['tools/a.mjs']}}),
-    taskRow({group_id: 'grp_2', work_state: 'running', diagnosis: {files: ['tools/b.mjs']}}),
-    taskRow({group_id: 'grp_3', work_state: 'running', diagnosis: {files: ['tools/c.mjs']}}),
     taskRow({group_id: 'grp_4', diagnosis: {files: ['tools/d.mjs']}}),
   ];
   const pool = dispatchPool(rows, {status: 'running'});
@@ -664,12 +741,13 @@ test('цикл: пока жалоба в работе, итерация не в�
   assert.deepEqual(stub.integrated, []);
 });
 
-// Очередь внутри итерации: пока работает 1 из 3 задач, два места свободны —
-// цикл добирает их тем же диспетчером, не дожидаясь конца итерации.
-test('цикл: освободившийся слот итерации добирается', async () => {
+// Очередь внутри итерации: пока ни одна задача не работает, свободный
+// глобальный слот (один) добирается тем же диспетчером, не дожидаясь конца
+// итерации. Остальные задачи остаются в очереди.
+test('цикл: свободный слот итерации добирается', async () => {
   const pool = cycleDb({
     batches: [runningBatch('bat_1')],
-    reports: [reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'idle', 'b'), reportOf('bat_1', 'idle', 'c')],
+    reports: [reportOf('bat_1', 'idle', 'b'), reportOf('bat_1', 'idle', 'c')],
   });
   const stub = stubCycle();
   const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
@@ -678,24 +756,21 @@ test('цикл: освободившийся слот итерации доби�
   assert.equal(result.integrated, null, 'пока задачи ждут, итерация не вливается');
 });
 
-test('цикл: при полном потолке слоты не добираются', async () => {
+test('цикл: при занятом слоте новые задачи не добираются', async () => {
   const pool = cycleDb({
     batches: [runningBatch('bat_1')],
-    reports: [
-      reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'running', 'b'),
-      reportOf('bat_1', 'running', 'c'), reportOf('bat_1', 'idle', 'd'),
-    ],
+    reports: [reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'idle', 'd')],
   });
   const stub = stubCycle();
   const result = await runCycle(pool, 'main_workspace', {now: NOW, ...stub});
   assert.equal(result.replenished, null);
-  assert.deepEqual(stub.dispatched, [], 'три агента уже работают — четвёртого не поднимаем');
+  assert.deepEqual(stub.dispatched, [], 'слот занят — второй агент не поднимается');
 });
 
-test('цикл: dry показывает добор слотов, но диспетчер не зовёт', async () => {
+test('цикл: dry показывает добор слота, но диспетчер не зовёт', async () => {
   const pool = cycleDb({
     batches: [runningBatch('bat_1')],
-    reports: [reportOf('bat_1', 'running', 'a'), reportOf('bat_1', 'idle', 'b')],
+    reports: [reportOf('bat_1', 'idle', 'b')],
   });
   const stub = stubCycle();
   const result = await runCycle(pool, 'main_workspace', {now: NOW, dry: true, ...stub});

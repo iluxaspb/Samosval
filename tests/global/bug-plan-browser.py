@@ -173,6 +173,13 @@ def main():
             if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps({'batches': [], 'pending': []}))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'paused': False, 'pausedAt': None,
+                                                      'pausedBy': None, 'note': None}))
             if '/api/v1/bugs' in request.url:
                 if request.method == 'GET':
                     gets.append(request.url)
@@ -240,6 +247,9 @@ def main():
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*="bugs"]'));
         }""")
+        # «План на будущее» — отдельная карточка в полном списке жалоб.
+        page.wait_for_selector('[data-dash-list]')
+        page.click('[data-dash-list]')
         page.wait_for_selector('[data-bug-category="plan"]')
         page.wait_for_timeout(300)
         chip = page.locator('[data-bug-category="plan"]')

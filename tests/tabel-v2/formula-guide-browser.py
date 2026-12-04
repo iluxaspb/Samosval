@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Chromium mobile acceptance: formula guide, colored syntax and reference outlines."""
-import argparse, http.server, threading
+import argparse, http.server, os, threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -17,7 +17,7 @@ def main():
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         with sync_playwright() as play:
-            browser=play.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=True)
+            browser=play.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0")
             try:
                 context=browser.new_context(viewport={"width":393,"height":852},is_mobile=True,has_touch=True)
                 page=context.new_page()

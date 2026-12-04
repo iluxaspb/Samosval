@@ -52,6 +52,19 @@ const definitions = {
   // plan_state/plan_item_id. Guard тот же, что у 051: две тестовые базы, замена
   // подставляет имя временной базы вместо последнего литерала.
   '052_bug_plan.sql': ['c67f07dda9a8be61d6ae7b88972e23f1820126cc06921d84820eb3eba0567c8a', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 053 — общий durable-слот активной задачи служб жалоб (таблица
+  // bug_task_lease). Guard тот же, что у 051/052: две тестовые базы, замена
+  // подставляет имя временной базы вместо последнего литерала.
+  '053_bug_task_lease.sql': ['f4a73889d0e7c702cddde277a8041908d9d81da5c2a0411d32040d9e3e0013ef', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 054 — единая пауза службы жалоб (таблица bug_service_state). Guard тот же,
+  // что у 051–053: две тестовые базы, замена подставляет имя временной базы
+  // вместо последнего литерала.
+  '054_bug_service_state.sql': ['bc9efed55c23292374ecc06e92156e25848818052bbcd8fe21492a3a2012d3cb', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 055 — точный повтор жалобы (fingerprint/repeat_count/repeats) и карантин
+  // шума (таблица bug_quarantine, пометка bug_reports.quarantined_at). Guard
+  // тот же, что у 051–054: две тестовые базы, замена подставляет имя временной
+  // базы вместо последнего литерала.
+  '055_bug_dedupe_quarantine.sql': ['256c4276e46bf026ba184cc923748f4ef35ae706ccd39d79864b6d695cccf56b', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

@@ -107,6 +107,19 @@ def main():
         def handle(route, request):
             if request.url.startswith(origin):
                 return route.continue_()
+            if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'batches': [], 'pending': []}))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
+            if '/api/v1/bugs/plan' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {}, 'items': []}))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'paused': False, 'pausedAt': None,
+                                                      'pausedBy': None, 'note': None}))
             if '/api/v1/bugs' in request.url and request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
             return route.abort()
@@ -120,6 +133,9 @@ def main():
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*="bugs"]'));
         }""")
+        # Раздел открывается сводкой; карточки с метками живут в полном списке.
+        page.wait_for_selector('[data-dash-list]')
+        page.click('[data-dash-list]')
         page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2")
         page.wait_for_timeout(300)
 
@@ -169,6 +185,7 @@ def main():
 
         head.screenshot(path=str(SHOTS / 'bug-admin-category-colors.png'))
 
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'горизонтальная прокрутка 393×852'
         assert not errors, 'ошибки страницы: ' + '; '.join(errors[:3])
         print('ИТОГ: OK — категория и стадия работы в админке различаются цветом')
         browser.close()

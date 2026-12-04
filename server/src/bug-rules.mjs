@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {fail,map} from './tabel-access.mjs';
 // Чистые правила жалоб об ошибке (кнопка 🐞, договор docs/bug-report-20261201.md,
 // разделы 2, 3, 5). Здесь нет базы: только проверка и обрезка входных данных,
@@ -42,6 +43,11 @@ export const OPERATIONS=Object.freeze([
   'bug.duplicate', // дубль другой жалобы — в архив
   'bug.split',     // разделить группу: каждая жалоба снова сама по себе
   'bug.restore',   // вернуть из архива (7 дней)
+  // Вернуть жалобу из карантина шума (Task 5): та же строка снова попадает в
+  // обычный поток. Отдельное действие, а не `bug.restore`: у карантина другая
+  // причина и своя CAS-проверка состояния, а архивная жалоба ещё и ограничена
+  // семью днями.
+  'bug.recover',
   'bug.rescore',   // только оценка важности, без смены статуса
   // Итерация пачечной обработки (план 2026-12-02, задача 5). Это действия над
   // пачкой, а не над одной жалобой: «остановить» адресуется итерацией, у неё
@@ -70,6 +76,129 @@ const CONSOLE_LEVELS=Object.freeze(['error','warn','net']);
 export const BUG_BODY_LIMIT=32*1024;
 const HOUR=60*60*1000;
 const text=(value,max)=>typeof value==='string'?value.trim().slice(0,max):'';
+
+// ───────────────── точный отпечаток жалобы (Task 5) ─────────────────
+//
+// Отпечаток отвечает на один вопрос: «это тот же самый текст на том же
+// экране?». Это не семантическая близость и не повод выбросить жалобу: по
+// отпечатку повтор только увеличивает счётчик у исходной карточки, а сам
+// повтор сохраняется отдельным минимальным payload (см. bug-store.mjs).
+//
+// Правила нормализации зафиксированы и версионированы. Меняется правило —
+// меняется FINGERPRINT_VERSION: старые отпечатки в базе остаются валидными
+// для своей версии, а сравнивать их с новыми нельзя (поэтому версия хранится
+// рядом с отпечатком и участвует в запросе повтора).
+//
+// В отпечаток входят ТОЛЬКО экран и нормализованный текст. Ни reportId, ни
+// автор, ни время, ни tech/console/net сюда не попадают: они меняются от
+// отправки к отправке и склеили бы разные жалобы. Функция ничего не пишет в
+// журнал: исходный текст может содержать токен, и он не должен утечь в лог.
+export const FINGERPRINT_VERSION=2;
+const FINGERPRINT_DOMAIN='samosval-bug-fingerprint';
+// Изменчивые идентификаторы и секреты заменяются метками ДО сравнения. Так
+// две жалобы про одну ошибку с разными UUID/токенами/адресами остаются одной
+// карточкой, а сам токен не попадает ни в отпечаток, ни в нормализованный
+// текст (его видят только в исходной строке жалобы).
+//
+// Порядок важен: адрес вырезается раньше параметров (в нём тоже бывает
+// `token=`), секреты в заголовке — раньше общего правила токена. Правила
+// применяются к тексту с сохранённым регистром: общее правило токена
+// отличает машинное значение (есть строчные буквы) от кода ошибки
+// (`ERR_SAVE_FAILED_4091` — только заглавные, цифры и подчёркивания).
+const VOLATILE_PATTERNS=Object.freeze([
+  // Адрес целиком: в query могут быть токены и личные данные.
+  [/\bhttps?:\/\/\S+/giu,' <url> '],
+  // Внутренний идентификатор жалобы (reportId) — он уникален у каждого повтора.
+  [/\bbug_[0-9a-f]{32}\b/giu,' <report> '],
+  // UUID, в том числе build id в виде 8-4-4-4-12.
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu,' <id> '],
+  // JWT: три сегмента через точку.
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/giu,' <token> '],
+  // Секрет в заголовке: `authorization: Bearer <...>` и одиночный `Bearer <...>`.
+  // Значение вырезается целиком, чтобы оно не осталось даже куском текста.
+  [/\bauthorization\s*[:=]?\s*bearer\s+[^\s,;]+/giu,' authorization=<redacted> '],
+  [/\bbearer\s+[^\s,;]+/giu,' bearer=<redacted> '],
+  // Секрет в параметре запроса: имя оставляем, значение вырезаем.
+  [/\b(token|key|auth|password|secret|sig|signature)=[^\s&]+/giu,' $1=<redacted> '],
+  // Длинный токен/хэш: не короче 24 знаков, обязательно с цифрой и хотя бы
+  // одной строчной буквой. Код ошибки из заглавных букв/цифр/подчёркиваний
+  // (`ERR_SAVE_FAILED_4091`) остаётся значимым текстом и не склеивает разные
+  // ошибки в один повтор.
+  [/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{24,}\b/gu,' <token> '],
+  // IPv4.
+  [/\b\d{1,3}(?:\.\d{1,3}){3}\b/gu,' <ip> '],
+  // Дата-время и время: они меняются в каждой отправке.
+  [/\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?z?\b/giu,' <time> '],
+  [/\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b/gu,' <time> '],
+]);
+// Пунктуация обрабатывается явно. Точка внутри слова/кода (`app.js`,
+// `v1.2.3`) значима и остаётся; точка-разделитель предложений становится
+// пробелом. Остальные знаки препинания и кавычки — тоже пробел. Дефис, слэш,
+// подчёркивание, решётка и плюс остаются: они часть кодов и путей
+// (`ERR_42`, `/api/v1`, `C++`).
+const WORD_DOT=/\u0001/gu;
+const DOT_INSIDE_WORD=/(?<=[\p{L}\p{N}])\.(?=[\p{L}\p{N}])/gu;
+const PUNCTUATION=/[.,;:!?"'«»“”„…()\[\]{}<>|—–]/gu;
+// Служебные слова, которые сами по себе ничего не сообщают. Список короткий и
+// явный: «уверенно мусорное» — это только то, что перечислено здесь, пустой
+// текст или один повторяющийся символ/слово. Всё остальное, включая короткий
+// стек и диагностический код, остаётся обычной жалобой.
+const NOISE_WORDS=Object.freeze(new Set([
+  'тест','тесты','тестирую','тестирование','проверка','проверяю',
+  'test','tests','testing','qwerty','йцукен','asdf','asdfasdf','zxcv',
+  'лол','lol','xxx','ххх','ааа','ффф','ыыы','123','1234','12345','123456','000',
+]));
+// Причины карантина — машинные коды. Админка переводит их в русский текст,
+// поэтому в базе не остаётся формулировки, которую нельзя перевести.
+export const NOISE_REASONS=Object.freeze({empty:'empty',repeated:'repeated',junk:'junk'});
+
+// Нормализация текста без хэша: нужна и отпечатку, и классификатору шума.
+// Порядок важен: NFKC приводит совместимые формы (полная ширина, лигатуры) к
+// одной, затем регистр, затем изменчивые метки, затем пунктуация, затем
+// пробелы. Результат — детерминированная строка для сравнения.
+export function normalizeBugMessage(message){
+  let value=typeof message==='string'?message:'';
+  value=value.normalize('NFKC');
+  // Изменчивые метки и секреты вырезаются ДО приведения регистра: правило
+  // токена отличает машинное значение от кода ошибки по наличию строчных букв.
+  for(const [pattern,replacement] of VOLATILE_PATTERNS)value=value.replace(pattern,replacement);
+  value=value.toLowerCase();
+  // Точку внутри слова защищаем меткой, чтобы общий проход по пунктуации её не
+  // съел. Метка \u0001 не встречается в пользовательском тексте после NFKC.
+  value=value.replace(DOT_INSIDE_WORD,'\u0001');
+  value=value.replace(PUNCTUATION,' ');
+  value=value.replace(WORD_DOT,'.');
+  return value.replace(/\s+/gu,' ').trim();
+}
+
+// Точный отпечаток: sha256 от версии, экрана и нормализованного текста.
+// Доменный префикс не даёт спутать этот хэш с request_hash квитанции или
+// отпечатком серверной ошибки: даже одинаковые байты текста дадут разный хэш.
+export function normalizeBugFingerprint({message,screen}={}){
+  const normalizedMessage=normalizeBugMessage(message);
+  const normalizedScreen=(typeof screen==='string'?screen:'').normalize('NFKC').trim().toLowerCase();
+  const canonical=`${FINGERPRINT_DOMAIN}:v${FINGERPRINT_VERSION}\n${normalizedScreen}\n${normalizedMessage}`;
+  const fingerprint=createHash('sha256').update(canonical,'utf8').digest('hex');
+  return {fingerprint,normalizedMessage};
+}
+
+// Классификатор шума. Возвращает {noise, reason}: reason — машинный код из
+// NOISE_REASONS или null. Ошибаться можно только в сторону «обычная жалоба»:
+// неуверенный текст остаётся в потоке, а не исчезает в карантине.
+// kind='plan' сюда не попадает вовсе: пожелание — не жалоба и не шум.
+export function classifyBugNoise({message,kind='complaint'}={}){
+  if(kind==='plan')return {noise:false,reason:null};
+  const normalized=normalizeBugMessage(message);
+  if(!normalized)return {noise:true,reason:NOISE_REASONS.empty};
+  const tokens=normalized.split(' ');
+  // Один символ/слово, повторённый много раз: «аааааа», «лол лол лол».
+  if(tokens.length===1&&/^(.)\1+$/u.test(tokens[0]))return {noise:true,reason:NOISE_REASONS.repeated};
+  if(tokens.length>=3&&tokens.every(token=>token===tokens[0]))return {noise:true,reason:NOISE_REASONS.repeated};
+  // Только служебные слова («тест», «проверка», «asdf»): смысла в тексте нет.
+  if(tokens.every(token=>NOISE_WORDS.has(token)))return {noise:true,reason:NOISE_REASONS.junk};
+  return {noise:false,reason:null};
+}
+
 // Проверка размера тела до разбора: лишние поля тоже считаются, иначе телефон
 // мог бы прислать мегабайт мусора, который сервер молча выбросит.
 export function checkBugBody(value){
@@ -199,6 +328,32 @@ export function normalizeBugOperation(input){
     op.duplicateOf=ref;
   }
   return op;
+}
+// Массовая операция (Task 7): одно решение владельца над набором жалоб.
+// Список проверяется целиком до базы: пустой, длиннее 100 и с повторами — это
+// ошибка клиента, а не частичный результат. Сам формат reportId проверяется
+// построчно в хранилище: один битый ID не должен отменять остальные.
+export function normalizeBugBulkOperation(input){
+  if(!map(input))throw fail('invalid-bug-operation');
+  if(typeof input.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(input.id))throw fail('invalid-bug-operation');
+  if(!OPERATIONS.includes(input.type))throw fail('invalid-bug-operation');
+  const list=input.reportIds;
+  if(!Array.isArray(list)||list.length<1||list.length>100)throw fail('invalid-bug-operation');
+  const reportIds=[],seen=new Set();
+  for(const value of list){
+    if(typeof value!=='string')throw fail('invalid-bug-operation');
+    if(seen.has(value))throw fail('invalid-bug-operation');
+    seen.add(value);
+    reportIds.push(value);
+  }
+  const raw=input.note!==undefined?input.note:input.reason;
+  if(raw!==undefined&&raw!==null&&typeof raw!=='string')throw fail('invalid-bug-operation');
+  const note=(raw||'').trim();
+  if(note.length>1000)throw fail('invalid-bug-operation');
+  // Причина отказа обязательна и в пачке: без неё владелец не поймёт, почему
+  // весь набор ушёл в архив.
+  if(input.type==='bug.reject'&&!note)throw fail('invalid-bug-operation');
+  return {id:input.id,type:input.type,reportIds,note};
 }
 // Частота отправки: администратору 20 жалоб в час, остальным 5 — чтобы кнопка
 // не стала способом завалить разборщик.

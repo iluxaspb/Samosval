@@ -506,8 +506,8 @@
   // закрывается только кнопкой «Понятно» (без таймера и закрытия по клику
   // мимо панели).
   //
-  // Второй аргумент (решение владельца 01.12.2026): `details` — подробности,
-  // которые раскрываются в этой же панели кнопкой «Подробнее», `onRead` —
+  // Второй аргумент: `autoStatus` — результат локальной автоотправки,
+  // `details` — подробности, `onRead` —
   // «человек прочитал». Раньше отказ вроде «прибытие уже отметил другой
   // оператор» висел в шапке, пока не зайдёшь в «Онлайн» → «Диагностика» и не
   // пролистаешь вниз; теперь достаточно прочитать окно и нажать любую кнопку.
@@ -516,19 +516,11 @@
   // уводит модуль features/bug-report.js — тем же путём, что и кнопка 🐞.
   function showErrorPanel(html, options) {
     const opts = options || {};
-    // Авто-жалоба (задача 2026-12-02, часть 1): панель ошибки — тоже сбой
-    // приложения. В жалобу идёт смысл, а не разметка, поэтому теги вырезаем,
-    // значок ⚠️ и лишние пробелы убираем. Свои пометки «[авто]» повторно не
-    // отправляются: защита внутри features/bug-report.js.
-    try {
-      const plain = String(html || '')
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/^⚠️\s*/, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (plain) window.__wtAutoError?.('modal', plain);
-    } catch (error) { /* автоловля не критична */ }
+    // Сколько ждём автоотчёт, прежде чем вернуть ручную кнопку.
+    const AUTO_WAIT_MS = 8000;
     let panel = document.getElementById('errorPanel');
+    // Отчёт отправляется из локального завершения Promise ниже — не через
+    // глобальную точку входа, чтобы жизненный цикл CTA оставался у этой панели.
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'errorPanel';
@@ -591,21 +583,76 @@
     // Право 🐞 личное: без него кнопки отправки в окне ошибки нет.
     const sendBtn = panel.querySelector('.error-panel-send');
     if (sendBtn) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Отправить разработчику';
       let allowed = false;
       try { allowed = typeof canBugReport === 'function' && canBugReport(); } catch (_) { allowed = false; }
-      sendBtn.hidden = !allowed;
+      const previousStatus = opts.autoReport === true ? (opts.autoStatus || panel.dataset.autoStatus) : '';
+      const alreadySent = ['sent', 'queued', 'already_sent'].includes(previousStatus);
+      const pending = previousStatus === 'pending';
+      sendBtn.hidden = pending || (!alreadySent && !allowed);
+      sendBtn.disabled = alreadySent || pending;
+      sendBtn.textContent = alreadySent ? 'Сведения об ошибке уже были отправлены администратору' : 'Отправить разработчику';
     }
     panel.dataset.read = '0';
     panel.__wtOnRead = typeof opts.onRead === 'function' ? opts.onRead : null;
+    const token = (Number(panel.dataset.autoToken) || 0) + 1;
+    panel.dataset.autoToken = String(token);
+    panel.dataset.autoStatus = 'not_sent';
+    const plain = String(html || '').replace(/<[^>]*>/g, ' ').replace(/^⚠️\s*/, '').replace(/\s+/g, ' ').trim();
+    const sendButton = panel.querySelector('.error-panel-send');
+    if (sendButton) { sendButton.hidden = true; sendButton.disabled = false; sendButton.textContent = 'Отправить разработчику'; }
+    // Автоотчёт — только явный opt-in конкретного технического обработчика
+    // (`showError(msg, { autoReport: true })`). Обычное предупреждение,
+    // validation, 403 и конфликт жалобы не создают: их показывает панель,
+    // а отчёт остаётся ручным по кнопке.
+    const auto = opts.autoReport === true && plain && typeof window.__wtAutoError === 'function'
+      ? window.__wtAutoError('modal', plain, { autoReport: true })
+      : null;
+    if (!auto && sendButton) {
+      let permitted = false;
+      try { permitted = typeof canBugReport === 'function' && canBugReport(); } catch (_) {}
+      sendButton.hidden = !permitted;
+    }
+    if (auto && typeof auto.then === 'function') {
+      panel.dataset.autoStatus = 'pending';
+      panel.querySelector('.error-panel-send').hidden = true;
+      // Ограниченное ожидание: если автоотчёт не завершился, считаем его
+      // неотправленным и возвращаем ручную кнопку (при праве 🐞), иначе она
+      // осталась бы скрытой навсегда.
+      let settled = false;
+      let waitTimer = 0;
+      const finish = status => {
+        if (settled) return;
+        settled = true;
+        try { clearTimeout(waitTimer); } catch (_) {}
+        if (panel.dataset.autoToken !== String(token)) return;
+        panel.dataset.autoStatus = status;
+        const send = panel.querySelector('.error-panel-send');
+        if (['sent', 'queued', 'already_sent'].includes(status)) {
+          send.hidden = false;
+          send.disabled = true;
+          send.textContent = 'Сведения об ошибке уже были отправлены администратору';
+        } else {
+          let permitted = false;
+          try { permitted = typeof canBugReport === 'function' && canBugReport(); } catch (_) {}
+          send.hidden = !permitted;
+          send.disabled = false;
+          send.textContent = 'Отправить разработчику';
+        }
+      };
+      waitTimer = setTimeout(() => finish('not_sent'), AUTO_WAIT_MS);
+      Promise.resolve(auto).then(result => finish(result && result.status || 'not_sent')).catch(() => finish('not_sent'));
+    }
     panel.classList.add('open');
   }
-  function showError(msg) {
+  function showError(msg, options) {
     console.error(msg);
     if (!navigator.onLine) { showToastEl(`📴 Нет сети`, true); return; }
-    // Длинный текст уходит в панель — она сама отправляет авто-жалобу, поэтому
-    // здесь второй раз не считаем (иначе на одну ошибку было бы две жалобы).
-    if (String(msg).length > 60) { showErrorPanel(`⚠️ ${escapeHtml(msg)}`); return; }
-    try { window.__wtAutoError?.('modal', String(msg)); } catch (error) { /* автоловля не критична */ }
+    // Обычное предупреждение жалобы не создаёт. Длинный текст уходит в панель и
+    // получает opt-in только от конкретного технического обработчика; короткое
+    // сообщение остаётся toast без кнопки (договор §1.1).
+    if (String(msg).length > 60) { showErrorPanel(`⚠️ ${escapeHtml(msg)}`, options); return; }
     showToastEl(`⚠️ ${escapeHtml(msg)}`, true);
   }
   function resetToast(t) { t.className = 'toast'; t.innerHTML = ''; }

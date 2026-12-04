@@ -269,7 +269,8 @@ def main():
             {'type': m.type, 'text': m.text}) if m.type in ('error', 'warning') else None)
         page.on('pageerror', lambda e: logs['pageErrors'].append(str(e)))
         page.on('requestfailed', lambda r: logs['failed'].append(
-            {'url': r.url, 'reason': (r.failure or {}).get('errorText')}))
+            {'url': r.url, 'reason': r.failure if isinstance(r.failure, str)
+             else (r.failure or {}).get('errorText')}))
         page.on('response', lambda r: logs['badStatus'].append(
             {'url': r.url, 'status': r.status}) if r.status >= 400 else None)
 
@@ -295,6 +296,16 @@ def main():
                                          body=json.dumps({'error': 'server-error'}))
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(state['batches']))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
+            if '/api/v1/bugs/plan' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {}, 'items': []}))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'paused': False, 'pausedAt': None,
+                                                      'pausedBy': None, 'note': None}))
             if '/api/v1/bugs' in request.url and request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(LIST))
@@ -306,6 +317,10 @@ def main():
             page.goto(origin + '/', wait_until='load')
             page.evaluate(SETUP)
             page.evaluate(OPEN)
+            # Сводка открывается первой: лента итераций и карточки живут в
+            # полном списке жалоб.
+            page.wait_for_selector('[data-dash-list]')
+            page.click('[data-dash-list]')
             page.wait_for_function(
                 "() => document.querySelectorAll('.bug-admin-item').length >= 1")
             page.wait_for_timeout(300)

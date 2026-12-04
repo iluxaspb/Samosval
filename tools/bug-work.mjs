@@ -37,6 +37,11 @@ import path from 'node:path';
 
 import {detectStage, publishEvent} from './bug-stages.mjs';
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+import {readBugServiceState} from '../server/src/bug-service-state.mjs';
+import {
+  claimTask, setTaskSession, finishTask, releaseTask, readTaskLease, reconcileTask,
+  isLeaseActive, leaseCoversReport,
+} from './bug-task-lease.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const API_CONTAINER = 'samosval-api-working-test';
@@ -193,12 +198,32 @@ export async function promptSession(sessionId, text, skills, api = oc) {
   await api('POST', `/api/session/${sessionId}/prompt`, {text, ...(attached.length ? {skills: attached} : {})});
 }
 
+// Состояние сессии по контракту OpenCode v2.3.2, подтверждённому read-only
+// снимком локального API (GET /api/session, 50 сессий):
+//  - Session.Info.outcome — реальное строковое поле. У 49 завершённых сессий
+//    значение 'succeeded'; у единственной работающей поле отсутствует.
+//    Литералы 'failed'/'interrupted' не наблюдались и здесь не выдумываются:
+//    любой присутствующий outcome — завершение, успех только 'succeeded'.
+//  - time.busy и time.idle — ЧИСЛОВЫЕ timestamps, не boolean. У завершённой
+//    сессии есть оба, idle позже busy; у работающей time.idle нет.
+// Прежняя проверка `time.busy === true` всегда была ложной, поэтому «работает»
+// не определялось, а terminal был жёстко false — задача не могла закрыться.
+//
+// Неизвестное (нет outcome и нет busy) остаётся fail-closed: не terminal и не
+// busy, вызывающий код сохраняет блокировку.
 export async function sessionState(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}`);
   const session = data?.data || data || {};
+  const outcome = typeof session.outcome === 'string' ? session.outcome : null;
+  const terminal = outcome !== null;
+  const busyAt = session.time?.busy;
+  const idleAt = session.time?.idle;
+  const finishedByTime = typeof idleAt === 'number' && typeof busyAt === 'number' && idleAt > busyAt;
   return {
-    outcome: session.outcome || null,
-    busy: Boolean(session.time?.busy) && !session.outcome,
+    outcome,
+    terminal,
+    succeeded: outcome === 'succeeded',
+    busy: !terminal && typeof busyAt === 'number' && !finishedByTime,
     cost: Number(session.cost || 0),
   };
 }
@@ -477,7 +502,7 @@ function publishDecision(report, patch) {
 export async function pickReport(pool, workspace, statuses, {singlesOnly = true} = {}) {
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
-            b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
+            b.group_id, b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate, b.decision,
             b.work_session_id, b.work_state, b.work_stage,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
@@ -486,8 +511,21 @@ export async function pickReport(pool, workspace, statuses, {singlesOnly = true}
         -- Пожелание плана — не жалоба: его ведёт служба плана, а не сессия
         -- работы (договор §9). Иначе она подняла бы сессию по «хочу вот так».
         AND b.kind<>'plan'
+        -- Карантин шума (Task 5): строка отложена до решения владельца и в
+        -- очередь работы не входит.
+        AND b.quarantined_at IS NULL
         ${singlesOnly ? 'AND b.batch_id IS NULL' : ''}
         AND (b.work_state IS NULL OR b.work_state IN ('idle','failed'))
+        -- Группа — одна задача: пока другой её участник работает или уже
+        -- закончил, соседнюю жалобу второй сессией не берём. Иначе массовый
+        -- «Принять и выпустить» по двум жалобам одной группы поднял бы вторую
+        -- сессию после завершения первой.
+        AND NOT EXISTS (
+          SELECT 1 FROM bug_reports s
+           WHERE s.workspace_id=b.workspace_id AND b.group_id IS NOT NULL
+             AND s.group_id=b.group_id AND s.report_id<>b.report_id
+             AND s.work_state IN ('running','done')
+        )
       ORDER BY CASE WHEN b.category='critical' THEN 0 ELSE 1 END, b.updated_at ASC
       LIMIT 1`,
     [workspace, statuses],
@@ -495,7 +533,26 @@ export async function pickReport(pool, workspace, statuses, {singlesOnly = true}
   return rows[0] || null;
 }
 
-async function startWork(pool, workspace, report, kind) {
+// Полный набор report IDs задачи. Группа жалоб — одна тема и одна задача:
+// массовый «Принять и выпустить» по двум жалобам одной группы не должен
+// превратиться в две сессии. bugOperation уже переводит всю группу в работу,
+// а слот задачи обязан назвать всех её живых участников, а не только ведущую.
+// Для одиночной жалобы лишний запрос не делаем.
+export async function taskReportIds(pool, workspace, report) {
+  if (!report || !report.report_id) return [];
+  if (!report.group_id) return [report.report_id];
+  const {rows} = await pool.query(
+    `SELECT report_id FROM bug_reports
+      WHERE workspace_id=$1 AND group_id=$2 AND archived_at IS NULL
+        AND status NOT IN ('archived','fixed','rejected','duplicate')
+      ORDER BY created_at, report_id`,
+    [workspace, report.group_id],
+  );
+  const ids = rows.map(row => row.report_id);
+  return ids.length ? ids : [report.report_id];
+}
+
+async function startWork(pool, workspace, report, kind, {lease = null} = {}) {
   const title = `Жалоба №${report.number}: ${String(report.message).slice(0, 60)}`;
   const text = kind === 'analysis' ? analysisTask(report)
     : kind === 'publish' ? publishTask(report)
@@ -508,32 +565,59 @@ async function startWork(pool, workspace, report, kind) {
     log(`[dry] запустил бы ${kind} по жалобе №${report.number}`);
     return null;
   }
-  const sessionId = await createSession(title);
+  let sessionId = null;
+  // Всё, что происходит до отправки задания, — ещё не запуск: сессии либо нет,
+  // либо она без задания. Только такой сбой разрешено закрывать освобождением
+  // слота (флаг releaseSlot). После успешного promptSession сессия уже правит
+  // файлы, и освобождать слот нельзя ни при какой ошибке записи в базу.
   try {
+    sessionId = await createSession(title);
+    // Ссылку на сессию сохраняем сразу после создания, до отправки задания: так
+    // crash-window «сессия есть, а в lease её нет» короче. Если процесс упадёт
+    // между create и этим UPDATE, reconcile увидит claimed без session_id и
+    // переведёт слот в safe_blocked, а не запустит вторую сессию.
+    if (lease) {
+      const saved = await setTaskSession(pool, workspace, lease.fencingToken, sessionId);
+      if (!saved.updated) {
+        // Слот уже принадлежит другому владельцу: продолжать нельзя — две
+        // сессии правили бы одну копию проекта.
+        throw Object.assign(
+          new Error('слот задачи уже принадлежит другому процессу'),
+          {code: 'lease-stale'},
+        );
+      }
+    }
     await promptSession(sessionId, text, skills);
   } catch (error) {
-    // Сессия без задания — мусор, а жалоба должна получить причину, а не
-    // молча ждать следующего прохода.
-    await oc('POST', `/api/session/${sessionId}/interrupt`).catch(() => {});
-    await failReport(pool, workspace, report, `не запустилось: ${firstLine(error)}`.slice(0, 300), kind);
+    if (sessionId) await oc('POST', `/api/session/${sessionId}/interrupt`).catch(() => {});
+    await failReport(pool, workspace, report, `не запустилось: ${firstLine(error)}`.slice(0, 300), kind)
+      .catch(failError => log(`жалоба №${report.number}: причина сбоя не записана — ${firstLine(failError)}`));
+    error.releaseSlot = true;
     throw error;
   }
-  // Выпуск сразу помечается «выпускается»: до этого карточка честно писала
-  // «запрошен» или «ждёт», и владелец видел, что публикация ещё не началась.
-  if (kind === 'publish') {
-    await pool.query(
-      `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, decision=$5::jsonb, updated_at=now()
-        WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, report.report_id, sessionId, 'запущено: выпуск', JSON.stringify(publishDecision(report, {state: 'building'}))],
-    );
-  } else {
-    await pool.query(
-      `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, updated_at=now()
-        WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, report.report_id, sessionId, `запущено: ${kind}`],
-    );
+  // Задание отправлено, сессия работает. Дальнейшие ошибки — не повод
+  // освобождать слот: агент уже меняет файлы, а его сессия отслеживается.
+  try {
+    // Выпуск сразу помечается «выпускается»: до этого карточка честно писала
+    // «запрошен» или «ждёт», и владелец видел, что публикация ещё не началась.
+    if (kind === 'publish') {
+      await pool.query(
+        `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, decision=$5::jsonb, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [workspace, report.report_id, sessionId, 'запущено: выпуск', JSON.stringify(publishDecision(report, {state: 'building'}))],
+      );
+    } else {
+      await pool.query(
+        `UPDATE bug_reports SET work_session_id=$3, work_state='running', work_note=$4, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=$2`,
+        [workspace, report.report_id, sessionId, `запущено: ${kind}`],
+      );
+    }
+    await recordEvent(pool, workspace, report, kind === 'analysis' ? 'analyze' : kind === 'publish' ? 'release_building' : 'launch');
+  } catch (error) {
+    log(`жалоба №${report.number}: сессия ${sessionId} запущена, но запись состояния не удалась — ${firstLine(error)}`);
+    throw error;
   }
-  await recordEvent(pool, workspace, report, kind === 'analysis' ? 'analyze' : kind === 'publish' ? 'release_building' : 'launch');
   log(`жалоба №${report.number}: ${kind} в сессии ${sessionId}`);
   return sessionId;
 }
@@ -575,14 +659,14 @@ async function finishWork(pool, workspace, report, text, kind) {
   if (question) {
     await waitOwner(pool, workspace, report, question);
     log(`жалоба №${report.number}: ждёт решения владельца — ${question.question.slice(0, 80)}`);
-    return;
+    return {waiting: true};
   }
   if (kind === 'publish') {
     // Агент обязан сам подтвердить, что публикация прошла: «сессия закончилась»
     // и «код вышел в канал» — разные вещи. Не подтвердил — честный сбой.
     if (!candidate.published) {
       await failReport(pool, workspace, report, 'агент не подтвердил выпуск', 'publish');
-      return;
+      return {waiting: false, failed: true};
     }
     const release = readRelease();
     const version = release.version || candidate.version;
@@ -600,7 +684,7 @@ async function finishWork(pool, workspace, report, text, kind) {
     // владелец не принимал.
     const closed = await closeReadyReports(pool, workspace, {version, build, at});
     log(`жалоба №${report.number}: выпущено${version ? ` ${version}` : ''}, закрыто готовых: ${closed}`);
-    return;
+    return {waiting: false, released: true};
   }
   const next = kind === 'analysis' ? 'checked' : 'ready';
   await pool.query(
@@ -612,6 +696,7 @@ async function finishWork(pool, workspace, report, text, kind) {
   );
   await recordEvent(pool, workspace, report, kind === 'analysis' ? 'analysis' : 'ready', {summary: candidate.summary});
   log(`жалоба №${report.number}: ${kind} готов, статус ${next}`);
+  return {waiting: false, done: true};
 }
 
 // Все готовые жалобы этой папки закрываются одним выпуском: собрать отдельно
@@ -623,7 +708,10 @@ export async function closeReadyReports(pool, workspace, {version = null, build 
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
-      WHERE b.workspace_id=$1 AND b.status='ready' AND b.work_state='done' AND b.archived_at IS NULL`,
+      WHERE b.workspace_id=$1 AND b.status='ready' AND b.work_state='done' AND b.archived_at IS NULL
+        -- Карантин шума (Task 5) не бывает «готовым», но независимая выборка
+        -- выпуска фильтрует сама (урок 29).
+        AND b.quarantined_at IS NULL`,
     [workspace],
   );
   for (const row of rows) {
@@ -682,9 +770,80 @@ export async function trackStage(pool, workspace, report, messages) {
 // доводит до итога именно этот проход — иначе сессии итераций повисли бы
 // навсегда, а их задачи никогда не стали бы «готово» для вливания.
 // state/messages — параметры для тестов: подменяют живой OpenCode заглушкой.
-export async function pollRunning(pool, workspace, {state: readState = sessionState, messages: readMessages = sessionMessages} = {}) {
+// Слот задачи держится до подтверждённого завершения и закрытия результата.
+// Неизвестный исход не освобождает его: переводим в safe_blocked с причиной,
+// чтобы владелец видел, почему новая задача не запускается.
+async function blockLeaseForReport(pool, workspace, report, reason) {
+  // Пробный прогон состояние не меняет: dry ничего не пишет.
+  if (DRY) return false;
+  try {
+    const lease = await readTaskLease(pool, workspace);
+    if (!leaseCoversReport(lease, report.report_id)) return false;
+    const blocked = await finishTask(pool, workspace, lease.fencing_token, {
+      state: 'safe_blocked',
+      reason: String(reason || 'исход сессии не подтверждён').slice(0, 300),
+    });
+    return blocked.updated;
+  } catch (error) {
+    log(`жалоба №${report.number}: слот не переведён в safe_blocked — ${firstLine(error)}`);
+    return false;
+  }
+}
+
+// Подтверждённый неуспех — не «вечный running»: жалоба становится видимым
+// провалом с причиной, а слот освобождается, чтобы очередь не встала навсегда.
+// Сессия уже не работает (outcome присутствует), файлы она не меняет.
+async function failLeaseForReport(pool, workspace, report, reason) {
+  return releaseLeaseForReport(pool, workspace, report, `провал сессии: ${reason}`);
+}
+
+// Освобождение слота конкретной жалобы: трогаем только свою запись (по
+// report_ids), чужой слот не закрываем.
+async function releaseLeaseForReport(pool, workspace, report, reason) {
+  if (DRY) return false;
+  try {
+    const lease = await readTaskLease(pool, workspace);
+    if (!leaseCoversReport(lease, report.report_id)) return false;
+    const released = await releaseTask(pool, workspace, lease.fencing_token,
+      String(reason || 'задача закрыта').slice(0, 300));
+    return released.updated;
+  } catch (error) {
+    log(`жалоба №${report.number}: слот не освобождён — ${firstLine(error)}`);
+    return false;
+  }
+}
+
+// Terminal-сессия: одиночная задача закрывается сразу, пачечная остаётся в
+// integration_pending до вливания. Вопрос владельцу — не «готово»: слот
+// освобождается, потому что агент больше не работает, а задача ждёт ответа.
+async function settleLeaseAfterFinish(pool, workspace, report, result) {
+  if (DRY) return false;
+  try {
+    const lease = await readTaskLease(pool, workspace);
+    if (!leaseCoversReport(lease, report.report_id)) return false;
+    if (report.batch_id && !result?.waiting) {
+      const held = await finishTask(pool, workspace, lease.fencing_token, {
+        state: 'integration_pending',
+        reason: 'сессия завершилась, ждёт вливания',
+      });
+      return held.updated;
+    }
+    const released = await releaseTask(pool, workspace, lease.fencing_token,
+      result?.waiting ? 'ждёт решения владельца' : 'задача закрыта');
+    return released.updated;
+  } catch (error) {
+    log(`жалоба №${report.number}: слот не обновлён после завершения — ${firstLine(error)}`);
+    return false;
+  }
+}
+
+export async function pollRunning(pool, workspace, {
+  state: readState = sessionState, messages: readMessages = sessionMessages, dry = DRY,
+} = {}) {
+  // Пробный прогон не трогает общий слот: dry только показывает намерение.
+  const writeLease = !dry;
   const {rows} = await pool.query(
-    `SELECT report_id, status, message, work_session_id, work_state, work_stage, decision, candidate,
+    `SELECT report_id, status, batch_id, message, work_session_id, work_state, work_stage, decision, candidate,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b WHERE b.workspace_id=$1 AND work_state='running' AND work_session_id IS NOT NULL`,
@@ -697,9 +856,9 @@ export async function pollRunning(pool, workspace, {state: readState = sessionSt
     try {
       state = await readState(report.work_session_id);
     } catch (error) {
-      // Сессию могли удалить вручную — это не повод держать жалобу вечно.
-      await failReport(pool, workspace, report, `сессия недоступна: ${firstLine(error)}`, kind);
-      log(`жалоба №${report.number}: сессия недоступна`);
+      // Недоступное состояние не доказывает завершение; сохраняем блокировку.
+      log(`жалоба №${report.number}: состояние сессии недоступно — ${firstLine(error)}`);
+      if (writeLease) await blockLeaseForReport(pool, workspace, report, `состояние сессии недоступно: ${firstLine(error)}`);
       continue;
     }
     // Сообщения читаем один раз: по ним и шаг, и итоговый ответ. Не прочитали —
@@ -709,6 +868,7 @@ export async function pollRunning(pool, workspace, {state: readState = sessionSt
       messages = await readMessages(report.work_session_id);
     } catch (error) {
       log(`жалоба №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
+      if (writeLease) await blockLeaseForReport(pool, workspace, report, `сообщения сессии недоступны: ${firstLine(error)}`);
       continue;
     }
     // Сбой учёта шага не должен останавливать саму работу.
@@ -719,12 +879,26 @@ export async function pollRunning(pool, workspace, {state: readState = sessionSt
         [workspace, report.report_id, 'работает']);
       continue;
     }
-    if (state.outcome === 'failed' || state.outcome === 'cancelled') {
-      await failReport(pool, workspace, report, `сессия завершилась: ${state.outcome}`, kind);
-      log(`жалоба №${report.number}: сессия ${state.outcome}`);
+    // Исхода нет вовсе (пусто, ошибка контракта) — fail-closed: слот держим,
+    // задачу не выдумываем ни готовой, ни проваленной.
+    if (state.terminal !== true) {
+      log(`жалоба №${report.number}: исход не подтверждён, оставлена заблокированной`);
+      if (writeLease) await blockLeaseForReport(pool, workspace, report, 'исход сессии не подтверждён');
       continue;
     }
-    await finishWork(pool, workspace, report, answerFrom(messages), kind);
+    // Сессия завершилась, но не успехом. Литералы failed/interrupted не
+    // подтверждены, поэтому любой присутствующий outcome≠succeeded — это
+    // видимый провал с причиной, а не вечный running.
+    const succeeded = state.succeeded === true || state.outcome === 'succeeded';
+    if (!succeeded) {
+      const reason = `сессия завершилась с исходом «${state.outcome}»`;
+      log(`жалоба №${report.number}: ${reason} — нужен разбор`);
+      await failReport(pool, workspace, report, reason, kind);
+      if (writeLease) await failLeaseForReport(pool, workspace, report, reason);
+      continue;
+    }
+    const finished = await finishWork(pool, workspace, report, answerFrom(messages), kind);
+    if (writeLease) await settleLeaseAfterFinish(pool, workspace, report, finished);
   }
 }
 
@@ -742,6 +916,9 @@ async function stopArchived(pool, workspace) {
     if (report.work_session_id) {
       await interrupt(report.work_session_id).catch(error => log(`жалоба №${report.number}: не остановить — ${firstLine(error)}`));
     }
+    // Сессия остановлена — слот не должен остаться занятым навсегда. Жалоба
+    // закрыта владельцем, следующая задача может начинаться.
+    await releaseLeaseForReport(pool, workspace, report, 'жалоба в архиве');
     await pool.query(`UPDATE bug_reports SET work_state='idle', work_note='остановлено: жалоба закрыта', updated_at=now()
                        WHERE workspace_id=$1 AND report_id=$2`, [workspace, report.report_id]);
     log(`жалоба №${report.number}: работа остановлена (жалоба в архиве)`);
@@ -816,6 +993,32 @@ export async function purgeOrphanGroups(pool, workspace) {
   return rows.length;
 }
 
+// Сессия подтверждённо закончилась, а жалоба уже не числится работающей:
+// записывать итог некуда, но слот должен освободиться, иначе служба встанет
+// навсегда. Трогаем только запись с этим же session ID.
+async function releaseOrphanLease(pool, workspace, sessionId, reason) {
+  if (DRY) return false;
+  try {
+    const lease = await readTaskLease(pool, workspace);
+    if (!isLeaseActive(lease) || String(lease.session_id || '') !== String(sessionId)) return false;
+    // Трогаем только «ещё работающий» слот: integration_pending и safe_blocked
+    // означают, что задачу уже перевели дальше, и закрывать их нечем.
+    if (lease.state !== 'claimed' && lease.state !== 'running') return false;
+    const {rows} = await pool.query(
+      `SELECT 1 FROM bug_reports
+        WHERE workspace_id=$1 AND work_session_id=$2 AND work_state='running' LIMIT 1`,
+      [workspace, sessionId],
+    );
+    if (rows.length) return false;
+    const released = await releaseTask(pool, workspace, lease.fencing_token, String(reason).slice(0, 300));
+    if (released.updated) log(`слот сессии ${sessionId} освобождён: ${reason}`);
+    return released.updated;
+  } catch (error) {
+    log(`слот сессии ${sessionId} не освобождён — ${firstLine(error)}`);
+    return false;
+  }
+}
+
 async function heartbeat(pool, workspace, note) {
   await pool.query(
     `INSERT INTO bug_worker_state(workspace_id,last_run_at,note) VALUES ($1,now(),$2)
@@ -878,12 +1081,38 @@ export async function nextTask(pool, workspace) {
 
 export async function runOnce(pool, workspace) {
   await stopArchived(pool, workspace);
+  // Reconciliation идёт до выбора новой задачи: занятый/неизвестный слот не
+  // должен приводить к повторному запуску OpenCode-сессии после перезапуска.
+  // В пробном прогоне состояние не меняем: dry не должен ничего записывать.
+  let pendingFinish = null;
+  if (!DRY) {
+    const reconciled = await reconcileTask(pool, workspace, {readState: sessionState, holdOnSuccess: false});
+    if (reconciled.readyToFinish) pendingFinish = reconciled;
+  }
   await pollRunning(pool, workspace);
+  // Подтверждённый успех, а строки жалобы в работе уже нет (например, её
+  // закрыли или перевели вручную): итог записывать некуда, но слот не должен
+  // зависнуть навсегда. Освобождаем только свою запись и только когда сессия
+  // действительно больше не числится работающей.
+  if (pendingFinish?.lease?.session_id) {
+    await releaseOrphanLease(pool, workspace, pendingFinish.lease.session_id, 'итог сессии записан');
+  }
   await purgeArchive(pool, workspace);
+  // Пауза службы (Task 4): новую работу не начинаем, но всё, что уже идёт,
+  // доведено выше — опрос сессий, закрытие готовых и уборка архива. Пауза
+  // живёт в общей строке базы, а не в этом процессе: таймер не остановить
+  // словом владельца, поэтому проверка стоит здесь и ещё раз перед сессией.
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) {
+    log('служба жалоб на паузе — новую работу не начинаю');
+    await heartbeat(pool, workspace, `служба на паузе${service.note ? ': ' + service.note : ''}`.slice(0, 300));
+    return {started: null, paused: true};
+  }
   // Одна сессия за раз: две сессии на одной копии проекта правят одни и те же
   // файлы и мешают друг другу. Таймер идёт раз в минуту, поэтому вторая
   // задача просто начнётся следующим проходом (живой случай 02.12.2026:
-  // две жалобы стартовали с разницей в 22 секунды).
+  // две жалобы стартовали с разницей в 22 секунды). Глобальный слот общий с
+  // диспетчером пачек — локальной проверки running уже недостаточно.
   const task = await nextTask(pool, workspace);
   if (task.busy) {
     const waiting = task.publish ? await waitRelease(pool, workspace, task.publish, task.running.number) : false;
@@ -892,16 +1121,63 @@ export async function runOnce(pool, workspace) {
       : 'идёт работа по другой жалобе');
     return {started: null, busy: task.busy, waiting};
   }
+  const lease = await readTaskLease(pool, workspace);
+  if (isLeaseActive(lease)) {
+    const reason = lease.reason || lease.state;
+    log(`слот занят (${lease.state}): ${reason}`);
+    await heartbeat(pool, workspace, `слот занят: ${reason}`.slice(0, 300));
+    return {started: null, busy: 1, lease: lease.state, reason};
+  }
   // Одна задача за проход: две сессии на одной копии проекта мешали бы друг
   // другу (общие файлы сборки), а таймер идёт раз в минуту.
   if (task.report) {
-    await startWork(pool, workspace, task.report, task.kind);
+    if (DRY) {
+      await startWork(pool, workspace, task.report, task.kind);
+      await heartbeat(pool, workspace, `[dry] ${task.kind} по жалобе №${task.report.number}`);
+      return {started: task.kind, number: task.report.number};
+    }
+    const claim = await claimTask(pool, workspace, {
+      taskKey: `single:${task.kind}:${task.report.report_id}`,
+      kind: task.kind,
+      reportIds: await taskReportIds(pool, workspace, task.report),
+    });
+    if (!claim.won) {
+      log(`жалоба №${task.report.number}: слот занят другим процессом`);
+      await heartbeat(pool, workspace, `слот занят: ${claim.reason || 'другая задача'}`);
+      return {started: null, busy: 1, leaseBlocked: true};
+    }
+    // Последняя проверка паузы перед созданием сессии: владелец мог нажать
+    // «Стоп» между выбором задачи и claim. Слот возвращаем, иначе служба
+    // встала бы навсегда, а задачу возьмёт следующий проход после Play.
+    const stillPaused = await readBugServiceState(pool, workspace);
+    if (stillPaused.paused) {
+      await releaseTask(pool, workspace, claim.fencingToken, 'служба жалоб на паузе')
+        .catch(releaseError => log(`слот не освобождён после паузы — ${firstLine(releaseError)}`));
+      log(`жалоба №${task.report.number}: пауза включена, сессия не поднята`);
+      await heartbeat(pool, workspace, 'служба на паузе');
+      return {started: null, paused: true};
+    }
+    try {
+      await startWork(pool, workspace, task.report, task.kind, {lease: claim});
+    } catch (error) {
+      // Освобождаем слот только при доказанном сбое запуска ДО отправки
+      // задания. После успешного promptSession сессия уже правит файлы, и
+      // закрывать слот нельзя — иначе следующий проход поднял бы вторую.
+      if (error?.releaseSlot === true) {
+        await releaseTask(pool, workspace, claim.fencingToken, `запуск не удался: ${firstLine(error)}`.slice(0, 300))
+          .catch(releaseError => log(`слот не освобождён после сбоя запуска — ${firstLine(releaseError)}`));
+      } else {
+        log(`жалоба №${task.report.number}: сессия уже запущена, слот оставлен занятым`);
+      }
+      throw error;
+    }
     const note = task.kind === 'publish' ? `выпуск по жалобе №${task.report.number}`
       : task.kind === 'analysis' ? `разбор жалобы №${task.report.number}`
         : `работа по жалобе №${task.report.number}`;
     await heartbeat(pool, workspace, note);
-    return {started: task.kind, number: task.report.number};
+    return {started: task.kind, number: task.report.number, fencingToken: claim.fencingToken};
   }
+  // Свободного слота нет и новых задач нет — просто отмечаем проход в журнале.
   await heartbeat(pool, workspace, 'задач нет');
   return {started: null};
 }

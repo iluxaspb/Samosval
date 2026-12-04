@@ -37,6 +37,14 @@
   const AUTO_TTL = 24 * 60 * 60 * 1000;
   const AUTO_SESSION_MAX = 8;
   const AUTO_TEXT_MAX = 900;
+  // Автосбор ошибок — часть службы жалоб и подчиняется её Play/Stop.
+  // Решение владельца 04.12.2026: пока служба работает (▶), работают и
+  // автоматический сбор, и автоматическая проверка; на Stop (⏸) отключается
+  // всё сразу, отдельных галочек нет. Поэтому главный выключатель здесь
+  // включён, а настоящий гейт — пауза службы на сервере: при паузе POST
+  // жалобы отвечает 503 bug-service-paused, и autoReport ничего не отправляет
+  // и не копит в очереди. Ручная кнопка 🐞 работает всегда.
+  const AUTO_REPORT_ENABLED = true;
   // Бейдж на кнопке 🐞 у администратора (задача 2026-12-02, часть 4): число
   // задач в работе и новых жалоб. Обновление раз в минуту, только у админа и
   // только пока вкладка видима.
@@ -315,31 +323,39 @@
     try { root.localStorage.setItem(AUTO_KEY, JSON.stringify(marks)); } catch (error) { /* место кончилось — дедуп не критичен */ }
   }
 
-  // Авто-жалоба. Источник: js (исключение), modal (окно/тост ошибки), net
-  // (запрос без ответа или 5xx). Возвращает true, если жалоба действительно
-  // ушла (или встала в очередь), — по этому признаку проверяют тесты.
+  // Авто-отчёт о подтверждённом техническом сбое. Результат различает
+  // отправку на сервер, локальную очередь, дубль и отказ с причиной.
   //
   // Свои же пометки «[авто]» не пересылаем: иначе текст авто-жалобы, показанный
   // в окне ошибки, стал бы новой авто-жалобой.
-  async function autoReport(source, text) {
-    if (autoBusy) return false;
+  async function autoReport(source, text, options) {
+    const notSent = reason => ({ status: 'not_sent', reason: reason });
+    // Главный выключатель. Настоящий гейт — Play/Stop службы жалоб на сервере:
+    // на паузе POST отвечает 503, и ниже такая жалоба не уходит и не копится.
+    if (!AUTO_REPORT_ENABLED) return notSent('disabled');
+    if (autoBusy) return notSent('busy');
     try {
-      const kind = ['js', 'modal', 'net'].includes(source) ? source : 'js';
+      // Явный opt-in технического обработчика: только он разрешает источник
+      // «окно ошибки». Обычный showError/панель флаг не передаёт.
+      const explicit = options && options.autoReport === true;
+      const kind = ['js', 'net'].includes(source) ? source : explicit && source === 'modal' ? 'modal' : null;
+      if (!kind) return notSent('unsupported_source');
       const body = String(text || '').trim().slice(0, AUTO_TEXT_MAX);
-      if (body.length < 5) return false;
-      if (body.startsWith('[авто]')) return false;
+      if (body.length < 5) return notSent('empty');
+      if (/\[авто\]/i.test(body)) return notSent('auto_report');
+      if (source === 'js' && !/\b(?:Error|Exception|rejected|Uncaught)\b/i.test(body)) return notSent('not_exception');
+      if (kind === 'net' && !(/(?:→|:|\s)(?:5\d\d|нет ответа|network|api-timeout)/i.test(body))) return notSent('not_server_error');
       // Право 🐞 личное: без него сервер всё равно ответит отказом.
-      if (!allowed()) return false;
-      if (root.navigator && root.navigator.onLine === false) return false;
-      if (autoSent >= AUTO_SESSION_MAX) return false;
+      if (!allowed()) return notSent('no_permission');
+      if (root.navigator && root.navigator.onLine === false) return notSent('offline');
+      if (autoSent >= AUTO_SESSION_MAX) return notSent('session_limit');
       const mark = await autoFingerprint(kind, body);
       const marks = readAutoMarks();
-      if (marks[mark] && Date.now() - marks[mark] < AUTO_TTL) return false;
+      if (marks[mark] && Date.now() - marks[mark] < AUTO_TTL) return { status: 'already_sent' };
       // Отпечаток фиксируем ДО отправки: пока идёт запрос, второй такой же
       // вызов не должен создать вторую жалобу.
       marks[mark] = Date.now();
       writeAutoMarks(marks);
-      autoSent += 1;
       autoBusy = true;
       const screen = screenNow();
       const payload = {
@@ -352,20 +368,29 @@
         tech: collectTech()
       };
       try {
-        await sendNow(payload);
-        return true;
+        // Авто-жалоба уходит молча: человек не нажимал кнопку и не должен
+        // получать плашку «Жалоба отправлена» на каждый сбой приложения.
+        const result = await sendNow(payload, { silent: true });
+        // Сессионный лимит считает только принятые жалобы: отказы (пауза,
+        // связь) не должны съедать его, иначе после Play сбор замолчал бы.
+        if (!result || !result.duplicate) autoSent += 1;
+        return result && result.duplicate ? { status: 'already_sent' } : { status: 'sent' };
       } catch (error) {
-        // Обрыв связи — в общую очередь: уйдёт сама, когда связь вернётся.
-        // Постоянный отказ (нет права, лимит) молча забываем: авто-жалоба не
-        // должна показывать человеку окно ошибки из-за окна ошибки.
-        if (isOfflineError(error)) { queueAdd(payload); return true; }
-        return false;
+        // Связь пропала после обнаружения ошибки: очередь отдельно от отправки.
+        if (isOfflineError(error)) { autoSent += 1; queueAdd(payload); return { status: 'queued' }; }
+        // Stop службы (пауза): это не сбой связи. Отпечаток оставляем, чтобы
+        // один и тот же сбой не долбил сервер, пока стоит пауза, и в очередь
+        // ничего не кладём — после Play соберутся новые сбои.
+        if (error && error.code === 'bug-service-paused') return notSent('bug-service-paused');
+        delete marks[mark];
+        writeAutoMarks(marks);
+        return notSent(error && error.code ? String(error.code) : 'send_failed');
       } finally {
         autoBusy = false;
       }
     } catch (error) {
       autoBusy = false;
-      return false;
+      return notSent('report_failed');
     }
   }
 
@@ -380,6 +405,9 @@
 
   function reportError(error) {
     const code = error && error.code;
+    // Пауза службы (Task 4): это не сбой связи. Жалоба не уходит в очередь и не
+    // повторяется сама — человеку честно сказано, что приём остановлен.
+    if (code === 'bug-service-paused') { fail('Приём жалоб приостановлен. Попробуйте позже'); return; }
     if (code === 'bug-report-not-allowed') { fail('Вам не выдано право сообщать об ошибках'); return; }
     if (code === 'bug-report-rate-limit') { fail('Слишком часто. Попробуйте позже'); return; }
     if (code === 'invalid-bug-report') { fail('Жалоба не отправлена: проверьте текст'); return; }
@@ -388,6 +416,12 @@
 
   function sentText(result, kind) {
     const number = result && Number(result.number) > 0 ? '№' + Number(result.number) : '';
+    // Отсеянный шум (Task 5): сервер отложил текст как пустой или служебный.
+    // Обещать «Жалоба отправлена» нельзя — в работу она не попала. Это же
+    // правило для повтора уже отсеянной жалобы (duplicate + quarantined).
+    if (result && result.quarantined) {
+      return 'Сообщение получено, но похоже на пустое или служебное — в работу не взято';
+    }
     const tail = result && result.duplicate ? ' (такая уже есть)' : '';
     // Пожелание подтверждаем своими словами: «План №7 добавлен», а не «Жалоба
     // отправлена» — иначе человек думает, что нажаловался.
@@ -461,10 +495,12 @@
     return body;
   }
 
-  async function sendNow(payload) {
+  async function sendNow(payload, options) {
     const body = fitBody(payload);
     const result = await postReport(body);
-    toast(sentText(result, body.kind));
+    // Авто-жалоба отправляется молча (см. autoReport): плашку показывает
+    // только действие человека.
+    if (!(options && options.silent === true)) toast(sentText(result, body.kind));
     return result;
   }
 
@@ -481,6 +517,10 @@
           queueRemove(item.reportId);
         } catch (error) {
           if (isOfflineError(error)) break;   // связь пропала — ждём события online
+          // Пауза службы (Task 4): очередь не трогаем и проход прекращаем.
+          // Иначе каждая жалоба из очереди получила бы отказ, всплыло бы
+          // столько же окон, а после Play отправлять было бы уже нечего.
+          if (error && error.code === 'bug-service-paused') break;
           queueRemove(item.reportId);         // постоянный отказ: очередь не копим
           reportError(error);
         }
@@ -897,6 +937,9 @@
     }
     // Очередь прошлого запуска: отправляем сразу, если сеть есть.
     void flushQueue();
+    // Очередь после Play: жалоба, оставшаяся в телефоне из-за паузы или
+    // пропавшей связи, уходит сама в течение минуты, без перезагрузки.
+    setInterval(() => { if (readQueue().length) void flushQueue(); }, 60000);
     // Бейдж у администратора (часть 4): сразу, а дальше раз в минуту.
     if (isAdminNow()) startBadge();
   }
@@ -930,7 +973,8 @@
   // функцию по имени: модуль грузится отдельным файлом и своей области не видит.
   root.sendBugReportFromError = function (text) { return sendErrorReport(text); };
   // Точка авто-ловли для ядра (00-config-state.js, 18-line-ui.js): исключения
-  // JS, окна/тосты ошибок, запросы без ответа и 5xx. Своей области у ядра нет,
-  // поэтому имя одно и то же во всех модулях.
-  root.__wtAutoError = function (source, text) { return autoReport(source, text); };
+  // JS, запросы без ответа и 5xx, а также окно ошибки только с явным opt-in
+  // технического обработчика. Своей области у ядра нет, поэтому имя одно и то
+  // же во всех модулях.
+  root.__wtAutoError = function (source, text, options) { return autoReport(source, text, options); };
 })(typeof window !== 'undefined' ? window : globalThis);

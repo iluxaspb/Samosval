@@ -649,7 +649,7 @@ body.tabel-open .bug-report-fab {
 .bug-dash-block.is-action { border-color: var(--warning); }
 .bug-dash-block.is-working { border-color: var(--primary); }
 .bug-dash-block.is-done { border-color: var(--success); }
-.bug-dash-block__head { width: 100%; min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.bug-dash-block__head { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .bug-dash-block__head:focus-visible, .bug-dash-row:focus-visible, .bug-dash-more:focus-visible, .bug-dashboard__list:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-dash-block__title { font-size: 12px; font-weight: 700; }
 .bug-dash-block__count { min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 12px; background: var(--card); color: var(--text); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -670,6 +670,63 @@ body.tabel-open .bug-report-fab {
 .bug-dash-more { border-top: 1px solid var(--border); }
 .bug-dashboard__footer { color: var(--muted); font-size: 11px; }
 .bug-dashboard__list { align-self: flex-start; padding-inline: 12px; border: 1px solid var(--border); border-radius: 8px; }
+/* Статус службы и Stop/Play (Task 4). Строка переносится, текст не вылезает
+   за 393 px: состояние занимает свободное место, кнопка — своя цель 44 px. */
+.bug-service { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.bug-service__state { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.bug-service__act { flex: 0 0 auto; min-height: 44px; }
+.bug-service__act:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Четыре счётчика сводки: две колонки на телефоне, четыре на широком экране.
+   minmax(0,1fr) не даёт числу или длинной подписи растянуть страницу. */
+.bug-dash-counters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.bug-dash-counter {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.bug-dash-counter b { display: block; font-size: 18px; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text); }
+.bug-dash-counter span { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; line-height: 1.2; overflow-wrap: anywhere; }
+.bug-dash-counter.is-unknown b { color: var(--muted); }
+/* Отсеяно / шум — отдельная полка, не сливается с рабочими очередями.
+   details/summary: раскрытие работает с клавиатуры и в дикторе без скрипта. */
+.bug-dash-noise {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.bug-dash-noise__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.bug-dash-noise__head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-dash-noise__title { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.bug-dash-noise__count { flex: 0 0 auto; min-width: 24px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bug-dash-noise__list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.bug-dash-noise__item { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+.bug-dash-noise__item .bug-admin-text { margin-top: 4px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+/* Повтор и карантин в карточке (Task 5). Причина/источник — построчно. */
+.bug-admin-repeat { color: var(--warning); font-weight: 600; }
+.bug-admin-quarantine {
+  padding: 8px 10px;
+  border: 1px solid var(--warning);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+@media (min-width: 521px) {
+  .bug-dash-counters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 520px) {
   .bug-dashboard__grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .bug-dashboard { gap: 8px; }
@@ -678,3 +735,155 @@ body.tabel-open .bug-report-fab {
 @media (prefers-reduced-motion: reduce) {
   .bug-dash-row, .bug-dash-more, .bug-dashboard__list { scroll-behavior: auto; }
 }
+
+/* Массовые решения по жалобам (Task 7). Сводка даёт выбрать жалобы в рабочей
+   секции и решить их одним нажатием. Телефон 393 px: панель переносится,
+   кнопки и чекбоксы не меньше 44 px, длинные подписи не растягивают строку. */
+.bug-dash-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.bug-dash-item .bug-dash-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bug-dash-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.bug-dash-select input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  cursor: pointer;
+}
+.bug-dash-select__box { display: none; }
+.bug-dash-block__select {
+  padding: 2px 8px 6px;
+}
+.bug-dash-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.bug-dash-select-all input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  cursor: pointer;
+}
+.bug-bulk {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  min-width: 0;
+}
+.bug-bulk__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.bug-bulk__count { font-size: 14px; font-weight: 600; }
+.bug-bulk__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.bug-bulk__actions .btn {
+  min-height: 44px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.bug-bulk__clear { min-height: 44px; }
+.bug-bulk__result {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.bug-bulk__result-head { font-weight: 600; margin-bottom: 6px; }
+.bug-bulk__result-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.bug-bulk__result-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  word-break: break-word;
+}
+.bug-bulk__result-row.is-ok .bug-bulk__result-text { color: var(--success); }
+.bug-bulk__result-row.is-bad .bug-bulk__result-text { color: var(--danger); }
+.bug-bulk__result-id { flex: 0 0 auto; font-weight: 600; }
+.bug-bulk__result-text { min-width: 0; }
+.bug-bulk-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.bug-bulk-modal__card {
+  width: 100%;
+  max-width: 420px;
+  max-height: 90vh;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  min-width: 0;
+}
+.bug-bulk-modal__card h3 { margin: 0 0 8px; font-size: 16px; }
+.bug-bulk-modal__text { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.bug-bulk-modal__label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.bug-bulk-modal__reason {
+  width: 100%;
+  min-height: 88px;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.bug-bulk-modal__error { margin-top: 6px; color: var(--danger); font-size: 13px; }
+.bug-bulk-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+.bug-bulk-modal__actions .btn { min-height: 44px; }

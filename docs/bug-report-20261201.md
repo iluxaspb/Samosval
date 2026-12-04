@@ -41,8 +41,33 @@
 - Автоматической отправки нет ни для каких ошибок. Повторы склеиваются в одну
   запись только при нажатии кнопки: та же ошибка, тот же экран, тот же человек за
   24 часа → возвращается номер прежней жалобы (`duplicate: true`).
+- **Уточнено 04.12.2026 (решение владельца):** фраза «автоматической отправки
+  нет» относилась к кнопке в окне ошибки. Теперь автоматический **сбор** ошибок
+  приложения включён и подчиняется общему Play/Stop службы жалоб — см. п. 1.2.
+  Ручная кнопка работает всегда и от паузы не зависит.
 - В файле жалоб и в админском разделе такие записи помечены «сбой приложения»
   (значок ⚠️), чтобы не путать с жалобами людей.
+
+### 1.2. Play/Stop службы: что включается и выключается (решение владельца 04.12.2026)
+
+Отдельных галочек «автосбор» и «автопроверка» нет. Управление одно — кнопки
+«▶ Запустить» / «⏸ Остановить» в разделе «Жалобы» (таблица
+`bug_service_state`, миграция `054`):
+
+- **Play (служба работает):** принимаются новые жалобы, работает
+  автоматический сбор сбоев приложения (исключения JS, ответы 5xx, запросы без
+  ответа — с пометкой `[авто]`), работает служба автопроверки
+  (`tools/bug-diagnose.mjs`), разбор, работа, пачки и план.
+- **Stop (пауза):** новые жалобы не принимаются (`POST /api/v1/bugs` отвечает
+  `503 bug-service-paused`), автоматический сбор молчит и ничего не копит в
+  очереди, службы разбора/работы/пачек/плана не начинают новую работу.
+  Присланные ранее жалобы остаются, текущая задача доводится до конца.
+
+Клиент не спрашивает состояние паузы отдельно: гейт — ответ сервера. На паузе
+авто-жалоба получает `bug-service-paused`, отпечаток сбоя запоминается (тот же
+сбой не долбит сервер каждую секунду), в offline-очередь она не попадает.
+После Play сбор снова работает, а жалобы, оставшиеся в очереди с паузы или
+пропавшей связи, уходят сами в течение минуты.
 
 ## 2. Право: лично пользователю, не роли
 
@@ -131,6 +156,22 @@ CREATE TABLE bug_worker_state (      -- жив ли разборщик жало�
 ```sql
 work_session_id text,      -- сессия OpenCode, которая работает по жалобе
 work_state      text,      -- idle|running|stopping|done|failed
+-- Совместимое расширение диспетчера (предложение этапа 1):
+-- task_state: queued|claimed|session_starting|session_running|session_unknown|integrating|done|failed|paused
+-- session_outcome: busy|recognized_terminal|idle_unknown|unavailable; idle_unknown/unavailable блокируют новые задачи.
+-- Реальный контракт OpenCode v2.3.2 подтверждён read-only снимком локального
+-- API (GET /api/session, 50 сессий):
+--   * Session.Info.outcome — реальное строковое поле. У 49 завершённых сессий
+--     значение 'succeeded'; у единственной работающей сессии поле ОТСУТСТВУЕТ.
+--     Литералы 'failed'/'interrupted' не наблюдались и не считаются известными.
+--   * time.busy и time.idle — ЧИСЛОВЫЕ timestamps, не boolean. У завершённой
+--     сессии есть оба, idle позже busy; у работающей time.idle нет.
+-- Поэтому: terminal = typeof outcome === 'string'; succeeded = outcome ===
+-- 'succeeded'; busy = !terminal && typeof time.busy === 'number' &&
+-- !(typeof time.idle === 'number' && time.idle > time.busy).
+-- Любой присутствующий outcome ≠ 'succeeded' — завершение без успеха: жалоба
+-- становится видимым провалом с причиной (а не вечным running). Пустой/неизвестный
+-- outcome, отсутствие busy и недоступность API — fail-closed.
 work_note       text,      -- последняя строка состояния от службы работы
 candidate       jsonb,     -- что подготовлено: разбор или исправление (файлы, тесты, версия, сборка)
 decision        jsonb,     -- решение владельца: кто, когда, что выбрал, замечание
@@ -195,6 +236,9 @@ new → checking → checked → analysis → working → ready → released
 `kind` — `'complaint'` (окно 🐞, по умолчанию), `'error'` (кнопка «Отправить
 разработчику» в окне ошибки) или `'plan'` (галочка «план на будущее», раздел 9).
 Ответ `200`: `{reportId, number, status, duplicate:false}`.
+Если текст уверенно пустой или служебный, та же запись создаётся, но помечается
+карантином шума (раздел 5.1): в ответе появляется `quarantined:true` и машинная
+`reason` (`empty`/`repeated`/`junk`).
 
 Ошибки: `400 invalid-bug-report`, `403 bug-report-not-allowed`, `429 bug-report-rate-limit`.
 
@@ -202,9 +246,14 @@ new → checking → checked → analysis → working → ready → released
 - `reportId` — `bug_` + 32 hex, иначе `invalid-bug-report`;
 - повтор того же `reportId` — идемпотентно: возвращается прежний результат (`replayed:true`);
 - ограничение частоты: администратор 20 в час, остальные 5 в час;
-- дубль: та же учётная запись, тот же экран и совпадающий текст (без регистра и
-  лишних пробелов) за последние 24 часа → новая запись не создаётся, возвращается
-  номер прежней и `duplicate:true`;
+- точный повтор: тот же нормализованный текст на том же экране за последние 24
+  часа, **в том числе от другого автора**, второй карточки не создаёт. Исходная
+  запись получает `repeat_count+1` и `last_seen`, а её квитанция — `duplicate:true`
+  и `repeatCount`; номер и идентификатор остаются прежними. Другой экран —
+  отдельная карточка. Пожелание плана (`kind:'plan'`) в это правило не входит;
+- отпечаток текста (`fingerprint`) считается только по экрану и нормализованному
+  тексту: изменчивые идентификаторы, токены, адреса и время заменяются метками, а
+  автор, `reportId`, `tech` и время в отпечаток не входят;
 - `number` — порядковый номер в пределах пространства (для человека: «Жалоба №12»).
 
 ### `GET /api/v1/bugs` — список для админа
@@ -218,20 +267,46 @@ new → checking → checked → analysis → working → ready → released
   "format": "samosval-bugs", "version": 1, "source": "ubuntu",
   "worker": {"alive": true, "lastRunAt": 1764..., "note": "…"},
   "counts": {"new": 3, "checked": 4, "analysis": 1, "working": 1, "ready": 2,
-             "released": 10, "archived": 2},
+             "released": 10, "archived": 2, "quarantined": 1},
   "categories": {"bug": 8, "suggestion": 5, "critical": 2, "none": 1},
-  "reports": [ { …поля строки, number, steps:[{stage,detail,ok,at}], diagnosis:{…},
+  "reports": [ { …поля строки, number, repeat_count, last_seen, repeats:[…], steps:[{stage,detail,ok,at}], diagnosis:{…},
                  candidate:{…}, decision:{…}, work_state, work_note,
                  archived_at, archived_by_name, archive_note } ],
   "stats": {"total": 20, "confirmed": 12, "released": 10, "working": 1,
-            "waiting": 2, "archived": 2,
+            "waiting": 2, "archived": 2, "human": 14, "auto": 6, "repeats": 3,
+            "quarantined": 1,
             "authors": [{"uid","name","reports","confirmed","released"}],
             "fixers":  [{"uid","name","released","avgHours"}]}
 }
 ```
 `counts.archive` — одно число на все закрытые жалобы, включая старые
-`fixed`/`rejected`/`duplicate`. Монет в статистике нет.
+`fixed`/`rejected`/`duplicate`. Карантин шума в `reports` и в статусных
+счётчиках не появляется: у него отдельное число `counts.quarantined`,
+`stats.quarantined` и отдельная выдача (раздел 5.1). Повторы не новые карточки:
+`stats.repeats` — сумма `repeat_count-1`, `stats.total` от них не растёт. Монет
+в статистике нет.
 Доступ только администратору (`403 forbidden`).
+
+### `GET /api/v1/bugs/quarantine` — карантин шума (только админ)
+
+Параметры: `state` (`quarantined` — по умолчанию, `recovered`, `all`), `limit`
+(по умолчанию 50, максимум 200). Ответ:
+```json
+{
+  "format": "samosval-bugs-quarantine", "version": 1,
+  "counts": {"quarantined": 1, "recovered": 0},
+  "items": [ { "reportId": "bug_…", "number": 12, "state": "quarantined",
+               "source": "manual", "reason": "empty",
+               "originalMessage": "!!!!!", "originalExpected": null,
+               "screen": "line", "kind": "complaint",
+               "authorName": "…", "authorRole": "worker",
+               "quarantinedAt": 1764…, "recoveredAt": null,
+               "recoveredBy": null } ]
+}
+```
+Карантин хранит неизменяемый исходный текст и не создаёт второй жалобы: это та
+же строка `bug_reports`, помеченная `quarantined_at`. `source` — `manual`
+(кнопка 🐞) или `auto` (автоловля сбоя). Доступ только администратору.
 
 ### `POST /api/v1/bugs/operations` — действие администратора
 
@@ -249,20 +324,64 @@ new → checking → checked → analysis → working → ready → released
 | `bug.reject` | не баг / не будем делать → `archived` (`rejected`), `note` обязателен | любой, кроме архива |
 | `bug.duplicate` | дубль → `archived` (`duplicate`), `duplicateOf` | любой, кроме архива |
 | `bug.restore` | вернуть из архива в прежний статус | `archived` |
+| `bug.recover` | вернуть из карантина шума в обычный поток; та же строка, без второй жалобы | `quarantined` |
 | `bug.rescore` | только оценка важности 0..5 | любой |
 
 Недопустимый переход — `409 bug-report-wrong-status`; действие над архивной
 жалобой — `409 bug-report-archived`; возврат позже 7 дней —
-`409 bug-report-archive-expired`. Все операции идемпотентны по `id`
+`409 bug-report-archive-expired`. `bug.recover` по уже восстановленной записи —
+`409 bug-report-quarantine-stale`, по записи вне карантина —
+`409 bug-report-not-quarantined`; второго `report_id` при этом не появляется.
+Все операции идемпотентны по `id`
 (квитанции `bug_report_receipts`): двойное нажатие не запускает две сессии.
 
 Монет нет: `game_records` не пополняется, `reward_coins` не меняется
 (решение владельца 02.12.2026).
 
+### `POST /api/v1/bugs/bulk` — массовое решение владельца
+
+Тело: `{id, type, reportIds, note?}`. `id` — один `bugop_<uuid>` на всё
+нажатие, `reportIds` — от 1 до 100 уникальных `bug_<32 hex>`. `type` — те же
+операции, что и у одиночного маршрута, кроме возврата из архива и карантина:
+`bug.analyze`, `bug.launch`, `bug.rework`, `bug.release`, `bug.done`,
+`bug.reject`, `bug.cancel`. Для `bug.reject` причина (`note`) обязательна.
+Доступ — только администратору, иначе `403 forbidden`.
+
+Каждый ID проверяется независимо: плохой или пропавший ID не отменяет
+остальные. Архивные и отменённые жалобы, карантин шума и `kind='plan'` в
+массовое действие не берутся. Если операция начинает работу (`bug.analyze`,
+`bug.launch`, `bug.rework`, `bug.release`) и служба на паузе, вся пачка
+отклоняется `503 bug-service-paused` до первого действия.
+
+Ответ:
+```json
+{"outcome":"confirmed|partial","operationId":"bugop_…",
+ "results":[{"reportId":"bug_…","outcome":"accepted","number":12},
+            {"reportId":"bug_…","outcome":"rejected","code":"bug-report-archived","number":13}],
+ "accepted":["bug_…"],"rejected":["bug_…"]}
+```
+
+У отклонённого элемента `code` — причина (`bug-report-archived`,
+`bug-report-quarantined`, `bug-report-not-found`, `bug-report-wrong-status`,
+`invalid-bug-operation`, `bug-service-paused`). Участник группы, покрытый
+действием ведущей жалобы, получает `covered:true` и `coveredBy`: группа — одна
+тема и одна задача диспетчера, а не две сессии.
+
+Идемпотентность: квитанция пачки хранится в `bug_report_receipts` под `id`
+всего запроса. Повтор с тем же `id` и тем же телом возвращает сохранённый
+результат с `replayed:true` и не запускает действия заново; другое тело с тем
+же `id` — `409 operation-id-reused`. Каждый элемент выполняется обычным
+`bugOperation` со своим производным `id`, поэтому у него своя квитанция и
+повторный запуск не поднимает вторую сессию. Незавершённая пачка (сбой после
+квитанции, но до результата) безопасно доигрывается при повторе.
+
 ## 6. Служба автопроверки (на сервере, вне контейнера)
 
 Файл `tools/bug-diagnose.mjs`, запуск по таймеру systemd раз в 2 минуты
 (`tools/systemd/samosval-bug-diagnose.{service,timer}`), режим `--once`.
+
+Служба подчиняется общему Play/Stop (п. 1.2): на паузе проход сразу
+завершается без проверок (`paused: true`), а после Play продолжает с очереди.
 
 Шаги по каждой новой жалобе (каждый пишется в `bug_report_steps`):
 

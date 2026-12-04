@@ -10,12 +10,13 @@ const unitFiles = [
   'session-client-background', 'session-client', 'service-gate', 'shift-archive',
   'shift-archive-direction', 'shift-lobby-rules', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
   'truck-phone', 'updater', 'v2-archive-restore', 'v2-router',
-  'line-rules-direction', 'report-destination'
+  'line-rules-direction', 'report-destination', 'bug-service-state', 'bug-dedupe-quarantine',
+  'bug-bulk'
 ];
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-batch', 'bug-comment', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-plan-db', 'bug-plan-schema', 'bug-store-events', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-batch', 'bug-comment', 'bug-dedupe-quarantine-db', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-plan-db', 'bug-plan-schema', 'bug-service-state-db', 'bug-store-events', 'bug-task-lease-db', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -110,6 +111,9 @@ const consumersByFile = {
   ],
   "auth-local": [],
   "bug-rules": [],
+  // Точный отпечаток и карантин (Task 5): чистые правила без базы, поэтому
+  // потребителей БД у unit-корня нет.
+  "bug-dedupe-quarantine": [],
   "bug-batch": [
     "tests/bug-batch.test.mjs:db-env",
     "tests/bug-batch.test.mjs:pg"
@@ -153,6 +157,38 @@ const consumersByFile = {
   "bug-store-events": [
     "tests/bug-store-events.test.mjs:db-env",
     "tests/bug-store-events.test.mjs:pg"
+  ],
+  // Общий слот активной задачи (Task 3): атомарность claim на настоящей
+  // тестовой базе. Схему до 053 доводит привилегированный bootstrap.
+  "bug-task-lease-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-task-lease-db.test.mjs:db-env",
+    "tests/bug-task-lease-db.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
+  // Единая пауза службы жалоб (Task 4): приём при паузе, повтор квитанции и
+  // сериализация переключений на настоящей тестовой базе. Схему до 054 доводит
+  // привилегированный bootstrap.
+  "bug-service-state-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-service-state-db.test.mjs:db-env",
+    "tests/bug-service-state-db.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
+  // Точный повтор и карантин шума (Task 5): атомарность счётчика повтора,
+  // разделение экранов и recover на настоящей тестовой базе. Схему до 055
+  // доводит привилегированный bootstrap.
+  "bug-dedupe-quarantine-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-dedupe-quarantine-db.test.mjs:db-env",
+    "tests/bug-dedupe-quarantine-db.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-plan": [],
   "bug-publish-state": [],
@@ -743,7 +779,17 @@ const bootstrapEnvByFile = {
   // цель стенда клонируется из шаблона S24, поэтому тест сам доводит схему до
   // 052 привилегированным bootstrap-соединением, а проверки идут от app.
   'bug-plan-schema': ['bootstrap-url'],
-  'bug-plan-db': ['bootstrap-url']
+  'bug-plan-db': ['bootstrap-url'],
+  // 053 создаёт bug_task_lease; стенд клонируется из шаблона S24, поэтому схему
+  // доводим привилегированным bootstrap-соединением (как у bug-plan-db).
+  'bug-task-lease-db': ['bootstrap-url'],
+  // 054 создаёт bug_service_state; схему доводим тем же привилегированным
+  // bootstrap-соединением.
+  'bug-service-state-db': ['bootstrap-url'],
+  // 055 добавляет fingerprint/repeat_count/quarantine к bug_reports и таблицу
+  // bug_quarantine; стенд клонируется из S24, поэтому схему доводим
+  // привилегированным bootstrap-соединением.
+  'bug-dedupe-quarantine-db': ['bootstrap-url']
 };
 
 // Roots that start the real src/index.mjs child on a fixed port are discovered

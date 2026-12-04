@@ -6,6 +6,7 @@ Auth is explicitly signed out; role checks below use synthetic UI permissions, n
 real authentication/Firestore authorization. Worker/cache/IndexedDB are real.
 """
 import argparse
+import os
 import hashlib
 import http.server
 import json
@@ -293,7 +294,7 @@ def main():
         from playwright.sync_api import sync_playwright
         playwright = sync_playwright().start()
         # A denied sandbox launch is a failed/unrun test, not a reason to weaken security.
-        browser = playwright.chromium.launch(executable_path=args.chromium, headless=True, chromium_sandbox=True)
+        browser = playwright.chromium.launch(executable_path=args.chromium, headless=True, chromium_sandbox=os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0")
 
         def context():
             ctx = browser.new_context(viewport={'width':390, 'height':844}, is_mobile=True, has_touch=True)

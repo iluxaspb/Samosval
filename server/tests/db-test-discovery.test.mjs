@@ -78,7 +78,16 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // модели и статус пункта — без базы и сети).
   // 140 = 139 + the plan store DB root (readPlan, plan.start/plan.drop,
   // исключение пожеланий из списка жалоб).
-  assert.equal(discovery.roots.length, 140);
+  // 141 = 140 + the task lease DB root (атомарный claim общего слота активной
+  // задачи служб жалоб, миграция 053).
+  // 143 = 141 + the bug service pause unit root (пауза службы жалоб: приём,
+  // квитанции, переключение) и its db root (миграция 054).
+  // 145 = 143 + the exact fingerprint/quarantine unit root (нормализация,
+  // классификатор шума, recover) and its db root (миграция 055: repeat_count,
+  // repeats, bug_quarantine).
+  // 146 = 145 + the bulk bug operations unit root (Task 7: один id на набор,
+  // частичный результат; база и сеть подменены).
+  assert.equal(discovery.roots.length, 146);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));
@@ -93,6 +102,8 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-store-events.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-publish-state.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/bug-rules.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-dedupe-quarantine.test.mjs'));
+  assert.ok(discovery.roots.some(item => item.file === 'tests/bug-dedupe-quarantine-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/lobby-sections-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/v2-lobby-sections-db.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/archive-gai-mask.test.mjs'));

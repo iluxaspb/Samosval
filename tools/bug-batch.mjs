@@ -30,13 +30,17 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 
-import {createSession, promptSession, workTask, reportBrief, oc as realOc} from './bug-work.mjs';
+import {createSession, promptSession, workTask, reportBrief, sessionState, oc as realOc} from './bug-work.mjs';
+import {
+  claimTask, setTaskSession, releaseTask, readTaskLease, reconcileTask, normalizeTaskCap, isLeaseActive,
+} from './bug-task-lease.mjs';
 // Уведомление «обновление готово» (задача 2026-12-02, часть 3): после вливания
 // итерации владельцу уходит push и строка в ленте «Ход работы». Ключ события
 // `batch:<id>` не даёт интегратору, который повторил проход, отправить второе
 // уведомление.
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+import {readBugServiceState, readBugServiceStateLocked} from '../server/src/bug-service-state.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const API_CONTAINER = 'samosval-api-working-test';
@@ -115,12 +119,27 @@ export async function sliceBatch(pool, workspace, {now = new Date(), cancelMs = 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Пауза службы (Task 4): срез создаёт новую итерацию и назначает ей
+    // жалобы — это начало работы, а не уборка. Проверка идёт в этой же
+    // транзакции под общим advisory-lock с переключением паузы, поэтому
+    // «нажали Стоп» и «отрезали итерацию» не могут проскочить друг мимо
+    // друга. Жалобы остаются в накопителе и уйдут после Play, без потери и
+    // без дубля. Нет таблицы 054 — savepoint считает службу работающей.
+    const service = await readBugServiceStateLocked(client, workspace);
+    if (service.paused) {
+      await client.query('ROLLBACK');
+      log('служба жалоб на паузе — итерацию не отрезаю');
+      return null;
+    }
     // FOR UPDATE: два среза подряд (таймер и ручной запуск) не должны забрать
     // одну и ту же жалобу в две итерации — вторая пропустит уже занятые строки.
     const {rows} = await client.query(
       `SELECT report_id, category, group_id
          FROM bug_reports
         WHERE workspace_id=$1 AND status='checked' AND batch_id IS NULL AND archived_at IS NULL
+          -- Пожелание плана и карантин шума — не жалобы: в итерацию не берём
+          -- (урок 29: каждая независимая выборка жалоб фильтрует сама).
+          AND kind<>'plan' AND quarantined_at IS NULL
         ORDER BY created_at, report_id
         FOR UPDATE`,
       [workspace],
@@ -287,9 +306,19 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
   const api = oc || realOc;
   const batch = await readBatch(pool, workspace, batchId);
   const tasks = await planTasks(pool, workspace, batchId);
+  // Пауза службы (Task 4): новые сессии не поднимаем. Уже работающие задачи не
+  // трогаем — их доведёт опрос и вольёт интегратор; ждущие остаются в очереди
+  // до Play и стартуют следующим проходом без дубля.
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) {
+    const waiting = tasks.filter(task => !taskRunning(task) && !taskClosed(task)).length;
+    log(`итерация ${batchId}: служба жалоб на паузе, запуск не начинаю (ждут ${waiting})`);
+    return {started: 0, failed: 0, queued: waiting};
+  }
   // Слоты считаются по задачам, а не по жалобам: одна задача — одна сессия,
-  // даже если в ней несколько склеенных жалоб.
-  const limit = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : AGENT_CAP;
+  // даже если в ней несколько склеенных жалоб. Глобальный слот общий с
+  // одиночной службой, поэтому cap на серверном пути всегда 1.
+  const limit = normalizeTaskCap(cap);
   const running = tasks.filter(taskRunning);
   const pending = tasks.filter(task => !taskRunning(task) && !taskClosed(task) && !taskReady(task));
   const free = Math.max(0, limit - running.length);
@@ -322,6 +351,32 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
   for (const task of leased) {
     const first = task.reports[0];
     const worktreePath = path.join(WT_BASE, batchId, task.key);
+    const claim = await claimTask(pool, workspace, {
+      taskKey: `batch:${batchId}:${task.key}`,
+      kind: 'batch',
+      reportIds: task.reportIds,
+    });
+    if (!claim.won) {
+      // Слот занят другим процессом или одиночной службой: задача остаётся в
+      // очереди и будет взята следующим проходом после освобождения.
+      queued.push(task);
+      log(`итерация ${batchId}, задача ${task.key}: слот занят (${claim.reason || 'busy'})`);
+      continue;
+    }
+    // Пауза могла включиться между проверкой в начале и claim: слот возвращаем,
+    // задачу — в очередь, остальные не запускаем (владелец нажал «Стоп»).
+    const pausedNow = await readBugServiceState(pool, workspace);
+    if (pausedNow.paused) {
+      await releaseTask(pool, workspace, claim.fencingToken, 'служба жалоб на паузе')
+        .catch(error => log(`итерация ${batchId}: слот не освобождён после паузы — ${firstLine(error)}`));
+      queued.push(task);
+      log(`итерация ${batchId}: пауза включена, задача ${task.key} остаётся в очереди`);
+      break;
+    }
+    // promptDone отделяет доказанный сбой запуска (сессии нет или она без
+    // задания — слот можно вернуть) от ошибки после отправки задания: там
+    // сессия уже правит файлы, и слот освобождать нельзя.
+    let promptDone = false;
     try {
       if (!skipWorktree) {
         mkdirSync(path.dirname(worktreePath), {recursive: true});
@@ -333,8 +388,17 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
       const text = workTask(first, first.decision?.rework?.note || '',
         task.reports.slice(1).map(reportBrief));
       const sessionId = await createSession(title, worktreePath, api);
+      // session ID фиксируем сразу после создания, до prompt: crash-window
+      // «сессия есть, ссылки нет» сужается до одного вызова.
+      const saved = await setTaskSession(pool, workspace, claim.fencingToken, sessionId);
+      if (!saved.updated) {
+        // Слот уже чужой: вторую сессию в той же копии поднимать нельзя.
+        await api('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
+        throw Object.assign(new Error('слот задачи уже принадлежит другому процессу'), {code: 'lease-stale'});
+      }
       try {
         await promptSession(sessionId, text, WORK_SKILLS, api);
+        promptDone = true;
       } catch (error) {
         // Сессия без задания — мусор, а жалоба должна получить причину.
         await api('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
@@ -354,11 +418,22 @@ export async function dispatchBatch(pool, workspace, batchId, {cap = AGENT_CAP, 
     } catch (error) {
       const reason = firstLine(error);
       failed.push(task.key);
-      await pool.query(
-        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-        [workspace, task.reportIds, `запуск не удался: ${reason}`.slice(0, 300)],
-      ).catch(() => {});
+      if (!promptDone) {
+        // Слот возвращаем только при доказанном сбое запуска: сессия прервана
+        // или не создана. Если процесс упал раньше, reconcile увидит claimed/
+        // running и оставит слот занятым до разбора.
+        await releaseTask(pool, workspace, claim.fencingToken, `запуск не удался: ${reason}`.slice(0, 300))
+          .catch(releaseError => log(`итерация ${batchId}, задача ${task.key}: слот не освобождён — ${firstLine(releaseError)}`));
+        await pool.query(
+          `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+            WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+          [workspace, task.reportIds, `запуск не удался: ${reason}`.slice(0, 300)],
+        ).catch(() => {});
+      } else {
+        // Задание уже отправлено: агент работает и правит файлы. Слот держим,
+        // иначе следующий проход поднял бы вторую сессию в той же копии.
+        log(`итерация ${batchId}, задача ${task.key}: сессия запущена, но запись состояния не удалась — ${reason}`);
+      }
       log(`итерация ${batchId}, задача ${task.key}: сбой — ${reason}`);
     }
   }
@@ -411,6 +486,26 @@ function taskBusy(task) {
   return task.reports.some(report => !['done', 'failed'].includes(String(report.work_state || '')));
 }
 
+// Освобождение общего слота после закрытия задачи итерации. Слот общий с
+// одиночной службой, поэтому освобождаем только свою задачу по task_key: чужая
+// запись (single/batch) не должна пострадать.
+async function releaseBatchLease(pool, workspace, batchId, taskKey, reason) {
+  const lease = await readTaskLease(pool, workspace);
+  if (!isLeaseActive(lease)) return false;
+  if (String(lease.task_key || '') !== `batch:${batchId}:${taskKey}`) return false;
+  const released = await releaseTask(pool, workspace, lease.fencing_token, String(reason || '').slice(0, 300));
+  return released.updated;
+}
+
+// Отмена итерации в окне: если слот принадлежит её задаче, возвращаем его.
+async function releaseCancelledBatchLease(pool, workspace, batchId, reason) {
+  const lease = await readTaskLease(pool, workspace);
+  if (!isLeaseActive(lease)) return false;
+  if (!String(lease.task_key || '').startsWith(`batch:${batchId}:`)) return false;
+  const released = await releaseTask(pool, workspace, lease.fencing_token, String(reason || '').slice(0, 300));
+  return released.updated;
+}
+
 // Интегратор: вливает ветки готовых задач итерации по одной в целевую ветку.
 // После каждого влития — проверки; красные или конфликт откатывают только эту
 // задачу, остальные продолжают вливаться. Пробный прогон git не трогает и
@@ -423,6 +518,9 @@ export async function integrateBatch(pool, workspace, batchId, {repo = null, run
   }
   const tasks = await planTasks(pool, workspace, batchId);
   const ready = tasks.filter(taskReady);
+  // Пауза службы (Task 4) сюда намеренно не проверяется: уже сделанную работу
+  // нужно довести до конца — брошенная на полу ветка задачи хуже, чем влитая.
+  // Новые задачи при этом не запускаются (dispatchBatch/sliceBatch закрыты).
   const skipped = tasks.length - ready.length;
   if (dry) {
     log(`[dry] итерация ${batchId}: к вливанию ${ready.length}, пропущено ${skipped}`);
@@ -468,12 +566,14 @@ export async function integrateBatch(pool, workspace, batchId, {repo = null, run
     }
     if (!reason) {
       merged.push(task.key);
+      await releaseBatchLease(pool, workspace, batchId, task.key, 'влито').catch(() => {});
       log(`итерация ${batchId}, задача ${task.key}: влита`);
       continue;
     }
     // Откат: в целевой ветке не должно остаться половины чужой правки.
     await step('git', ['merge', '--abort']);
     failed.push(task.key);
+    await releaseBatchLease(pool, workspace, batchId, task.key, `не влилась: ${reason}`).catch(() => {});
     await pool.query(
       `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
         WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
@@ -554,6 +654,7 @@ export async function cancelBatch(pool, workspace, batchId, {reason = ''} = {}) 
       [workspace, batchId, reason],
     );
     await client.query('COMMIT');
+    await releaseCancelledBatchLease(pool, workspace, batchId, `итерация отменена: ${reason}`.slice(0, 300)).catch(() => {});
     return {released: Number(released.rowCount ?? released.rows?.length ?? 0)};
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -587,6 +688,24 @@ export async function runCycle(pool, workspace, {
   cap = AGENT_CAP,
 } = {}) {
   const result = {dispatched: null, replenished: null, integrated: null};
+  // Глобальный слот общий с одиночной службой: даже если в окружении задан
+  // больший потолок, серверный путь берёт не больше одной задачи.
+  const limit = normalizeTaskCap(cap);
+  // Сверка слота после перезапуска: он мог остаться claimed/running от упавшего
+  // процесса. Разбираем только batch-задачи — одиночные ведёт их служба.
+  // Занятый или неизвестный слот не освобождаем и новую сессию не поднимаем.
+  if (!dry) {
+    try {
+      const reconciled = await reconcileTask(pool, workspace, {readState: sessionState, kinds: ['batch']});
+      if (reconciled.active && reconciled.state !== 'running') {
+        log(`цикл: слот задачи в состоянии ${reconciled.state}`
+          + (reconciled.reason ? ` — ${reconciled.reason}` : ''));
+      }
+    } catch (error) {
+      // Сбой сверки не должен останавливать вливание уже готовых задач.
+      log(`цикл: сверка слота пропущена — ${firstLine(error)}`);
+    }
+  }
 
   // Шаг 1: запуск. В выборку идут только отрезанные итерации (status='cut'),
   // у которых окно отмены истекло или его нет вовсе — у чисто критичной пачки
@@ -605,7 +724,7 @@ export async function runCycle(pool, workspace, {
       log(`[dry] цикл: запустилась бы итерация ${batchId}`);
       result.dispatched = batchId;
     } else if (batchId) {
-      const started = await dispatch(pool, workspace, batchId, {cap});
+      const started = await dispatch(pool, workspace, batchId, {cap: limit});
       // Итерацию считаем запущенной, только если агент действительно поднялся:
       // нулевой запуск (успели отменить, все задачи упали) оставляет её на
       // следующий проход.
@@ -640,14 +759,14 @@ export async function runCycle(pool, workspace, {
                   AND r.archived_at IS NULL AND r.work_state='running') < $2
         ORDER BY b.sliced_at, b.batch_id
         LIMIT 1`,
-      [workspace, cap],
+      [workspace, limit],
     );
     const batchId = rows[0]?.batch_id || null;
     if (batchId && dry) {
       log(`[dry] цикл: добрал бы слоты итерации ${batchId}`);
       result.replenished = batchId;
     } else if (batchId) {
-      const started = await dispatch(pool, workspace, batchId, {cap});
+      const started = await dispatch(pool, workspace, batchId, {cap: limit});
       // Как и на шаге запуска: нулевой добор не считается — итерация остаётся
       // на следующий проход (например, все задачи уже упали или заняты файлами).
       if (Number(started?.started) > 0) result.replenished = batchId;

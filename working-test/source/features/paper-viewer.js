@@ -411,7 +411,14 @@
         link.href=url;link.download='samosval_working_test_archive_'+clean(selected.date)+(gai?'_gai':'')+'.png';
         document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
         showToastEl('Отчёт PNG сохранён',false);
-      } catch(error) {console.warn('Archive PNG',error);showError('Не удалось сохранить PNG: '+error.message);}
+      } catch(error) {
+        // Сбой отрисовки PNG (canvas/html2pdf) — технический: сетевого слоя
+        // здесь нет, validation/403/конфликта тоже. Это единственный вид
+        // ошибки этого обработчика, поэтому отчёт помечаем явно. Пока общий
+        // флаг AUTO_REPORT_ENABLED выключен (договор §1.1), вызов ничего не
+        // отправляет и остаётся проводкой на случай разрешения владельца.
+        console.warn('Archive PNG',error);showError('Не удалось сохранить PNG: '+error.message,{autoReport:true});
+      }
       finally {worker?.prop?.overlay?.remove();holder.remove();if(button)button.disabled=false;}
     };
   }

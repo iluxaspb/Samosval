@@ -31,7 +31,7 @@ import { startShiftOperation } from './shift-start.mjs';
 import { readCatalog, submitControl } from './control-store.mjs';
 import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
-import {submitBugReport,readBugReports,readBatches,readPlan,bugOperation} from './bug-store.mjs';
+import {submitBugReport,readBugReports,readBugQuarantine,readBatches,readPlan,bugOperation,bulkBugOperation,readBugService,setBugServicePause} from './bug-store.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
 import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused,staleChatAttachments} from './chat-store.mjs';
@@ -409,14 +409,31 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       // договора проверяется отдельно и отвечает обычной ошибкой 413.
       const body=checkBugBody(await readJson(req,40000));
       return send(res,200,await submitBugReport(pool,uid,body));
-    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] submit failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':status===413?'invalid-bug-report':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] submit failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':status===413?'invalid-bug-report':e.code||e.message});}
   }
   if(path==='/api/v1/bugs/operations'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{
       if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
       return send(res,200,await bugOperation(pool,uid,await readJson(req)));
-    }catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] operation failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] operation failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Массовое решение владельца (Task 7): один id на весь набор, результат по
+  // каждой жалобе. Каждый элемент идёт тем же bugOperation, поэтому частичный
+  // отказ не отменяет успешные, а повтор id не запускает действия заново.
+  if(path==='/api/v1/bugs/bulk'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      if(!jsonBody(req))return send(res,415,{error:'unsupported-media-type'});
+      return send(res,200,await bulkBugOperation(pool,uid,await readJson(req)));
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] bulk failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Карантин шума (Task 5): отдельная выдача отложенных пустых/служебных
+  // сообщений. Только администратор — проверка в самом readBugQuarantine.
+  if(path==='/api/v1/bugs/quarantine'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await readBugQuarantine(pool,uid,Object.fromEntries(requestUrl.searchParams)));}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] quarantine failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Лента событий по жалобам и по всей папке («Ход работы»). Только
   // администратор — это проверяет сам readBugEvents, чтобы правило не
@@ -441,6 +458,31 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await readPlan(pool,uid));}
     catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] plan failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Единая пауза службы жалоб (Task 4 плана 2026-12-04). Пока она включена,
+  // новые жалобы не принимаются (POST /api/v1/bugs отвечает 503
+  // bug-service-paused), а службы разбора/работы/пачек/плана не начинают новую
+  // работу; текущая задача доводится и интегрируется. Читает и переключает
+  // только владелец — проверка в самом хранилище, как у списка и плана.
+  if(path==='/api/v1/bugs/service'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await readBugService(pool,uid));}
+    catch(e){const status=[400,403,409,413,429].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] service state failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Причина паузы необязательна: тело может быть пустым или {} — пауза важнее
+  // заметки, и её отсутствие не должно мешать остановить службу.
+  if(path==='/api/v1/bugs/service/pause'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      const body=await readJson(req).catch(()=>null);
+      const note=body&&typeof body.note==='string'?body.note:null;
+      return send(res,200,await setBugServicePause(pool,uid,{paused:true,note}));
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] pause failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/bugs/service/play'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await setBugServicePause(pool,uid,{paused:false}));}
+    catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] play failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Общий чат бригады (спецификация 2026-12-02). Чтение — право tab_chat,
   // отправка — chat_write; проверяет само хранилище, чтобы правило не

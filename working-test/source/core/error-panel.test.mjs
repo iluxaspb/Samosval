@@ -23,6 +23,7 @@ const lineUi = readFileSync(join(here, '18-line-ui.js'), 'utf8');
 const replay = readFileSync(join(here, '16-offline-replay.js'), 'utf8');
 const nas = readFileSync(join(here, '21-nas-runtime.js'), 'utf8');
 const formatting = readFileSync(join(here, '03-formatting.js'), 'utf8');
+const configState = readFileSync(join(here, '00-config-state.js'), 'utf8');
 const css = readFileSync(join(here, '..', 'styles', 'style-04.css'), 'utf8');
 
 // ---------- минимальная замена DOM ----------
@@ -70,10 +71,16 @@ class FakeNode {
       const more = new FakeNode('button');
       more.className = 'btn btn-secondary error-panel-more';
       more.hidden = true;
+      const send = new FakeNode('button');
+      send.className = 'btn btn-secondary error-panel-send';
+      send.textContent = 'Отправить разработчику';
+      send.disabled = false;
+      send.hidden = true;
       const close = new FakeNode('button');
       close.className = 'btn btn-secondary error-panel-close';
-      actions.children = [more, close];
+      actions.children = [more, send, close];
       more.parentNode = actions;
+      send.parentNode = actions;
       close.parentNode = actions;
       this.children = [text, details, actions];
       text.parentNode = this;
@@ -118,18 +125,23 @@ function makeDocument() {
   };
 }
 
-function loadPanel(document) {
+function loadPanel(document, extras = {}) {
   const start = lineUi.indexOf('function showErrorPanel');
-  const end = lineUi.indexOf('function showError(msg)');
+  const end = lineUi.indexOf('function showError(msg, options)');
   assert.ok(start >= 0 && end > start, 'в 18-line-ui.js есть showErrorPanel');
-  const context = vm.createContext({ document, console });
+  // Таймер панели не должен висеть в тесте: по умолчанию это заглушка,
+  // сценарий ожидания подставляет свою управляемую версию.
+  const context = vm.createContext(Object.assign({
+    document, console, canBugReport: () => false, window: {},
+    setTimeout: () => 0, clearTimeout: () => {}
+  }, extras));
   vm.runInContext(lineUi.slice(start, end) + '\nthis.showErrorPanel = showErrorPanel;', context);
   return context.showErrorPanel;
 }
 
-function openPanel(options) {
+function openPanel(options, extras) {
   const document = makeDocument();
-  const showErrorPanel = loadPanel(document);
+  const showErrorPanel = loadPanel(document, extras);
   // Регистрация по id — как appendChild в настоящем документе.
   const originalAppend = document.body.appendChild.bind(document.body);
   document.body.appendChild = node => { const out = originalAppend(node); if (node.id) document.__register(node); return out; };
@@ -141,22 +153,51 @@ function openPanel(options) {
 // ---------- маршрутизация ----------
 
 test('showError маршрутизирует: длинные сообщения идут в панель, короткие — в toast', () => {
-  const idx = lineUi.indexOf('function showError(msg)');
+  const idx = lineUi.indexOf('function showError(msg, options)');
   const body = lineUi.slice(idx, lineUi.indexOf('function resetToast', idx));
   assert.match(body, /String\(msg\)\.length > 60/, 'длинные сообщения (более 60 символов) направляются в панель');
-  assert.match(body, /showErrorPanel\(`⚠️ \$\{escapeHtml\(msg\)\}`\)/, 'текст панели экранируется');
+  assert.match(body, /showErrorPanel\(`⚠️ \$\{escapeHtml\(msg\)\}`\s*,\s*options\)/, 'текст панели экранируется, opt-in передаётся дальше');
   assert.match(body, /showToastEl\(`⚠️ \$\{escapeHtml\(msg\)\}`\s*,\s*true\)/, 'короткие сообщения остаются toast-ошибкой');
 });
 
 // ---------- поведение панели ----------
 
+test('общий showError не создаёт жалобу; opt-in только у достоверно технического catch', () => {
+  const idx = lineUi.indexOf('function showError(msg, options)');
+  const body = lineUi.slice(idx, lineUi.indexOf('function resetToast', idx));
+  assert.doesNotMatch(body, /__wtAutoError/, 'общий showError не классифицирует предупреждения как баг');
+  const panelStart = lineUi.indexOf('function showErrorPanel(html, options)');
+  const panelBody = lineUi.slice(panelStart, lineUi.indexOf('function showError(msg, options)', panelStart));
+  assert.match(panelBody, /opts\.autoReport === true/, 'auto-report только по явному параметру');
+  assert.doesNotMatch(panelBody, /explicit:\s*true/, 'универсальная панель не выставляет explicit сама');
+  // Сохранение настроек идёт через сетевой слой. 5xx и «нет ответа» уже
+  // отчитывается в 00-config-state.js по строке журнала запроса, а 4xx
+  // (403/409/validation) — намеренный отказ, а не сбой. Поэтому второй
+  // автоотчёт из этого catch был бы дублем или ложной жалобой: opt-in там
+  // запрещён, и это проверяется явно.
+  const technical = readFileSync(join(here, '06-app-settings.js'), 'utf8');
+  assert.doesNotMatch(technical, /autoReport/, 'catch сохранения настроек не включает автоотчёт');
+  assert.match(technical, /catch\(e\)\s*\{\s*showError\(e\.message\);?\s*\}/, 'ошибка сохранения остаётся обычным сообщением');
+  assert.match(configState, /status >= 500\)[\s\S]{0,240}__wtAutoError\?\.\('net'/, 'сетевой слой сам сообщает о 5xx и отсутствии ответа');
+  const sessionClient = readFileSync(join(here, '..', '..', 'synology', 'session-client.mjs'), 'utf8');
+  assert.match(sessionClient, /finally\{[\s\S]*__wtLogRequest/, 'каждый запрос, включая ошибку, попадает в сетевой журнал');
+  // Единственный opt-in — сбой отрисовки PNG (canvas/html2pdf): сетевого слоя
+  // здесь нет, validation/403/конфликта тоже, сбой достоверно технический.
+  const viewer = readFileSync(join(here, '..', 'features', 'paper-viewer.js'), 'utf8');
+  assert.match(viewer, /showError\('Не удалось сохранить PNG: '\+error\.message,\{autoReport:true\}\)/,
+    'технический сбой PNG включает автоотчёт явным параметром');
+});
+
 test('панель закрывается кнопкой «Понятно»: без таймеров и клика мимо', () => {
   const idx = lineUi.indexOf('function showErrorPanel(html, options)');
-  const body = lineUi.slice(idx, lineUi.indexOf('function showError(msg)', idx));
+  const body = lineUi.slice(idx, lineUi.indexOf('function showError(msg, options)', idx));
   assert.ok(idx >= 0, 'есть функция showErrorPanel');
   assert.ok(body.includes('Понятно'), 'закрытие по кнопке «Понятно»');
   assert.match(body, /classList\.remove\('open'\)/, 'закрытие снимает класс open');
-  assert.doesNotMatch(body, /setTimeout|setInterval/, 'панель не закрывается по таймеру');
+  // Таймер панели допустим только как ограниченное ожидание результата
+  // автоотчёта; закрывать окно по времени он не должен.
+  assert.doesNotMatch(body, /setTimeout\([^;]*classList\.remove\('open'\)/, 'панель не закрывается по таймеру');
+  assert.doesNotMatch(body, /setInterval/, 'панель не крутит периодический таймер');
   assert.equal((body.match(/addEventListener/g) || []).length, 2,
     'слушатели только на двух кнопках — «Понятно» и «Подробнее», закрытия по клику мимо нет');
 
@@ -199,6 +240,132 @@ test('любая кнопка означает «прочитал», и толь
   assert.equal(reads, 1, '«Подробнее» снимает ошибку');
   panel.querySelector('.error-panel-close').dispatch('click');
   assert.equal(reads, 1, 'повторный отклик не снимает дважды');
+});
+
+test('ошибка, не требующая отчёта, не показывает CTA отправки', () => {
+  const { panel } = openPanel({});
+  assert.equal(panel.querySelector('.error-panel-send').hidden, true);
+});
+
+test('обычная панель ошибки не вызывает автоотчёт', () => {
+  const calls = [];
+  const { panel } = openPanel({ details: 'подробности' }, {
+    canBugReport: () => true,
+    window: { __wtAutoError: (...args) => { calls.push(args); return Promise.resolve({ status: 'sent' }); } }
+  });
+  assert.deepEqual(calls, [], 'без opt-in автоотчёт не запускается');
+  assert.equal(panel.dataset.autoStatus, 'not_sent');
+  assert.equal(panel.querySelector('.error-panel-send').hidden, false, 'ручная отправка остаётся доступной при праве');
+});
+
+test('явный opt-in панели запускает ровно один автоотчёт и передаёт флаг дальше', () => {
+  const calls = [];
+  const { panel } = openPanel({ autoReport: true }, {
+    canBugReport: () => true,
+    window: { __wtAutoError: (...args) => { calls.push(args); return Promise.resolve({ status: 'sent' }); } }
+  });
+  assert.equal(calls.length, 1, 'один показ — один автоотчёт');
+  assert.equal(calls[0][0], 'modal');
+  assert.match(calls[0][1], /Прибытие уже изменено/);
+  assert.equal(calls[0][2] && calls[0][2].autoReport, true, 'opt-in передаётся в модуль жалоб');
+  assert.equal(panel.dataset.autoStatus, 'pending');
+});
+
+test('сетевой слой сообщает о 5xx и отсутствии ответа по одному разу, 4xx и штатный abort — молча', () => {
+  const start = configState.indexOf('function __wtLogRequest(info)');
+  const end = configState.indexOf('window.__wtLogRequest = __wtLogRequest;');
+  assert.ok(start >= 0 && end > start, 'в 00-config-state.js есть __wtLogRequest');
+  const calls = [];
+  const context = vm.createContext({ window: { __wtAutoError: (...args) => { calls.push(args); } }, appLog: () => {} });
+  vm.runInContext(configState.slice(start, end) + '\nthis.logRequest = __wtLogRequest;', context);
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 500, ms: 10 });
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 0, ms: 10 });
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 403, ms: 10 });
+  // Штатный abort (api-aborted) приходит с status=0, но это не сбой сети:
+  // жалоба на него была бы ложной.
+  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-aborted' });
+  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-timeout' });
+  assert.deepEqual(calls.map(call => call[0]), ['net', 'net', 'net'],
+    '5xx, «нет ответа» и таймаут — по одной жалобе; 403 и штатный abort — без жалобы');
+  // Тот же 5xx попадает в catch сохранения настроек, но там opt-in нет:
+  // второго вызова на один сбой не появляется.
+  assert.doesNotMatch(readFileSync(join(here, '06-app-settings.js'), 'utf8'), /autoReport/);
+});
+
+test('результат автоотчёта локально управляет CTA после завершения Promise', async () => {
+  let resolveReport;
+  const { panel, showErrorPanel } = openPanel({ autoReport: true }, {
+    canBugReport: () => true,
+    window: { __wtAutoError: () => { const promise = new Promise(resolve => { resolveReport = resolve; }); return promise; } }
+  });
+  const send = panel.querySelector('.error-panel-send');
+  assert.equal(send.hidden, true, 'пока автоотправка не завершена, CTA не показывается');
+  // Повторно показ панели получает результат через локальный callback, а не глобальное состояние.
+  resolveReport({ status: 'sent' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(send.hidden, false, 'после завершения виден подтверждающий статус');
+  assert.equal(send.disabled, true, 'повторная ручная отправка невозможна');
+  assert.match(send.textContent, /Сведения об ошибке уже были отправлены администратору/);
+  showErrorPanel('⚠️ Другая ошибка', { noAutoReport: true });
+  assert.equal(send.hidden, false, 'без автоотчёта ручная отправка доступна при праве 🐞');
+  assert.equal(send.disabled, false);
+  assert.match(send.textContent, /Отправить разработчику/);
+});
+
+test('незавершённая автоотправка не прячет CTA навсегда: по таймауту кнопка возвращается', () => {
+  let timerCallback = null;
+  let timerMs = 0;
+  const { panel } = openPanel({ autoReport: true }, {
+    canBugReport: () => true,
+    setTimeout: (fn, ms) => { timerCallback = fn; timerMs = ms; return 1; },
+    window: { __wtAutoError: () => new Promise(() => {}) }
+  });
+  const send = panel.querySelector('.error-panel-send');
+  assert.equal(send.hidden, true, 'пока ждём результат, CTA скрыта');
+  assert.equal(typeof timerCallback, 'function', 'панель ставит ограниченное ожидание');
+  assert.ok(timerMs > 0 && timerMs <= 20000, 'ожидание ограничено разумным временем');
+  timerCallback();
+  assert.equal(panel.dataset.autoStatus, 'not_sent', 'по таймауту результат считается неотправленным');
+  assert.equal(send.hidden, false, 'кнопка не остаётся скрытой навсегда при праве 🐞');
+  assert.equal(send.disabled, false);
+  assert.match(send.textContent, /Отправить разработчику/);
+});
+
+test('not_sent оставляет ручную отправку доступной только при праве 🐞', () => {
+  const denied = openPanel({ noAutoReport: true }, { canBugReport: () => false }).panel;
+  const allowed = openPanel({ noAutoReport: true }, { canBugReport: () => true }).panel;
+  assert.equal(denied.querySelector('.error-panel-send').hidden, true);
+  assert.equal(allowed.querySelector('.error-panel-send').hidden, false);
+});
+
+test('повторный показ без автоотчёта сбрасывает disabled CTA от прошлого статуса', () => {
+  let resolveReport;
+  const { panel, showErrorPanel } = openPanel({ autoReport: true }, {
+    canBugReport: () => true,
+    window: { __wtAutoError: () => new Promise(resolve => { resolveReport = resolve; }) }
+  });
+  resolveReport({ status: 'sent' });
+  return new Promise(resolve => setImmediate(resolve)).then(() => {
+    const send = panel.querySelector('.error-panel-send');
+    assert.equal(send.disabled, true);
+    showErrorPanel('⚠️ Новая ошибка', { noAutoReport: true });
+    assert.equal(send.hidden, false);
+    assert.equal(send.disabled, false);
+  });
+});
+
+test('ошибка в catch оставляет ручную отправку доступной при праве 🐞', async () => {
+  let rejectReport;
+  const { panel } = openPanel({ autoReport: true }, {
+    canBugReport: () => true,
+    window: { __wtAutoError: () => new Promise((_, reject) => { rejectReport = reject; }) }
+  });
+  rejectReport(new Error('network fail'));
+  await new Promise(resolve => setImmediate(resolve));
+  const send = panel.querySelector('.error-panel-send');
+  assert.equal(panel.dataset.autoStatus, 'not_sent');
+  assert.equal(send.hidden, false);
+  assert.equal(send.disabled, false);
 });
 
 test('новый показ панели сбрасывает «прочитано»', () => {
@@ -264,6 +431,6 @@ test('панель стилизована в style-04.css на переменн�
   assert.match(css.slice(css.indexOf('.error-panel {'), css.indexOf('.error-panel-text')), /var\(--danger\)/, 'оформление на существующих переменных');
   assert.match(css, /\.error-panel-details/, 'есть блок подробностей');
   assert.match(css, /\.error-panel-actions/, 'есть строка кнопок');
-  const panelBody = lineUi.slice(lineUi.indexOf('function showErrorPanel'), lineUi.indexOf('function showError(msg)'));
+  const panelBody = lineUi.slice(lineUi.indexOf('function showErrorPanel'), lineUi.indexOf('function showError(msg, options)'));
   assert.doesNotMatch(panelBody, /\.style\./, 'инлайн-стили в JS не ставятся');
 });

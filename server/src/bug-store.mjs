@@ -1,12 +1,21 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {fail} from './tabel-access.mjs';
-import {normalizeBugReport,normalizeBugOperation,bugRateLimit,isBugReporterAllowed,STATUSES,ARCHIVE_STATUSES,CATEGORIES} from './bug-rules.mjs';
+import {normalizeBugReport,normalizeBugOperation,normalizeBugBulkOperation,bugRateLimit,isBugReporterAllowed,STATUSES,ARCHIVE_STATUSES,CATEGORIES,
+  normalizeBugFingerprint,classifyBugNoise,FINGERPRINT_VERSION} from './bug-rules.mjs';
 import {recordBugEvent} from './bug-events.mjs';
+import {
+  BUG_SERVICE_PAUSED, lockBugServiceWrite, readBugServiceState, readBugServiceStateLocked, writeBugServiceState,
+} from './bug-service-state.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 // Короткий текст жалобы для ленты. Копируется в событие навсегда: жалоба из
 // архива удаляется через 7 дней, а лента живёт 30, и без копии в ней остались
 // бы строки «№ —» без названия.
 const shortMessage=message=>String(message||'').slice(0,60);
+// Сколько последних payload'ов повторов хранить в строке жалобы. Полная
+// история — это repeat_count; сам массив отвечает на вопрос «кто и когда ещё
+// присылал», поэтому растёт до предела и дальше вытесняет самое старое.
+export const REPEATS_LIMIT=20;
+export const capRepeats=list=>Array.isArray(list)?list.slice(-REPEATS_LIMIT):[];
 const profile=async(client,uid,lock='')=>(await client.query('SELECT uid,email,display_name,role,status,profile FROM app_users WHERE uid=$1 '+lock,[uid])).rows[0];
 const active=row=>row?.status==='active'&&!row.profile?.deleted;
 // Номер жалобы не хранится в таблице (см. комментарий миграции 039): это её
@@ -68,6 +77,14 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   // Комментарии владельца (миграция 047): массив {at,by,text}. Пустой список,
   // а не null: карточка не должна проверять наличие поля.
   notes:Array.isArray(row.notes)?row.notes:[],
+  // Точный повтор (миграция 055): сколько раз тот же текст пришёл на тот же
+  // экран, когда видели его в последний раз и минимальные payload'ы повторов.
+  repeat_count:Number(row.repeat_count||1),
+  last_seen:row.last_seen?new Date(row.last_seen).getTime():null,
+  repeats:Array.isArray(row.repeats)?row.repeats:[],
+  // Карантин шума: время попадания. В обычный список такие строки не входят,
+  // поле нужно карточке, чтобы не соврать о состоянии.
+  quarantined_at:row.quarantined_at?new Date(row.quarantined_at).getTime():null,
   created_at:new Date(row.created_at).getTime(),updated_at:new Date(row.updated_at).getTime()});
 
 export async function submitBugReport(pool,uid,input){
@@ -78,6 +95,23 @@ export async function submitBugReport(pool,uid,input){
     const author=await profile(client,uid,'FOR SHARE');
     if(!active(author))throw fail('forbidden',403);
     if(!isBugReporterAllowed(author))throw fail('bug-report-not-allowed',403);
+    // Пауза службы (Task 4): приём закрыт до квитанции и до строки жалобы, в
+    // той же транзакции и под общим advisory-lock с переключением паузы. Так
+    // гонка «отправка против паузы» даёт либо законченный приём, либо 503 без
+    // единой записи — проверка только в маршруте такой гарантии не даёт.
+    const service=await readBugServiceStateLocked(client,WS);
+    if(service.paused){
+      // Повтор уже принятой жалобы паузу не обходит по-новому: телефон после
+      // потери связи обязан получить прежнюю квитанцию, но новой строки и
+      // нового расхода лимита быть не должно.
+      const old=(await client.query('SELECT uid,request_hash,result FROM bug_report_receipts WHERE operation_id=$1',[bug.reportId])).rows[0];
+      if(old&&old.uid===uid&&old.request_hash===hash){
+        await client.query('COMMIT');
+        return {...old.result,replayed:true};
+      }
+      if(old)throw fail('operation-id-reused',409);
+      throw fail(BUG_SERVICE_PAUSED,503);
+    }
     // Квитанция по reportId: телефон повторяет отправку после потери связи и
     // обязан получить тот же номер, а не вторую жалобу.
     const inserted=await client.query("INSERT INTO bug_report_receipts(operation_id,uid,request_hash,result) VALUES ($1,$2,$3,'{}'::jsonb) ON CONFLICT DO NOTHING RETURNING operation_id",[bug.reportId,uid,hash]);
@@ -92,21 +126,62 @@ export async function submitBugReport(pool,uid,input){
     const {limit,windowMs}=bugRateLimit(author.role);
     const recent=Number((await client.query("SELECT count(*) AS n FROM bug_reports WHERE workspace_id=$1 AND uid=$2 AND created_at > now() - ($3::text || ' milliseconds')::interval",[WS,uid,String(windowMs)])).rows[0].n);
     if(recent>=limit)throw fail('bug-report-rate-limit',429);
-    // Дубль: та же учётная запись, тот же экран и совпадающий текст без регистра
-    // и лишних пробелов за последние 24 часа.
-    const duplicate=(await client.query(
-      `SELECT b.report_id, b.status, ${NUMBER_OF}::int AS number
-         FROM bug_reports b
-        WHERE b.workspace_id=$1 AND b.uid=$2 AND b.screen=$3
-          AND lower(regexp_replace(b.message,'\\s+',' ','g'))=lower($4)
-          AND b.created_at > now() - interval '24 hours'
-        ORDER BY b.created_at LIMIT 1`,
-      [WS,uid,bug.screen,bug.message.replace(/\s+/g,' ')])).rows[0];
-    if(duplicate){
-      const result={reportId:duplicate.report_id,number:Number(duplicate.number),status:duplicate.status,duplicate:true};
-      await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[bug.reportId,JSON.stringify(result)]);
-      await client.query('COMMIT');
-      return result;
+    // Точный повтор (Task 5). Один и тот же нормализованный текст на одном и
+    // том же экране в окне 24 часов — это одна карточка: повтор увеличивает
+    // repeat_count/last_seen исходной записи и сохраняет свой минимальный
+    // payload, но второй строки не создаёт. Пожелание плана (`kind='plan'`)
+    // сюда не попадает вовсе: его склеивает служба плана, а не этот механизм.
+    let fingerprint=null;
+    let noise={noise:false,reason:null};
+    if(bug.kind!=='plan'){
+      fingerprint=normalizeBugFingerprint({message:bug.message,screen:bug.screen}).fingerprint;
+      // Классификатор шума детерминирован по нормализованному тексту. Он нужен
+      // и в ветке повтора: если каноническая карточка уже отсеяна, повтор
+      // нельзя выдавать за обычную принятую жалобу.
+      noise=classifyBugNoise({message:bug.message,kind:bug.kind});
+      // Advisory-lock по ключу отпечатка сериализует одновременные отправки:
+      // без него две транзакции обе увидели бы «повтора нет» и создали две
+      // карточки с двойным счётчиком. Блокировка живёт до COMMIT.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`bug-repeat:${WS}:${bug.screen}:${fingerprint}`]);
+      const duplicate=(await client.query(
+        `SELECT b.report_id, b.status, b.repeat_count, b.quarantined_at, b.repeats,
+                ${NUMBER_OF}::int AS number
+           FROM bug_reports b
+          WHERE b.workspace_id=$1 AND b.screen=$2 AND b.fingerprint=$3
+            AND b.fingerprint_version=$4 AND b.kind<>'plan' AND b.archived_at IS NULL
+            AND b.created_at > now() - interval '24 hours'
+          ORDER BY b.created_at LIMIT 1
+          FOR UPDATE`,
+        [WS,bug.screen,fingerprint,FINGERPRINT_VERSION])).rows[0];
+      if(duplicate){
+        // Минимальный payload повтора: кто и когда прислал, исходный текст и
+        // технические поля версии. Старые поля карточки не переписываются, а
+        // квитанция повтора по-прежнему указывает на канонический reportId.
+        const repeat={reportId:bug.reportId,uid,authorName:author.display_name,at:new Date().toISOString(),
+          message:bug.message,expected:bug.expected||null,screen:bug.screen,kind:bug.kind,
+          version:bug.tech.version||null,build:bug.tech.build||null,channel:bug.tech.channel||null,
+          role:bug.tech.role||null};
+        // Храним только последние REPEATS_LIMIT payload'ов: строка не должна
+        // расти без предела, а полное число повторов остаётся в repeat_count.
+        // Строка уже заблокирована FOR UPDATE, поэтому чтение-запись безопасны.
+        const repeats=capRepeats([...(Array.isArray(duplicate.repeats)?duplicate.repeats:[]),repeat]);
+        const updated=await client.query(
+          `UPDATE bug_reports
+              SET repeat_count=repeat_count+1, last_seen=now(), updated_at=now(),
+                  repeats=$3::jsonb
+            WHERE workspace_id=$1 AND report_id=$2
+            RETURNING repeat_count`,
+          [WS,duplicate.report_id,JSON.stringify(repeats)]);
+        const repeatCount=Number(updated.rows[0]?.repeat_count??(Number(duplicate.repeat_count||1)+1));
+        // Повтор шумовой жалобы возвращает те же quarantined/reason, что и
+        // первый приём: текст отложен, а не принят в работу.
+        const quarantined=Boolean(duplicate.quarantined_at)||noise.noise;
+        const result={reportId:duplicate.report_id,number:Number(duplicate.number),status:duplicate.status,
+          duplicate:true,repeatCount,...(quarantined?{quarantined:true,reason:noise.reason}:{})};
+        await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[bug.reportId,JSON.stringify(result)]);
+        await client.query('COMMIT');
+        return result;
+      }
     }
     // Пригласивший — тот, кто одобрил учётную запись (profile.decisionBy).
     const referrer=typeof author.profile?.decisionBy==='string'&&author.profile.decisionBy
@@ -114,22 +189,85 @@ export async function submitBugReport(pool,uid,input){
       : null;
     const saved=(await client.query(
       `INSERT INTO bug_reports(workspace_id,report_id,uid,author_name,author_role,referrer_uid,referrer_name,
-         screen,screen_title,kind,message,expected,tech,version,build,channel,plan_state)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17)
+         screen,screen_title,kind,message,expected,tech,version,build,channel,plan_state,
+         fingerprint,fingerprint_version,last_seen,quarantined_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,now(),$20)
        RETURNING report_id`,
       [WS,bug.reportId,uid,author.display_name,author.role,referrer?.uid||null,referrer?.display_name||null,
        bug.screen,bug.screenTitle||null,bug.kind,bug.message,bug.expected||null,JSON.stringify(bug.tech),
        bug.tech.version||null,bug.tech.build||null,bug.tech.channel||null,
        // Пожелание ждёт вливания в пункт плана: служба плана берёт только
        // строки с plan_state='new'. У жалобы пометки нет — её ведёт разборщик.
-       bug.kind==='plan'?'new':null])).rows[0];
+       bug.kind==='plan'?'new':null,
+       fingerprint,bug.kind==='plan'?null:FINGERPRINT_VERSION,noise.noise?new Date():null])).rows[0];
+    // Отдельная строка карантина хранит неизменяемый исходный текст, источник
+    // (ручная жалоба или автоловля сбоя), причину и отпечаток. Сама жалоба
+    // остаётся в bug_reports: recover вернёт ту же строку, а не создаст вторую.
+    if(noise.noise){
+      await client.query(
+        `INSERT INTO bug_quarantine(workspace_id,report_id,source,reason,fingerprint,fingerprint_version,
+           original_message,original_expected,original_screen,original_kind)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [WS,saved.report_id,bug.kind==='error'?'auto':'manual',noise.reason,fingerprint,FINGERPRINT_VERSION,
+         bug.message,bug.expected||null,bug.screen,bug.kind]);
+    }
     const number=Number((await client.query(NUMBER_QUERY,[WS,saved.report_id])).rows[0].n);
-    const result={reportId:bug.reportId,number,status:'new',duplicate:false};
+    const result={reportId:bug.reportId,number,status:'new',duplicate:false,
+      ...(noise.noise?{quarantined:true,reason:noise.reason}:{})};
     await client.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[bug.reportId,JSON.stringify(result)]);
     await client.query('COMMIT');
     return result;
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
+
+// ───────────────────── пауза службы жалоб (Task 4) ─────────────────────
+
+// Состояние паузы для админки. Читает и переключает только владелец
+// (role='admin'), как список жалоб и план: правило проверяется здесь, а не в
+// маршруте, чтобы не разъехалось между вызовами.
+export async function readBugService(pool,uid){
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const actor=await profile(client,uid);
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    const state=await readBugServiceState(client,WS);
+    await client.query('COMMIT');
+    // Договор: ровно четыре поля, время — миллисекунды.
+    return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note};
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Включить или снять паузу. Проверка админа и переключение идут в одной
+// транзакции под exclusive-lock: два одновременных нажатия сериализуются, а
+// приём жалобы не проскочит между проверкой и записью.
+export async function setBugServicePause(pool,uid,{paused,note=null}={}){
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const actor=await profile(client,uid,'FOR SHARE');
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    await lockBugServiceWrite(client,WS);
+    const state=await writeBugServiceState(client,WS,{
+      paused:paused===true,by:uid,
+      // Причина нужна только у паузы; при снятии её не храним, иначе в
+      // админке осталась бы причина паузы, которой уже нет.
+      note:typeof note==='string'?note.slice(0,500):null,
+    });
+    await client.query('COMMIT');
+    return state;
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Операции, которые начинают новую работу. При паузе они отказывают тем же
+// кодом, что и приём жалобы: иначе владелец «остановил службу», а кнопка
+// «Запустить» или «Выпустить» тихо подняла бы сессию. Отмена, остановка,
+// «в архив» и правка оценки работой не являются и остаются доступными —
+// владелец не должен терять управление над уже начатым.
+const WORK_STARTING_OPS=new Set(['bug.analyze','bug.launch','bug.rework','bug.release','bug.batchAdd','plan.start']);
+// Предикат вынесен наружу, чтобы правило «что считается началом работы» было
+// видно и проверялось тестом, а не пряталось в середине транзакции.
+export const startsBugWork=type=>WORK_STARTING_OPS.has(type);
 
 // Вердикт группы для карточки: поля как у diagnosis жалобы плюс общий итог по
 // всем текстам. `texts` — рабочий материал склейки: карточка берёт тексты из
@@ -165,7 +303,7 @@ export async function readBugReports(pool,uid,query={}){
     const rows=(await client.query(
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
-        WHERE kind<>'plan'
+        WHERE kind<>'plan' AND quarantined_at IS NULL
           AND (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])))
             OR ($2::text<>'archive' AND archived_at IS NULL AND NOT (status=ANY($5::text[]))
                 AND ($2::text='' OR $2::text='all' OR status=$2)))
@@ -202,6 +340,7 @@ export async function readBugReports(pool,uid,query={}){
            FROM bug_reports b
           WHERE b.workspace_id=$1 AND b.group_id=ANY($2::text[])
             AND b.archived_at IS NULL AND NOT (b.status=ANY($3::text[])) AND b.kind<>'plan'
+            AND b.quarantined_at IS NULL
           ORDER BY b.created_at,b.report_id`,[WS,groupIds,ARCHIVE_STATUSES])).rows;
       for(const member of members){
         const list=groupMembers.get(member.group_id)||[];
@@ -239,16 +378,24 @@ export async function readBugReports(pool,uid,query={}){
             duplicate_of_number:member.duplicate_of_number===null?null:Number(member.duplicate_of_number)}))});
       }
     }
-    const countRows=(await client.query("SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' GROUP BY status",[WS])).rows;
+    // Отдельный счётчик карантина: он виден в админке своей секцией и не
+    // попадает ни в «новые», ни в «всего». Считаем до блока counts, чтобы не
+    // обращаться к переменной раньше её объявления.
+    const quarantined=Number((await client.query(
+      "SELECT count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NOT NULL",[WS])).rows[0].n);
+    const countRows=(await client.query("SELECT status,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NULL GROUP BY status",[WS])).rows;
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
     for(const row of countRows)if(row.status in counts)counts[row.status]=Number(row.n);
     // Архив одним числом: явно закрытые плюс записи прошлых выпусков
     // (fixed/rejected/duplicate) — иначе кнопка «Архив (N)» врала бы.
     counts.archive=ARCHIVE_STATUSES.reduce((sum,name)=>sum+counts[name],0);
+    // Карантин шума — отдельное число, а не статус: в counts по статусам его
+    // нет, иначе он попал бы в «новые» и в сумму активных.
+    counts.quarantined=quarantined;
     // Разбивка по категориям: сколько багов, предложений, критичных и сколько
     // ещё не разобрано («не определена»). Считается по всей базе, а не по
     // фильтру — иначе фильтр обнулял бы остальные счётчики.
-    const categoryRows=(await client.query("SELECT category,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' GROUP BY category",[WS])).rows;
+    const categoryRows=(await client.query("SELECT category,count(*)::int AS n FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NULL GROUP BY category",[WS])).rows;
     const categories=Object.fromEntries([...CATEGORIES,'none'].map(name=>[name,0]));
     for(const row of categoryRows){
       if(row.category===null)categories.none=Number(row.n);
@@ -257,27 +404,33 @@ export async function readBugReports(pool,uid,query={}){
     // «Подтверждено» — вердикт проверки confirmed/likely: именно такие жалобы
     // владелец считает полезными, независимо от того, что с ними дальше.
     // Монет нет (решение владельца 02.12.2026): считаем этапы работы.
+    // Карантин шума в эти числа не входит: это не жалоба, а отложенный мусор,
+    // у него отдельный счётчик. Повторы тоже не новые карточки — они уже
+    // учтены в строке исходной жалобы (repeat_count), поэтому total не растёт.
     const totals=(await client.query(
       `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE kind='error')::int AS auto,
+              count(*) FILTER (WHERE kind<>'error')::int AS human,
+              coalesce(sum(greatest(repeat_count-1,0)),0)::int AS repeats,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
               count(*) FILTER (WHERE status='released')::int AS released,
               count(*) FILTER (WHERE status='working')::int AS working,
               count(*) FILTER (WHERE status='ready')::int AS waiting,
               count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[]))::int AS archived
-         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan'`,[WS,ARCHIVE_STATUSES])).rows[0];
+         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NULL`,[WS,ARCHIVE_STATUSES])).rows[0];
     const authors=(await client.query(
       `SELECT uid,(array_agg(author_name ORDER BY created_at DESC))[1] AS name,
               count(*)::int AS reports,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
               count(*) FILTER (WHERE status='released')::int AS released
-         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan'
+         FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NULL
         GROUP BY uid ORDER BY reports DESC, released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name,reports:Number(row.reports),confirmed:Number(row.confirmed),released:Number(row.released)}));
     // Рейтинг тех, кто довёл жалобу до выпуска: решение владельца «Выпустить».
     const fixers=(await client.query(
       `SELECT decision->>'by' AS uid,decision->>'byName' AS name,
               count(*)::int AS released,
               round((avg(extract(epoch FROM (updated_at-created_at)))/3600.0)::numeric,1) AS avg_hours
-         FROM bug_reports WHERE workspace_id=$1 AND status='released' AND kind<>'plan' AND decision->>'type'='bug.release'
+         FROM bug_reports WHERE workspace_id=$1 AND status='released' AND kind<>'plan' AND quarantined_at IS NULL AND decision->>'type'='bug.release'
         GROUP BY 1,2 ORDER BY released DESC, uid`,[WS])).rows.map(row=>({uid:row.uid,name:row.name||row.uid,released:Number(row.released),avgHours:Number(row.avg_hours||0)}));
     const state=(await client.query('SELECT last_run_at,note FROM bug_worker_state WHERE workspace_id=$1',[WS])).rows[0];
     const worker={alive:false,lastRunAt:null,note:state?.note||null};
@@ -296,7 +449,63 @@ export async function readBugReports(pool,uid,query={}){
         ...(row.group_id&&groupViews.has(row.group_id)?{group:groupViews.get(row.group_id)}:{}),
         steps:stepMap.get(row.report_id)||[]})),
       stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),released:Number(totals.released),
-             working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),authors,fixers}};
+             working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),
+             human:Number(totals.human),auto:Number(totals.auto),repeats:Number(totals.repeats),
+             quarantined,authors,fixers}};
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Карантин шума (Task 5): отдельная выдача. Это не жалоба и не архив — это
+// отложенный мусор, который владелец может посмотреть и вернуть в поток.
+// Только администратор: причина и исходный текст видны ему, а не автору.
+export async function readBugQuarantine(pool,uid,query={}){
+  const state=typeof query.state==='string'?query.state.trim():'';
+  if(state&&state!=='all'&&state!=='quarantined'&&state!=='recovered')throw fail('invalid-bug-query');
+  const rawLimit=Number(query.limit);
+  const limit=Number.isInteger(rawLimit)&&rawLimit>0?Math.min(rawLimit,200):50;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const actor=await profile(client,uid);
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    // Номер жалобы — её место в общем списке, как везде: владелец видит
+    // «№12», а не длинный reportId.
+    const rows=(await client.query(
+      `SELECT q.*,b.author_name,b.author_role,b.kind,b.screen_title,b.repeat_count,b.last_seen,
+              (SELECT count(*)::int FROM bug_reports n
+                 WHERE n.workspace_id=b.workspace_id
+                   AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+         FROM bug_quarantine q
+         JOIN bug_reports b ON b.workspace_id=q.workspace_id AND b.report_id=q.report_id
+        WHERE q.workspace_id=$1 AND ($2::text='' OR q.state=$2)
+        ORDER BY q.created_at DESC, q.report_id DESC LIMIT $3`,
+      [WS,state==='all'?'':state,limit])).rows;
+    const countRows=(await client.query(
+      'SELECT state,count(*)::int AS n FROM bug_quarantine WHERE workspace_id=$1 GROUP BY state',[WS])).rows;
+    const counts={quarantined:0,recovered:0};
+    for(const row of countRows)if(row.state in counts)counts[row.state]=Number(row.n);
+    await client.query('COMMIT');
+    return {format:'samosval-bugs-quarantine',version:1,counts,items:rows.map(row=>({
+      reportId:row.report_id,number:Number(row.number),state:row.state,
+      // Возврат в работу (сшивка с админкой, Task 6): кнопку «Вернуть в работу»
+      // рисует только серверное имя операции, а не догадка клиента. В карантине
+      // путь ровно один — `bug.recover`; у уже восстановленной записи возврата
+      // нет, поэтому `restorable:false` и поля `restore_type` не появляется.
+      restorable:row.state==='quarantined',
+      ...(row.state==='quarantined'?{restore_type:'bug.recover'}:{}),
+      // source — кто породил жалобу: ручная кнопка 🐞 или автоловля сбоя.
+      source:row.source,reason:row.reason,
+      fingerprint:row.fingerprint,fingerprintVersion:Number(row.fingerprint_version),
+      // Исходный текст не переписывается и не нормализуется: владелец видит
+      // ровно то, что пришло, даже если в нём остался мусор.
+      originalMessage:row.original_message,originalExpected:row.original_expected||null,
+      screen:row.original_screen,screenTitle:row.screen_title||null,kind:row.kind,
+      authorName:row.author_name,authorRole:row.author_role,
+      repeatCount:Number(row.repeat_count||1),
+      quarantinedAt:new Date(row.created_at).getTime(),
+      recoveredAt:row.recovered_at?new Date(row.recovered_at).getTime():null,
+      recoveredBy:row.recovered_by||null,
+      lastSeen:row.last_seen?new Date(row.last_seen).getTime():null}))};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
@@ -326,7 +535,7 @@ export async function readBatches(pool,uid,query={}){
     const reports=ids.length?(await client.query(
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
-        WHERE batch_id=ANY($2::text[]) ORDER BY number`,[WS,ids])).rows:[];
+        WHERE batch_id=ANY($2::text[]) AND quarantined_at IS NULL ORDER BY number`,[WS,ids])).rows:[];
     // Задачи: группа жалоб — одна задача. Одиночная жалоба — своя задача с
     // ключом null: склеивать её не с чем, но в ленте она тоже видна.
     const tasksOf=new Map(ids.map(id=>[id,new Map()]));
@@ -356,7 +565,7 @@ export async function readBatches(pool,uid,query={}){
     const pending=(await client.query(
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
-        WHERE status='checked' AND batch_id IS NULL AND archived_at IS NULL
+        WHERE status='checked' AND batch_id IS NULL AND archived_at IS NULL AND quarantined_at IS NULL
         ORDER BY number DESC LIMIT 10`,[WS])).rows.map(row=>({number:Number(row.number),
           // reportId нужен админке для самой операции: номер — это подпись для
           // человека, а не идентификатор строки.
@@ -599,6 +808,13 @@ export async function bugOperation(pool,uid,input){
       await client.query('COMMIT');
       return {...old.result,replayed:true};
     }
+    // Пауза службы (Task 4): работа-начинающие операции отказывают так же, как
+    // приём жалобы. Повтор уже выполненной операции сюда не доходит — его
+    // квитанция возвращена выше, поэтому пауза не «переигрывает» прошлое.
+    if(startsBugWork(op.type)){
+      const service=await readBugServiceStateLocked(client,WS);
+      if(service.paused)throw fail(BUG_SERVICE_PAUSED,503);
+    }
     // Итерация пачки — отдельная ветка: у неё своя цель (сама пачка), и
     // загружать жалобу как обязательную нельзя — у «Остановить» её в запросе
     // может не быть вовсе.
@@ -643,6 +859,11 @@ export async function bugOperation(pool,uid,input){
     const isArchived=row=>Boolean(row.archived_at)||ARCHIVE_STATUSES.includes(row.status);
     // Архивные участники остаются как есть: вернуть их может только «Вернуть».
     const affected=members.filter(row=>!isArchived(row));
+    // Карантин шума (Task 5): отсеянная строка невидима в обычном списке.
+    // Любая операция, кроме возврата из карантина, оставила бы её скрытой с
+    // уже изменённым статусом. Поэтому разрешён ровно один путь — bug.recover.
+    if(op.type!=='bug.recover'&&(target.quarantined_at||affected.some(row=>row.quarantined_at)))
+      throw fail('bug-report-quarantined',409);
     const affectedIds=affected.map(row=>row.report_id);
     const numbers=await reportNumbers(client,affectedIds);
     // Из какого статуса какое действие осмысленно. Проверка на сервере
@@ -805,6 +1026,35 @@ export async function bugOperation(pool,uid,input){
           :`Разделено: №${allNumbers[i]} — снова отдельно`);
       }
       result={reportId:op.reportId,status:target.status,affected:allNumbers,group:groupInfo('closed')};
+    }else if(op.type==='bug.recover'){
+      // Карантин шума (Task 5): вернуть ту же строку в обычный поток. Второй
+      // жалобы не появляется — report_id, номер, автор и история остаются
+      // прежними, снимается только пометка quarantined_at. CAS по
+      // state='quarantined' не даёт двум администраторам вернуть запись
+      // дважды: второй recover получает 409, а не переписывает чужой.
+      const recovered=await client.query(
+        `UPDATE bug_quarantine
+            SET state='recovered',recovered_at=now(),recovered_by=$3,
+                recover_operation_id=$4,updated_at=now()
+          WHERE workspace_id=$1 AND report_id=$2 AND state='quarantined'
+          RETURNING report_id`,
+        [WS,op.reportId,uid,op.id]);
+      if(!recovered.rowCount){
+        const existing=(await client.query(
+          'SELECT state FROM bug_quarantine WHERE workspace_id=$1 AND report_id=$2',[WS,op.reportId])).rows[0];
+        if(!existing)throw fail('bug-report-not-quarantined',409);
+        throw fail('bug-report-quarantine-stale',409);
+      }
+      // Вторая половина CAS: пометка на самой жалобе. Если её уже сняли,
+      // транзакция откатится целиком и состояние карантина не разъедется.
+      const back=await client.query(
+        `UPDATE bug_reports SET quarantined_at=NULL,updated_at=now()
+          WHERE workspace_id=$1 AND report_id=$2 AND quarantined_at IS NOT NULL
+          RETURNING status`,
+        [WS,op.reportId]);
+      if(!back.rowCount)throw fail('bug-report-quarantine-stale',409);
+      await event('recovered','Возвращено из карантина',op.note||null);
+      result={reportId:op.reportId,status:back.rows[0].status,quarantined:false,number};
     }else if(op.type==='bug.restore'){
       // Возврат из архива: только 7 дней, дальше запись удаляется службой и
       // восстанавливать нечего — текст остаётся в общем файле жалоб.
@@ -831,4 +1081,132 @@ export async function bugOperation(pool,uid,input){
     await client.query('COMMIT');
     return receipt;
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// ───────────────────── массовые решения (Task 7) ─────────────────────
+
+// Массовые действия над жалобами. Это не второй конвейер и не второй
+// диспетчер: каждый элемент выполняется тем же bugOperation, поэтому у него
+// своя квитанция и своя сессия/задача. Квитанция пачки хранится под id всего
+// запроса: повтор возвращает сохранённый результат и не запускает действия
+// заново, а другое тело с тем же id — 409.
+//
+// Группа жалоб — одна тема и одна задача: первая жалоба группы запускает
+// операцию (bugOperation сам раскрывает группу в участников), остальные
+// участники получают accepted с пометкой covered и второго действия не дают.
+// Так массовый запуск двух жалоб одной группы создаёт ровно одну задачу/слот.
+const BULK_OPERATIONS=new Set([
+  'bug.analyze','bug.launch','bug.rework','bug.release',
+  'bug.done','bug.reject','bug.cancel',
+]);
+const BULK_REPORT_ID=/^bug_[a-f0-9]{32}$/;
+
+// Производный id элемента: <id пачки>_<hash8 от reportId>. Схема хранит
+// operation_id как text, но normalizeBugOperation ограничивает id 128 знаками,
+// поэтому длинный id пачки безопасно укорачиваем, оставляя суффикс.
+function bulkItemOperationId(bulkId,reportId){
+  const suffix='_'+createHash('sha256').update(reportId).digest('hex').slice(0,8);
+  return bulkId.slice(0,128-suffix.length)+suffix;
+}
+
+export async function bulkBugOperation(pool,uid,input,{operation=bugOperation}={}){
+  const bulk=normalizeBugBulkOperation(input);
+  if(!BULK_OPERATIONS.has(bulk.type))throw fail('invalid-bug-operation');
+  const hash=createHash('sha256').update(JSON.stringify(bulk)).digest('hex');
+  // Короткая транзакция только для прав, квитанции, паузы и снимка статусов.
+  // Действия по элементам идут отдельными bugOperation, поэтому нельзя держать
+  // соединение пула открытым на всю пачку: пять параллельных пачек заняли бы
+  // весь пул (max 5) и элементы ждали бы соединение вечно.
+  let rows=[];
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const actor=await profile(client,uid,'FOR SHARE');
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    const inserted=await client.query("INSERT INTO bug_report_receipts(operation_id,uid,request_hash,result) VALUES ($1,$2,$3,'{}'::jsonb) ON CONFLICT DO NOTHING RETURNING operation_id",[bulk.id,uid,hash]);
+    if(!inserted.rowCount){
+      const old=(await client.query('SELECT uid,request_hash,result FROM bug_report_receipts WHERE operation_id=$1',[bulk.id])).rows[0];
+      if(!old||old.uid!==uid||old.request_hash!==hash)throw fail('operation-id-reused',409);
+      // Готовый результат возвращаем как есть. Незавершённую пачку (сбой
+      // посреди действий) безопасно повторить: у каждого элемента свой
+      // производный id, поэтому уже выполненные вернутся из своей квитанции.
+      if(old.result&&typeof old.result==='object'&&old.result.outcome){
+        await client.query('COMMIT');
+        return {...old.result,replayed:true};
+      }
+    }
+    // Пауза службы: если действие начинает работу, вся пачка отклоняется
+    // целиком (503), без частичного применения. Проверка до первого действия.
+    if(startsBugWork(bulk.type)){
+      const service=await readBugServiceStateLocked(client,WS);
+      if(service.paused)throw fail(BUG_SERVICE_PAUSED,503);
+    }
+    // Один предварительный снимок: статус, архив, карантин, вид и группа.
+    // Проверки построчные, чтобы один плохой ID не отменял остальные.
+    const known=bulk.reportIds.filter(reportId=>BULK_REPORT_ID.test(reportId));
+    rows=known.length?(await client.query(
+      `SELECT b.report_id,b.group_id,b.kind,b.status,b.archived_at,b.quarantined_at,
+              (SELECT count(*)::int FROM bug_reports n
+                 WHERE n.workspace_id=b.workspace_id AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+         FROM bug_reports b WHERE b.workspace_id=$1 AND b.report_id=ANY($2::text[])`,
+      [WS,known])).rows:[];
+    await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  const byId=new Map(rows.map(row=>[row.report_id,row]));
+  const results=[];
+  // Группа, по которой действие уже выполнено (или уже отказало): повторно
+  // её не запускаем — иначе две жалобы одной группы дали бы две сессии.
+  const processed=new Map();
+  for(const reportId of bulk.reportIds){
+    if(!BULK_REPORT_ID.test(reportId)){
+      results.push({reportId,outcome:'rejected',code:'invalid-bug-operation'});
+      continue;
+    }
+    const row=byId.get(reportId);
+    if(!row){
+      results.push({reportId,outcome:'rejected',code:'bug-report-not-found'});
+      continue;
+    }
+    const number=Number(row.number)||undefined;
+    if(row.kind==='plan'){
+      results.push({reportId,outcome:'rejected',code:'invalid-bug-operation',number});
+      continue;
+    }
+    if(row.quarantined_at){
+      results.push({reportId,outcome:'rejected',code:'bug-report-quarantined',number});
+      continue;
+    }
+    if(row.archived_at||ARCHIVE_STATUSES.includes(row.status)){
+      results.push({reportId,outcome:'rejected',code:'bug-report-archived',number});
+      continue;
+    }
+    const groupKey=row.group_id?`g:${row.group_id}`:`r:${reportId}`;
+    const previous=processed.get(groupKey);
+    if(previous){
+      results.push({reportId,outcome:previous.outcome,code:previous.code,number,
+        covered:true,coveredBy:previous.reportId});
+      continue;
+    }
+    try{
+      await operation(pool,uid,{id:bulkItemOperationId(bulk.id,reportId),type:bulk.type,reportId,note:bulk.note});
+      const accepted={reportId,outcome:'accepted',number};
+      results.push(accepted);
+      processed.set(groupKey,accepted);
+    }catch(error){
+      // Отказ по правилам (статус, архив, пауза) — результат по элементу.
+      // Неожиданную ошибку базы не прячем: пачка прерывается, а повтор с тем
+      // же id безопасен, потому что действия идемпотентны по производному id.
+      if(!error||typeof error.status!=='number')throw error;
+      const code=typeof error.code==='string'&&error.code?error.code:'invalid-bug-operation';
+      const rejected={reportId,outcome:'rejected',code,number};
+      results.push(rejected);
+      processed.set(groupKey,{...rejected,reportId});
+    }
+  }
+  const accepted=results.filter(row=>row.outcome==='accepted').map(row=>row.reportId);
+  const rejected=results.filter(row=>row.outcome==='rejected').map(row=>row.reportId);
+  const receipt={outcome:rejected.length?'partial':'confirmed',operationId:bulk.id,results,accepted,rejected};
+  // Финал — отдельным автокоммитом: соединение на время действий не держим.
+  await pool.query('UPDATE bug_report_receipts SET result=$2::jsonb WHERE operation_id=$1',[bulk.id,JSON.stringify(receipt)]);
+  return receipt;
 }

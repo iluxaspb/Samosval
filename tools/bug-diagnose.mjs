@@ -45,6 +45,9 @@ import {sightsPrompt, parseSights, closePrompt, parseClose,
 // Лента «Ход работы»: склейка должна быть видна владельцу, а не только в шагах
 // проверки. Путь импорта тот же, что у службы работы (tools/bug-work.mjs).
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+// Единая пауза службы жалоб (Task 4): состояние живёт в базе, а не в этом
+// процессе, потому что таймер разборщика запускается снаружи.
+import {readBugServiceState} from '../server/src/bug-service-state.mjs';
 // Уведомление о выпуске (задача 2026-12-02, часть 3): подтверждённая ошибка
 // без новой сборки не исправится, поэтому решение ложится в очередь push и в
 // ленту «Ход работы» одним событием. Повторный разбор той же жалобы второго
@@ -567,6 +570,9 @@ const GROUP_CANDIDATES_SQL = `SELECT r.report_id, r.screen, r.screen_title, r.me
    LEFT JOIN bug_groups g ON g.workspace_id=r.workspace_id AND g.group_id=r.group_id
   WHERE r.workspace_id=$1 AND r.report_id<>$2
     AND r.status IN ('checked','new')
+    -- Пожелание плана и карантин шума — не жалобы: в склейку не берём
+    -- (урок 29: каждая независимая выборка жалоб фильтрует сама).
+    AND r.kind<>'plan' AND r.quarantined_at IS NULL
     AND (r.group_id IS NULL OR g.status='open')
   ORDER BY r.created_at ASC, r.report_id ASC`;
 
@@ -987,6 +993,8 @@ async function classifyPending(pool, workspace) {
     `SELECT report_id, author_role, screen, screen_title, message, expected, tech
        FROM bug_reports
       WHERE workspace_id=$1 AND category IS NULL
+        -- Пожелание плана и карантин шума не жалобы: модель на них не тратим.
+        AND kind<>'plan' AND quarantined_at IS NULL
       ORDER BY created_at ASC, report_id ASC
       LIMIT 5`,
     [workspace],
@@ -1031,6 +1039,13 @@ export async function claimReport(pool, workspace, {exclude = []} = {}) {
          -- Пожелания плана разбирает служба плана (договор §9): разборщик
          -- жалоб не должен искать причину поломки в «хочу липкую шапку».
          AND kind<>'plan'
+         -- Карантин шума (Task 5) — не жалоба: он ждёт решения владельца и не
+         -- тратит проход разборщика.
+         AND quarantined_at IS NULL
+         -- Пауза службы (Task 4): проверка в том же запросе, что и claim, —
+         -- пауза, включённая между проходом и claim, не даёт взять жалобу.
+         AND NOT EXISTS (SELECT 1 FROM bug_service_state s
+                          WHERE s.workspace_id=$1 AND s.paused)
        ORDER BY CASE WHEN category='critical' THEN 0 ELSE 1 END, created_at ASC, report_id ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
@@ -1195,6 +1210,9 @@ async function loadReports(pool, workspace) {
             (SELECT count(*)::int FROM bug_reports x WHERE x.workspace_id=r.workspace_id AND x.created_at <= r.created_at) AS number
      FROM bug_reports r
      WHERE r.workspace_id=$1
+       -- Файл жалоб — про жалобы: пожелание плана и карантин шума в него не
+       -- попадают (у плана свой список, у карантина отдельная выдача).
+       AND r.kind<>'plan' AND r.quarantined_at IS NULL
      ORDER BY r.created_at DESC
      LIMIT 500`,
     [workspace],
@@ -1288,6 +1306,15 @@ async function runOnce({reportOnly = false} = {}) {
       return {ok: true, checked: 0};
     }
     await requeueStale(pool, conn.workspace);
+    // Пауза службы (Task 4): брошенные проверки вернули выше (это уборка), а
+    // новую работу не начинаем — ни сортировку категорий, ни разбор, ни
+    // доразбор. Внешние вызовы модели при паузе не делаются вовсе.
+    const service = await readBugServiceState(pool, conn.workspace);
+    if (service.paused) {
+      await heartbeat(pool, conn.workspace, `служба на паузе${service.note ? ': ' + service.note : ''}`.slice(0, 300));
+      log('служба жалоб на паузе — разбор не начинаю');
+      return {ok: true, checked: 0, paused: true};
+    }
     // Карта приложения читается из рабочей копии: служба понимает жалобы на том
     // коде, который лежит рядом. Нет карты — работаем без подсказок, но честно
     // пишем об этом в журнал.
@@ -1342,7 +1369,7 @@ async function runOnce({reportOnly = false} = {}) {
 // добавляется понимание, после чего обычная склейка решает, одна ли это задача.
 // Берём только «проверено»: работу, анализ и выпуск не трогаем — там уже идёт
 // дело, и менять состав нельзя.
-async function mullChecked(pool, workspace, map) {
+export async function mullChecked(pool, workspace, map) {
   if (!map?.elements?.length) return 0;
   const {rows} = await pool.query(
     `SELECT r.report_id, r.uid, r.author_name, r.author_role, r.referrer_name, r.screen, r.screen_title,
@@ -1353,6 +1380,10 @@ async function mullChecked(pool, workspace, map) {
        FROM bug_reports r
       WHERE r.workspace_id=$1 AND r.status='checked' AND r.diagnosis IS NOT NULL
         AND (r.diagnosis->'understanding') IS NULL
+        -- Пауза службы (Task 4): доразбор тоже начинается с вызова модели,
+        -- поэтому при паузе жалоба не выбирается этим запросом.
+        AND NOT EXISTS (SELECT 1 FROM bug_service_state s
+                         WHERE s.workspace_id=$1 AND s.paused)
       ORDER BY r.created_at ASC, r.report_id ASC
       LIMIT 1`,
     [workspace],

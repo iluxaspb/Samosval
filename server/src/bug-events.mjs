@@ -5,6 +5,11 @@ const WS=process.env.WORKSPACE_ID||'main_workspace';
 // базе строкой, которую никто не покажет.
 export const EVENT_KINDS=['created','checked','analyze','analysis','launch','stage','ready','rework',
   'release_requested','release_waiting','release_building','released','release_failed','failed','archived','restored',
+  // Карантин шума (Task 5): жалоба отложена как уверенно пустая/служебная и
+  // возвращена администратором в обычный поток. `quarantined` пока не пишется
+  // (шум не должен засорять ленту работы), но вид зарезервирован, чтобы
+  // будущая запись не падала на закрытом списке.
+  'quarantined','recovered',
   // «Разделить»: жалоба больше не в группе, у неё снова своя жизнь.
   'split',
   // Жалоба вошла в общую задачу с другой: склейка видна в ленте «Ход работы».

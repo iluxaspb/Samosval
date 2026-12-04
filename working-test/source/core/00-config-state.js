@@ -156,8 +156,10 @@ const firebaseConfig = {
       appLog(status && status < 400 ? 'log' : 'warn', 'net', text);
       // Запрос без ответа или 5xx — повод для авто-жалобы (задача 2026-12-02,
       // часть 1). 4xx не ловим: это отказ по правилам (нет права, конфликт),
-      // а не сбой приложения. Свои ограничители — в features/bug-report.js.
-      if (!status || status >= 500) {
+      // а не сбой приложения. Свой штатный abort (`api-aborted`, status=0) —
+      // тоже не сбой: это отмена по смене эпохи/размонтированию, и жалоба на
+      // него была бы ложной. Свои ограничители — в features/bug-report.js.
+      if ((!status || status >= 500) && code !== 'api-aborted') {
         try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
       }
     } catch(e) {}

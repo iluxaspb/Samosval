@@ -75,7 +75,18 @@
   // Тихая пометка «нет связи»: сеть пропала — список остаётся на экране,
   // чтобы владелец читал то, что уже загружено, а не пустой экран.
   let offline = false;
-  let data = { worker: null, counts: {}, categories: {}, reports: [], stats: null, batches: [], pending: [] };
+  let data = {
+    worker: null, counts: {}, categories: {}, reports: [], stats: null,
+    batches: [], pending: [], counters: null, quarantine: null
+  };
+  // Единая пауза службы жалоб (Task 4). Состояние берётся только с сервера
+  // (GET /api/v1/bugs/service): админка не изображает паузу сама и не меняет
+  // видимое состояние до явного ответа. `available:false` — старый сервер или
+  // нет доступа: управление не показываем, список жалоб при этом работает.
+  let service = {
+    paused: null, pausedAt: null, pausedBy: null, note: null,
+    available: false, pending: false, stale: false, error: null
+  };
   // План на будущее (план 2026-12-02, задача 8): один растущий список пожеланий.
   // Читается тем же разделом, но живёт отдельной карточкой: в списке жалоб
   // пожеланий нет вовсе (kind='plan').
@@ -95,6 +106,14 @@
   let batchAddFor = '';
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
   let editor = { reportId: '', kind: '', value: 3 };
+  // Массовые решения (Task 7). Выбор живёт только в текущем экране сводки и
+  // очищается от успешных после ответа сервера. `gate` не даёт двойному
+  // нажатию создать второй operationId и второй запрос.
+  let selected = new Set();
+  let bulk = {
+    gate: null, pending: false, kind: '', note: '', result: null,
+    reasonOpen: false, reason: '', reasonError: ''
+  };
 
   // ===================== помощники =====================
 
@@ -105,11 +124,85 @@
     done: ['released']
   });
 
+  // Первое известное число из списка. Пустое/непонятное значение — не ноль, а
+  // «неизвестно»: сводка не имеет права выдумывать счётчик, которого сервер не
+  // отдал (Task 5 добавляет авторитетные counters/quarantine позже).
+  function firstCount(...values) {
+    for (const value of values) {
+      if (value === null || value === undefined || value === '') continue;
+      const number = Number(value);
+      if (Number.isFinite(number) && number >= 0) return number;
+    }
+    return null;
+  }
+
+  // Четыре счётчика сводки: уникальные всего / от людей / авто / новые.
+  // Источник — ответ сервера (counters), а не подсчёт по текущей странице:
+  // иначе число зависело бы от фильтра и размера ответа. Нет поля — null.
+  function dashboardCounters(counters, stats, counts) {
+    const c = counters && typeof counters === 'object' ? counters : {};
+    const s = stats && typeof stats === 'object' ? stats : {};
+    const n = counts && typeof counts === 'object' ? counts : {};
+    return {
+      unique: firstCount(c.unique, c.uniqueTotal, c.unique_total, c.total, s.total, n.unique, n.total),
+      human: firstCount(c.human, c.humanCount, c.human_count, s.human, n.human),
+      auto: firstCount(c.auto, c.autoCount, c.auto_count, s.auto, n.auto),
+      new: firstCount(c.new, c.newCount, c.new_count, n.new, s.new)
+    };
+  }
+
+  // Отдельный счётчик шума/карантина. Пока сервер его не отдаёт — null.
+  function quarantineCount(counters, counts, quarantine) {
+    const c = counters && typeof counters === 'object' ? counters : {};
+    const n = counts && typeof counts === 'object' ? counts : {};
+    const q = quarantine && typeof quarantine === 'object' ? quarantine : {};
+    const qCounts = q.counts && typeof q.counts === 'object' ? q.counts : {};
+    return firstCount(c.quarantine, c.quarantineCount, c.quarantine_count,
+      c.noise, c.noiseCount, c.noise_count,
+      // Сервер Task 5 кладёт число в counts.quarantined, а выдача карантина —
+      // в counts.quarantined своей таблицы. Оба авторитетны, берём первый.
+      n.quarantined, qCounts.quarantined,
+      Array.isArray(q.items) ? q.items.length : null);
+  }
+
+  // Повтор (Task 5): сколько раз приходил тот же текст. Пока поля нет —
+  // карточка выглядит как раньше и ничего не досчитывает.
+  function repeatInfo(report) {
+    const count = firstCount(report && report.repeat_count, report && report.repeatCount);
+    if (count === null || count <= 1) return null;
+    return { count: count, last: timeOf(report && (report.last_seen || report.lastSeen)) };
+  }
+
+  // Карантин (Task 5): причина, источник и исходная жалоба. Возврат — только
+  // если сервер сам назвал операцию (restore_type) и разрешил её: придумывать
+  // серверное действие нельзя, иначе кнопка будет обещать несуществующий путь.
+  function quarantineInfo(report) {
+    if (!report || typeof report !== 'object') return null;
+    const q = report.quarantine && typeof report.quarantine === 'object' ? report.quarantine : null;
+    const flagged = Boolean(q) || report.quarantined === true || Boolean(report.quarantined_at) ||
+      Boolean(report.quarantine_reason);
+    if (!flagged) return null;
+    const reason = String((q && q.reason) || report.quarantine_reason || '').trim();
+    const source = String((q && (q.source || q.from)) || report.quarantine_source || '').trim();
+    const original = firstCount(q && (q.original_number || q.originalNumber), report.quarantine_original_number);
+    const restoreType = String((q && (q.restore_type || q.restoreType)) || report.quarantine_restore_type || '').trim();
+    const restorable = Boolean((q && q.restorable === true) || report.quarantine_restorable === true) &&
+      /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/i.test(restoreType);
+    return {
+      reason: reason, source: source, original: original,
+      restoreType: restorable ? restoreType : '', restorable: restorable
+    };
+  }
+
   function dashboardSplit(reports) {
-    const result = { action: [], queue: [], working: [], done: [], other: [] };
+    // Шум/карантин — отдельная полка, а не «другая открытая» жалоба. Записи с
+    // archived_at исключаются из пользовательских групп, даже если status ещё
+    // живой: дата закрытия — авторитетный признак архива.
+    const result = { action: [], queue: [], working: [], done: [], other: [], noise: [] };
     for (const report of Array.isArray(reports) ? reports : []) {
       const status = String(report && report.status || '');
       if (['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at) continue;
+      if (quarantineInfo(report)) { result.noise.push(report); continue; }
       let matched = false;
       for (const [group, statuses] of Object.entries(DASH_STATUS_GROUPS)) {
         if (statuses.includes(status)) { result[group].push(report); matched = true; break; }
@@ -117,6 +210,277 @@
       if (!matched && status) result.other.push(report);
     }
     return result;
+  }
+
+  // ===================== массовые решения (Task 7) =====================
+
+  // Выбор есть только в рабочих секциях сводки. «Выпущено» и шум — не набор
+  // для массового решения: по выпущенному решать нечего, а шум возвращают по
+  // одной записи, чтобы не смешать его с обычными жалобами.
+  const BULK_SECTIONS = Object.freeze(['action', 'queue', 'working', 'other']);
+
+  function makeBulkGate() {
+    let busy = false;
+    return {
+      get busy() { return busy; },
+      begin() { if (busy) return false; busy = true; return true; },
+      end() { busy = false; }
+    };
+  }
+  bulk.gate = makeBulkGate();
+
+  function bulkTypeFor(kind) {
+    const key = String(kind || '');
+    if (key === 'reject') return 'bug.reject';
+    if (key === 'rework' || key === 'restore-work') return 'bug.rework';
+    if (key === 'restore') return 'bug.restore';
+    if (key === 'launch') return 'bug.launch';
+    return 'bug.release';
+  }
+
+  function pluralRu(count, one, few, many) {
+    const n = Math.abs(Number(count) || 0);
+    const tens = n % 100;
+    const ones = n % 10;
+    if (tens >= 11 && tens <= 14) return many;
+    if (ones === 1) return one;
+    if (ones >= 2 && ones <= 4) return few;
+    return many;
+  }
+
+  // Точное последствие массового действия: число жалоб и что с ними станет.
+  // Это текст подтверждения, поэтому он обязан совпадать с тем, что делает
+  // сервер, а не обещать «мягкий» вариант.
+  function bulkConsequence(kind, count) {
+    const n = Number(count) || 0;
+    const list = n + ' ' + pluralRu(n, 'жалоба', 'жалобы', 'жалоб');
+    if (kind === 'reject') {
+      return 'Все выбранные ' + list + ' уйдут в архив с указанной причиной. ' +
+        'Работа по ним остановится; вернуть их можно будет в течение 7 дней.';
+    }
+    if (kind === 'rework') {
+      return 'Выбранные ' + list + ' вернутся в работу. ' +
+        'Служба заново возьмёт их в разбор и подготовит исправление.';
+    }
+    return 'Выбранные ' + list + ' будут приняты, а подготовленные исправления ' +
+      'уйдут в тестовую версию после обязательных проверок.';
+  }
+
+  function bulkCodeLabel(code) {
+    const map = {
+      'bug-report-archived': 'уже в архиве',
+      'bug-report-quarantined': 'отсеяна как шум (карантин)',
+      'bug-report-wrong-status': 'уже на другой стадии',
+      'bug-report-not-found': 'не найдена',
+      'bug-report-archive-expired': 'прошло больше 7 дней — вернуть нельзя',
+      'bug-report-not-archived': 'не в архиве',
+      'bug-service-paused': 'служба на паузе',
+      'operation-id-reused': 'повтор запроса с другим составом',
+      'invalid-bug-operation': 'действие не подходит к этой жалобе'
+    };
+    return map[String(code || '')] || 'не выполнено';
+  }
+
+  function selectSection(current, ids, on) {
+    const next = new Set(current || []);
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (!id) continue;
+      if (on) next.add(id); else next.delete(id);
+    }
+    return next;
+  }
+
+  // После ответа снимаем только успешные: отклонённые остаются выделенными,
+  // чтобы владелец видел их причину и мог повторить точечно.
+  function selectionAfterBulk(current, result) {
+    const accepted = new Set(Array.isArray(result && result.accepted) ? result.accepted : []);
+    return new Set([...current].filter(id => !accepted.has(id)));
+  }
+
+  function retryIds(result) {
+    return Array.isArray(result && result.rejected) ? result.rejected.slice() : [];
+  }
+
+  // Запрос пачки: один id на нажатие, без повторов в списке. Пустой выбор и
+  // «Отклонить» без причины не отправляются вовсе.
+  function bulkRequestFor(kind, ids, note, newId) {
+    const list = [...new Set((Array.isArray(ids) ? ids : []).filter(id => typeof id === 'string' && id))];
+    if (!list.length) return null;
+    const text = String(note === undefined || note === null ? '' : note).trim();
+    if (kind === 'reject' && !text) return null;
+    const create = typeof newId === 'function' ? newId : newOperationId;
+    return { id: create(), type: bulkTypeFor(kind), reportIds: list, note: text };
+  }
+
+  // Одна попытка на нажатие: gate закрывается до создания id. Если запрос не
+  // сложился (пустой выбор/нет причины), gate открывается снова.
+  function planBulkAction(gate, kind, ids, note, newId) {
+    if (!gate || !gate.begin()) return null;
+    const request = bulkRequestFor(kind, ids, note, newId);
+    if (!request) { gate.end(); return null; }
+    return request;
+  }
+
+  // Панель массовых решений: счётчик выбранного и три действия владельца.
+  // Пока запрос идёт, кнопки заблокированы — второе нажатие не создаст вторую
+  // операцию. «Повторить только отклонённые» появляется после частичного
+  // ответа и шлёт новый id только по отказным жалобам.
+  function bulkBarHtml() {
+    const count = selected.size;
+    const busy = bulk.pending ? ' disabled' : '';
+    const idle = count ? '' : ' disabled';
+    const retry = bulk.result ? retryIds(bulk.result) : [];
+    return '<div class="bug-bulk" data-bug-bulk>' +
+      '<div class="bug-bulk__head">' +
+      '<span class="bug-bulk__count" data-bug-bulk-count>Выбрано: ' + count + '</span>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__clear" data-bug-select-clear="1"' + idle + busy + '>Снять выбор</button>' +
+      '</div>' +
+      '<div class="bug-bulk__actions">' +
+      '<button type="button" class="btn btn-primary btn-small bug-bulk__run" data-bug-bulk-run="release"' + idle + busy + '>Принять и выпустить</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="reject"' + idle + busy + '>Отклонить</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="rework"' + idle + busy + '>Вернуть</button>' +
+      (retry.length ? '<button type="button" class="btn btn-secondary btn-small bug-bulk__retry" data-bug-bulk-retry="1"' + busy + '>Повторить только отклонённые · ' + retry.length + '</button>' : '') +
+      '</div>' +
+      (bulk.result ? bulkResultHtml(bulk.result) : '') +
+      '</div>';
+  }
+
+  // Результат пачки по каждой жалобе: что принято, что отклонено и почему.
+  // Отклонённые остаются в выборе, поэтому причина видна прямо в списке.
+  function bulkResultHtml(result) {
+    const rows = Array.isArray(result && result.results) ? result.results : [];
+    if (!rows.length) return '';
+    const items = rows.map(row => {
+      const id = String(row && row.reportId || '');
+      const number = reportNumber(reportById(id)) || id;
+      const ok = row && row.outcome === 'accepted';
+      const text = ok ? (row.covered ? 'в задаче группы' : 'принято') : bulkCodeLabel(row && row.code);
+      return '<li class="bug-bulk__result-row ' + (ok ? 'is-ok' : 'is-bad') + '">' +
+        '<span class="bug-bulk__result-id">' + esc(number) + '</span>' +
+        '<span class="bug-bulk__result-text">' + esc(text) + '</span></li>';
+    }).join('');
+    const accepted = Array.isArray(result && result.accepted) ? result.accepted.length : 0;
+    const rejected = Array.isArray(result && result.rejected) ? result.rejected.length : 0;
+    return '<div class="bug-bulk__result" data-bug-bulk-result role="status">' +
+      '<div class="bug-bulk__result-head">' + (rejected
+        ? 'Выполнено частично: принято ' + accepted + ', отклонено ' + rejected
+        : 'Готово: принято ' + accepted) + '</div>' +
+      '<ul class="bug-bulk__result-list">' + items + '</ul></div>';
+  }
+
+  // Окно причины отказа. Число жалоб и последствие названы точно, причина
+  // обязательна: пустая строка не отправляется, сервер её тоже отклонит.
+  function bulkReasonHtml() {
+    const count = selected.size;
+    return '<div class="bug-bulk-modal" data-bug-bulk-modal>' +
+      '<div class="bug-bulk-modal__card" role="dialog" aria-modal="true" aria-labelledby="bugBulkReasonTitle">' +
+      '<h3 id="bugBulkReasonTitle">Отклонить ' + count + ' ' + pluralRu(count, 'жалобу', 'жалобы', 'жалоб') + '</h3>' +
+      '<p class="bug-bulk-modal__text">' + esc(bulkConsequence('reject', count)) + '</p>' +
+      '<label class="bug-bulk-modal__label" for="bugBulkReason">Причина (обязательно)</label>' +
+      '<textarea id="bugBulkReason" class="bug-bulk-modal__reason" data-bug-bulk-reason rows="3" maxlength="1000"' +
+      ' placeholder="Почему эти жалобы не будем делать">' + esc(bulk.reason) + '</textarea>' +
+      (bulk.reasonError ? '<div class="bug-bulk-modal__error">' + esc(bulk.reasonError) + '</div>' : '') +
+      '<div class="bug-bulk-modal__actions">' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-bulk-reason-cancel="1">Назад</button>' +
+      '<button type="button" class="btn btn-danger btn-small" data-bug-bulk-reason-ok="1"' + (bulk.pending ? ' disabled' : '') + '>Отклонить и закрыть</button>' +
+      '</div></div></div>';
+  }
+
+  // Обновление панели без перерисовки списка: счётчик, доступность кнопок и
+  // состояние «выбрать все» в секциях. Так прокрутка и фокус не теряются.
+  function syncBulkUi() {
+    if (typeof document === 'undefined') return;
+    const host = document.getElementById('bugAdminRoot');
+    if (!host || typeof host.querySelector !== 'function') return;
+    const count = selected.size;
+    const countEl = host.querySelector('[data-bug-bulk-count]');
+    if (countEl) countEl.textContent = 'Выбрано: ' + count;
+    for (const btn of host.querySelectorAll('[data-bug-bulk-run], [data-bug-select-clear]')) {
+      btn.disabled = !count || bulk.pending;
+    }
+    const groups = dashboardSplit(data.reports);
+    for (const box of host.querySelectorAll('[data-bug-select-all]')) {
+      const ids = (groups[box.dataset.bugSelectAll] || []).map(reportIdOf).filter(Boolean);
+      box.checked = ids.length > 0 && ids.every(id => selected.has(id));
+    }
+  }
+
+  function openBulkReason() {
+    if (!selected.size || bulk.pending) return;
+    bulk.reasonOpen = true;
+    bulk.reason = '';
+    bulk.reasonError = '';
+    paint();
+    const field = typeof document !== 'undefined' ? document.getElementById('bugBulkReason') : null;
+    if (field && typeof field.focus === 'function') field.focus();
+  }
+
+  async function submitBulkReason() {
+    if (bulk.pending) return;
+    const note = String(bulk.reason || '').trim();
+    if (!note) {
+      bulk.reasonError = 'Причина обязательна — без неё отклонить нельзя';
+      paint();
+      return;
+    }
+    await runBulk('reject', [...selected], note);
+  }
+
+  // Запуск массового действия: один id на нажатие (gate), кнопки блокируются
+  // до ответа. «Отклонить» идёт через окно причины, остальные — через
+  // подтверждение с точным последствием.
+  async function startBulk(kind) {
+    if (!selected.size || bulk.pending) return;
+    if (kind === 'reject') { openBulkReason(); return; }
+    const ok = await ask(bulkConsequence(kind, selected.size));
+    if (!ok) return;
+    await runBulk(kind, [...selected], '');
+  }
+
+  async function runBulk(kind, ids, note) {
+    const request = planBulkAction(bulk.gate, kind, ids, note, newOperationId);
+    if (!request) return false;
+    bulk.pending = true;
+    bulk.reasonOpen = false;
+    bulk.reasonError = '';
+    paint();
+    try {
+      const response = await api('POST', '/api/v1/bugs/bulk', request);
+      const result = response && typeof response === 'object' ? response : null;
+      bulk.result = result;
+      bulk.lastKind = kind;
+      bulk.lastNote = String(note || '');
+      selected = selectionAfterBulk(selected, result);
+      if (result && Array.isArray(result.accepted) && result.accepted.length) {
+        if (result.outcome === 'partial') {
+          toast('Выполнено частично: принято ' + result.accepted.length +
+            ', отклонено ' + (Array.isArray(result.rejected) ? result.rejected.length : 0));
+        } else {
+          toast('Готово: принято ' + result.accepted.length);
+        }
+      } else {
+        fail('Не выполнено — причина по каждой жалобе в списке');
+      }
+    } catch (error) {
+      const code = error && error.code;
+      if (code === 'operation-id-reused') fail('Запрос уже отправлялся с другим составом — обновите список и повторите');
+      else if (code === 'bug-service-paused') fail('Служба жалоб на паузе — сначала нажмите Play');
+      else fail('Не выполнено: ' + (error && error.message ? error.message : 'ошибка'));
+    } finally {
+      bulk.pending = false;
+      bulk.gate.end();
+      await load();
+    }
+    return true;
+  }
+
+  // Повтор только по отклонённым: новый id, тот же тип действия и причина.
+  async function retryBulk() {
+    const ids = retryIds(bulk.result);
+    if (!ids.length || bulk.pending) return;
+    const kind = bulk.lastKind || 'release';
+    if (kind === 'reject' && !String(bulk.lastNote || '').trim()) { openBulkReason(); return; }
+    await runBulk(kind, ids, bulk.lastNote || '');
   }
 
   function esc(value) {
@@ -156,6 +520,61 @@
     const day = String(date.getDate()).padStart(2, '0');
     const month = String(date.getMonth() + 1).padStart(2, '0');
     return day + '.' + month + ' ' + hhmm(ms);
+  }
+
+  // Ответ GET/POST /api/v1/bugs/service → договор {paused, pausedAt, pausedBy,
+  // note}. paused оставляем null, если сервер не сказал явно true/false.
+  function normalizeServiceState(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      paused: typeof source.paused === 'boolean' ? source.paused : null,
+      pausedAt: firstCount(source.pausedAt, source.paused_at),
+      pausedBy: source.pausedBy || source.paused_by || null,
+      note: typeof source.note === 'string' ? source.note : null
+    };
+  }
+
+  // Ответ POST Pause/Play меняет видимое состояние, только когда сервер явно
+  // вернул paused=true/false. Ошибка, пустой или непонятный ответ оставляют
+  // прежнее состояние: кнопка не показывает паузу, которую сервер не принял.
+  function serviceAfterResponse(current, outcome) {
+    const before = current && typeof current === 'object' ? current : {};
+    if (!outcome || outcome.ok !== true) return before;
+    const next = normalizeServiceState(outcome.state);
+    if (next.paused === null) return before;
+    return Object.assign({}, before, next, { available: true, stale: false, error: null });
+  }
+
+  // Строка службы в сводке: состояние + Stop/Play. Кнопки — только админу;
+  // пока ответа нет, кнопка выключена, а подпись говорит «переключаю…».
+  function serviceHtml(state, options) {
+    const s = state && typeof state === 'object' ? state : {};
+    const opts = options && typeof options === 'object' ? options : {};
+    const admin = opts.admin === true;
+    if (s.available !== true || typeof s.paused !== 'boolean') {
+      const text = s.error === 'forbidden' ? 'Служба жалоб: нет доступа' : 'Служба жалоб: нет данных';
+      return '<div class="bug-admin-worker bug-service" data-bug-service>' +
+        '<span class="bug-service__state">' + esc(text) + '</span></div>';
+    }
+    const paused = s.paused === true;
+    const when = s.pausedAt ? dateTime(s.pausedAt) : '';
+    const who = s.pausedBy ? ' · ' + String(s.pausedBy) : '';
+    const note = s.note ? ' · ' + String(s.note) : '';
+    const text = paused
+      ? 'Служба жалоб остановлена' + (when ? ' · ' + when : '') + who + note
+      : 'Служба жалоб работает';
+    const button = !admin ? ''
+      : paused
+        ? '<button type="button" class="btn btn-quick btn-small bug-service__act" data-bug-service-play="1"' +
+          (s.pending ? ' disabled' : '') + '>▶ Запустить</button>'
+        : '<button type="button" class="btn btn-secondary btn-small bug-service__act" data-bug-service-pause="1"' +
+          (s.pending ? ' disabled' : '') + '>⏸ Остановить</button>';
+    return '<div class="bug-admin-worker bug-service' + (paused ? ' is-down' : '') + '" data-bug-service' +
+      ' data-bug-service-paused="' + (paused ? '1' : '0') + '">' +
+      '<span class="bug-service__state">' + esc(text) + '</span>' +
+      (s.pending ? '<span class="bug-admin-note">переключаю…</span>' : '') +
+      (s.stale ? '<span class="bug-admin-note">статус не обновлён</span>' : '') +
+      button + '</div>';
   }
 
   function reportIdOf(report) {
@@ -309,13 +728,18 @@
       const requestLimit = view === 'dashboard' ? 200 : 100;
       // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
       // нет таблицы), список жалоб всё равно обязан загрузиться.
-      const [payload, batches] = await Promise.all([
+      const [payload, batches, quarantine] = await Promise.all([
         api('GET', '/api/v1/bugs?status=' + encodeURIComponent(requestFilter) +
           '&category=' + encodeURIComponent(requestCategory) + '&limit=' + requestLimit),
         loadBatches(),
+        // Отсеянный шум: отдельная выдача Task 5. Нет доступа/маршрута — null.
+        loadQuarantine(),
         // Счётчик у кнопки «План на будущее» берётся из самого плана, поэтому
         // читаем его вместе со списком. Сбой не ломает жалобы: план пустой.
-        loadPlan()
+        loadPlan(),
+        // Статус службы (пауза) — отдельный запрос: старый сервер без него не
+        // должен ронять список жалоб, а кнопки Stop/Play просто не появятся.
+        loadService()
       ]);
       data = {
         worker: payload.worker || null,
@@ -325,7 +749,17 @@
         stats: payload.stats || null,
         batches: batches.batches,
         // Готовые жалобы вне итерации: из них владелец выбирает «срочную».
-        pending: batches.pending
+        pending: batches.pending,
+        // Авторитетные счётчики из ответа Task 5. Нет полей — остаются null,
+        // и сводка честно показывает «—», а не ноль.
+        counters: payload.counters && typeof payload.counters === 'object' ? payload.counters : null,
+        // Список отсеянного шума: отдельная выдача, иначе поля из основного
+        // ответа (если сервер их положит рядом).
+        quarantine: quarantine && typeof quarantine === 'object'
+          ? quarantine
+          : (payload.quarantine && typeof payload.quarantine === 'object'
+            ? payload.quarantine
+            : (payload.noise && typeof payload.noise === 'object' ? payload.noise : null))
       };
       offline = false;
       paint();
@@ -355,6 +789,21 @@
     }
   }
 
+  // Карантин шума (Task 5): отдельная выдача, только администратору. Сбой или
+  // старый сервер не ломают сводку: просто нет списка, а число берётся из
+  // counts.quarantined основного ответа.
+  async function loadQuarantine() {
+    try {
+      const payload = await api('GET', '/api/v1/bugs/quarantine?state=quarantined&limit=50');
+      return {
+        counts: payload && payload.counts && typeof payload.counts === 'object' ? payload.counts : {},
+        items: Array.isArray(payload && payload.items) ? payload.items : []
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
   // План на будущее: маршрут отдельный, потому что пожелания — не жалобы.
   // Ошибку не показываем: старый сервер или сбой сети, а список жалоб важнее.
   async function loadPlan() {
@@ -373,6 +822,56 @@
   function hasPainted() {
     const host = document.getElementById('bugAdminRoot');
     return Boolean(host && host.querySelector('.bug-admin'));
+  }
+
+  // Статус службы (пауза). Отдельный маршрут Task 4; ошибку не показываем как
+  // поломку списка: старый сервер или нет доступа — просто нет управления.
+  async function loadService() {
+    // Идёт переключение — опрос не должен перетереть pending и включить
+    // повторное нажатие. После ответа toggleService сам перечитает статус.
+    if (service.pending) return service;
+    try {
+      const payload = await api('GET', '/api/v1/bugs/service');
+      service = Object.assign(normalizeServiceState(payload), {
+        available: true, pending: false, stale: false, error: null
+      });
+    } catch (error) {
+      const code = error && error.code ? error.code : 'network';
+      const known = typeof service.paused === 'boolean';
+      service = Object.assign({}, service, {
+        pending: false,
+        // Уже известное состояние оставляем, но помечаем «не обновлён»;
+        // никогда не знали — управление не показываем.
+        available: known,
+        stale: known,
+        error: code
+      });
+    }
+    return service;
+  }
+
+  // Переключение паузы. Пока ответа нет — pending, но paused НЕ меняется:
+  // видимое состояние переключает только явный ответ сервера, после чего
+  // статус перечитывается тем же GET (он и есть источник истины).
+  async function toggleService(direction) {
+    if (service.pending || service.available !== true) return;
+    const next = direction === 'play' ? 'play' : 'pause';
+    service = Object.assign({}, service, { pending: true });
+    paint();
+    let outcome = null;
+    try {
+      const payload = await api('POST', '/api/v1/bugs/service/' + next,
+        next === 'pause' ? { note: '' } : undefined);
+      outcome = { ok: true, state: payload };
+    } catch (error) {
+      outcome = { ok: false, error: error };
+      if (error && error.code === 'forbidden') fail('Останавливать службу может только администратор');
+      else fail('Служба не переключилась: ' + (error && error.message ? error.message : 'нет связи'));
+    }
+    service = serviceAfterResponse(service, outcome);
+    service = Object.assign({}, service, { pending: false });
+    await loadService();
+    paint();
   }
 
   function markOffline() {
@@ -903,6 +1402,9 @@
     const status = String(report.status || 'new');
     const statuses = liveStatuses(report, group);
     if (Boolean(report.archived_at) || ARCHIVED_STATUSES.includes(status)) return ['restore'];
+    // Отсеянная как шум запись не идёт по обычному пути: у неё отдельное
+    // действие возврата, и только если сервер его поддерживает.
+    if (quarantineInfo(report)) return [];
     const kinds = [];
     if (allStages(ACTION_STAGES.release, statuses)) {
       // Главное решение владельца: выпустить подготовленное или вернуть.
@@ -999,6 +1501,32 @@
     return rows ? '<div class="bug-admin-notes">' + rows + '</div>' : '';
   }
 
+  // Повтор: видно, сколько раз приходил тот же текст. Поле приходит из ответа
+  // Task 5; без него строки нет.
+  function repeatHtml(report) {
+    const repeat = repeatInfo(report);
+    if (!repeat) return '';
+    return '<div class="bug-admin-meta bug-admin-repeat">Повтор: ' + repeat.count + ' раз' +
+      (repeat.last ? ' · последний ' + dateTime(repeat.last) : '') + '</div>';
+  }
+
+  // Карантин: причина, источник и исходная жалоба. Возврат — только админу и
+  // только когда сервер сам назвал операцию возврата.
+  function quarantineHtml(report) {
+    const info = quarantineInfo(report);
+    if (!info) return '';
+    const rows = [];
+    if (info.reason) rows.push('Причина: ' + info.reason);
+    if (info.source) rows.push('Источник: ' + info.source);
+    if (info.original) rows.push('Исходная жалоба: №' + info.original);
+    const restore = info.restorable && isAdmin()
+      ? '<div class="bug-admin-actions"><button type="button" class="btn btn-quick btn-small"' +
+        ' data-bug-action="quarantineRestore" data-bug-id="' + esc(reportIdOf(report)) + '">Вернуть в работу</button></div>'
+      : '';
+    return '<div class="bug-admin-quarantine"><b>Отсеяно как шум</b>' +
+      (rows.length ? '<div>' + esc(rows.join('\n')) + '</div>' : '') + restore + '</div>';
+  }
+
   function itemHtml(report) {
     const id = reportIdOf(report);
     const status = String(report.status || 'new');
@@ -1046,6 +1574,8 @@
         notesHtml(report);
     const body =
       '<div class="bug-admin-item__body">' +
+      repeatHtml(report) +
+      quarantineHtml(report) +
       main +
       actionsHtml(report, id, group) +
       '<div class="bug-admin-tech">' + techHtml(report) + '</div>' +
@@ -1102,23 +1632,98 @@
       '</div>';
   }
 
-  function dashboardRow(report) {
+  function dashboardRow(report, selectable) {
     const number = Number(report && report.number) || 0;
     const id = reportIdOf(report);
     const diagnosis = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {};
     const summary = String(diagnosis.what || report.message || 'Без описания').replace(/^\[авто\]\s*/i, '').trim();
     const text = summary.length > 150 ? summary.slice(0, 149).trimEnd() + '…' : summary;
     const label = STATUS_LABELS[String(report && report.status || '')] || 'жалоба';
-    return '<button type="button" class="bug-dash-row" data-dash-report="' + esc(id) + '"' +
+    const row = '<button type="button" class="bug-dash-row" data-dash-report="' + esc(id) + '"' +
       ' data-dash-status="' + esc(report && report.status || '') + '">' +
       '<span class="bug-dash-row__number">' + (number ? '№' + number : '—') + '</span>' +
       '<span class="bug-dash-row__main"><span class="bug-dash-row__text">' + esc(text) + '</span>' +
       '<span class="bug-dash-row__status">' + esc(label) + '</span></span>' +
       '<span class="bug-dash-row__chevron" aria-hidden="true">›</span></button>';
+    // Массовый выбор (Task 7): только рабочие секции и только администратору.
+    // Чекбокс стоит отдельно от кнопки раскрытия, иначе нажатие на строку
+    // одновременно выбирало бы жалобу и открывало карточку.
+    if (!selectable || !id) return row;
+    const checked = selected.has(id) ? ' checked' : '';
+    const aria = 'Выбрать жалобу ' + (number ? '№' + number : id);
+    return '<div class="bug-dash-item">' +
+      '<label class="bug-dash-select">' +
+      '<input type="checkbox" data-bug-select="' + esc(id) + '"' + checked +
+      ' aria-label="' + esc(aria) + '">' +
+      '<span class="bug-dash-select__box" aria-hidden="true"></span>' +
+      '</label>' + row + '</div>';
   }
 
-  function dashboardHtml(reports, counts, stats) {
+  // Плитка счётчика. null — «—», а не 0: сервер ещё не отдал число.
+  function counterTile(label, value) {
+    const known = value !== null && value !== undefined;
+    return '<div class="bug-dash-counter' + (known ? '' : ' is-unknown') + '">' +
+      '<b>' + (known ? Number(value) : '—') + '</b><span>' + esc(label) + '</span></div>';
+  }
+
+  function countersHtml(counters) {
+    return '<div class="bug-dash-counters" aria-label="Счётчики жалоб">' +
+      counterTile('всего уникальных', counters.unique) +
+      counterTile('от людей', counters.human) +
+      counterTile('авто', counters.auto) +
+      counterTile('новые', counters.new) +
+      '</div>';
+  }
+
+  // Отдельная полка шума/карантина. Не сливается с «другими открытыми»: это
+  // не рабочая жалоба, а отсеянная запись. Список раскрывается по нажатию
+  // (details — клавиатура и экранный диктор работают без скрипта), причина и
+  // источник видны, возврат — только администратору.
+  function noiseHtml(count, items, admin) {
+    const known = count !== null && count !== undefined;
+    const list = Array.isArray(items) ? items : [];
+    const rows = list.map(item => {
+      if (!item || typeof item !== 'object') return '';
+      const number = firstCount(item.number);
+      const reason = String(item.reason || '').trim();
+      const source = String(item.source || '').trim();
+      const text = String(item.originalMessage || '').trim();
+      const repeat = repeatInfo(item);
+      const meta = [];
+      if (reason) meta.push('Причина: ' + reason);
+      if (source) meta.push('Источник: ' + (source === 'auto' ? 'автоловля' : source === 'manual' ? 'ручная' : source));
+      if (repeat) meta.push('Повтор: ' + repeat.count + ' раз');
+      const restore = admin === true && item.state === 'quarantined'
+        ? '<div class="bug-admin-actions"><button type="button" class="btn btn-quick btn-small"' +
+          ' data-bug-action="quarantineRestore" data-bug-id="' + esc(item.reportId || '') + '">Вернуть в работу</button></div>'
+        : '';
+      return '<div class="bug-dash-noise__item">' +
+        '<div class="bug-admin-meta"><b>' + (number !== null ? '№' + number : 'шум') + '</b></div>' +
+        (text ? '<div class="bug-admin-text">' + esc(text) + '</div>' : '') +
+        (meta.length ? '<div class="bug-admin-meta">' + esc(meta.join(' · ')) + '</div>' : '') +
+        restore + '</div>';
+    }).join('');
+    const body = list.length
+      ? '<div class="bug-dash-noise__list">' + rows + '</div>'
+      : '<div class="bug-dash-empty">' + (known ? 'Отсеянных записей нет' : 'Список недоступен') + '</div>';
+    return '<details class="bug-dash-noise" data-dash-noise="' + (known ? '1' : '0') + '">' +
+      '<summary class="bug-dash-noise__head">' +
+      '<span class="bug-dash-noise__title">Отсеяно / шум</span>' +
+      '<span class="bug-dash-noise__count">' + (known ? Number(count) : '—') + '</span>' +
+      '</summary>' +
+      (known ? '' : '<div class="bug-admin-note">нет данных от сервера</div>') +
+      body +
+      '</details>';
+  }
+
+  function dashboardHtml(reports, counts, stats, options) {
+    const opts = options && typeof options === 'object' ? options : {};
     const groups = dashboardSplit(reports);
+    const counters = dashboardCounters(opts.counters, stats, counts);
+    // Счётчик шума: серверный, иначе — сколько отсеянных строк реально пришло
+    // в ответе. Нет ни того, ни другого — «—», не выдуманный ноль.
+    const serverNoise = quarantineCount(opts.counters, counts, opts.quarantine);
+    const noise = serverNoise !== null ? serverNoise : (groups.noise.length ? groups.noise.length : null);
     const definitions = [
       ['action', 'Нужно ваше решение', 'ready'],
       ['queue', 'Ждут разбора', 'new'],
@@ -1126,8 +1731,8 @@
       ['done', 'Выпущено', 'released'],
       ['other', 'Другие открытые', 'all']
     ];
-    const total = stats && Number.isFinite(Number(stats.total))
-      ? Number(stats.total)
+    const total = counters.unique !== null
+      ? counters.unique
       : Object.values(counts || {}).reduce((sum, value) => sum + (Number(value) || 0), 0);
     const countInfo = key => {
       const statuses = DASH_STATUS_GROUPS[key] || [];
@@ -1153,11 +1758,20 @@
     const blocks = definitions.map(([key, title, status]) => {
       const items = groups[key];
       const info = countInfo(key);
+      const selectable = opts.admin === true && BULK_SECTIONS.includes(key) && items.length > 0;
       const rows = !info.exact || items.length >= info.value
-        ? items.map(dashboardRow).join('') : '';
+        ? items.map(item => dashboardRow(item, selectable)).join('') : '';
+      const ids = items.map(reportIdOf).filter(Boolean);
+      const allOn = selectable && ids.length > 0 && ids.every(id => selected.has(id));
+      const selectAll = selectable
+        ? '<div class="bug-dash-block__select"><label class="bug-dash-select-all">' +
+          '<input type="checkbox" data-bug-select-all="' + key + '"' + (allOn ? ' checked' : '') +
+          ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>Выбрать все</span></label></div>'
+        : '';
       return '<section class="bug-dash-block is-' + key + '">' +
         '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
         '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
+        selectAll +
         (rows ? '<div class="bug-dash-block__rows">' + rows + '</div>'
           : '<div class="bug-dash-empty">' + (info.value ? 'Жалобы загрузятся в полном списке' : 'Здесь пока пусто') + '</div>') +
         (info.value ? '<button type="button" class="bug-dash-more" data-dash-filter="' + status + '">Показать все · ' + info.value + '</button>' : '') + '</section>';
@@ -1168,12 +1782,16 @@
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
       '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
       '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
+      countersHtml(counters) +
+      (opts.admin === true ? bulkBarHtml() : '') +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
+      noiseHtml(noise, opts.quarantine && opts.quarantine.items, opts.admin) +
       '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
       '<div class="bug-dashboard__actions">' +
       '<button type="button" class="bug-dashboard__list" data-dash-list="1">Открыть полный список жалоб</button>' +
       '<button type="button" class="bug-dashboard__list" data-dash-filter="archive">Архив · ' + archivedCount + '</button>' +
-      '</div></section>';
+      '</div></section>' +
+      (opts.admin === true && bulk.reasonOpen ? bulkReasonHtml() : '');
   }
 
   function openDashboard() {
@@ -1198,8 +1816,15 @@
     const host = document.getElementById('bugAdminRoot');
     if (!host || view !== 'dashboard') return;
     const worker = workerLine(data.worker);
-    host.innerHTML = '<div class="bug-admin"><div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
-      barHtml() + dashboardHtml(data.reports, data.counts, data.stats) + '</div>';
+    host.innerHTML = '<div class="bug-admin">' +
+      '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
+      serviceHtml(service, { admin: isAdmin() }) +
+      barHtml() +
+      dashboardHtml(data.reports, data.counts, data.stats, {
+        counters: data.counters,
+        quarantine: data.quarantine,
+        admin: isAdmin()
+      }) + '</div>';
     bind(host);
   }
 
@@ -1525,11 +2150,32 @@
     return (data.reports || []).find(item => reportIdOf(item) === id) || null;
   }
 
+  // Отсеянная запись живёт в отдельной выдаче, а не в data.reports: карточки
+  // шума берутся оттуда же, поэтому возврат ищет её и здесь.
+  function quarantineItemById(id) {
+    const list = data.quarantine && Array.isArray(data.quarantine.items) ? data.quarantine.items : [];
+    return list.find(item => String(item && (item.reportId || item.report_id) || '') === String(id || '')) || null;
+  }
+
   // Действия без формы: сразу операция (с подтверждением там, где оно нужно).
   async function runAction(kind, id) {
     if (!id) return;
     const report = reportById(id);
-    const number = report ? reportNumber(report) : '';
+    const noise = quarantineItemById(id);
+    const number = report ? reportNumber(report) : (noise && noise.number ? '№' + noise.number : '');
+    // Возврат из шума: только операция, которую назвал сам сервер, и только
+    // администратору. Запись карантина не входит в обычный список, поэтому
+    // ищем её и там.
+    if (kind === 'quarantineRestore') {
+      if (!isAdmin()) { fail('Возврат из шума доступен только администратору'); return; }
+      const info = report ? quarantineInfo(report) : null;
+      const restoreType = info && info.restoreType ? info.restoreType
+        : (noise || info ? 'bug.recover' : '');
+      if (!restoreType) { fail('Возврат из шума недоступен'); return; }
+      if (!(await ask('Вернуть жалобу ' + number + ' из шума в обычную работу?'))) return;
+      await operation(restoreType, { reportId: id }, 'Жалоба возвращена в работу');
+      return;
+    }
     if (kind === 'analyze') {
       await operation('bug.analyze', { reportId: id });
       return;
@@ -1591,7 +2237,7 @@
 
   function onAction(kind, id) {
     if (!id) return;
-    if (['analyze', 'launch', 'release', 'restore', 'split'].includes(kind)) { void runAction(kind, id); return; }
+    if (['analyze', 'launch', 'release', 'restore', 'split', 'quarantineRestore'].includes(kind)) { void runAction(kind, id); return; }
     if (editor.reportId === id && editor.kind === kind) {
       editor = { reportId: '', kind: '', value: 3 };
       paint();
@@ -1607,6 +2253,20 @@
     host.onclick = event => {
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
+      // Массовые решения (Task 7): окно причины, запуск, повтор и снятие выбора.
+      // Проверяем до строк/фильтров, чтобы клик по панели не открывал карточку.
+      if (target.closest('[data-bug-bulk-reason-cancel]')) {
+        bulk.reasonOpen = false; bulk.reasonError = ''; paint(); return;
+      }
+      if (target.closest('[data-bug-bulk-reason-ok]')) { void submitBulkReason(); return; }
+      const bulkRun = target.closest('[data-bug-bulk-run]');
+      if (bulkRun) { void startBulk(bulkRun.dataset.bugBulkRun); return; }
+      if (target.closest('[data-bug-bulk-retry]')) { void retryBulk(); return; }
+      if (target.closest('[data-bug-select-clear]')) { selected = new Set(); paint(); return; }
+      // Пауза службы: кнопка только у админа; pending/ошибка не меняют
+      // видимое состояние, после ответа статус перечитывается с сервера.
+      if (target.closest('[data-bug-service-pause]')) { void toggleService('pause'); return; }
+      if (target.closest('[data-bug-service-play]')) { void toggleService('play'); return; }
       if (target.closest('[data-dash-list]')) { view = 'list'; void load(); return; }
       const dashReport = target.closest('[data-dash-report]');
       if (dashReport) { openReportFromDashboard(dashReport.dataset.dashReport); return; }
@@ -1694,10 +2354,35 @@
     host.onchange = event => {
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
+      // Массовый выбор: одна жалоба обновляет счётчик без перерисовки списка,
+      // «выбрать все» действует только на свою секцию и перерисовывает её.
+      const one = target.closest('[data-bug-select]');
+      if (one) {
+        const id = one.dataset.bugSelect;
+        if (id) { if (one.checked) selected.add(id); else selected.delete(id); }
+        syncBulkUi();
+        return;
+      }
+      const all = target.closest('[data-bug-select-all]');
+      if (all) {
+        const groups = dashboardSplit(data.reports);
+        const ids = (groups[all.dataset.bugSelectAll] || []).map(reportIdOf).filter(Boolean);
+        selected = selectSection(selected, ids, all.checked);
+        paint();
+        return;
+      }
       const select = target.closest('[data-bug-filter-select]');
       if (!select) return;
       filter = select.value || 'all';
       void load();
+    };
+    // Причина отказа: держим введённый текст в состоянии, чтобы перерисовка
+    // (опрос раз в 5 секунд) не стёрла его и не сбросила ошибку.
+    host.oninput = event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const field = target.closest('[data-bug-bulk-reason]');
+      if (field) { bulk.reason = field.value; if (bulk.reasonError) bulk.reasonError = ''; }
     };
   }
 
@@ -1786,6 +2471,15 @@
     refresh: load,
     dashboardSplit: dashboardSplit,
     dashboardHtml: dashboardHtml,
+    // Счётчики и состояние службы: юнит-тест проверяет, что админка берёт
+    // авторитетные числа сервера и не переключает паузу до ответа.
+    dashboardCounters: dashboardCounters,
+    serviceAfterResponse: serviceAfterResponse,
+    serviceHtml: serviceHtml,
+    normalizeServiceState: normalizeServiceState,
+    // Повторы и карантин (Task 5): читаются только при наличии полей в ответе.
+    repeatInfo: repeatInfo,
+    quarantineInfo: quarantineInfo,
     stop: function () { stop(); stopBadge(); },
     sectionOpen: sectionOpen,
     // Какие кнопки карточка предложит: по ним проверяется, что админка не
@@ -1800,6 +2494,17 @@
     eventKindLabel: eventKindLabel,
     // Карточка плана: юнит-тест рисует её без DOM и проверяет нумерацию,
     // «в работе · №14» и свёрнутый хвост сделанного.
-    planHtml: planHtml
+    planHtml: planHtml,
+    // Массовые решения (Task 7): выбор только своей секции, обязательная
+    // причина отказа, один id на нажатие, снятие только успешных и повтор
+    // только отклонённых. Разметку и нажатия проверяет браузерный прогон.
+    selectSection: selectSection,
+    selectionAfterBulk: selectionAfterBulk,
+    retryIds: retryIds,
+    bulkRequestFor: bulkRequestFor,
+    makeBulkGate: makeBulkGate,
+    planBulkAction: planBulkAction,
+    bulkConsequence: bulkConsequence,
+    bulkCodeLabel: bulkCodeLabel
   });
 })(typeof window !== 'undefined' ? window : globalThis);

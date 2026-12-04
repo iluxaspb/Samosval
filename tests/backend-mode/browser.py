@@ -1,7 +1,7 @@
 """Browser acceptance of the actual TEST header/settings and connection code.
 No Firebase SDK, credentials, or external network requests are used.
 """
-import argparse, http.server, re, threading
+import argparse, http.server, os, re, threading
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[2]
@@ -31,7 +31,7 @@ const showError=s=>{window.lastError=s},showToastEl=s=>{window.lastToast=s};
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         with sync_playwright() as p:
-            browser=p.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=True)
+            browser=p.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0")
             context=browser.new_context(viewport={'width':393,'height':852},is_mobile=True,has_touch=True)
             page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(f'http://127.0.0.1:{server.server_port}') else r.abort())

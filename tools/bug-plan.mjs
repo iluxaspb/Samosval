@@ -38,6 +38,9 @@ import {normalizeText, textSimilarity} from './bug-groups.mjs';
 // Лента «Ход работы»: «Приступить» из консоли должно быть видно владельцу так
 // же, как нажатие кнопки в админке.
 import {recordBugEvent} from '../server/src/bug-events.mjs';
+// Единая пауза службы жалоб (Task 4): пожелания не обрабатываются, пока
+// владелец не снимет паузу. Состояние читается из общей строки базы.
+import {readBugServiceState} from '../server/src/bug-service-state.mjs';
 
 const run = promisify(execFile);
 
@@ -446,6 +449,14 @@ async function syncStatuses(pool, workspace) {
 export async function runOnce(pool, workspace = DEFAULT_WORKSPACE, {ask = askGateway} = {}) {
   let merged = 0, created = 0;
   await syncStatuses(pool, workspace);
+  // Пауза службы (Task 4): новые пожелания не разбираем — каждое сообщение это
+  // вызов модели и запись пункта. Статусы выше уже догнаны: это чтение и
+  // отражение чужих задач, а не новая работа.
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) {
+    log('служба жалоб на паузе — сообщения плана не разбираю');
+    return {merged: 0, created: 0, paused: true};
+  }
   for (let i = 0; i < PASS_LIMIT; i += 1) {
     const client = await pool.connect();
     try {
@@ -454,6 +465,10 @@ export async function runOnce(pool, workspace = DEFAULT_WORKSPACE, {ask = askGat
         `SELECT report_id, uid, author_name, message, screen, screen_title, created_at
            FROM bug_reports
           WHERE workspace_id=$1 AND kind='plan' AND plan_state='new' AND archived_at IS NULL
+            -- Пауза службы (Task 4): проверка в том же запросе, что и claim,
+            -- поэтому включённая на ходу пауза не даёт взять следующее.
+            AND NOT EXISTS (SELECT 1 FROM bug_service_state s
+                             WHERE s.workspace_id=$1 AND s.paused)
           ORDER BY created_at, report_id
           LIMIT 1 FOR UPDATE SKIP LOCKED`, [workspace]);
       const report = rows[0];

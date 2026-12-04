@@ -15,6 +15,7 @@ import http.server
 import json
 import re
 import threading
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -92,14 +93,43 @@ ARCHIVED = dict(REPORT, report_id='bug_' + 'c3' * 16, number=11, status='archive
                 archived_at=1796150000000, archived_by_name='Илья Игоревич',
                 archived_reason='done', archive_note='сделано в 1.17.12', candidate=None, decision=None)
 
+# Свежая жалоба и жалоба в работе: на сводке это отдельные секции, а в полном
+# списке — обычные карточки. Нужны для массового выбора и частичного ответа.
+NEW = dict(REPORT, report_id='bug_' + 'd4' * 16, number=9, status='new',
+           message='Новая жалоба: не открывается журнал смены', category='bug',
+           diagnosis=None, candidate=None, decision=None, work_state=None)
+NEW2 = dict(NEW, report_id='bug_' + 'b8' * 16, number=8,
+            message='Ещё одна новая жалоба: не видно смену')
+WORKING = dict(REPORT, report_id='bug_' + 'e5' * 16, number=10, status='working',
+               message='В работе: строка состояния перекрывает кнопки', category='bug',
+               candidate=None, decision=None, work_state='running')
+
+QUARANTINE = {
+    'counts': {'quarantined': 1, 'recovered': 1},
+    'items': [
+        {'reportId': 'bug_' + 'f6' * 16, 'number': 12, 'state': 'quarantined',
+         'reason': 'пустое сообщение', 'source': 'auto',
+         'originalMessage': 'шум без текста', 'repeat_count': 3},
+        {'reportId': 'bug_' + 'a7' * 16, 'number': 13, 'state': 'recovered',
+         'reason': 'ложное срабатывание', 'source': 'manual',
+         'originalMessage': 'уже возвращено в работу', 'repeat_count': 1},
+    ],
+}
+
+SERVICE_RUNNING = {'paused': False, 'pausedAt': None, 'pausedBy': None, 'note': None}
+SERVICE_PAUSED = {'paused': True, 'pausedAt': 1796167200000, 'pausedBy': 'Админ', 'note': None}
+
 LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
-    'counts': {'new': 2, 'checking': 1, 'checked': 3, 'analysis': 0, 'working': 1, 'ready': 1,
-               'released': 4, 'archived': 2},
+    'counts': {'new': 2, 'mulling': 0, 'checking': 0, 'checked': 0, 'analysis': 0, 'working': 1,
+               'ready': 1, 'released': 1, 'archived': 1, 'archive': 1},
     'categories': {'bug': 6, 'suggestion': 3, 'critical': 2, 'none': 0},
-    'reports': [REPORT, ARCHIVED],
-    'stats': {'total': 11, 'confirmed': 7, 'working': 1, 'waiting': 1, 'released': 4, 'archived': 2,
+    # Авторитетные счётчики Task 5: сводка берёт числа отсюда, а не считает
+    # строки текущей страницы.
+    'counters': {'unique': 6, 'human': 4, 'auto': 2, 'new': 2, 'quarantined': 1},
+    'reports': [REPORT, NEW, NEW2, WORKING, ARCHIVED],
+    'stats': {'total': 6, 'confirmed': 5, 'working': 1, 'waiting': 1, 'released': 1, 'archived': 1,
               'authors': [{'uid': 'debug_master', 'name': 'Иван Петров', 'reports': 5, 'confirmed': 4, 'released': 3}],
               'fixers': [{'uid': 'debug_admin', 'name': 'Пётр Админов', 'released': 4, 'avgHours': 2.5}]}
 }
@@ -130,21 +160,77 @@ def main():
     # Перехват маршрутов отвечает даже при выключенной сети, поэтому «нет
     # связи» изображаем сами: запрос к API рвём, как это делает браузер.
     net = {'offline': False}
+    # Состояние службы и массовых решений: ответы меняются по ходу прогона.
+    state = {'service': dict(SERVICE_RUNNING), 'pause_fail': False,
+             'bulk_calls': [], 'operations': []}
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, chromium_sandbox=False)
         context = browser.new_context(viewport={'width': 393, 'height': 852}, is_mobile=True, has_touch=True)
         page = context.new_page()
         errors = []
+        failed = []
+        bad_status = []
         page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('requestfailed', lambda r: failed.append(
+            {'url': r.url, 'reason': r.failure}))
+        page.on('response', lambda r: bad_status.append(
+            {'url': r.url, 'status': r.status}) if r.status >= 400 else None)
 
         def handle(route, request):
             if request.url.startswith(origin):
                 return route.continue_()
-            if '/api/v1/bugs/operations' in request.url:
-                return route.fulfill(status=200, content_type='application/json', body=json.dumps({'outcome': 'confirmed'}))
             if net['offline']:
                 return route.abort('internetdisconnected')
+            if '/api/v1/bugs/operations' in request.url:
+                try:
+                    state['operations'].append(json.loads(request.post_data or '{}'))
+                except ValueError:
+                    state['operations'].append({})
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'outcome': 'confirmed'}))
+            if '/api/v1/bugs/bulk' in request.url and request.method == 'POST':
+                body = json.loads(request.post_data or '{}')
+                state['bulk_calls'].append(body)
+                ids = list(body.get('reportIds') or [])
+                if len(state['bulk_calls']) == 1 and len(ids) > 1:
+                    accepted, rejected = ids[:1], ids[1:]
+                    outcome = 'partial'
+                else:
+                    accepted, rejected = ids, []
+                    outcome = 'done'
+                results = ([{'reportId': i, 'outcome': 'accepted'} for i in accepted] +
+                           [{'reportId': i, 'outcome': 'rejected', 'code': 'bug-report-wrong-status'}
+                            for i in rejected])
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'outcome': outcome, 'accepted': accepted,
+                                                      'rejected': rejected, 'results': results}))
+            if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'batches': [], 'pending': []}))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps(QUARANTINE))
+            if '/api/v1/bugs/plan' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {}, 'items': []}))
+            if '/api/v1/bugs/service/pause' in request.url and request.method == 'POST':
+                if state['pause_fail']:
+                    return route.fulfill(status=500, content_type='application/json',
+                                         body=json.dumps({'error': 'server-error'}))
+                # Небольшая задержка: пока ответа нет, кнопка обязана быть
+                # выключена и подписана «переключаю…».
+                time.sleep(0.35)
+                state['service'] = dict(SERVICE_PAUSED)
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps(state['service']))
+            if '/api/v1/bugs/service/play' in request.url and request.method == 'POST':
+                state['service'] = dict(SERVICE_RUNNING)
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps(state['service']))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps(state['service']))
             if '/api/v1/bugs' in request.url:
                 if request.method == 'GET':
                     gets.append(request.url)
@@ -255,18 +341,42 @@ def main():
         assert 'Прибытие уже изменено' in sent[-1]['message'], sent[-1]['message']
         print('OK   «Отправить разработчику» отправляет сбой приложения (kind=error)')
 
-        # 5. Админский раздел «Жалобы».
-        # Вкладку «Админ» открываем напрямую: лобби в этом прогоне не начато, и
-        # switchTab('admin') честно отказывает. Проверяем сам раздел жалоб.
+        # 5. Админский раздел «Жалобы»: сначала сводка. Проверяем счётчики,
+        # секции, шум и общую строку — это новая разметка дашборда.
         page.evaluate("""() => {
           document.getElementById('authOverlay').style.display = 'none';
           document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*=\"bugs\"]'));
         }""")
-        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2")
+        page.wait_for_selector('.bug-dashboard')
         page.wait_for_timeout(300)
-        page.evaluate("() => document.querySelector('.bug-admin-item__head').click()")
+        dash = page.locator('#bugAdminRoot').inner_text()
+        assert 'Сводка жалоб' in dash, dash[:400]
+        assert 'Проверка работает' in dash, 'нет состояния службы проверки: ' + dash[:400]
+        assert 'Служба жалоб работает' in dash, 'нет состояния службы жалоб: ' + dash[:400]
+        counters = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-counter'))
+          .map(e => [e.querySelector('b').textContent.trim(), e.querySelector('span').textContent.trim()])""")
+        assert counters == [['6', 'всего уникальных'], ['4', 'от людей'], ['2', 'авто'], ['2', 'новые']], counters
+        sections = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-block__head'))
+          .map(e => [e.querySelector('.bug-dash-block__title').textContent.trim(),
+                     e.querySelector('.bug-dash-block__count').textContent.trim()])""")
+        assert sections == [['Нужно ваше решение', '1'], ['Ждут разбора', '2'], ['В работе', '1'],
+                            ['Выпущено', '1'], ['Другие открытые', '0']], sections
+        noise = page.evaluate("""() => {
+          const box = document.querySelector('.bug-dash-noise');
+          return {count: box.querySelector('.bug-dash-noise__count').textContent.trim(),
+                  known: box.dataset.dashNoise};
+        }""")
+        assert noise == {'count': '1', 'known': '1'}, noise
+        assert 'В работе сейчас: 5' in dash, 'нет строки «в работе сейчас»: ' + dash[-300:]
+        assert 'Выбрано: 0' in dash, 'нет панели массовых решений'
+        page.screenshot(path=str(SHOTS / 'bug-dashboard-summary.png'), full_page=True)
+        print('OK   сводка: счётчики 6/4/2/2, секции 1/2/1/1/0, шум 1, «в работе сейчас: 5»')
+
+        # 5.1. Строка сводки открывает карточку жалобы в полном списке.
+        page.click('[data-dash-report="%s"]' % REPORT['report_id'])
+        page.wait_for_selector('.bug-admin-item__body')
         text = page.locator('#bugAdminRoot').inner_text()
         assert 'Проверка работает' in text, text[:300]
         assert 'Иван Петров' in text and 'Пётр Админов' in text, 'нет автора и пригласившего'
@@ -277,11 +387,11 @@ def main():
         assert 'критическая ошибка' in text, 'нет метки категории'
         chips = page.evaluate("() => Array.from(document.querySelectorAll('[data-bug-category]'))"
                               ".map(e => e.dataset.bugCategory)")
-        assert chips == ['all', 'bug', 'suggestion', 'critical', 'none'], chips
+        assert chips == ['all', 'bug', 'suggestion', 'critical', 'none', 'plan'], chips
         page.evaluate("() => document.querySelector('[data-bug-category=\"critical\"]').click()")
         page.wait_for_timeout(800)
         assert any('category=critical' in url for url in gets), gets[-3:]
-        print('OK   категории: метка у жалобы, ряд фильтров, запрос с category=critical')
+        print('OK   строка сводки открывает карточку; категории: метка, фильтр, category=critical')
         page.wait_for_timeout(300)
         details = page.locator('#bugAdminRoot').inner_text()
         assert 'версия' in details and 'нейросеть' in details, 'нет шагов проверки'
@@ -345,6 +455,121 @@ def main():
         page.screenshot(path=str(SHOTS / 'bug-report-archive.png'), full_page=True)
         print('OK   архив: отдельный пункт со счётчиком, закрытая жалоба и кнопка «Вернуть»')
 
+        # 9. Пауза службы: пока ответа нет, кнопка выключена и подписана
+        # «переключаю…»; после ответа состояние берётся с сервера. Ошибка не
+        # переключает видимое состояние.
+        page.click('[data-bug-dashboard-back]')
+        page.wait_for_selector('.bug-dashboard')
+        page.wait_for_selector('[data-bug-service-pause]')
+        page.click('[data-bug-service-pause]')
+        # Пока ответа нет — кнопка выключена и подписана «переключаю…».
+        # Ждём именно подпись: под нагрузкой (несколько Chromium сразу) 350 мс
+        # ответа мока могло хватить, чтобы «disabled» прочитался уже после
+        # смены состояния, и проверка ложно падала.
+        page.wait_for_function("""() => {
+          const box = document.querySelector('[data-bug-service]');
+          return !!box && box.textContent.includes('переключаю');
+        }""", timeout=3000)
+        assert page.evaluate("() => { const b = document.querySelector('[data-bug-service-pause]'); return !!b && b.disabled; }"), 'кнопка паузы не заблокирована'
+        page.wait_for_selector('[data-bug-service-play]', timeout=5000)
+        assert 'остановлена' in page.locator('[data-bug-service]').inner_text(), 'пауза не показана'
+        page.screenshot(path=str(SHOTS / 'bug-dashboard-paused.png'))
+        page.click('[data-bug-service-play]')
+        page.wait_for_selector('[data-bug-service-pause]', timeout=5000)
+        assert 'работает' in page.locator('[data-bug-service]').inner_text(), 'после Play служба не работает'
+        state['pause_fail'] = True
+        page.click('[data-bug-service-pause]')
+        page.wait_for_timeout(900)
+        service_text = page.locator('[data-bug-service]').inner_text()
+        assert 'работает' in service_text and 'остановлена' not in service_text, \
+            'ошибка переключила видимое состояние: ' + service_text
+        assert page.locator('[data-bug-service-play]').count() == 0, 'после ошибки появился Play'
+        state['pause_fail'] = False
+        page.evaluate("() => { const p = document.getElementById('errorPanel'); if (p) p.remove(); }")
+        print('OK   пауза: кнопка блокируется, ошибка не переключает состояние, Play возвращает работу')
+
+        # 10. Массовый выбор: «выбрать все» только своя секция, счётчик,
+        # «Отклонить» без причины не отправляется, частичный результат и
+        # повтор только отклонённых.
+        page.check('[data-bug-select-all="action"]')
+        page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 1'")
+        assert page.is_checked('[data-bug-select="%s"]' % REPORT['report_id'])
+        assert not page.is_checked('[data-bug-select="%s"]' % NEW['report_id'])
+        page.click('[data-bug-select-clear]')
+        page.check('[data-bug-select="%s"]' % REPORT['report_id'])
+        page.check('[data-bug-select="%s"]' % NEW['report_id'])
+        page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 2'")
+        page.click('[data-bug-bulk-run="reject"]')
+        page.wait_for_selector('[data-bug-bulk-modal]')
+        modal = page.locator('[data-bug-bulk-modal]').inner_text()
+        assert 'Отклонить 2 жалобы' in modal, modal[:400]
+        assert 'уйдут в архив' in modal, 'нет точного последствия: ' + modal[:400]
+        assert not state['bulk_calls'], 'причина ещё не введена, а запрос уже ушёл'
+        page.screenshot(path=str(SHOTS / 'bug-dashboard-bulk-reason.png'))
+        page.click('[data-bug-bulk-reason-ok]')
+        page.wait_for_selector('.bug-bulk-modal__error')
+        assert 'Причина обязательна' in page.locator('.bug-bulk-modal__error').inner_text()
+        assert not state['bulk_calls'], 'пустая причина отправила запрос'
+        page.fill('[data-bug-bulk-reason]', 'не баг')
+        page.click('[data-bug-bulk-reason-ok]')
+        page.wait_for_selector('[data-bug-bulk-result]', timeout=5000)
+        assert len(state['bulk_calls']) == 1, state['bulk_calls']
+        first = state['bulk_calls'][0]
+        assert first.get('type') == 'bug.reject', first
+        assert first.get('note') == 'не баг', first
+        assert set(first.get('reportIds') or []) == {REPORT['report_id'], NEW['report_id']}, first
+        result = page.locator('[data-bug-bulk-result]').inner_text()
+        assert 'Выполнено частично: принято 1, отклонено 1' in result, result[:400]
+        retry = page.locator('[data-bug-bulk-retry]')
+        assert retry.count() == 1 and '1' in retry.inner_text(), 'нет повтора только отклонённых'
+        page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 1'")
+        assert page.is_checked('[data-bug-select="%s"]' % NEW['report_id']), 'отклонённая жалоба снята с выбора'
+        assert not page.is_checked('[data-bug-select="%s"]' % REPORT['report_id']), 'принятая жалоба осталась выбрана'
+        page.screenshot(path=str(SHOTS / 'bug-dashboard-bulk-result.png'), full_page=True)
+        first_id = first.get('id')
+        retry.click()
+        page.wait_for_function("""() => {
+          const r = document.querySelector('[data-bug-bulk-result]');
+          return r && r.textContent.includes('Готово: принято 1');
+        }""", timeout=5000)
+        assert len(state['bulk_calls']) == 2, state['bulk_calls']
+        second = state['bulk_calls'][1]
+        assert second.get('reportIds') == [NEW['report_id']], second
+        assert second.get('id') != first_id, 'повтор отправил тот же operationId'
+        assert page.locator('[data-bug-bulk-retry]').count() == 0, 'повтор остался после успеха'
+        print('OK   массовый выбор: секция, причина обязательна, частичный результат, повтор только отклонённых')
+
+        # 11. Шум/карантин: причина, источник и повтор видны; вернуть запись
+        # может только администратор.
+        page.click('.bug-dash-noise__head')
+        page.wait_for_timeout(200)
+        noise_text = page.locator('.bug-dash-noise').inner_text()
+        assert 'Причина: пустое сообщение' in noise_text, noise_text[:400]
+        assert 'Источник: автоловля' in noise_text, noise_text[:400]
+        assert 'Повтор: 3 раз' in noise_text, noise_text[:400]
+        restores = page.locator('[data-bug-action="quarantineRestore"]')
+        assert restores.count() == 1, 'кнопка возврата должна быть только у отсеянной записи'
+        user_html = page.evaluate(
+            "(q) => SamosvalBugAdmin.dashboardHtml([], {}, {}, {quarantine: q, admin: false})", QUARANTINE)
+        assert 'quarantineRestore' not in user_html, 'не админу показан возврат из шума'
+        admin_html = page.evaluate(
+            "(q) => SamosvalBugAdmin.dashboardHtml([], {}, {}, {quarantine: q, admin: true})", QUARANTINE)
+        assert 'quarantineRestore' in admin_html, 'админу не показан возврат из шума'
+        state['operations'].clear()
+        page.evaluate("() => { window.appConfirm = async () => true; }")
+        restores.first.click()
+        page.wait_for_timeout(900)
+        recover = [op for op in state['operations'] if op.get('type') == 'bug.recover']
+        assert recover and recover[0].get('reportId') == 'bug_' + 'f6' * 16, state['operations']
+        page.screenshot(path=str(SHOTS / 'bug-dashboard-noise.png'), full_page=True)
+        print('OK   шум: причина/источник/повтор видны, возврат только админу и уходит bug.recover')
+
+        module_failures = [item for item in failed if item['url'].startswith(origin) and
+                           ('.js' in item['url'] or '/working-test/build/' in item['url'])]
+        module_bad = [item for item in bad_status if item['url'].startswith(origin) and
+                      ('.js' in item['url'] or '/working-test/build/' in item['url'])]
+        assert not module_failures, 'модули не загрузились: %s' % module_failures[:3]
+        assert not module_bad, 'модули ответили ошибкой: %s' % module_bad[:3]
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), 'горизонтальная прокрутка'
         assert not errors, errors
         browser.close()

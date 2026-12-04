@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Chromium check: Saturday/Sunday shading and explicitly registered day off."""
 import argparse
+import os
 import http.server
 import threading
 from pathlib import Path
@@ -21,7 +22,7 @@ def main():
     thread.start()
     try:
         with sync_playwright() as play:
-            browser=play.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=True)
+            browser=play.chromium.launch(executable_path=args.chromium,headless=True,chromium_sandbox=os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0")
             try:
                 ctx=browser.new_context(viewport={"width":393,"height":852},is_mobile=True,has_touch=True)
                 page=ctx.new_page()

@@ -44,6 +44,9 @@ async function dryRun(pool, workspace) {
     `SELECT report_id, group_id
        FROM bug_reports
       WHERE workspace_id=$1 AND status='checked' AND batch_id IS NULL AND archived_at IS NULL
+        -- Пожелание плана и карантин шума — не жалобы: пробный срез должен
+        -- считать ровно то, что возьмёт настоящий (урок 29).
+        AND kind<>'plan' AND quarantined_at IS NULL
       ORDER BY created_at, report_id`,
     [workspace],
   );

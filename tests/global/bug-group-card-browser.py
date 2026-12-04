@@ -188,6 +188,19 @@ def main():
                 except ValueError:
                     operations.append({})
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True}))
+            if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'batches': [], 'pending': []}))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
+            if '/api/v1/bugs/plan' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {}, 'items': []}))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'paused': False, 'pausedAt': None,
+                                                      'pausedBy': None, 'note': None}))
             if '/api/v1/bugs' in request.url and request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
             return route.abort()
@@ -199,6 +212,8 @@ def main():
             page.add_style_tag(content=ADMIN_CSS)
             page.evaluate(SETUP)
             page.evaluate(OPEN_ADMIN)
+            page.wait_for_selector('[data-dash-list]')
+            page.click('[data-dash-list]')
             page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2")
             page.wait_for_timeout(300)
 
@@ -326,6 +341,7 @@ def main():
 
         page.screenshot(path=str(SHOTS / 'bug-group-card.png'), full_page=True)
 
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'горизонтальная прокрутка 393×852'
         assert not errors, 'ошибки страницы: ' + '; '.join(errors[:3])
         print('ИТОГ: OK — карточка группы, общий вердикт, кнопки на всю группу и «Разделить» проверены в браузере')
         browser.close()

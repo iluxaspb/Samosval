@@ -84,6 +84,19 @@ def main():
         def handle(route, request):
             if request.url.startswith(origin):
                 return route.continue_()
+            if '/api/v1/bugs/batches' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'batches': [], 'pending': []}))
+            if '/api/v1/bugs/quarantine' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
+            if '/api/v1/bugs/plan' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'counts': {}, 'items': []}))
+            if '/api/v1/bugs/service' in request.url and request.method == 'GET':
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'paused': False, 'pausedAt': None,
+                                                      'pausedBy': None, 'note': None}))
             if '/api/v1/bugs' in request.url and request.method == 'GET':
                 gets.append(request.url)
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(LIST))
@@ -98,6 +111,9 @@ def main():
           document.getElementById('tab-admin').classList.add('active');
           switchAdminTab('bugs', document.querySelector('[onclick*="bugs"]'));
         }""")
+        # Сводка открывается первой; компактный фильтр статусов — в полном списке.
+        page.wait_for_selector('[data-dash-list]')
+        page.click('[data-dash-list]')
         page.wait_for_selector('.bug-admin-select')
         page.wait_for_timeout(400)
 
@@ -125,7 +141,10 @@ def main():
         }""")
         assert size['select'] <= 44, 'список выше одной строки: %s px' % size['select']
         assert size['row'] <= 44, 'ряд статуса выше одной строки: %s px' % size['row']
-        assert size['row'] + size['categories'] <= 130, size
+        # Категорий стало шесть (добавился «План на будущее»), на 393 px они
+        # честно занимают три строки. Порог — высота прежнего ряда из десяти
+        # кнопок-статусов (154 px): блок фильтров не должен стать выше него.
+        assert size['row'] + size['categories'] <= 154, size
         print('OK   место: статус %d px в одну строку, с категориями %d px'
               % (size['row'], size['row'] + size['categories']))
 

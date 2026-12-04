@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
   reportBrief, pickReport, pollRunning, ownerQuestion, waitOwner, analysisTask, workTask, publishTask, createSession,
+  taskReportIds,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -100,6 +101,36 @@ const sampleReport = (extra = {}) => ({
 });
 
 const eventCalls = (pool) => pool.calls.filter(call => call.sql.includes('INSERT INTO bug_events'));
+
+test('sessionState: outcome — завершение, busy считается по числовому timestamp', async () => {
+  const {sessionState} = await import('./bug-work.mjs');
+  const previous = globalThis.fetch;
+  try {
+    // Контракт OpenCode v2.3.2: outcome — строка, time.busy/time.idle — числа.
+    globalThis.fetch = async () => new Response(JSON.stringify({data: {time: {busy: 100, idle: 200}, outcome: 'runtime-value'}}));
+    const done = await sessionState('ses_fixture');
+    assert.equal(done.outcome, 'runtime-value');
+    assert.equal(done.terminal, true, 'присутствующий outcome — завершение');
+    assert.equal(done.succeeded, false, 'успех только succeeded');
+    assert.equal(done.busy, false);
+
+    globalThis.fetch = async () => new Response(JSON.stringify({data: {time: {busy: 1_700_000_000_000}}}));
+    const busy = await sessionState('ses_busy');
+    assert.equal(busy.terminal, false);
+    assert.equal(busy.busy, true, 'числовой time.busy без позднего idle — работает');
+  } finally { globalThis.fetch = previous; }
+});
+
+test('pollRunning leaves task active when session has no confirmed outcome', async () => {
+  const pool = fakePool(sql => sql.includes("work_state='running' AND work_session_id IS NOT NULL")
+    ? [sampleReport({status: 'working', work_state: 'running', work_session_id: 'ses_unknown'})]
+    : []);
+  await pollRunning(pool, 'ws', {
+    state: async () => ({busy: false, terminal: false, succeeded: false, outcome: null}),
+    messages: async () => [],
+  });
+  assert.equal(pool.calls.some(call => /work_state='done'|work_state='failed'/.test(call.sql)), false);
+});
 
 // Выпуск обгоняет очередь: в очереди и разбор, и работа, но владелец нажал
 // «Выпустить» — значит первым идёт выпуск, а не чужая правка.
@@ -216,6 +247,63 @@ test('очередь: выпуск по жалобе итерации не те�
   assert.doesNotMatch(pool.calls[0].sql, /b\.batch_id IS NULL/);
 });
 
+// Группа жалоб — одна задача. Массовое «Принять и выпустить» по двум жалобам
+// одной группы не должно дать две сессии: слот задачи обязан назвать всех
+// живых участников группы, а не только ведущую жалобу.
+test('группа: задача диспетчера называет всех живых участников', async () => {
+  const pool = fakePool((sql, params) => {
+    if (sql.includes('group_id=$2')) return [{report_id: 'r1'}, {report_id: 'r2'}, {report_id: 'r3'}];
+    return [];
+  });
+  const ids = await taskReportIds(pool, 'ws', {report_id: 'r1', group_id: 'g1'});
+  assert.deepEqual(ids, ['r1', 'r2', 'r3']);
+  assert.match(pool.calls[0].sql, /archived_at IS NULL/);
+  assert.match(pool.calls[0].sql, /status NOT IN/);
+});
+
+test('одиночная жалоба: лишний запрос за группой не делается', async () => {
+  const pool = fakePool(() => []);
+  const ids = await taskReportIds(pool, 'ws', {report_id: 'r1', group_id: null});
+  assert.deepEqual(ids, ['r1']);
+  assert.equal(pool.calls.length, 0, 'для одиночной жалобы запрос не нужен');
+});
+
+// Пока один участник группы работает или уже закончил, соседнюю жалобу не
+// берём: иначе после завершения первой сессии стартовала бы вторая по той же
+// группе, и «одна задача» превратилась бы в две.
+test('группа: пока сосед работает или закончил, вторую сессию не берём', async () => {
+  const pool = fakePool(() => []);
+  await pickReport(pool, 'ws', ['working']);
+  const pick = pool.calls.find(call => call.sql.includes('b.status=ANY($2::text[])'));
+  assert.ok(pick, 'нет запроса выбора жалобы');
+  assert.match(pick.sql, /NOT EXISTS/);
+  assert.match(pick.sql, /s\.work_state IN \('running','done'\)/);
+});
+
+test('группа: runOnce берёт одну задачу с полным набором report IDs', async () => {
+  const lead = sampleReport({report_id: 'r1', group_id: 'g1', status: 'working', work_state: 'idle', number: 1});
+  const pool = leasePool({
+    lease: leaseRow({state: 'free', session_id: null, fencing_token: 1}),
+    handler: (sql, params) => {
+      if (sql.includes("work_state='stopping'")) return [];
+      if (sql.includes("work_state='running' AND work_session_id IS NOT NULL")) return [];
+      if (sql.includes('work_state=\'running\' LIMIT 1')) return [];
+      if (sql.includes('group_id=$2')) return [{report_id: 'r1'}, {report_id: 'r2'}];
+      if (sql.includes('b.status=ANY($2::text[])')) {
+        const statuses = params[1] || [];
+        return statuses.includes('working') ? [lead] : [];
+      }
+      return [];
+    },
+  });
+  const result = await withOpenCodeStub(async () => runOnce(pool, 'ws'));
+  assert.equal(result.started, 'work');
+  const claims = pool.calls.filter(call => call.sql.includes('bug_task_lease')
+    && String(call.params[3] || '').includes('"r1"'));
+  assert.equal(claims.length, 1, 'на группу — ровно один claim');
+  assert.deepEqual(JSON.parse(claims[0].params[3]), ['r1', 'r2'], 'в слоте весь набор группы');
+});
+
 // Пачечная сессия живёт в своём worktree и общую копию не трогает, поэтому
 // выпуск её не ждёт: иначе итерация, идущая часами, держала бы «Выпустить»
 // вечно. Одиночная сессия правит ту же копию — её выпуск ждёт, как и раньше.
@@ -295,7 +383,7 @@ test('слежение: пачечная жалоба доводится до re
     return [];
   });
   const text = 'Готово.\n```json\n{"summary":"поправил таблицу","files":["a.js"],"tests":["юнит: зелёные"]}\n```';
-  const state = async () => ({outcome: null, busy: false, cost: 0});
+  const state = async () => ({outcome: 'succeeded', terminal: true, busy: false, cost: 0});
   const messages = async () => [{type: 'assistant', content: [{type: 'text', text}]}];
   await pollRunning(pool, 'main_workspace', {state, messages});
   const update = pool.calls.find(call => call.sql.includes("work_state='done'"));
@@ -552,7 +640,7 @@ test('итог сессии с вопросом: жалоба ждёт реше�
     '```',
     `${QUESTION_BLOCK} удалить старый фильтр? | варианты: удалить; оставить`,
   ].join('\n');
-  const state = async () => ({outcome: null, busy: false, cost: 0});
+  const state = async () => ({outcome: 'succeeded', terminal: true, busy: false, cost: 0});
   const messages = async () => [{type: 'assistant', content: [{type: 'text', text: answer}]}];
   await pollRunning(pool, 'main_workspace', {state, messages});
   const update = pool.calls.find(call => call.sql.includes('UPDATE bug_reports'));
@@ -565,4 +653,219 @@ test('итог сессии с вопросом: жалоба ждёт реше�
   assert.equal(events[0].params[6], 'Ждёт вашего решения');
   // Готового кандидата при вопросе не пишем: работа не принята.
   assert.equal(pool.calls.filter(call => /candidate=\$5::jsonb/.test(call.sql)).length, 0);
+});
+
+// ───────────── общий слот задачи: lease-прогоны ─────────────
+
+// Пул со строкой общего слота: читает lease, отвечает на переходы, остальное —
+// через handler. connect() нужен claimTask: слот берётся в транзакции.
+function leasePool({lease = null, handler = () => []} = {}) {
+  const calls = [];
+  const row = lease ? {...lease, report_ids: [...lease.report_ids]} : null;
+  const exec = (sql, params = []) => {
+    calls.push({sql, params});
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return {rows: [], rowCount: 0};
+    if (sql.includes('FROM bug_task_lease')) return {rows: row ? [{...row}] : [], rowCount: row ? 1 : 0};
+    if (sql.includes('INSERT INTO bug_task_lease')) {
+      return {rows: [{workspace_id: params[0], task_key: params[1], kind: params[2],
+        report_ids: JSON.parse(params[3]), state: 'claimed', session_id: null,
+        fencing_token: Number(params[4])}], rowCount: 1};
+    }
+    if (sql.includes('UPDATE bug_task_lease')) {
+      if (sql.includes("state IN ('free','closed')")) {
+        return {rows: [{workspace_id: params[0], task_key: params[1], kind: params[2],
+          report_ids: JSON.parse(params[3]), state: 'claimed', session_id: null,
+          fencing_token: Number(params[4])}], rowCount: 1};
+      }
+      return {rows: [{}], rowCount: 1};
+    }
+    const rows = handler(sql, params) || [];
+    return {rows, rowCount: rows.length};
+  };
+  return {
+    calls,
+    async query(sql, params = []) { return exec(sql, params); },
+    async connect() { return {query: async (sql, params = []) => exec(sql, params), release() {}}; },
+  };
+}
+
+const leaseRow = (extra = {}) => ({
+  workspace_id: 'ws', task_key: 'single:work:r1', kind: 'work', report_ids: ['r1'],
+  state: 'running', session_id: 'ses1', fencing_token: 4, reason: null, ...extra,
+});
+
+// Заглушка OpenCode: файл с паролем и подменённый fetch. Настоящая сеть и
+// настоящая сессия агенту в тестах не нужны.
+async function withOpenCodeStub(callback, payload = {data: {id: 'ses_new'}}) {
+  const {writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const file = join(tmpdir(), `opencode-test-${process.pid}.env`);
+  writeFileSync(file, 'OPENCODE_PASSWORD=test\n');
+  const prevEnv = process.env.SAMOSVAL_OPENCODE_ENV;
+  const prevFetch = globalThis.fetch;
+  process.env.SAMOSVAL_OPENCODE_ENV = file;
+  globalThis.fetch = async () => new Response(JSON.stringify(payload));
+  try {
+    return await callback();
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevEnv === undefined) delete process.env.SAMOSVAL_OPENCODE_ENV;
+    else process.env.SAMOSVAL_OPENCODE_ENV = prevEnv;
+  }
+}
+
+const OK_ANSWER = 'Готово.\n```json\n{"summary":"исправлено","files":[],"tests":[]}\n```';
+
+test('слот: подтверждённый успех закрывает задачу и освобождает слот', async () => {
+  const pool = leasePool({
+    lease: leaseRow(),
+    handler: sql => sql.includes("work_state='running' AND work_session_id IS NOT NULL")
+      ? [sampleReport({report_id: 'r1', status: 'working', work_state: 'running', work_session_id: 'ses1', number: 1})]
+      : [],
+  });
+  await pollRunning(pool, 'ws', {
+    state: async () => ({busy: false, terminal: true, succeeded: true, outcome: 'succeeded'}),
+    messages: async () => [{type: 'assistant', content: [{type: 'text', text: OK_ANSWER}]}],
+  });
+  assert.ok(pool.calls.some(call => call.sql.includes("work_state='done'")), 'жалоба должна стать готовой');
+  const released = pool.calls.find(call => call.sql.includes('UPDATE bug_task_lease') && call.sql.includes('SET state=$3'));
+  assert.ok(released, 'слот должен освободиться после записи итога');
+  assert.equal(released.params[2], 'closed');
+});
+
+test('слот: outcome≠succeeded — видимый провал и освобождение слота', async () => {
+  const pool = leasePool({
+    lease: leaseRow(),
+    handler: sql => sql.includes("work_state='running' AND work_session_id IS NOT NULL")
+      ? [sampleReport({report_id: 'r1', status: 'working', work_state: 'running', work_session_id: 'ses1', number: 1})]
+      : [],
+  });
+  await pollRunning(pool, 'ws', {
+    state: async () => ({busy: false, terminal: true, succeeded: false, outcome: 'runtime-value'}),
+    messages: async () => [],
+  });
+  assert.ok(pool.calls.some(call => call.sql.includes("work_state='failed'")), 'провал должен быть видимым');
+  assert.equal(pool.calls.some(call => call.sql.includes("work_state='done'")), false);
+  const released = pool.calls.find(call => call.sql.includes('UPDATE bug_task_lease') && call.sql.includes('SET state=$3'));
+  assert.ok(released, 'слот не должен остаться занятым после завершённой неуспешной сессии');
+  assert.match(String(released.params[3]), /провал сессии/);
+});
+
+test('слот: ошибка после отправки задания не освобождает слот', async () => {
+  const report = sampleReport({report_id: 'r1', status: 'working', work_state: 'idle', number: 1});
+  const pool = leasePool({
+    lease: leaseRow({state: 'free', session_id: null, fencing_token: 1}),
+    handler: (sql, params) => {
+      if (sql.includes("work_state='stopping'")) return [];
+      if (sql.includes("work_state='running' AND work_session_id IS NOT NULL")) return [];
+      if (sql.includes('b.status=ANY($2::text[])')) {
+        const statuses = params[1] || [];
+        return statuses.includes('working') ? [report] : [];
+      }
+      if (sql.includes('SET work_session_id=$3')) throw new Error('запись состояния сорвалась');
+      return [];
+    },
+  });
+  await withOpenCodeStub(async () => {
+    await assert.rejects(() => runOnce(pool, 'ws'), /запись состояния сорвалась/);
+  });
+  // Сессия уже работает: освобождение слота подняло бы вторую.
+  assert.equal(
+    pool.calls.some(call => call.sql.includes('UPDATE bug_task_lease') && call.sql.includes('SET state=$3')),
+    false,
+    'слот нельзя освобождать после успешного promptSession',
+  );
+});
+
+test('слот: ошибка до отправки задания освобождает слот', async () => {
+  const report = sampleReport({report_id: 'r1', status: 'working', work_state: 'idle', number: 1});
+  const pool = leasePool({
+    lease: leaseRow({state: 'free', session_id: null, fencing_token: 1}),
+    handler: (sql, params) => {
+      if (sql.includes("work_state='stopping'")) return [];
+      if (sql.includes("work_state='running' AND work_session_id IS NOT NULL")) return [];
+      if (sql.includes('b.status=ANY($2::text[])')) {
+        const statuses = params[1] || [];
+        return statuses.includes('working') ? [report] : [];
+      }
+      return [];
+    },
+  });
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('OpenCode недоступен'); };
+  try {
+    await assert.rejects(() => runOnce(pool, 'ws'), /OpenCode недоступен/);
+  } finally { globalThis.fetch = prevFetch; }
+  const released = pool.calls.find(call => call.sql.includes('UPDATE bug_task_lease') && call.sql.includes('SET state=$3'));
+  assert.ok(released, 'сессии нет — слот нужно вернуть, иначе служба встанет');
+  assert.equal(released.params[2], 'closed');
+});
+
+test('слот: архивация работающей жалобы освобождает слот', async () => {
+  const pool = leasePool({
+    lease: leaseRow({session_id: 'ses1'}),
+    handler: sql => sql.includes("work_state='stopping'")
+      ? [{report_id: 'r1', work_session_id: 'ses1', number: 1}]
+      : [],
+  });
+  await withOpenCodeStub(async () => { await runOnce(pool, 'ws'); });
+  const released = pool.calls.find(call => call.sql.includes('UPDATE bug_task_lease')
+    && call.sql.includes('SET state=$3') && call.params[2] === 'closed');
+  assert.ok(released, 'слот не должен остаться занятым после остановки сессии');
+  assert.match(String(released.params[3]), /архив/);
+});
+
+test('слот: --dry не меняет lease', async () => {
+  const pool = leasePool({
+    lease: leaseRow(),
+    handler: sql => sql.includes("work_state='running' AND work_session_id IS NOT NULL")
+      ? [sampleReport({report_id: 'r1', status: 'working', work_state: 'running', work_session_id: 'ses1', number: 1})]
+      : [],
+  });
+  await pollRunning(pool, 'ws', {
+    dry: true,
+    state: async () => ({busy: false, terminal: true, succeeded: true, outcome: 'succeeded'}),
+    messages: async () => [{type: 'assistant', content: [{type: 'text', text: OK_ANSWER}]}],
+  });
+  assert.equal(
+    pool.calls.some(call => call.sql.includes('UPDATE bug_task_lease')),
+    false,
+    'пробный прогон не должен менять общий слот',
+  );
+});
+
+test('слот: зависший слот успешной сессии освобождается, если жалоба уже не в работе', async () => {
+  const pool = leasePool({
+    lease: leaseRow(),
+    handler: sql => {
+      if (sql.includes("work_state='stopping'")) return [];
+      if (sql.includes("work_state='running' AND work_session_id IS NOT NULL")) return [];
+      if (sql.includes("work_state='running' LIMIT 1")) return [];
+      if (sql.includes('b.status=ANY($2::text[])')) return [];
+      return [];
+    },
+  });
+  await withOpenCodeStub(async () => { await runOnce(pool, 'ws'); }, {data: {outcome: 'succeeded', time: {busy: 100, idle: 200}}});
+  const released = pool.calls.find(call => call.sql.includes('UPDATE bug_task_lease')
+    && call.sql.includes('SET state=$3') && call.params[2] === 'closed');
+  assert.ok(released, 'слот подтверждённо завершённой сессии не должен зависать');
+});
+
+test('слот: integration_pending не освобождается как «зависший»', async () => {
+  const pool = leasePool({
+    lease: leaseRow({state: 'integration_pending', kind: 'batch'}),
+    handler: sql => {
+      if (sql.includes("work_state='stopping'")) return [];
+      if (sql.includes("work_state='running' AND work_session_id IS NOT NULL")) return [];
+      if (sql.includes('b.status=ANY($2::text[])')) return [];
+      return [];
+    },
+  });
+  await withOpenCodeStub(async () => { await runOnce(pool, 'ws'); }, {data: {outcome: 'succeeded', time: {busy: 100, idle: 200}}});
+  assert.equal(
+    pool.calls.some(call => call.sql.includes('UPDATE bug_task_lease') && call.sql.includes('SET state=$3')),
+    false,
+    'слот, ждущий вливания, освобождать нельзя',
+  );
 });

@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Автоловля ошибок, бейдж 🐞 и переход в «Жалобы» (задача 2026-12-02).
+"""Автосбор ошибок под управлением Play/Stop, бейдж 🐞 и переход в «Жалобы».
 
-Проверяем на собранной странице канала в Chromium 393×852:
+Решение владельца 04.12.2026 (договор §1.2): отдельных галочек нет — пока
+служба жалоб работает (Play), автоматический сбор ошибок включён; на Stop
+(пауза) он выключается вместе с автопроверкой. Проверяем на собранной странице
+канала в Chromium 393×852:
 
-1. Ошибка JS, окно ошибки и запрос без ответа/5xx сами становятся жалобами с
-   пометкой «[авто]»; ответ 4xx жалобой не становится.
-2. Одна и та же ошибка не отправляется дважды (отпечаток в памяти телефона).
-3. У администратора на кнопке 🐞 число задач в работе и новых жалоб, а в окне
+1. Ошибка JS при Play создаёт авто-жалобу с пометкой `[авто]`; autoReport
+   отвечает `sent` и пишет отпечаток в память телефона.
+2. Повтор той же ошибки не создаёт вторую жалобу, другая ошибка — создаёт.
+   Запрос 5xx создаёт жалобу, 404 — нет (это отказ по правилам, не сбой).
+3. На Stop сервер отвечает 503 `bug-service-paused`: авто-жалоба не уходит,
+   в очередь не копится; после Play сбор снова работает.
+4. У администратора на кнопке 🐞 число задач в работе и новых жалоб, а в окне
    жалобы есть кнопка «Жалобы» и она ведёт в раздел админки.
 
 Снимки — /tmp/opencode/shots/.
@@ -60,6 +66,7 @@ def main():
 
     posted = []          # тела POST /api/v1/bugs
     api_calls = []       # какие GET-адреса спросил бейдж
+    service = {'paused': False}
 
     def api(route):
         request = route.request
@@ -71,6 +78,10 @@ def main():
             route.fulfill(status=204, headers=cors)
             return
         if request.method == 'POST' and '/api/v1/bugs' in url:
+            if service['paused']:
+                route.fulfill(status=503, headers={**cors, 'Content-Type': 'application/json'},
+                              body=json.dumps({'error': 'bug-service-paused'}))
+                return
             posted.append(json.loads(request.post_data or '{}'))
             body = {'number': 100 + len(posted), 'duplicate': False}
             route.fulfill(status=200, headers={**cors, 'Content-Type': 'application/json'},
@@ -112,43 +123,62 @@ def main():
         page.screenshot(path=str(SHOTS / 'bug-auto-badge.png'))
         print('OK   бейдж 🐞: 3 = 2 задачи в работе + 1 новая жалоба')
 
-        # 2. Ошибка JS становится жалобой с пометкой [авто].
+        # 2. Ошибка JS при Play создаёт авто-жалобу с пометкой [авто].
         page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
             message: 'QA автоловля: тестовый сбой', filename: 'qa-app.js', lineno: 7 }))""")
-        page.wait_for_function("() => true")
-        page.wait_for_timeout(700)
-        assert len(posted) == 1, f'ожидали одну авто-жалобу, ушло {len(posted)}'
-        first = posted[0]
-        assert first.get('kind') == 'error', first.get('kind')
-        assert str(first.get('message', '')).startswith('[авто] js: '), first.get('message')
-        assert 'QA автоловля' in first.get('message', ''), 'текст ошибки потерялся'
-        print('OK   ошибка JS ушла жалобой с пометкой [авто] js')
+        page.wait_for_timeout(900)
+        assert len(posted) == 1, f'ошибка JS не создала авто-жалобу: {posted}'
+        assert posted[0].get('kind') == 'error', posted[0]
+        assert posted[0].get('message', '').startswith('[авто] js:'), posted[0].get('message')
+        sent = page.evaluate("""() => SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined')""")
+        assert sent == {'status': 'sent'}, sent
+        assert len(posted) == 2, posted
+        marks = page.evaluate("() => localStorage.getItem('samsval.bugReports.auto.v1')")
+        assert marks and marks != '{}', 'авто-жалоба не записала отпечаток: %r' % marks
+        print('OK   ошибка JS при Play создаёт авто-жалобу [авто], отпечаток записан')
 
-        # 3. Та же ошибка второй раз не отправляется (отпечаток 24 часа).
+        # 3. Повтор той же ошибки не создаёт вторую, другая ошибка — создаёт.
         page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
             message: 'QA автоловля: тестовый сбой', filename: 'qa-app.js', lineno: 7 }))""")
         page.wait_for_timeout(700)
-        assert len(posted) == 1, f'повтор той же ошибки отправился ещё раз: {len(posted)}'
-        print('OK   повтор той же ошибки не создаёт вторую жалобу')
-
-        # 4. Другая ошибка — новая жалоба.
+        assert len(posted) == 2, f'повтор той же ошибки создал вторую жалобу: {posted}'
         page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
             message: 'QA автоловля: другой сбой', filename: 'qa-app.js', lineno: 9 }))""")
-        page.wait_for_timeout(700)
-        assert len(posted) == 2, f'другая ошибка не отправилась: {len(posted)}'
-        print('OK   другая ошибка — отдельная жалоба')
+        page.wait_for_timeout(900)
+        assert len(posted) == 3, f'другая ошибка не создала жалобу: {posted}'
+        print('OK   повтор не дублируется, другая ошибка создаёт жалобу')
 
-        # 5. Запрос без ответа/5xx — жалоба, 4xx — нет.
+        # 4. Запрос 5xx создаёт жалобу, 404 — нет: отказ по правилам не сбой.
         page.evaluate("() => window.__wtLogRequest({method: 'GET', path: '/api/v1/qa', status: 500, ms: 12})")
-        page.wait_for_timeout(700)
-        assert len(posted) == 3, f'5xx не стал жалобой: {len(posted)}'
-        assert posted[2].get('message', '').startswith('[авто] net: GET /api/v1/qa → 500'), posted[2].get('message')
+        page.wait_for_timeout(900)
+        assert len(posted) == 4, f'5xx не создал авто-жалобу: {posted}'
+        assert posted[3].get('message', '').startswith('[авто] net:'), posted[3].get('message')
         page.evaluate("() => window.__wtLogRequest({method: 'GET', path: '/api/v1/qa4', status: 404, ms: 5})")
         page.wait_for_timeout(700)
-        assert len(posted) == 3, 'ответ 404 не должен становиться жалобой'
-        print('OK   5xx — жалоба, 404 — нет')
+        assert len(posted) == 4, f'404 создал авто-жалобу: {posted}'
+        print('OK   5xx создаёт авто-жалобу, 404 — нет')
 
-        # 6. Окно жалобы: у администратора есть «Жалобы» и она ведёт в админку.
+        # 5. Stop: сервер отвечает 503, авто-жалоба не уходит и не копится.
+        service['paused'] = True
+        page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
+            message: 'QA пауза: сбой при остановке', filename: 'qa-app.js', lineno: 11 }))""")
+        page.wait_for_timeout(900)
+        assert len(posted) == 4, f'на паузе ушла авто-жалоба: {posted}'
+        paused = page.evaluate("""() => SamosvalBugReport.autoReport('js', 'Uncaught TypeError: paused-case')""")
+        assert paused == {'status': 'not_sent', 'reason': 'bug-service-paused'}, paused
+        queue = page.evaluate("() => localStorage.getItem('samsval.bugReports.queue.v1')")
+        assert queue in (None, '[]'), 'на паузе авто-жалоба попала в очередь: %r' % queue
+        print('OK   Stop: авто-жалоба не уходит и не копится (bug-service-paused)')
+
+        # 6. Play: сбор снова работает.
+        service['paused'] = False
+        page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
+            message: 'QA после Play: новый сбой', filename: 'qa-app.js', lineno: 13 }))""")
+        page.wait_for_timeout(900)
+        assert len(posted) == 5, f'после Play авто-жалоба не ушла: {posted}'
+        print('OK   Play: автоматический сбор снова работает')
+
+        # 7. Окно жалобы: у администратора есть «Жалобы» и она ведёт в админку.
         page.click('#bugReportButton')
         page.wait_for_function("() => document.querySelector('.bug-report-dialog').open === true")
         assert page.locator('[data-bug-admin]').is_visible(), 'кнопка «Жалобы» не видна администратору'

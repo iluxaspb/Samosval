@@ -134,7 +134,7 @@ test('окно ошибки шлёт ту же жалобу с kind=error и б�
   assert.match(lineUi, /error-panel-send/, 'в окне ошибки есть кнопка «Отправить разработчику»');
   assert.match(lineUi, /Отправить разработчику/);
   assert.match(lineUi, /window\.sendBugReportFromError\(text\)/, 'нажатие зовёт модуль жалоб');
-  assert.match(lineUi, /sendBtn\.hidden = !allowed/, 'без права 🐞 кнопки нет');
+  assert.match(lineUi, /sendBtn\.hidden = pending \|\| \(!alreadySent && !allowed\)/, 'до результата нет CTA, после — только при праве либо подтверждённой отправке');
 });
 
 // Жалоба №12 (решение владельца 02.12.2026): окно «Сообщить об ошибке» должно
@@ -245,6 +245,146 @@ test('архив открывается отдельно, а возврат из
   assert.match(html, /Архив · 12/);
   assert.match(html, /data-dash-filter="all"/);
   assert.match(adminSource, /categoryFilter = 'all';[\s\S]*?function openDashboard/);
+});
+
+// Одобрено владельцем: дата закрытия — авторитетный признак архива. Запись с
+// archived_at не попадает ни в одну пользовательскую группу, даже если status
+// ещё живой (архив выставляется отдельно от смены статуса).
+test('сводка исключает запись с archived_at, даже если статус ещё живой', () => {
+  const split = admin.SamosvalBugAdmin.dashboardSplit([
+    { report_id: 'live', status: 'working' },
+    { report_id: 'archived-at', status: 'working', archived_at: 1700000000000 },
+    { report_id: 'archived-status', status: 'archived' }
+  ]);
+  const ids = list => (list || []).map(item => item.report_id).join(',');
+  assert.equal(ids(split.working), 'live', 'живая запись остаётся в работе');
+  for (const key of ['action', 'queue', 'working', 'done', 'other', 'noise']) {
+    assert.ok(!ids(split[key]).includes('archived-at'), 'archived_at не попадает в ' + key);
+  }
+});
+
+// Task 5 отдаёт авторитетные счётчики. Админка их не пересчитывает по
+// странице: чего сервер не сказал, того не выдумываем.
+test('четыре счётчика сводки берутся с сервера и не выдумываются', () => {
+  const full = admin.SamosvalBugAdmin.dashboardCounters(
+    { unique: 12, human: 9, auto: 3, new: 4 }, { total: 99 }, { new: 99 });
+  assert.equal(full.unique, 12, 'уникальные — из ответа, а не из stats');
+  assert.equal(full.human, 9);
+  assert.equal(full.auto, 3);
+  assert.equal(full.new, 4);
+  // Нет серверных counters — берём только реально известное.
+  const partial = admin.SamosvalBugAdmin.dashboardCounters(null, { total: 7 }, { new: 2 });
+  assert.equal(partial.unique, 7, 'всего уникальных = stats.total');
+  assert.equal(partial.new, 2, 'новые = counts.new');
+  assert.equal(partial.human, null, 'от людей не считается по странице');
+  assert.equal(partial.auto, null, 'авто не считается по странице');
+  // Task 5 кладёт human/auto в stats, quarantined — в counts: админка берёт их
+  // оттуда, а не считает по загруженной странице.
+  const serverStats = admin.SamosvalBugAdmin.dashboardCounters(null, { total: 5, human: 4, auto: 1 }, { new: 2 });
+  assert.equal(serverStats.unique, 5);
+  assert.equal(serverStats.human, 4);
+  assert.equal(serverStats.auto, 1);
+});
+
+test('сводка показывает четыре счётчика и отдельную полку шума', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([], { new: 2, archive: 0 }, { total: 5, archived: 0 }, {
+    counters: { unique: 5, human: 4, auto: 1, new: 2 },
+    quarantine: { count: 3 }
+  });
+  assert.match(html, /всего уникальных/);
+  assert.match(html, /от людей/);
+  assert.match(html, /авто/);
+  assert.match(html, /новые/);
+  assert.match(html, /Отсеяно \/ шум/);
+  assert.match(html, /bug-dash-noise/);
+  // Без серверных данных счётчики — «—», а не выдуманный ноль.
+  const unknown = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 0 });
+  assert.match(unknown, /bug-dash-counter is-unknown/);
+  assert.match(unknown, /нет данных от сервера/);
+});
+
+// Pause/Play: видимое состояние переключает только явный ответ сервера.
+test('Pause/Play не переключают состояние при ошибке или пустом ответе', () => {
+  const working = { paused: false, pausedAt: null, pausedBy: null, note: null, available: true };
+  const afterError = admin.SamosvalBugAdmin.serviceAfterResponse(working, { ok: false, error: { code: 'network' } });
+  assert.equal(afterError.paused, false, 'ошибка сети не включает паузу');
+  const afterEmpty = admin.SamosvalBugAdmin.serviceAfterResponse(working, { ok: true, state: {} });
+  assert.equal(afterEmpty.paused, false, 'пустой ответ не считается принятой командой');
+  const afterPause = admin.SamosvalBugAdmin.serviceAfterResponse(working, { ok: true, state: { paused: true } });
+  assert.equal(afterPause.paused, true, 'явное paused=true от сервера применяется');
+  assert.equal(afterPause.available, true);
+});
+
+test('Stop/Play видны только администратору и выключены, пока нет ответа', () => {
+  const paused = { paused: true, available: true, pausedAt: 0, pausedBy: 'u', note: null, pending: false };
+  const adminHtml = admin.SamosvalBugAdmin.serviceHtml(paused, { admin: true });
+  assert.match(adminHtml, /data-bug-service-play/);
+  assert.match(adminHtml, /Запустить/);
+  const userHtml = admin.SamosvalBugAdmin.serviceHtml(paused, { admin: false });
+  assert.doesNotMatch(userHtml, /data-bug-service-(pause|play)=/, 'не админу кнопок нет');
+  const pending = admin.SamosvalBugAdmin.serviceHtml(Object.assign({}, paused, { pending: true }), { admin: true });
+  assert.match(pending, /disabled/, 'пока ответа нет, кнопка не активна');
+  // Нет данных от сервера — честная строка без управления.
+  const unknown = admin.SamosvalBugAdmin.serviceHtml({ available: false, error: 'http-404' }, { admin: true });
+  assert.doesNotMatch(unknown, /data-bug-service-(pause|play)=/);
+  assert.match(unknown, /нет данных/);
+});
+
+// Task 5: повтор и причина/источник шума видны, возврат — только если сервер
+// сам назвал операцию. Придумывать серверное действие нельзя.
+test('карточка показывает повтор и шум, возврат — только по возможностям API', () => {
+  const repeat = admin.SamosvalBugAdmin.repeatInfo({ repeat_count: 3, last_seen: 0 });
+  assert.equal(repeat.count, 3);
+  assert.equal(admin.SamosvalBugAdmin.repeatInfo({ repeat_count: 1 }), null, 'одиночная запись без повтора');
+  const info = admin.SamosvalBugAdmin.quarantineInfo({
+    quarantine: { reason: 'пустое сообщение', source: 'auto', original_number: 4 }
+  });
+  assert.equal(info.reason, 'пустое сообщение');
+  assert.equal(info.source, 'auto');
+  assert.equal(info.original, 4);
+  assert.equal(info.restorable, false, 'без restore_type кнопку не рисуем');
+  const restorable = admin.SamosvalBugAdmin.quarantineInfo({
+    quarantine: { reason: 'x', restore_type: 'bug.quarantineRestore', restorable: true }
+  });
+  assert.equal(restorable.restorable, true);
+  assert.equal(restorable.restoreType, 'bug.quarantineRestore');
+  // Отсеянная запись не идёт по обычному пути действий.
+  assert.deepEqual([...admin.SamosvalBugAdmin.actionKinds({ status: 'new', quarantine: { reason: 'x' } }, null)], []);
+});
+
+// Выдача карантина Task 5: причина, источник и исходный текст видны, возврат —
+// только администратору, и число берётся из counts.quarantined сервера.
+test('полка шума: причина, источник, исходный текст и возврат только админу', () => {
+  const quarantine = {
+    counts: { quarantined: 1, recovered: 0 },
+    items: [{
+      reportId: 'q1', number: 4, state: 'quarantined', reason: 'пустое сообщение',
+      source: 'auto', originalMessage: '...', repeatCount: 2
+    }]
+  };
+  const adminHtml = admin.SamosvalBugAdmin.dashboardHtml([], { quarantined: 1 }, { total: 0, archived: 0 },
+    { quarantine: quarantine, admin: true });
+  assert.match(adminHtml, /Причина: пустое сообщение/);
+  assert.match(adminHtml, /Источник: автоловля/);
+  assert.match(adminHtml, /Повтор: 2 раз/);
+  assert.match(adminHtml, /data-bug-action="quarantineRestore"/, 'админ может вернуть запись');
+  assert.match(adminHtml, /data-bug-id="q1"/);
+  const userHtml = admin.SamosvalBugAdmin.dashboardHtml([], { quarantined: 1 }, { total: 0, archived: 0 },
+    { quarantine: quarantine, admin: false });
+  assert.doesNotMatch(userHtml, /quarantineRestore/, 'не админу возврата нет');
+  // Нет ни счётчика, ни списка — «—» и честная подпись, без выдуманного нуля.
+  const empty = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 0 });
+  assert.match(empty, /нет данных от сервера/);
+});
+
+test('сводка 393×852: счётчики и шум без горизонтального overflow', () => {
+  assert.match(css, /\.bug-dash-counters\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+    'две колонки на телефоне');
+  assert.match(css, /\.bug-dash-counter\s*\{[^}]*min-width:\s*0/, 'плитка не растягивает страницу');
+  assert.match(css, /\.bug-dash-noise__head\s*\{[^}]*flex-wrap:\s*wrap/, 'полка шума переносится');
+  assert.match(css, /\.bug-dash-noise__head\s*\{[^}]*min-height:\s*44px/, 'заголовок шума — цель 44 px');
+  assert.match(css, /\.bug-service__act\s*\{[^}]*min-height:\s*44px/, 'кнопка Stop/Play — цель 44 px');
+  assert.match(css, /\.bug-dash-block__head\s*\{[^}]*min-height:\s*44px/, 'заголовок секции — цель 44 px');
 });
 
 test('право 🐞: администратор всегда, остальным — по личной галочке', () => {
@@ -706,17 +846,56 @@ function autoSandbox(options = {}) {
     wtAuthUser: () => ({ getIdToken: async () => 'token' }),
     fetch: async (url, init) => {
       requests.push({ url, init });
-      return { ok: true, status: 200, json: async () => ({ number: requests.length }) };
+      if (options.networkFailure) throw new TypeError('offline');
+      if (options.permanentFailure) return { ok: false, status: 403, json: async () => ({ error: 'forbidden' }) };
+      // Stop в админке: сервер отвечает 503, автоматический сбор выключен.
+      if (options.paused) return { ok: false, status: 503, json: async () => ({ error: 'bug-service-paused' }) };
+      return { ok: true, status: 200, json: async () => ({ number: requests.length, duplicate: options.duplicate === true }) };
     }
   };
+  // Автосбор включён и подчиняется Play/Stop службы жалоб (решение владельца
+  // 04.12.2026): пока служба работает, ошибки уходят сами; на паузе сервер
+  // отвечает 503, и клиент ничего не отправляет и не копит.
   const module = loadModule(reportSource, sandbox);
   return { module, requests, store };
 }
 
-test('автоловля: первая ошибка уходит жалобой с пометкой [авто]', async () => {
+test('при выключенной автоотправке ручная отправка кнопкой работает как раньше', async () => {
   const { module, requests } = autoSandbox();
+  await module.SamosvalBugReport.sendErrorReport('Прибытие уже изменено другим оператором');
+  assert.equal(requests.length, 1, 'кнопка отправляет жалобу независимо от флага');
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.kind, 'error');
+  assert.match(body.message, /^Прибытие уже изменено/);
+});
+
+test('автосбор включён: пока служба работает, ошибка уходит жалобой', async () => {
+  const { module, requests } = autoSandbox();
+  const js = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(js.status, 'sent', 'при Play авто-жалоба отправляется');
+  const net = await module.SamosvalBugReport.autoReport('net', 'POST /api/v1/admin/settings → 500');
+  assert.equal(net.status, 'sent');
+  const modal = await module.SamosvalBugReport.autoReport('modal', 'техническая ошибка окна', { autoReport: true });
+  assert.equal(modal.status, 'sent');
+  assert.equal(requests.length, 3);
+  assert.match(reportSource, /const AUTO_REPORT_ENABLED = true;/, 'главный выключатель автосбора включён');
+});
+
+test('Stop: на паузе службы авто-жалоба не уходит, не копится и не долбит сервер', async () => {
+  const { module, requests } = autoSandbox({ paused: true });
+  const js = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(js.status, 'not_sent');
+  assert.equal(js.reason, 'bug-service-paused', 'причина отказа — пауза службы');
+  // Тот же сбой при Stop больше не повторяется: отпечаток остаётся, запрос один.
+  const again = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(again.status, 'already_sent', 'второй такой же сбой при паузе не отправляется');
+  assert.equal(requests.length, 1, 'второй такой же ошибки при паузе нет');
+});
+
+test('автоловля: первая ошибка уходит жалобой с пометкой [авто]', async () => {
+  const { module, requests } = autoSandbox({});
   const sent = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
-  assert.equal(sent, true, 'первая ошибка отправлена');
+  assert.equal(sent.status, 'sent', 'первая ошибка отправлена');
   assert.equal(requests.length, 1);
   const body = JSON.parse(requests[0].init.body);
   assert.equal(body.kind, 'error', 'авто-жалоба — ошибка, а не жалоба');
@@ -725,9 +904,9 @@ test('автоловля: первая ошибка уходит жалобой 
 });
 
 test('автоловля: тот же отпечаток не повторяется 24 часа', async () => {
-  const { module, requests } = autoSandbox();
-  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined'), true);
-  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined'), false,
+  const { module, requests } = autoSandbox({});
+  assert.equal((await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined')).status, 'sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined')).status, 'already_sent',
     'повтор той же ошибки не создаёт вторую жалобу');
   assert.equal(requests.length, 1, 'вторая жалоба не ушла');
   // Номер строки в тексте ошибки не делает её новой: отпечаток считается по
@@ -736,18 +915,30 @@ test('автоловля: тот же отпечаток не повторяет
   const b = await module.SamosvalBugReport.autoFingerprint('js', 'GET /api/v1/bugs?token=def456 → 500 · 77 мс');
   assert.equal(a, b, 'числа и токены в адресе не меняют отпечаток');
   // Другой текст — уже другая ошибка.
-  assert.equal(await module.SamosvalBugReport.autoReport('js', 'Uncaught RangeError: bad value'), true);
+  assert.equal((await module.SamosvalBugReport.autoReport('js', 'Uncaught RangeError: bad value')).status, 'sent');
+  assert.equal(requests.length, 2);
+});
+
+test('автоловля: постоянный отказ удаляет отпечаток для повторной попытки', async () => {
+  const { module, requests, store } = autoSandbox({ permanentFailure: true });
+  const first = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(first.status, 'not_sent');
+  assert.equal(JSON.parse(store.get('samsval.bugReports.auto.v1') || '{}')[await module.SamosvalBugReport.autoFingerprint('js', 'Uncaught TypeError: x is undefined')], undefined);
+  const second = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(second.status, 'not_sent');
   assert.equal(requests.length, 2);
 });
 
 test('автоловля: свои пометки [авто] не пересылаются', async () => {
-  const { module, requests } = autoSandbox();
-  assert.equal(await module.SamosvalBugReport.autoReport('modal', '[авто] js: Uncaught TypeError'), false);
-  assert.equal(requests.length, 0, 'петля «ошибка → жалоба → ошибка» не возникает');
+  const { module, requests } = autoSandbox({});
+  assert.equal((await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: [авто] internal')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('modal', 'обычная ошибка окна')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('modal', 'техническая ошибка окна', { autoReport: true })).status, 'sent');
+  assert.equal(requests.length, 1, 'пометка [авто] и обычное окно не создают отчёт, явный технический отчёт разрешён');
 });
 
 test('автоловля: не больше 8 жалоб за сессию', async () => {
-  const { module, requests } = autoSandbox();
+  const { module, requests } = autoSandbox({});
   const words = ['альфа', 'бета', 'гамма', 'дельта', 'epsilon', 'зета', 'ета', 'тета', 'йота', 'каппа'];
   for (const word of words) {
     await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: сбой ' + word);
@@ -757,18 +948,39 @@ test('автоловля: не больше 8 жалоб за сессию', asy
 
 test('автоловля: без права 🐞 и без сети молчит', async () => {
   const noRight = autoSandbox({ allowed: false });
-  assert.equal(await noRight.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x'), false);
+  assert.equal((await noRight.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x')).status, 'not_sent');
   assert.equal(noRight.requests.length, 0, 'без права сервер всё равно отказал бы');
 
   const offline = autoSandbox({ online: false });
-  assert.equal(await offline.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x'), false);
+  assert.equal((await offline.module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x')).status, 'not_sent');
   assert.equal(offline.requests.length, 0, 'без сети авто-жалоба не копится');
 });
 
-test('автоловля подключена к журналу, окнам ошибок и запросам', () => {
+test('автоловля принимает только JavaScript и сетевые сбои, не обычные предупреждения', async () => {
+  const { module, requests } = autoSandbox({});
+  assert.equal((await module.SamosvalBugReport.autoReport('warning', 'Обычное предупреждение')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('validation', 'Проверьте поле')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('net', 'POST /api/x → 403')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('net', 'POST /api/x → 409')).status, 'not_sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('net', 'POST /api/x → 500')).status, 'sent');
+  assert.equal((await module.SamosvalBugReport.autoReport('net', 'POST /api/x → нет ответа')).status, 'sent');
+  assert.equal(requests.length, 2);
+});
+
+test('результат автоотправки структурирован и дубль отличим от отказа', async () => {
+  const { module, requests } = autoSandbox({});
+  const first = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  const duplicate = await module.SamosvalBugReport.autoReport('js', 'Uncaught TypeError: x is undefined');
+  assert.equal(first.status, 'sent');
+  assert.equal(duplicate.status, 'already_sent');
+  assert.equal(requests.length, 1);
+});
+
+test('автоловля подключена к журналу, opt-in окну ошибки и запросам', () => {
   assert.match(configState, /window\.__wtAutoError\?\.\('net'/, 'запрос без ответа или 5xx — авто-жалоба');
   assert.match(configState, /window\.__wtAutoError\?\.\('js'/, 'исключение JS — авто-жалоба');
-  assert.match(lineUi, /window\.__wtAutoError\?\.\('modal'/, 'панель ошибки — авто-жалоба');
+  assert.match(lineUi, /opts\.autoReport === true/, 'окно ошибки отчитывается только по явному opt-in');
+  assert.match(lineUi, /window\.__wtAutoError\('modal', plain, \{ autoReport: true \}\)/, 'opt-in передаётся в модуль жалоб');
   assert.match(reportSource, /root\.__wtAutoError = /, 'единая точка входа для ядра');
   assert.match(reportSource, /AUTO_KEY = 'samsval\.bugReports\.auto\.v1'/, 'память отпечатков на телефоне');
   assert.match(reportSource, /AUTO_TTL = 24 \* 60 \* 60 \* 1000/, 'сутки на отпечаток');
@@ -854,6 +1066,19 @@ test('подтверждение плана: «План №7 добавлен»'
   assert.equal(sent({ number: 7 }, 'plan'), 'План №7 добавлен');
   assert.equal(sent({ number: 7, duplicate: true }, 'plan'), 'План №7 добавлен (такая уже есть)');
   assert.equal(sent({ number: 7 }, 'complaint'), 'Жалоба №7 отправлена', 'у жалобы подпись прежняя');
+});
+
+test('подтверждение: отсеянный шум не выдаётся за отправленную жалобу', () => {
+  const sandbox = loadModule(reportSource, {});
+  const sent = sandbox.SamosvalBugReport.sentText;
+  // D1: сервер пометил повтор (или первую отправку) карантином шума. Обещать
+  // «Жалоба отправлена» нельзя: в работу такой текст не попал.
+  const duplicate = sent({ number: 7, duplicate: true, quarantined: true, reason: 'empty' }, 'complaint');
+  assert.doesNotMatch(duplicate, /отправлена/);
+  assert.match(duplicate, /в работу не взято/);
+  const first = sent({ number: 8, quarantined: true, reason: 'junk' }, 'complaint');
+  assert.doesNotMatch(first, /отправлена/);
+  assert.match(first, /в работу не взято/);
 });
 
 test('план без сети ждёт в той же очереди и уходит планом', async () => {
