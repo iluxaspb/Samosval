@@ -103,6 +103,7 @@
   // туда же — иначе из сводки владелец попадал в старый список (жалоба №18).
   let planBack = 'list';
   const expanded = new Set();
+  let mobileDetailId = '';
   // Раскрытые пункты плана и свёрнутый хвост «сделано и убрано».
   const planOpen = new Set();
   let planDoneOpen = false;
@@ -1216,6 +1217,24 @@
       '<div class="bug-center-queues">' + chips + '</div>' +
       '<div class="bug-center-feed"><div class="bug-center-feed__head"><b>Обращения</b><span>' + list.length + '</span></div>' +
       (rows || '<div class="bug-dash-empty">Обращений пока нет</div>') + '</div></section>';
+  }
+
+  function mobileDetailHtml(report) {
+    const item = report && typeof report === 'object' ? report : {};
+    const id = reportIdOf(item);
+    const notes = Array.isArray(item.notes) ? item.notes : [];
+    const noteHtml = notes.length ? notes.map(note => '<li>' + esc(note.text || note.message || '') + '</li>').join('') : '<li>Событий пока нет</li>';
+    const action = String(item.status || 'new') === 'new'
+      ? '<button type="button" class="btn btn-primary" data-bug-action="analyze" data-bug-id="' + esc(id) + '">Взять в работу</button>' : '';
+    return '<section class="bug-mobile-detail" data-bug-mobile-detail>' +
+      '<div class="bug-mobile-detail__grab" aria-hidden="true"></div><button type="button" class="bug-mobile-detail__close" data-bug-mobile-close aria-label="Закрыть карточку">×</button>' +
+      '<header><b>№' + (Number(item.number) || '—') + '</b><span>' + esc(userStatus(item).label) + '</span></header>' +
+      '<div class="bug-mobile-detail__message">' + esc(item.message || 'Без описания') + '</div>' +
+      '<div class="bug-mobile-detail__meta">Автор: ' + esc(item.author_name || 'Не указан') + '</div>' +
+      '<div class="bug-mobile-detail__actions">' + action + '<button type="button" class="btn btn-secondary" data-bug-action="assign" data-bug-id="' + esc(id) + '">Назначить</button><button type="button" class="btn btn-secondary" data-bug-action="status" data-bug-id="' + esc(id) + '">Изменить статус</button></div>' +
+      '<section class="bug-mobile-detail__history"><b>История</b><ul>' + noteHtml + '</ul></section>' +
+      '<details class="bug-mobile-detail__engineering"><summary>Инженерная работа</summary><span>Проверка → анализ → OpenCode → выпуск</span></details>' +
+      '</section>';
   }
 
   // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
@@ -2351,6 +2370,7 @@
       planButtonHtml() +
       queueHtml(data.reports, { uid: root.currentUid }) +
       mobileCenterHtml(data.reports, data.counts, { uid: root.currentUid, now: Date.now() }) +
+      (mobileDetailId ? mobileDetailHtml(reportById(mobileDetailId)) : '') +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
@@ -2819,9 +2839,11 @@
         return;
       }
       if (target.closest('[data-bug-dashboard-back]')) { openDashboard(); return; }
+      if (target.closest('[data-bug-mobile-close]')) { mobileDetailId = ''; paint(); return; }
       const toggle = target.closest('[data-bug-toggle]');
       if (toggle) {
         const id = toggle.dataset.bugToggle;
+        if (view === 'dashboard') { mobileDetailId = id; paint(); return; }
         if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
         paint();
         return;
@@ -3094,6 +3116,7 @@
     queueHtml: queueHtml,
     fabCountersHtml: fabCountersHtml,
     mobileCenterHtml: mobileCenterHtml,
+    mobileDetailHtml: mobileDetailHtml,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

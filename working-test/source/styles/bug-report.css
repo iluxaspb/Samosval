@@ -192,6 +192,19 @@ body.tabel-open .bug-report-fab {
 .bug-center-feed__head span { color: var(--muted); font-size: 12px; }
 .bug-center-feed .bug-admin-item { border: 0; border-radius: 0; border-bottom: 1px solid var(--border); }
 .bug-center-feed .bug-admin-item:last-child { border-bottom: 0; }
+.bug-mobile-detail { position: fixed; z-index: 10080; left: 0; right: 0; bottom: 0; max-height: min(78dvh, 680px); display: flex; flex-direction: column; gap: 10px; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); border: 1px solid var(--border); border-bottom: 0; border-radius: 20px 20px 0 0; background: var(--card); color: var(--text); box-shadow: 0 -12px 30px rgba(0,0,0,.32); overflow: auto; }
+.bug-mobile-detail__grab { align-self: center; width: 42px; height: 4px; border-radius: 999px; background: var(--muted); opacity: .6; }
+.bug-mobile-detail__close { position: absolute; top: 10px; right: 12px; width: 38px; height: 38px; border: 0; border-radius: 50%; background: var(--bg); color: var(--text); font-size: 24px; line-height: 1; cursor: pointer; }
+.bug-mobile-detail header { display: flex; align-items: center; justify-content: space-between; padding-right: 42px; font-size: 17px; }
+.bug-mobile-detail header span { color: var(--primary); font-size: 12px; font-weight: 700; }
+.bug-mobile-detail__message { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.bug-mobile-detail__meta { color: var(--muted); font-size: 12px; }
+.bug-mobile-detail__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.bug-mobile-detail__actions .btn { min-height: 48px; border-radius: 12px; box-shadow: 0 3px 0 color-mix(in srgb, var(--border) 80%, black 20%); }
+.bug-mobile-detail__actions .btn:first-child { grid-column: 1 / -1; }
+.bug-mobile-detail__history { padding: 10px; border-radius: 12px; background: var(--bg); font-size: 12px; }
+.bug-mobile-detail__history ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.bug-mobile-detail__engineering { padding: 9px 10px; border-left: 3px solid var(--primary); background: var(--bg); font-size: 12px; }
 .bug-admin-worker { font-size: 12px; line-height: 1.35; color: var(--success); }
 .bug-admin-worker.is-down { color: var(--danger); }
 .bug-admin-note { font-size: 11px; line-height: 1.35; color: var(--muted); }
