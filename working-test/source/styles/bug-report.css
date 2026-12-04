@@ -650,7 +650,8 @@ body.tabel-open .bug-report-fab {
 .bug-dash-block.is-verified { border-color: var(--success); }
 .bug-dash-block.is-working { border-color: var(--primary); }
 .bug-dash-block.is-done { border-color: var(--success); }
-.bug-dash-block__head { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.bug-dash-block__bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bug-dash-block__head { flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 1px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .bug-dash-block__head:focus-visible, .bug-dash-row:focus-visible, .bug-dash-more:focus-visible, .bug-dashboard__list:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-dash-block__title { font-size: 12px; font-weight: 700; }
 .bug-dash-block__count { min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 12px; background: var(--card); color: var(--text); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -681,6 +682,51 @@ body.tabel-open .bug-report-fab {
 /* Четыре счётчика сводки: две колонки на телефоне, четыре на широком экране.
    minmax(0,1fr) не даёт числу или длинной подписи растянуть страницу. */
 .bug-dash-counters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+/* Жалоба №29 (04.12.2026): один компактный блок чисел вместо двух блоков
+   плиток. Чипы переносятся по строкам, число и подпись — в одну строку,
+   чтобы семь-десять значений занимали три-четыре строки, а не экран. */
+.bug-dash-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--card);
+}
+.bug-dash-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.bug-dash-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.bug-dash-chip b { color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bug-dash-chip.is-unknown b { color: var(--muted); }
+button.bug-dash-chip { cursor: pointer; }
+button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet); }
+.bug-dash-summary__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.bug-dash-summary__head h2 { margin: 0; font-size: 14px; line-height: 1.2; }
+.bug-dash-summary__total { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; color: var(--muted); font-size: 10px; }
+.bug-dash-summary__total b { color: var(--text); font-size: 20px; line-height: 1; font-variant-numeric: tabular-nums; }
+.bug-dash-links { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.bug-dash-links .bug-dashboard__list { min-height: 36px; padding: 4px 10px; font-size: 11px; }
+/* Жалоба №29: сводка стоит вплотную к блоку с тремя кнопками. Пустая строка
+   «нет связи» между ними не должна добавлять отступ. */
+.bug-pack + .bug-dashboard,
+.bug-pack + .bug-admin-bar + .bug-dashboard { margin-top: -6px; }
 .bug-dash-counter {
   min-width: 0;
   padding: 6px 8px;
@@ -767,15 +813,16 @@ body.tabel-open .bug-report-fab {
   cursor: pointer;
 }
 .bug-dash-select__box { display: none; }
-.bug-dash-block__select {
-  padding: 2px 8px 6px;
-}
+/* Жалоба №29 (04.12.2026): «все» стоит в строке заголовка секции. Цель нажатия
+   остаётся не меньше 44 px по высоте, но полосы на экране больше нет. */
 .bug-dash-select-all {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 44px;
-  font-size: 13px;
+  padding: 0 4px;
+  font-size: 11px;
   color: var(--muted);
   cursor: pointer;
 }
@@ -785,37 +832,34 @@ body.tabel-open .bug-report-fab {
   margin: 0;
   cursor: pointer;
 }
+/* Жалоба №29 (04.12.2026): панель выбора — одна строка на 393 px: счётчик,
+   три действия и «✕». Кнопки остаются целями 44 px, но текст мелкий, а
+   длинное «Принять и выпустить» сокращено до «Принять». */
 .bug-bulk {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
   background: var(--card);
   min-width: 0;
 }
-.bug-bulk__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.bug-bulk__count { font-size: 14px; font-weight: 600; }
-.bug-bulk__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-.bug-bulk__actions .btn {
+.bug-bulk__count { flex: 0 0 auto; align-self: center; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.bug-bulk .btn {
   min-height: 44px;
   min-width: 0;
   flex: 1 1 auto;
+  padding: 0 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.bug-bulk__clear { min-height: 44px; }
+.bug-bulk__clear { flex: 0 0 44px; min-width: 44px; padding: 0; }
+.bug-bulk__result { flex: 1 1 100%; }
 .bug-bulk__result {
   border-top: 1px solid var(--border);
   padding-top: 8px;
@@ -917,10 +961,32 @@ body.tabel-open .bug-report-fab {
   overflow-wrap: anywhere;
 }
 .bug-pack__release input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; }
-.bug-pack__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bug-pack__actions { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 6px; min-width: 0; }
 .bug-pack__run,
 .bug-pack__cancel { min-height: 44px; }
+/* Жалоба №29 (04.12.2026): три управления — одна строка. Запуск забирает
+   свободное место и не переносится, «Ход работы» и квадратик Play/Пауза
+   сохраняют свою ширину. */
+.bug-pack__run { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bug-pack__events { flex: 0 0 auto; min-height: 44px; padding-inline: 10px; }
+.bug-pack__pause {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1;
+}
+.bug-pack__service { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.bug-pack__service-text { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.bug-pack__hint { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
 .bug-pack__run:focus-visible,
+.bug-pack__events:focus-visible,
+.bug-pack__pause:focus-visible,
 .bug-pack__cancel:focus-visible,
 .bug-pack__release input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-pack .bug-admin-note.is-bad { color: var(--danger); }

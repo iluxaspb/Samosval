@@ -102,15 +102,30 @@ test('понятные причины отказа сервера перевод
 test('разметка: чекбоксы и «выбрать все» только в активных секциях', () => {
   const ready = { report_id: id('a'), number: 1, status: 'ready', message: 'готова', created_at: 1 };
   const released = { report_id: id('b'), number: 2, status: 'released', message: 'выпущена', created_at: 2 };
-  const html = admin.dashboardHtml([ready, released], { ready: 1, released: 1 }, { total: 2 }, { admin: true });
+  const html = admin.dashboardHtml([ready, released], { ready: 1, released: 1 }, { total: 2 },
+    { admin: true, selected: [id('a')] });
   assert.match(html, /data-bug-select="bug_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"/, 'у активной жалобы есть чекбокс');
   assert.doesNotMatch(html, /data-bug-select="bug_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"/, 'у выпущенной чекбокса нет');
   assert.match(html, /data-bug-select-all="action"/, 'выбрать все в секции решения');
   assert.doesNotMatch(html, /data-bug-select-all="done"/, 'в выпущенных глобального выбора нет');
-  assert.match(html, /Выбрано: 0/, 'счётчик выбранного виден');
-  assert.match(html, /Принять и выпустить/);
+  assert.match(html, /Выбрано: 1/, 'счётчик выбранного виден');
+  assert.match(html, /Принять/);
   assert.match(html, /Отклонить/);
   assert.match(html, /Вернуть/);
+});
+
+// Жалоба №29 (04.12.2026): панель выбора не должна висеть на экране без выбора
+// и занимать три строки. Появилась галочка — появилась одна компактная строка.
+test('панель выбора появляется только с выбором и стоит одной строкой', () => {
+  const ready = { report_id: id('a'), number: 1, status: 'ready', message: 'готова', created_at: 1 };
+  const idle = admin.dashboardHtml([ready], { ready: 1 }, { total: 1 }, { admin: true });
+  assert.doesNotMatch(idle, /data-bug-bulk/, 'без выбора панели нет');
+  const chosen = admin.dashboardHtml([ready], { ready: 1 }, { total: 1 },
+    { admin: true, selected: [id('a')] });
+  assert.match(chosen,
+    /class="bug-bulk"[^>]*>[\s\S]*?Выбрано: 1[\s\S]*?Принять[\s\S]*?Отклонить[\s\S]*?Вернуть[\s\S]*?data-bug-select-clear/,
+    'счётчик, три действия и снятие выбора — в одном блоке');
+  assert.doesNotMatch(chosen, /bug-bulk__head/, 'панель не делится на две строки-блока');
 });
 
 test('источник: единый массовый маршрут, блокировка кнопок и частичный результат', () => {
@@ -133,4 +148,16 @@ test('CSS: touch-цели и отсутствие горизонтального
   assert.match(css, /min-height:\s*44px/, 'кнопки/чекбоксы не меньше 44 px');
   assert.match(css, /flex-wrap:\s*wrap/, 'панель переносится, а не вылезает');
   assert.match(css, /min-width:\s*0/, 'длинный текст не растягивает строку');
+});
+
+// Жалоба №29 (04.12.2026): «выбрать все» переехал в строку заголовка секции.
+// Отдельная полоса под заголовком давала шесть лишних строк на экране.
+test('«выбрать все» стоит в строке заголовка секции, а не отдельной полосой', () => {
+  const ready = { report_id: id('a'), number: 1, status: 'ready', message: 'готова', created_at: 1 };
+  const html = admin.dashboardHtml([ready], { ready: 1 }, { total: 1 }, { admin: true });
+  assert.match(html,
+    /class="bug-dash-block__bar">\s*<button[^>]*data-dash-filter="ready"[\s\S]{0,400}?data-bug-select-all="action"/,
+    'заголовок и «все» — одна строка');
+  assert.doesNotMatch(html, /bug-dash-block__select/, 'отдельной полосы выбора нет');
+  assert.match(css, /\.bug-dash-block__bar\s*\{[^}]*display:\s*flex/, 'строка заголовка — flex');
 });

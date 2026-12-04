@@ -226,7 +226,10 @@ test('сводка показывает диагноз и снимает тех�
   assert.match(html, /Экран не открывается/);
   assert.doesNotMatch(html, /\[авто\]/);
   assert.match(html, /data-dash-report="auto"/);
-  assert.match(html, /Показать все/);
+  // Жалоба №29 (04.12.2026): «Показать все · N» дублировало число из заголовка
+  // секции. Полный список открывает сам заголовок — он и есть кнопка.
+  assert.match(html, /bug-dash-block__head[^>]*data-dash-filter="ready"/, 'заголовок секции открывает список');
+  assert.doesNotMatch(html, /Показать все/, 'повторяющейся ссылки «Показать все» нет');
 });
 
 test('сводка не выдаёт страницу API за полный список и даёт открыть полный набор', () => {
@@ -235,7 +238,8 @@ test('сводка не выдаёт страницу API за полный сп
   }));
   const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { new: 137, archive: 0 }, { total: 137, archived: 0 });
   assert.equal((html.match(/data-dash-report=/g) || []).length, 0, 'постраничные строки не выглядят как полный набор');
-  assert.match(html, /data-dash-filter="new"[^>]*>[\s\S]*?Показать все · 137/);
+  assert.match(html, /bug-dash-block__head[^>]*data-dash-filter="new"[\s\S]{0,400}?bug-dash-block__count">137</,
+    'точное число видно в заголовке секции');
   assert.match(adminSource, /limit=\x27 \+ requestLimit/);
   assert.match(adminSource, /const requestLimit = view === 'dashboard' \? 200 : 100/);
 });
@@ -287,12 +291,13 @@ test('четыре счётчика сводки берутся с сервер�
   assert.equal(serverStats.auto, 1);
 });
 
-test('сводка показывает четыре счётчика и отдельную полку шума', () => {
+test('сводка показывает счётчики в одном блоке и отдельную полку шума', () => {
   const html = admin.SamosvalBugAdmin.dashboardHtml([], { new: 2, archive: 0 }, { total: 5, archived: 0 }, {
     counters: { unique: 5, human: 4, auto: 1, new: 2 },
     quarantine: { count: 3 }
   });
-  assert.match(html, /всего уникальных/);
+  assert.match(html, /data-bug-summary/, 'числа — один блок');
+  assert.match(html, /всего/);
   assert.match(html, /от людей/);
   assert.match(html, /авто/);
   assert.match(html, /новые/);
@@ -300,7 +305,7 @@ test('сводка показывает четыре счётчика и отд�
   assert.match(html, /bug-dash-noise/);
   // Без серверных данных счётчики — «—», а не выдуманный ноль.
   const unknown = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 0 });
-  assert.match(unknown, /bug-dash-counter is-unknown/);
+  assert.match(unknown, /bug-dash-chip is-unknown/);
   assert.match(unknown, /нет данных от сервера/);
 });
 
@@ -1147,4 +1152,57 @@ test('стили карточки плана — на переменных те�
   assert.match(item[1], /var\(--/, 'цвета из темы');
   assert.doesNotMatch(css.slice(css.indexOf('.bug-plan-card')), /#[0-9a-fA-F]{3,6}/,
     'жёстких цветов в стилях плана нет — иначе светлая тема ломается');
+});
+
+
+// Жалоба №29 (04.12.2026): «всего / уникальных / от людей / авто / новые» сверху
+// и плитки статистики снизу дублировали друг друга, а ссылки «Все жалобы» и
+// «Архив» стояли отдельным блоком. Теперь одно компактное поле чисел и ссылок.
+test('сводка: один компактный блок чисел вместо двух и без повторов', () => {
+  const reports = [{ report_id: 'a', number: 5, status: 'ready', message: 'Кнопка' }];
+  const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { ready: 1, archive: 4, new: 2 },
+    { total: 9, archived: 4, working: 2, waiting: 1, published: 3, awaitingRelease: 1, confirmed: 6 },
+    { counters: { unique: 9, human: 7, auto: 2, new: 2 } });
+  assert.equal((html.match(/data-bug-summary/g) || []).length, 1, 'один блок чисел');
+  const start = html.indexOf('data-bug-summary');
+  const summary = html.slice(start, html.indexOf('bug-dashboard__grid', start));
+  for (const label of ['всего', 'от людей', 'авто', 'новые', 'в работе',
+    'ждут решения', 'выпущено', 'в архиве', 'План на будущее']) {
+    assert.match(summary, new RegExp(label), 'в сводке есть «' + label + '»');
+  }
+  assert.match(summary, /data-dash-list="1"/, 'полный список — в том же блоке');
+  assert.match(summary, /data-dash-filter="archive"/, 'архив — в том же блоке');
+  assert.doesNotMatch(html, /Показать все/, 'дублирующих ссылок «Показать все» нет');
+  assert.doesNotMatch(html, /bug-admin-stats/, 'второго блока плиток нет');
+});
+
+// Жалоба №29: «План на будущее» — такая же категория, как остальные. Отдельной
+// кнопки-бара над сводкой больше нет, счётчик живёт в категории.
+test('«План на будущее» — категория в сводке, а не отдельная кнопка', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 0 });
+  assert.match(html, /data-bug-category="plan"/, 'категория плана есть в сводке');
+  assert.match(html, /План на будущее/, 'подпись категории');
+  assert.doesNotMatch(adminSource, /function planButtonHtml/, 'отдельной кнопки-бара больше нет');
+  assert.doesNotMatch(adminSource, /planButtonHtml\(\)/, 'и она не рисуется');
+});
+
+// Жалоба №29: заголовок сводки и число «всего» — часть того же компактного
+// блока, а не отдельная шапка с повтором числа.
+test('сводка: заголовок и «всего» внутри одного блока чисел', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([], { new: 1 }, { total: 7, archived: 0 });
+  const start = html.indexOf('data-bug-summary');
+  const summary = html.slice(start, html.indexOf('bug-dashboard__grid', start));
+  assert.match(summary, /bug-dash-summary__head/, 'заголовок внутри блока');
+  assert.match(summary, /Сводка жалоб/, 'заголовок на месте');
+  assert.match(summary, /<b>7<\/b>всего/, 'число «всего» внутри блока');
+  assert.doesNotMatch(html, /bug-dashboard__overview/, 'отдельной шапки-дубля нет');
+});
+
+// Жалоба №29: плашка «Ждут выпуска» — напоминание, а не часть сводки чисел,
+// поэтому она идёт после блока чисел, а не между кнопками и сводкой.
+test('сводка: числа идут первыми, напоминание о выпуске — после них', () => {
+  const html = admin.SamosvalBugAdmin.dashboardHtml([], { ready: 1, released: 1 },
+    { total: 2, archived: 0, waiting: 1, awaitingRelease: 1 });
+  assert.ok(html.indexOf('data-bug-summary') < html.indexOf('bug-release-alert'),
+    'сводка чисел стоит вплотную к кнопкам запуска');
 });

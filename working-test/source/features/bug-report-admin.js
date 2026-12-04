@@ -347,22 +347,22 @@
   // Пока запрос идёт, кнопки заблокированы — второе нажатие не создаст вторую
   // операцию. «Повторить только отклонённые» появляется после частичного
   // ответа и шлёт новый id только по отказным жалобам.
-  function bulkBarHtml() {
-    const count = selected.size;
+  function bulkBarHtml(list) {
+    const ids = Array.isArray(list) ? list : [...selected];
+    const count = ids.length;
+    // Жалоба №29 (04.12.2026): панель нужна только когда есть выбор. Пустая
+    // панель занимала три строки и отодвигала список.
+    if (!count && !bulk.result) return '';
     const busy = bulk.pending ? ' disabled' : '';
     const idle = count ? '' : ' disabled';
     const retry = bulk.result ? retryIds(bulk.result) : [];
     return '<div class="bug-bulk" data-bug-bulk>' +
-      '<div class="bug-bulk__head">' +
       '<span class="bug-bulk__count" data-bug-bulk-count>Выбрано: ' + count + '</span>' +
-      '<button type="button" class="btn btn-secondary btn-small bug-bulk__clear" data-bug-select-clear="1"' + idle + busy + '>Снять выбор</button>' +
-      '</div>' +
-      '<div class="bug-bulk__actions">' +
-      '<button type="button" class="btn btn-primary btn-small bug-bulk__run" data-bug-bulk-run="release"' + idle + busy + '>Принять и выпустить</button>' +
+      '<button type="button" class="btn btn-primary btn-small bug-bulk__run" data-bug-bulk-run="release"' + idle + busy + '>Принять</button>' +
       '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="reject"' + idle + busy + '>Отклонить</button>' +
       '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="rework"' + idle + busy + '>Вернуть</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__clear" data-bug-select-clear="1"' + idle + busy + ' aria-label="Снять выбор">✕</button>' +
       (retry.length ? '<button type="button" class="btn btn-secondary btn-small bug-bulk__retry" data-bug-bulk-retry="1"' + busy + '>Повторить только отклонённые · ' + retry.length + '</button>' : '') +
-      '</div>' +
       (bulk.result ? bulkResultHtml(bulk.result) : '') +
       '</div>';
   }
@@ -414,6 +414,13 @@
     if (typeof document === 'undefined') return;
     const host = document.getElementById('bugAdminRoot');
     if (!host || typeof host.querySelector !== 'function') return;
+    // Жалоба №29 (04.12.2026): панель выбора появляется только с выбором.
+    // Пока её нет, первый же отмеченный чекбокс требует полной перерисовки —
+    // иначе обновлять было бы нечего.
+    if (!host.querySelector('[data-bug-bulk]')) {
+      if (selected.size) paint();
+      return;
+    }
     const count = selected.size;
     const countEl = host.querySelector('[data-bug-bulk-count]');
     if (countEl) countEl.textContent = 'Выбрано: ' + count;
@@ -606,19 +613,61 @@
   // Блок ручного запуска: сколько жалоб готово, галочка «сразу выпустить» и
   // одна кнопка. Пока идёт работа, кнопка и галочка недоступны: вторая сессия
   // в той же копии проекта только помешала бы.
-  function packHtmlFor(state, admin) {
+  // Текст состояния службы жалоб. Отдельной строкой, потому что он нужен и
+  // блоку запуска, и запасной строке без управления.
+  function serviceStateText(state) {
+    const s = state && typeof state === 'object' ? state : {};
+    if (s.available !== true || typeof s.paused !== 'boolean') {
+      return s.error === 'forbidden' ? 'Служба жалоб: нет доступа' : 'Служба жалоб: нет данных';
+    }
+    const when = s.pausedAt ? dateTime(s.pausedAt) : '';
+    const who = s.pausedBy ? ' · ' + String(s.pausedBy) : '';
+    const note = s.note ? ' · ' + String(s.note) : '';
+    return s.paused === true
+      ? 'Служба жалоб остановлена' + (when ? ' · ' + when : '') + who + note
+      : 'Служба жалоб работает';
+  }
+
+  // Квадратик Play/Пауза (жалоба №29, 04.12.2026): одно нажатие, подпись — в
+  // aria-label и title. Рядом с запуском работы он не должен занимать строку.
+  function serviceIconButton(state) {
+    const s = state && typeof state === 'object' ? state : {};
+    if (s.available !== true || typeof s.paused !== 'boolean') return '';
+    const paused = s.paused === true;
+    const label = paused ? 'Запустить службу жалоб' : 'Остановить службу жалоб';
+    return '<button type="button" class="btn btn-secondary btn-small bug-pack__pause"' +
+      (paused ? ' data-bug-service-play="1"' : ' data-bug-service-pause="1"') +
+      ' aria-label="' + label + '" title="' + label + '"' +
+      (s.pending ? ' disabled' : '') + '>' + (paused ? '▶' : '⏸') + '</button>';
+  }
+
+  function packHtmlFor(state, admin, extra) {
     const s = state && typeof state === 'object' ? state : {};
     if (admin !== true || s.available !== true) return '';
+    const opts = extra && typeof extra === 'object' ? extra : {};
+    const svc = opts.service && typeof opts.service === 'object' ? opts.service : null;
     const active = s.active;
     const ready = Number(s.ready) || 0;
     const busy = s.pending === true || Boolean(active);
     const status = packStatusText(s);
     const canStart = ready > 0 && !busy && s.paused !== true;
+    // Жалоба №29: «Остановить» и «Ход работы» стоят в одном ряду с запуском.
+    // Состояние службы — строкой выше, чтобы владелец видел, что именно
+    // переключает квадратик.
+    const serviceRow = svc
+      ? '<div class="bug-pack__service" data-bug-service data-bug-pack-service' +
+        ' data-bug-service-paused="' + (svc.paused === true ? '1' : '0') + '">' +
+        '<span class="bug-pack__service-text">' + esc(serviceStateText(svc)) + '</span>' +
+        (svc.pending ? '<span class="bug-pack__hint">переключаю…</span>' : '') +
+        (svc.stale ? '<span class="bug-pack__hint">статус не обновлён</span>' : '') +
+        '</div>'
+      : '';
     return '<div class="bug-pack" data-bug-pack>' +
       '<div class="bug-pack__head">' +
       '<span class="bug-pack__count" data-bug-pack-count>Готовы к работе: ' + ready + ' ' + reportsWord(ready) + '</span>' +
       (status ? '<span class="bug-pack__state" data-bug-pack-state>' + esc(status) + '</span>' : '') +
       '</div>' +
+      serviceRow +
       (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
       (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
       '<label class="bug-pack__release"><input type="checkbox" data-bug-pack-release="1"' +
@@ -626,7 +675,10 @@
       'Сразу выпустить в тестовую версию</label>' +
       '<div class="bug-pack__actions">' +
       '<button type="button" class="btn btn-primary btn-small bug-pack__run" data-bug-pack-start="1"' +
-      (canStart ? '' : ' disabled') + '>▶ Запустить в работу' + (ready ? ' · ' + ready : '') + '</button>' +
+      (canStart ? '' : ' disabled') + '>▶ Запустить работу' + (ready ? ' · ' + ready : '') + '</button>' +
+      (opts.events === false ? ''
+        : '<button type="button" class="btn btn-secondary btn-small bug-pack__events" data-bug-events-open="1">Ход работы</button>') +
+      (svc ? serviceIconButton(svc) : '') +
       (active && active.status === 'queued'
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
           (s.pending ? ' disabled' : '') + '>Отменить</button>'
@@ -637,7 +689,7 @@
   }
 
   function packHtml() {
-    return packHtmlFor(pack, isAdmin());
+    return packHtmlFor(pack, isAdmin(), { service: service });
   }
 
   // Отправка заявки: одно нажатие — одна заявка. Подтверждение говорит, будет
@@ -699,17 +751,11 @@
     const opts = options && typeof options === 'object' ? options : {};
     const admin = opts.admin === true;
     if (s.available !== true || typeof s.paused !== 'boolean') {
-      const text = s.error === 'forbidden' ? 'Служба жалоб: нет доступа' : 'Служба жалоб: нет данных';
       return '<div class="bug-admin-worker bug-service" data-bug-service>' +
-        '<span class="bug-service__state">' + esc(text) + '</span></div>';
+        '<span class="bug-service__state">' + esc(serviceStateText(s)) + '</span></div>';
     }
     const paused = s.paused === true;
-    const when = s.pausedAt ? dateTime(s.pausedAt) : '';
-    const who = s.pausedBy ? ' · ' + String(s.pausedBy) : '';
-    const note = s.note ? ' · ' + String(s.note) : '';
-    const text = paused
-      ? 'Служба жалоб остановлена' + (when ? ' · ' + when : '') + who + note
-      : 'Служба жалоб работает';
+    const text = serviceStateText(s);
     const button = !admin ? ''
       : paused
         ? '<button type="button" class="btn btn-quick btn-small bug-service__act" data-bug-service-play="1"' +
@@ -1891,27 +1937,26 @@
       (awaiting !== undefined ? statTile('Ждёт выпуска', awaiting) : '') +
       statTile('В архиве', stats.archived) +
       '</div>' +
-      ratingHtml('Кто нашёл', stats.authors, 'authors') +
+      ratingsHtml(stats);
+  }
+
+  // Два рейтинга: кто нашёл и кто довёл до выпуска. Отдельно от плиток, потому
+  // что это не числа сводки, а таблицы (жалоба №29: плитки слились с числами).
+  function ratingsHtml(stats) {
+    if (!stats || typeof stats !== 'object') return '';
+    return ratingHtml('Кто нашёл', stats.authors, 'authors') +
       ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
   }
 
-  // Шапка раздела: одна кнопка «Ход работы» рядом с фильтрами и тихая
+  // Шапка раздела: кнопка «Ход работы» (если её нет в блоке запуска) и тихая
   // пометка «нет связи» — она не перекрывает список и не мешает читать.
-  function barHtml() {
+  function barHtml(options) {
+    const opts = options && typeof options === 'object' ? options : {};
     return '<div class="bug-admin-bar">' +
-      '<button type="button" class="btn btn-secondary btn-small" data-bug-events-open="1">Ход работы</button>' +
+      (opts.events === false ? ''
+        : '<button type="button" class="btn btn-secondary btn-small" data-bug-events-open="1">Ход работы</button>') +
       '<span class="bug-admin-offline" data-bug-offline' + (offline ? '' : ' hidden') + '>нет связи</span>' +
       '</div>';
-  }
-
-  // План на будущее был доступен только в старом списке — из сводки до него
-  // было не добраться (жалоба №18). Одна кнопка в едином центре.
-  function planButtonHtml() {
-    const live = (Number(plan.counts.planned) || 0) + (Number(plan.counts.working) || 0);
-    return '<div class="bug-admin-bar">' +
-      '<button type="button" class="btn btn-secondary btn-small" data-bug-category="plan"' +
-      ' data-bug-plan-open="dashboard">' +
-      '💡 План на будущее · ' + live + '</button></div>';
   }
 
   function dashboardRow(report, selectable) {
@@ -1955,6 +2000,50 @@
       counterTile('авто', counters.auto) +
       counterTile('новые', counters.new) +
       '</div>';
+  }
+
+  // Жалоба №29 (04.12.2026): сверху был блок «всего уникальных / от людей /
+  // авто / новые», внизу — семь плиток статистики и ещё блок ссылок. Владелец
+  // читал одни и те же числа трижды. Теперь одно компактное поле чисел и
+  // ссылок: плитки-«чипы» переносятся по строкам, но это один блок.
+  function summaryChip(label, value, extra) {
+    const known = value !== null && value !== undefined;
+    return '<span class="bug-dash-chip' + (known ? '' : ' is-unknown') + (extra || '') + '">' +
+      '<b>' + (known ? Number(value) : '—') + '</b>' + esc(label) + '</span>';
+  }
+
+  function summaryHtml(counters, stats, counts, planState, total) {
+    const c = counters && typeof counters === 'object' ? counters : {};
+    const s = stats && typeof stats === 'object' ? stats : {};
+    const n = counts && typeof counts === 'object' ? counts : {};
+    const published = s.published !== undefined ? s.published : s.released;
+    const planCounts = planState && planState.counts && typeof planState.counts === 'object'
+      ? planState.counts : {};
+    const planLive = (Number(planCounts.planned) || 0) + (Number(planCounts.working) || 0);
+    const archived = firstCount(s.archived, n.archive);
+    return '<div class="bug-dash-summary" data-bug-summary>' +
+      '<div class="bug-dash-summary__head"><h2>Сводка жалоб</h2>' +
+      '<span class="bug-dash-summary__total"><b>' + (total === null || total === undefined ? '—' : Number(total)) +
+      '</b>всего</span></div>' +
+      '<div class="bug-dash-chips" aria-label="Счётчики жалоб">' +
+      summaryChip('уникальных', c.unique) +
+      summaryChip('от людей', c.human) +
+      summaryChip('авто', c.auto) +
+      summaryChip('новые', c.new) +
+      '<button type="button" class="bug-dash-chip is-plan" data-bug-category="plan"' +
+      ' data-bug-plan-open="dashboard" title="Пожелания на будущее: один растущий список">' +
+      '<b>' + planLive + '</b>План на будущее</button>' +
+      summaryChip('в работе', s.working) +
+      summaryChip('ждут решения', s.waiting) +
+      summaryChip('выпущено', published) +
+      summaryChip('ждёт выпуска', s.awaitingRelease) +
+      summaryChip('в архиве', archived) +
+      '</div>' +
+      '<div class="bug-dash-links">' +
+      '<button type="button" class="bug-dashboard__list" data-dash-list="1">Все жалобы и фильтры</button>' +
+      '<button type="button" class="bug-dashboard__list" data-dash-filter="archive">Архив · ' +
+      (archived === null ? '—' : archived) + '</button>' +
+      '</div></div>';
   }
 
   // Отдельная полка шума/карантина. Не сливается с «другими открытыми»: это
@@ -2094,17 +2183,21 @@
       const ids = items.map(reportIdOf).filter(Boolean);
       const allOn = selectable && ids.length > 0 && ids.every(id => selected.has(id));
       const selectAll = selectable
-        ? '<div class="bug-dash-block__select"><label class="bug-dash-select-all">' +
+        ? '<label class="bug-dash-select-all">' +
           '<input type="checkbox" data-bug-select-all="' + key + '"' + (allOn ? ' checked' : '') +
-          ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>Выбрать все</span></label></div>'
+          ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>все</span></label>'
         : '';
+      // Жалоба №29 (04.12.2026): «выбрать все» стоит в строке заголовка секции,
+      // а не отдельной строкой: шесть секций давали шесть лишних полос.
       return '<section class="bug-dash-block is-' + key + '">' +
+        '<div class="bug-dash-block__bar">' +
         '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
         '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
         selectAll +
+        '</div>' +
         (rows ? '<div class="bug-dash-block__rows">' + rows + '</div>'
           : '<div class="bug-dash-empty">' + (info.value ? 'Жалобы загрузятся в полном списке' : 'Здесь пока пусто') + '</div>') +
-        (info.value ? '<button type="button" class="bug-dash-more" data-dash-filter="' + status + '">Показать все · ' + info.value + '</button>' : '') + '</section>';
+        '</section>';
     }).join('');
     const active = stats && Number.isFinite(Number(stats.total))
       ? Math.max(0, Number(stats.total) - archivedCount)
@@ -2114,27 +2207,25 @@
     const activeKnown = Boolean(stats && Number.isFinite(Number(stats.total))) ||
       Boolean(counts && Object.keys(counts).length);
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
+      // Жалоба №29 (04.12.2026): заголовок, число «всего» и все счётчики — один
+      // компактный блок. Раньше это были три блока (шапка с большим числом,
+      // плитки статистики, ссылки) с повторяющимися числами.
+      summaryHtml(counters, stats, counts, opts.plan || plan, total) +
       releaseAlertHtml(stats, counts, groups, opts.admin) +
-      '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
-      '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
       liveHtml(opts.events) +
       (activeKnown && active === 0
         ? '<div class="bug-dash-clear" role="status"><b>Все жалобы обработаны</b>' +
           '<span>0 текущих · выполненные заявки в архиве</span></div>'
         : '') +
-      countersHtml(counters) +
-      (opts.admin === true ? bulkBarHtml() : '') +
+      (opts.admin === true ? bulkBarHtml(opts.selected) : '') +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
       // Итерации и статистика жили только в старом списке: владелец видел две
       // разные картины. Теперь это часть единой сводки (жалоба №18).
       (opts.batches ? batchesHtml(opts.batches, opts.pending) : '') +
-      statsHtml(stats) +
+      ratingsHtml(stats) +
       noiseHtml(noise, opts.quarantine && opts.quarantine.items, opts.admin) +
       '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
-      '<div class="bug-dashboard__actions">' +
-      '<button type="button" class="bug-dashboard__list" data-dash-list="1">Все жалобы и фильтры</button>' +
-      '<button type="button" class="bug-dashboard__list" data-dash-filter="archive">Архив · ' + archivedCount + '</button>' +
-      '</div></section>' +
+      '</section>' +
       (opts.admin === true && bulk.reasonOpen ? bulkReasonHtml() : '');
   }
 
@@ -2246,18 +2337,22 @@
     const host = document.getElementById('bugAdminRoot');
     if (!host || view !== 'dashboard') return;
     const worker = workerLine(data.worker);
+    // Жалоба №29 (04.12.2026): запуск, «Ход работы» и квадратик Play/Пауза —
+    // один блок. Без блока запуска (не админ или сервер не умеет заявки)
+    // остаются прежняя строка службы и отдельная кнопка «Ход работы».
+    const packBlock = packHtml();
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
-      serviceHtml(service, { admin: isAdmin() }) +
-      packHtml() +
-      barHtml() +
-      planButtonHtml() +
+      (packBlock || serviceHtml(service, { admin: isAdmin() })) +
+      barHtml({ events: !packBlock }) +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
         events: data.events,
         batches: data.batches,
         pending: data.pending,
+        plan: plan,
+        selected: [...selected],
         admin: isAdmin()
       }) + '</div>';
     bind(host);
@@ -2274,11 +2369,12 @@
     if (view !== 'list') return;
     const worker = workerLine(data.worker);
     const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
+    const packBlock = packHtml();
     host.innerHTML = '<div class="bug-admin">' +
       '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
-      barHtml() +
-      packHtml() +
+      (packBlock || serviceHtml(service, { admin: isAdmin() })) +
+      barHtml({ events: !packBlock }) +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
       batchesHtml(data.batches, data.pending) +

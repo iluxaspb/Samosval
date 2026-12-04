@@ -363,13 +363,17 @@ def main():
         assert 'Сводка жалоб' in dash, dash[:400]
         assert 'Проверка работает' in dash, 'нет состояния службы проверки: ' + dash[:400]
         assert 'Служба жалоб работает' in dash, 'нет состояния службы жалоб: ' + dash[:400]
-        counters = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-counter'))
-          .map(e => [e.querySelector('b').textContent.trim(), e.querySelector('span').textContent.trim()])""")
-        assert counters == [['6', 'всего уникальных'], ['4', 'от людей'], ['2', 'авто'], ['2', 'новые']], counters
+        # Жалоба №29 (04.12.2026): числа сводки — один компактный блок чипов.
+        counters = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-chips .bug-dash-chip'))
+          .map(e => [e.querySelector('b').textContent.trim(), e.lastChild.textContent.trim()])""")
+        assert counters[:4] == [['6', 'уникальных'], ['4', 'от людей'], ['2', 'авто'], ['2', 'новые']], counters
         sections = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-block__head'))
           .map(e => [e.querySelector('.bug-dash-block__title').textContent.trim(),
                      e.querySelector('.bug-dash-block__count').textContent.trim()])""")
-        assert sections == [['Нужно ваше решение', '1'], ['Ждут разбора', '2'], ['В работе', '1'],
+        # «Проверено — можно запустить» — отдельная секция с 1.17.57 (жалобы
+        # №23–26): проверенная жалоба это готовая работа, а не разбор.
+        assert sections == [['Нужно ваше решение', '1'], ['Ждут разбора', '2'],
+                            ['Проверено — можно запустить', '0'], ['В работе', '1'],
                             ['Ждут выпуска', '1'], ['Другие открытые', '0']], sections
         noise = page.evaluate("""() => {
           const box = document.querySelector('.bug-dash-noise');
@@ -378,7 +382,9 @@ def main():
         }""")
         assert noise == {'count': '1', 'known': '1'}, noise
         assert 'В работе сейчас: 5' in dash, 'нет строки «в работе сейчас»: ' + dash[-300:]
-        assert 'Выбрано: 0' in dash, 'нет панели массовых решений'
+        # Жалоба №29 (04.12.2026): пустой панели выбора на экране нет — она
+        # появляется только когда отмечена хоть одна жалоба (ниже, шаг 10).
+        assert page.locator('[data-bug-bulk]').count() == 0, 'пустая панель выбора висит на экране'
         # Жалоба №17 (04.12.2026): ждущие выпуска видны сверху сводки, с одной
         # кнопкой выпуска. Жалоба №18: итерации, план и статистика — тоже здесь.
         alert = page.locator('.bug-release-alert')
@@ -387,11 +393,12 @@ def main():
         assert 'Ждут выпуска: 2' in alert_text, alert_text
         assert alert.locator('[data-bug-release-all]').count() == 1, 'нет кнопки «Выпустить»'
         assert 'Выпустить · 1' in alert_text, alert_text
-        assert page.locator('.bug-admin-stats').count() == 1, 'статистика не видна в сводке'
+        assert page.locator('[data-bug-summary]').count() == 1, 'числа сводки — один блок'
+        assert page.locator('.bug-dash-chips .bug-dash-chip').count() >= 9, 'все счётчики в одном блоке'
         assert page.locator('[data-bug-category="plan"]').count() == 1, 'план недоступен из сводки'
         page.screenshot(path=str(SHOTS / 'bug-dashboard-summary.png'), full_page=True)
-        print('OK   сводка: счётчики 6/4/2/2, секции 1/2/1/1/0, шум 1, «в работе сейчас: 5», '
-              'плашка «Ждут выпуска: 2» с кнопкой')
+        print('OK   сводка: счётчики 6/4/2/2 в одном блоке, секции 1/2/0/1/1/0, шум 1, '
+              '«в работе сейчас: 5», плашка «Ждут выпуска: 2» с кнопкой')
 
         # 5.0. Жалоба №18 (04.12.2026): «План на будущее» открывается прямо из
         # сводки, и возврат ведёт обратно в неё же, а не в старый список.

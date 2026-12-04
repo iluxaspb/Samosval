@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.57'
+REQUIRED_VERSION = '1.17.61'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -566,6 +566,11 @@ ALLOWED_NEW_FILES = {
     # Проверка счётчиков на настоящей базе: «Выпущено» — только подтверждённые
     # публикации, запрос выпуска считается отдельно.
     'server/tests/bug-store-events.test.mjs',
+    # 1.17.61 (жалоба №29, 04.12.2026): компактная админка жалоб. Браузерная
+    # проверка собранной страницы 393×852: три управления в одну строку, сводка
+    # вплотную к блоку запуска, один блок чисел без повторов, «План на будущее»
+    # категорией, панель выбора только при выборе и одной строкой.
+    'tests/global/bug-admin-layout-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

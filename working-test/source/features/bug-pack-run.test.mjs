@@ -41,7 +41,7 @@ test('блок запуска скрыт не админу и без ответ�
 test('блок показывает число готовых и кнопку с этим числом', () => {
   const html = admin.packHtml(state({ ready: 4 }), true);
   assert.match(html, /Готовы к работе: 4/);
-  assert.match(html, /Запустить в работу · 4/);
+  assert.match(html, /Запустить работу · 4/);
   assert.match(html, /data-bug-pack-start="1"/);
 });
 
@@ -112,4 +112,37 @@ test('стили блока: пальцем нажимается, тёмная �
   assert.match(css, /\.bug-pack__release\s*\{[^}]*min-height: 44px/);
   assert.match(css, /\.bug-pack__run,[\s\S]*?min-height: 44px/);
   assert.match(css, /\.bug-pack\s*\{[^}]*var\(--card\)/);
+});
+
+// Жалоба №29 (04.12.2026): «Остановить» — квадратик play/пауза, а «Ход работы»
+// стоит рядом с запуском. Все три управления — одна строка, а состояние службы
+// живёт в том же блоке: иначе владелец видел их в трёх разных местах.
+test('блок запуска: запуск, ход работы и квадратик паузы в одной строке', () => {
+  const html = admin.packHtml(state(), true,
+    { service: { available: true, paused: false, pending: false } });
+  const row = html.slice(html.indexOf('bug-pack__actions'));
+  assert.match(row, /data-bug-pack-start="1"/, 'первая — запуск работы');
+  assert.match(row, /data-bug-events-open="1"/, 'вторая — ход работы');
+  assert.match(row, /data-bug-service-pause="1"/, 'третья — квадратик паузы');
+  assert.ok(row.indexOf('data-bug-pack-start') < row.indexOf('data-bug-events-open'),
+    'порядок: запуск, ход работы, пауза');
+  assert.ok(row.indexOf('data-bug-events-open') < row.indexOf('data-bug-service-pause'),
+    'пауза последняя');
+  assert.match(row, /▶ Запустить работу/, 'подпись запуска по-русски');
+  assert.match(html, /Служба жалоб работает/, 'состояние службы в том же блоке');
+});
+
+test('квадратик паузы: на паузе становится Play, без данных службы не рисуется', () => {
+  const paused = admin.packHtml(state({ paused: true }), true,
+    { service: { available: true, paused: true, pending: false } });
+  assert.match(paused, /data-bug-service-play="1"/, 'на паузе — Play');
+  assert.doesNotMatch(paused, /data-bug-service-pause="1"/);
+  const unknown = admin.packHtml(state(), true, { service: { available: false } });
+  assert.doesNotMatch(unknown, /data-bug-service-(pause|play)=/, 'без данных службы кнопки нет');
+});
+
+test('CSS: три управления в строку, квадратик — цель 44×44 px', () => {
+  assert.match(css, /\.bug-pack__actions\s*\{[^}]*flex-wrap:\s*nowrap/, 'кнопки не разъезжаются по строкам');
+  assert.match(css, /\.bug-pack__pause\s*\{[^}]*width:\s*44px/, 'квадратик шириной 44 px');
+  assert.match(css, /\.bug-pack__pause\s*\{[^}]*height:\s*44px/, 'квадратик высотой 44 px');
 });
