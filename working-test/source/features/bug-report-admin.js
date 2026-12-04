@@ -1224,14 +1224,17 @@
     const id = reportIdOf(item);
     const notes = Array.isArray(item.notes) ? item.notes : [];
     const noteHtml = notes.length ? notes.map(note => '<li>' + esc(note.text || note.message || '') + '</li>').join('') : '<li>Событий пока нет</li>';
-    const action = String(item.status || 'new') === 'new'
-      ? '<button type="button" class="btn btn-primary" data-bug-action="analyze" data-bug-id="' + esc(id) + '">Взять в работу</button>' : '';
+    const kinds = actionKinds(item, groupOf(item));
+    const labels = { analyze: 'На анализ', launch: 'Запустить в OpenCode', release: 'Выпустить', rework: 'Вернуть на доработку', comment: 'Добавить комментарий', done: 'Закрыть как сделано', cancel: 'Отменить жалобу' };
+    const actionButtons = kinds.filter(kind => labels[kind]).map(kind =>
+      '<button type="button" class="btn ' + (['analyze', 'launch', 'release'].includes(kind) ? 'btn-primary' : 'btn-secondary') + '" data-bug-action="' + kind + '" data-bug-id="' + esc(id) + '">' + labels[kind] + '</button>'
+    ).join('');
     return '<section class="bug-mobile-detail" data-bug-mobile-detail>' +
       '<div class="bug-mobile-detail__grab" aria-hidden="true"></div><button type="button" class="bug-mobile-detail__close" data-bug-mobile-close aria-label="Закрыть карточку">×</button>' +
       '<header><b>№' + (Number(item.number) || '—') + '</b><span>' + esc(userStatus(item).label) + '</span></header>' +
       '<div class="bug-mobile-detail__message">' + esc(item.message || 'Без описания') + '</div>' +
       '<div class="bug-mobile-detail__meta">Автор: ' + esc(item.author_name || 'Не указан') + '</div>' +
-      '<div class="bug-mobile-detail__actions">' + action + '<button type="button" class="btn btn-secondary" data-bug-action="assign" data-bug-id="' + esc(id) + '">Назначить</button><button type="button" class="btn btn-secondary" data-bug-action="status" data-bug-id="' + esc(id) + '">Изменить статус</button></div>' +
+      '<div class="bug-mobile-detail__actions">' + actionButtons + '</div>' +
       '<section class="bug-mobile-detail__history"><b>История</b><ul>' + noteHtml + '</ul></section>' +
       '<details class="bug-mobile-detail__engineering"><summary>Инженерная работа</summary><span>Проверка → анализ → OpenCode → выпуск</span></details>' +
       '</section>';

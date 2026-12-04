@@ -284,9 +284,9 @@ test('мобильный центр показывает пять рабочих
 
 test('мобильная карточка содержит рабочие действия и историю', () => {
   const html = admin.mobileDetailHtml({number: 7, status: 'new', message: 'Не сохраняется рейс', author_name: 'Иван', notes: [{text: 'Проверить на линии'}]});
-  assert.match(html, /Взять в работу/);
-  assert.match(html, /Назначить/);
-  assert.match(html, /Изменить статус/);
+  assert.match(html, /На анализ/);
+  assert.doesNotMatch(html, /Назначить/);
+  assert.doesNotMatch(html, /Изменить статус/);
   assert.match(html, /История/);
   assert.match(html, /Проверить на линии/);
 });
