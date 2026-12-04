@@ -24,6 +24,7 @@ import path from 'node:path';
 import {
   createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
   reportBrief, parseCandidate, closeReadyReports, readRelease,
+  publishTask, publishDecision, finishWork, failReport, liveRelease, closeReleasedRequests,
   NO_QUESTIONS, RESULT_FORMAT,
 } from './bug-work.mjs';
 import {readConnection, loadPg} from './bug-batch.mjs';
@@ -148,7 +149,21 @@ async function closeRun(pool, workspace, run, status, note) {
 // выпуске дополнительно закрываются прочие готовые жалобы — сборка одна на
 // всю копию, отдельно одну жалобу выпустить нельзя.
 async function writePackResult(pool, workspace, reports, candidate, {release}) {
-  const plan = finishPlan(candidate, {release});
+  let plan = finishPlan(candidate, {release});
+  // Подтверждение агента проверяем живым каналом: «published:true» в ответе
+  // ещё не значит, что сборка вышла (жалоба №11, 04.12.2026). Не совпало —
+  // жалобы честно остаются «готово, ждёт выпуска» с причиной.
+  if (plan.published) {
+    const releaseInfo = readRelease();
+    const live = await liveRelease({
+      version: releaseInfo.version || candidate?.version || null,
+      build: releaseInfo.build || candidate?.build || null,
+    });
+    if (!live.ok) {
+      plan = finishPlan({...(candidate || {}), published: false}, {release});
+      plan.note = `выпуск не подтверждён живой сверкой: ${live.reason}`.slice(0, 300);
+    }
+  }
   const at = new Date().toISOString();
   const ids = reports.map(report => report.report_id);
   await pool.query(
@@ -182,15 +197,204 @@ async function writePackResult(pool, workspace, reports, candidate, {release}) {
       build: releaseInfo.build || candidate?.build || null,
       at,
     });
+    // Жалобы, по которым владелец уже нажимал «Выпустить», тоже исполнены этой
+    // публикацией: сборка одна на копию (жалоба №11).
+    await closeReleasedRequests(pool, workspace, {
+      version: releaseInfo.version || candidate?.version || null,
+      build: releaseInfo.build || candidate?.build || null,
+      at,
+    });
   }
   return {...plan, closed};
+}
+
+// ───────────────────── выпуск по кнопке «Выпустить» ─────────────────────
+
+// Запрос выпуска ждёт исполнения: владелец нажал «Выпустить», но публикация
+// ещё не подтверждена. Раньше такие запросы исполняла служба samosval-bug-work,
+// у которой выключен таймер, — и нажатие оставалось без последствий навсегда
+// (жалоба №11, 04.12.2026). Теперь их берёт работающая служба пачек.
+// Упавший выпуск сами не повторяем: это дорогая сессия, повтор ставит владелец
+// кнопкой «Повторить выпуск».
+export function publishRequestDue(report) {
+  const publish = report && report.decision && typeof report.decision === 'object' ? report.decision.publish : null;
+  if (!publish || typeof publish !== 'object') return false;
+  if (publish.requested !== true || publish.done === true) return false;
+  return publish.state !== 'failed';
+}
+
+async function readPublishRequest(pool, workspace) {
+  try {
+    const {rows} = await pool.query(
+      `SELECT b.report_id, b.status, b.message, b.expected, b.notes, b.tech, b.version, b.build,
+              b.diagnosis, b.candidate, b.decision, b.work_state, b.work_session_id,
+              (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+                 AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+         FROM bug_reports b
+        WHERE b.workspace_id=$1 AND b.status='released' AND b.archived_at IS NULL
+          AND b.kind<>'plan' AND b.quarantined_at IS NULL
+          AND (b.decision->'publish'->>'requested')='true'
+          AND coalesce(b.decision->'publish'->>'done','false')<>'true'
+          AND coalesce(b.decision->'publish'->>'state','')<>'failed'
+        ORDER BY b.updated_at
+        LIMIT 1`,
+      [workspace],
+    );
+    return rows[0] || null;
+  } catch (error) {
+    // Нет таблицы — запросов нет: отставшая миграция не должна ронять таймер.
+    if (error?.code === '42P01') return null;
+    throw error;
+  }
+}
+
+// Заголовок сессии выпуска: по нему владелец находит её в списке сессий.
+export function publishTitle(number, at = new Date()) {
+  const time = at.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit', hour12: false});
+  return `Выпуск по жалобе №${number} — ${time}`;
+}
+
+// Слот задачи занимает именно выпуск: публикация правит ту же рабочую копию,
+// что и пачка, поэтому две сессии одновременно не запускаются.
+async function startPublish(pool, workspace, report, {dry = DRY, api = null} = {}) {
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) {
+    log(`выпуск по жалобе №${report.number}: служба на паузе, запуск ждёт Play`);
+    return {state: 'paused', reportId: report.report_id};
+  }
+  const lease = await readTaskLease(pool, workspace);
+  if (isLeaseActive(lease)) {
+    log(`выпуск по жалобе №${report.number}: слот занят (${lease.state}), жду`);
+    return {state: 'busy', reportId: report.report_id};
+  }
+  if (dry) {
+    log(`[dry] поднял бы сессию выпуска по жалобе №${report.number}`);
+    return {state: 'would-start-publish', reportId: report.report_id};
+  }
+  const claim = await claimTask(pool, workspace, {
+    taskKey: `publish:${report.report_id}`,
+    kind: 'publish',
+    reportIds: [report.report_id],
+  });
+  if (!claim.won) {
+    log(`выпуск по жалобе №${report.number}: слот занят другим процессом`);
+    return {state: 'busy', reportId: report.report_id};
+  }
+  let sessionId = null;
+  let prompted = false;
+  try {
+    sessionId = await createSession(publishTitle(report.number));
+    const saved = await setTaskSession(pool, workspace, claim.fencingToken, sessionId);
+    if (!saved.updated) {
+      await apiInterrupt(api, sessionId);
+      throw new Error('слот задачи уже принадлежит другому процессу');
+    }
+    await promptSession(sessionId, publishTask(report), ['verification-before-completion']);
+    prompted = true;
+  } catch (error) {
+    const reason = firstLine(error);
+    if (sessionId && !prompted) await apiInterrupt(api, sessionId);
+    await releaseTask(pool, workspace, claim.fencingToken, `выпуск не запустился: ${reason}`.slice(0, 300))
+      .catch(releaseError => log(`выпуск по жалобе №${report.number}: слот не освобождён — ${firstLine(releaseError)}`));
+    await failReport(pool, workspace, report, `выпуск не запустился: ${reason}`, 'publish');
+    log(`выпуск по жалобе №${report.number}: не запустился — ${reason}`);
+    return {state: 'failed', reportId: report.report_id, reason};
+  }
+  await pool.query(
+    `UPDATE bug_reports SET work_state='running', work_session_id=$3, work_note='выпускается',
+            decision=$4::jsonb, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, sessionId,
+      JSON.stringify(publishDecision(report, {state: 'building'}))],
+  );
+  try {
+    await recordBugEvent(pool, {
+      workspaceId: workspace,
+      reportId: report.report_id,
+      reportNumber: report.number,
+      reportTitle: String(report.message || '').slice(0, 60),
+      kind: 'release_building',
+      title: 'Выпуск идёт',
+      detail: 'сборка, проверки и публикация в тестовую версию',
+      actorUid: SERVICE_UID,
+      actorName: SERVICE_NAME,
+    });
+  } catch (error) {
+    log(`выпуск по жалобе №${report.number}: событие не записано — ${firstLine(error)}`);
+  }
+  log(`выпуск по жалобе №${report.number}: сессия ${sessionId}`);
+  return {state: 'started-publish', reportId: report.report_id, sessionId};
+}
+
+// Слот выпуска освобождает только тот, кто его занял: чужие задачи не трогаем.
+async function releasePublishLease(pool, workspace) {
+  const lease = await readTaskLease(pool, workspace).catch(() => null);
+  if (lease && lease.kind === 'publish' && isLeaseActive(lease)) {
+    await releaseTask(pool, workspace, lease.fencing_token, 'выпуск завершён').catch(() => {});
+  }
+}
+
+async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}) {
+  let state;
+  try {
+    state = await sessionState(report.work_session_id);
+  } catch (error) {
+    log(`выпуск по жалобе №${report.number}: состояние сессии недоступно — ${firstLine(error)}`);
+    return {state: 'unreachable', reportId: report.report_id};
+  }
+  if (state.busy) {
+    log(`выпуск по жалобе №${report.number}: сессия работает`);
+    return {state: 'publishing', reportId: report.report_id};
+  }
+  // Исхода нет — не выдумываем ни «выпущено», ни провал.
+  if (state.terminal !== true) {
+    log(`выпуск по жалобе №${report.number}: исход не подтверждён, жду`);
+    return {state: 'waiting', reportId: report.report_id};
+  }
+  let text;
+  try {
+    text = answerFrom(await sessionMessages(report.work_session_id));
+  } catch (error) {
+    log(`выпуск по жалобе №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
+    return {state: 'waiting', reportId: report.report_id};
+  }
+  if (state.succeeded !== true) {
+    const reason = `сессия выпуска завершилась с исходом ${state.outcome || 'неизвестно'}`;
+    if (!dry) {
+      await failReport(pool, workspace, report, reason, 'publish');
+      await releasePublishLease(pool, workspace);
+    }
+    log(`выпуск по жалобе №${report.number}: ${reason}`);
+    return {state: 'failed', reportId: report.report_id, reason};
+  }
+  if (dry) {
+    log(`[dry] записал бы итог выпуска по жалобе №${report.number}`);
+    return {state: 'would-finish-publish', reportId: report.report_id};
+  }
+  // finishWork сам проверяет живую сборку канала и ставит done только по факту.
+  const result = await finishWork(pool, workspace, report, text, 'publish');
+  await releasePublishLease(pool, workspace);
+  const outcome = result.released ? 'released' : result.failed ? 'failed' : 'waiting';
+  log(`выпуск по жалобе №${report.number}: ${outcome}`);
+  return {state: outcome, reportId: report.report_id};
+}
+
+// Проход без пачки: если владелец нажимал «Выпустить», запрос исполняется,
+// а не ждёт выключенной службы.
+export async function runPublishPass(pool, workspace, {dry = DRY, api = null} = {}) {
+  const request = await readPublishRequest(pool, workspace);
+  if (!request || !publishRequestDue(request)) return {state: 'idle'};
+  if (request.work_state === 'running' && request.work_session_id) {
+    return pollPublish(pool, workspace, request, {dry, api});
+  }
+  return startPublish(pool, workspace, request, {dry, api});
 }
 
 // ───────────────────────── один проход ─────────────────────────
 
 export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   const run = await readRun(pool, workspace);
-  if (!run) return {state: 'idle'};
+  if (!run) return runPublishPass(pool, workspace, {dry, api});
 
   const reports = await readPackReports(pool, workspace, run.report_ids);
   // Пауза службы: заявка ждёт, сессия не поднимается. Уже идущую сессию

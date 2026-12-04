@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 
 import {packTask, packTitle, finishPlan} from './bug-pack.mjs';
 
+// Предохранитель: тесты не должны трогать настоящую службу OpenCode.
+process.env.SAMOSVAL_OPENCODE_URL = 'http://127.0.0.1:9';
+
 // Юнит-проверки ручного запуска пачки (решение владельца 04.12.2026).
 // Сессии, база и сеть не нужны: проверяются только тексты и правила итога.
 
@@ -88,4 +91,85 @@ test('finishPlan: published без галочки не делает жалобу
   const plan = finishPlan({published: true}, {release: false});
   assert.equal(plan.status, 'ready');
   assert.equal(plan.published, false);
+});
+
+// Жалоба №11 (04.12.2026): владелец нажимал «Выпустить», а публиковать было
+// некому — запросы выпуска исполняла служба с выключенным таймером. Теперь их
+// берёт работающая служба пачек: без заявки она смотрит запрос выпуска.
+import {publishRequestDue, publishTitle, runPass} from './bug-pack.mjs';
+
+function packPool({run = null, publish = null, paused = false, lease = null} = {}) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      if (sql.includes('FROM bug_runs')) return {rows: run ? [run] : [], rowCount: run ? 1 : 0};
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused, note: null}], rowCount: 1};
+      if (sql.includes('FROM bug_task_lease')) return {rows: lease ? [lease] : [], rowCount: lease ? 1 : 0};
+      if (sql.includes("(b.decision->'publish'->>'requested')='true'")) {
+        return {rows: publish ? [publish] : [], rowCount: publish ? 1 : 0};
+      }
+      return {rows: [], rowCount: 0};
+    },
+  };
+}
+
+const releaseRequest = (extra = {}) => ({
+  report_id: 'bug_' + 'a'.repeat(32),
+  number: 11,
+  status: 'released',
+  work_state: 'idle',
+  decision: {publish: {requested: true, done: false, state: 'requested'}},
+  ...extra,
+});
+
+test('запрос выпуска: нажатие «Выпустить» без публикации — ждёт исполнения', () => {
+  assert.equal(publishRequestDue(releaseRequest()), true);
+  assert.equal(publishRequestDue(releaseRequest({decision: {publish: {requested: true, done: false, state: 'building'}}})), true);
+});
+
+test('запрос выпуска: выпущенное и упавшее служба сама не берёт', () => {
+  assert.equal(publishRequestDue(releaseRequest({decision: {publish: {requested: true, done: true}}})), false);
+  assert.equal(publishRequestDue(releaseRequest({decision: {publish: {requested: true, done: false, state: 'failed'}}})), false);
+  assert.equal(publishRequestDue(releaseRequest({decision: {}})), false);
+  assert.equal(publishRequestDue(null), false);
+});
+
+test('без пачки служба берёт запрос выпуска, а не простаивает', async () => {
+  const pool = packPool({publish: releaseRequest()});
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-start-publish', 'нажатие «Выпустить» должно запускать публикацию');
+});
+
+test('без пачки и без запроса выпуска — честный простой', async () => {
+  const result = await runPass(packPool(), 'ws', {dry: true});
+  assert.equal(result.state, 'idle');
+});
+
+test('служба на паузе: запрос выпуска ждёт, сессия не поднимается', async () => {
+  const pool = packPool({publish: releaseRequest(), paused: true});
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'paused');
+});
+
+test('слот занят другой работой: выпуск ждёт следующего тика', async () => {
+  const pool = packPool({
+    publish: releaseRequest(),
+    lease: {workspace_id: 'ws', kind: 'pack', report_ids: ['r1'], state: 'running', session_id: 'ses1', fencing_token: 3},
+  });
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'busy');
+});
+
+test('сессия выпуска уже идёт — вторую не поднимаем', async () => {
+  const pool = packPool({publish: releaseRequest({work_state: 'running', work_session_id: 'ses_pub'})});
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.notEqual(result.state, 'would-start-publish', 'повторная сессия выпуска не нужна');
+});
+
+test('publishTitle: номер жалобы и время в подписи', () => {
+  const title = publishTitle(11, new Date('2026-12-04T10:05:00+03:00'));
+  assert.match(title, /№11/);
+  assert.match(title, /10:05/);
 });

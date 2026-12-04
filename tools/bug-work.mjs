@@ -483,10 +483,37 @@ export function readRelease(repo = WORKTREE) {
   return {version, build};
 }
 
+// Живой канал тестовой линии: по нему проверяется, что публикация действительно
+// прошла, а не только подтверждена словами сессии.
+export const LIVE_BASE = process.env.SAMOSVAL_LIVE_BASE || 'https://iluxaspb.github.io/samosval-working-test';
+
+// Живая сверка публикации (жалоба №11, 04.12.2026). «Агент сказал published»
+// и «канал правда отдаёт новую сборку» — разные вещи: сессия могла собрать
+// версию и не отправить её, а карточка уже писала «выпущено». Поэтому отметку
+// done ставим только после того, как живой version.json и манифест совпали.
+export async function liveRelease({version, build, base = LIVE_BASE, fetchImpl = globalThis.fetch, now = Date.now} = {}) {
+  if (!version || !build) return {ok: false, reason: 'не известны версия или сборка'};
+  const read = async name => {
+    const response = await fetchImpl(`${base}/${name}?cb=${now()}`, {cache: 'no-store'});
+    if (!response.ok) throw new Error(`${name}: ответ ${response.status}`);
+    return response.json();
+  };
+  try {
+    const live = await read('version.json');
+    if (live.version !== version) return {ok: false, reason: `в канале версия ${live.version || '—'}`};
+    if (live.build !== build) return {ok: false, reason: `в канале сборка ${live.build || '—'}`};
+    const manifest = await read('working-test/build-manifest.json');
+    if (manifest.version !== build) return {ok: false, reason: `манифест канала — сборка ${manifest.version || '—'}`};
+    return {ok: true, live: {version: live.version, build: live.build}};
+  } catch (error) {
+    return {ok: false, reason: `канал не ответил: ${firstLine(error)}`};
+  }
+}
+
 // Состояние выпуска в решении жалобы. Держим в одном месте, чтобы «запрошен»,
 // «ждёт», «выпускается», «выпущено» и «не удалось» нельзя было записать
 // по-разному в разных ветках службы.
-function publishDecision(report, patch) {
+export function publishDecision(report, patch) {
   const current = report.decision && typeof report.decision === 'object' ? report.decision : {};
   const publish = {...(current.publish || {}), requested: true, done: false, at: new Date().toISOString(), ...patch};
   return {...current, publish};
@@ -652,7 +679,7 @@ export async function waitOwner(pool, workspace, report, question) {
 
 // Итог сессии: анализ возвращает жалобу в «проверено» с разбором, работа —
 // в «ждёт решения» с кандидатом, выпуск — закрывает все готовые жалобы.
-async function finishWork(pool, workspace, report, text, kind) {
+export async function finishWork(pool, workspace, report, text, kind) {
   const candidate = parseCandidate(text);
   // Агент не спрашивает владельца в OpenCode: если решение действительно нужно,
   // он дописывает блок в конце ответа. Такой итог — не «готово», а «ждёт
@@ -673,6 +700,14 @@ async function finishWork(pool, workspace, report, text, kind) {
     const release = readRelease();
     const version = release.version || candidate.version;
     const build = release.build || candidate.build;
+    // Слова агента проверяем фактом: живой канал обязан отдавать именно эту
+    // версию и сборку. Иначе жалоба остаётся «выпуск не удался» с причиной —
+    // так владелец видит правду, а не обещанный номер (жалоба №11).
+    const live = await liveRelease({version, build});
+    if (!live.ok) {
+      await failReport(pool, workspace, report, `публикация не подтверждена: ${live.reason}`, 'publish');
+      return {waiting: false, failed: true};
+    }
     const at = new Date().toISOString();
     const archiveNote = ('исправлено и выпущено' + (version ? ' в ' + version : '')).slice(0, 300);
     // Жалоба №6 (04.12.2026): выпущенная заявка уходит в архив. Без archived_at
@@ -692,7 +727,12 @@ async function finishWork(pool, workspace, report, text, kind) {
     // и сборкой. Жалоба, которая ещё в работе, остаётся — решение по ней
     // владелец не принимал.
     const closed = await closeReadyReports(pool, workspace, {version, build, at});
-    log(`жалоба №${report.number}: выпущено${version ? ` ${version}` : ''}, закрыто готовых: ${closed}`);
+    // И другие жалобы, по которым владелец уже нажимал «Выпустить»: одна
+    // сборка выходит на всю копию, поэтому их запрос исполнен этой же
+    // публикацией. Без этого они навсегда висели бы «выпуск запрошен»
+    // (жалоба №11, 04.12.2026).
+    const released = await closeReleasedRequests(pool, workspace, {version, build, at});
+    log(`жалоба №${report.number}: выпущено${version ? ` ${version}` : ''}, закрыто готовых: ${closed}, ждавших выпуска: ${released}`);
     return {waiting: false, released: true};
   }
   const next = kind === 'analysis' ? 'checked' : 'ready';
@@ -734,6 +774,38 @@ export async function closeReadyReports(pool, workspace, {version = null, build 
               prev_status=status, archived_at=now(), archived_reason='released', archive_note=$4
         WHERE workspace_id=$1 AND report_id=$2`,
       [workspace, row.report_id, JSON.stringify(publishDecision(row, {done: true, state: 'done', version, build, at})),
+        archiveNote],
+    );
+    await recordEvent(pool, workspace, row, 'released', {version, build});
+  }
+  return rows.length;
+}
+
+// Остальные жалобы, по которым владелец нажал «Выпустить», но публикация ещё
+// не подтверждена: их закрывает та же подтверждённая публикация. Сборка одна на
+// всю рабочую копию, поэтому отдельного выпуска для них не будет — иначе они
+// навсегда остались бы «выпуск запрошен» при уже вышедшей версии (жалоба №11,
+// 04.12.2026). Жалобу, которая прямо сейчас собирается, не трогаем: её
+// закрывает собственная сессия.
+export async function closeReleasedRequests(pool, workspace, {version = null, build = null, at = new Date().toISOString()} = {}) {
+  const {rows} = await pool.query(
+    `SELECT report_id, message, decision FROM bug_reports
+      WHERE workspace_id=$1 AND status='released' AND archived_at IS NULL
+        AND kind<>'plan' AND quarantined_at IS NULL
+        AND (decision->'publish'->>'requested')='true'
+        AND coalesce(decision->'publish'->>'done','false')<>'true'
+        AND coalesce(decision->'publish'->>'state','')<>'building'`,
+    [workspace],
+  );
+  for (const row of rows) {
+    const archiveNote = ('исправлено и выпущено' + (version ? ' в ' + version : '')).slice(0, 300);
+    await pool.query(
+      `UPDATE bug_reports SET work_state='done', work_note=$3, decision=$4::jsonb, updated_at=now(),
+              prev_status=status, status='released', archived_at=now(),
+              archived_reason='released', archive_note=$5
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, row.report_id, `выпущено ${version || ''}`.trim(),
+        JSON.stringify(publishDecision(row, {done: true, state: 'done', version, build, at})),
         archiveNote],
     );
     await recordEvent(pool, workspace, row, 'released', {version, build});

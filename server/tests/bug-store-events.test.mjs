@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
-import {bugOperation,publishState} from '../src/bug-store.mjs';
+import {bugOperation,publishState,readBugReports} from '../src/bug-store.mjs';
 // Каждая операция владельца оставляет в ленте одну строку (решение владельца
 // 02.12.2026): админка показывает «ход работы», не заходя в OpenCode. Событие
 // пишется в той же транзакции, что и UPDATE, поэтому откат операции не
@@ -97,6 +97,39 @@ test('bugOperation: каждая операция пишет событие, res
   await pool.query('DELETE FROM bug_events WHERE report_id=ANY($1::text[])',[ids]);
   await pool.query('DELETE FROM bug_report_receipts WHERE uid=$1',[adminUid]);
   await pool.query('DELETE FROM bug_reports WHERE report_id=ANY($1::text[])',[ids]);
+  await pool.query('DELETE FROM app_users WHERE uid=$1',[adminUid]);
+  await pool.end();
+ }
+});
+
+// Жалоба №11 (04.12.2026): счётчик «Выпущено» обещал выпуск, которого не было.
+// Публикация считается подтверждённой только по publish.done; запрос выпуска
+// без подтверждения идёт в отдельное число «ждёт выпуска».
+test('stats: подтверждённая публикация и ждущий выпуска считаются отдельно',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+ const ws=process.env.WORKSPACE_ID||'main_workspace';
+ const adminUid=uid('bug_stats_admin');
+ const done=rid(),requested=rid();
+ const base=Date.parse('2026-12-04T00:00:00Z');
+ try{
+  await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
+    [adminUid,adminUid+'@test.local','Админ Статистики']);
+  const before=(await readBugReports(pool,adminUid,{})).stats;
+  await pool.query(
+    `INSERT INTO bug_reports(workspace_id,report_id,uid,author_name,author_role,screen,message,status,
+       created_at,updated_at,decision)
+     VALUES ($1,$2,$3,$4,'worker','tabel',$5,'released',$6,$6,$7::jsonb),
+            ($1,$8,$3,$4,'worker','tabel',$9,'released',$6,$6,$10::jsonb)`,
+    [ws,done,adminUid,'Автор Статистики','Выпущено по факту',new Date(base),
+     JSON.stringify({publish:{requested:true,done:true,state:'done',version:'1.17.53',build:'abc'}}),
+     requested,'Ждёт выпуска',
+     JSON.stringify({publish:{requested:true,done:false,state:'requested'}})]);
+  const after=(await readBugReports(pool,adminUid,{})).stats;
+  assert.equal(after.published,before.published+1,'подтверждённый выпуск прибавился к «Выпущено»');
+  assert.equal(after.awaitingRelease,before.awaitingRelease+1,'запрос выпуска — отдельное «ждёт выпуска»');
+  assert.equal(after.released,before.released+2,'общий статус по-прежнему считает обе строки');
+ }finally{
+  await pool.query('DELETE FROM bug_reports WHERE report_id=ANY($1::text[])',[[done,requested]]);
   await pool.query('DELETE FROM app_users WHERE uid=$1',[adminUid]);
   await pool.end();
  }

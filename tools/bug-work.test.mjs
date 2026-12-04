@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
   reportBrief, pickReport, pollRunning, ownerQuestion, waitOwner, analysisTask, workTask, publishTask, createSession,
-  taskReportIds,
+  taskReportIds, liveRelease, closeReleasedRequests,
 } from './bug-work.mjs';
 
 // Предохранитель: тесты не должны поднимать настоящую сессию OpenCode. Адрес
@@ -875,4 +875,55 @@ test('слот: integration_pending не освобождается как «з�
     false,
     'слот, ждущий вливания, освобождать нельзя',
   );
+});
+
+// Живая сверка публикации (жалоба №11, 04.12.2026). «Агент сказал published»
+// ещё не значит, что канал отдаёт новую сборку: сессия могла собрать и не
+// отправить, а карточка уже писала «выпущено». Отметку done ставим только
+// после того, как живой канал совпал по версии и сборке.
+const liveFetch = (version, build, manifestBuild = build) => async url => ({
+  ok: true,
+  json: async () => (String(url).includes('build-manifest')
+    ? {version: manifestBuild, channel: `working-${version}`}
+    : {version, build}),
+});
+
+test('живая сверка: версия и сборка совпали — публикация подтверждена', async () => {
+  const result = await liveRelease({version: '1.17.52', build: 'abc123', fetchImpl: liveFetch('1.17.52', 'abc123')});
+  assert.equal(result.ok, true);
+  assert.equal(result.live.version, '1.17.52');
+});
+
+test('живая сверка: в канале старая версия — публикация не подтверждена', async () => {
+  const result = await liveRelease({version: '1.17.52', build: 'abc123', fetchImpl: liveFetch('1.17.51', 'old999')});
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /1\.17\.51/);
+});
+
+test('живая сверка: манифест от другой сборки — не подтверждена', async () => {
+  const result = await liveRelease({version: '1.17.52', build: 'abc123', fetchImpl: liveFetch('1.17.52', 'abc123', 'old999')});
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /манифест/);
+});
+
+test('живая сверка: канал недоступен — названа причина, а не «выпущено»', async () => {
+  const result = await liveRelease({
+    version: '1.17.52', build: 'abc123',
+    fetchImpl: async () => ({ok: false, status: 503, json: async () => ({})}),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /503/);
+});
+
+test('подтверждённый выпуск закрывает и другие жалобы, ждавшие этой же версии', async () => {
+  const pool = leasePool({handler: sql => {
+    if (sql.includes("(decision->'publish'->>'requested')='true'")) return [{report_id: 'r5', decision: {}}];
+    return [];
+  }});
+  const closed = await closeReleasedRequests(pool, 'ws', {version: '1.17.52', build: 'abc123'});
+  assert.equal(closed, 1);
+  const update = pool.calls.find(call => call.sql.includes('UPDATE bug_reports')
+    && call.sql.includes('archived_at=now()'));
+  assert.ok(update, 'ждавшая выпуска жалоба закрывается, а не висит «выпуск запрошен»');
+  assert.equal(update.params[0], 'ws');
 });

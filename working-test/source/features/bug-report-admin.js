@@ -25,7 +25,7 @@
   const STATUS_LABELS = Object.freeze({
     new: 'новая', mulling: 'обдумывается', checking: 'проверяется', checked: 'проверена',
     analysis: 'на анализе', working: 'в работе', ready: 'ждёт решения',
-    released: 'выпущена', archived: 'в архиве',
+    released: 'ждёт выпуска', archived: 'в архиве',
     fixed: 'в архиве', rejected: 'в архиве', duplicate: 'в архиве'
   });
   const STATUS_ORDER = Object.freeze(['new', 'mulling', 'checking', 'checked', 'analysis', 'working', 'ready', 'released']);
@@ -1213,11 +1213,16 @@
     // счётчики остаются в подписях пунктов, «Архив» — последний пункт.
     const option = (key, label, value) => '<option value="' + esc(key) + '"' +
       (filter === key ? ' selected' : '') + '>' + esc(label) + ' · ' + (Number(value) || 0) + '</option>';
+    // Жалоба №11 (04.12.2026): «выпущена» в списке статусов обещала выпуск,
+    // которого не было. В текущем списке статус released значит «ждёт выпуска»,
+    // поэтому и число берём из awaitingRelease, а не из общего released.
+    const countOf = key => (key === 'released' && counts.awaitingRelease !== undefined
+      ? counts.awaitingRelease : counts[key]);
     return '<label class="bug-admin-filter">' +
       '<span>Статус</span>' +
       '<select class="bug-admin-select" data-bug-filter-select aria-label="Фильтр по статусу жалоб">' +
       option('all', 'Все', total) +
-      STATUS_ORDER.map(key => option(key, STATUS_LABELS[key], counts[key])).join('') +
+      STATUS_ORDER.map(key => option(key, STATUS_LABELS[key], countOf(key))).join('') +
       option('archive', 'Архив', counts.archive) +
       '</select></label>';
   }
@@ -1447,7 +1452,12 @@
     if (Array.isArray(candidate.checks) && candidate.checks.length) lines.push('Проверки: ' + candidate.checks.join(' · '));
     if (Array.isArray(candidate.tests) && candidate.tests.length) lines.push('Тесты: ' + candidate.tests.join(' · '));
     if (candidate.version || candidate.build) {
-      lines.push('Версия ' + (candidate.version || '—') + ' · сборка ' + (candidate.build || '—'));
+      // Жалоба №11 (04.12.2026): номер подготовленной версии не должен
+      // выглядеть выпущенным. Пока публикация не подтверждена, пишем прямо,
+      // что версия ещё не вышла.
+      const published = publishedInfo(report);
+      lines.push((published ? 'Версия ' : 'Версия ещё не выпущена: ') +
+        (candidate.version || '—') + ' · сборка ' + (candidate.build || '—'));
     }
     if (!lines.length) return '';
     return '<div class="bug-admin-candidate"><b>Что подготовлено</b><div>' + esc(lines.join('\n')) + '</div></div>';
@@ -1849,10 +1859,17 @@
   function statsHtml(stats) {
     if (!stats || typeof stats !== 'object') return '';
     // Монет в статистике нет (решение владельца 02.12.2026): считаем этапы.
+    // Жалоба №11 (04.12.2026): «Выпущено» — только подтверждённые публикации.
+    // Ждущие выпуска считаются отдельной плиткой, иначе счётчик врал бы, как
+    // раньше: публикации нет, а число выпущенных растёт.
+    const published = stats.published !== undefined ? stats.published : stats.released;
+    const awaiting = stats.awaitingRelease;
     return '<div class="bug-admin-stats">' +
       statTile('Всего', stats.total) + statTile('Подтверждено', stats.confirmed) +
       statTile('В работе', stats.working) + statTile('Ждут решения', stats.waiting) +
-      statTile('Выпущено', stats.released) + statTile('В архиве', stats.archived) +
+      statTile('Выпущено', published) +
+      (awaiting !== undefined ? statTile('Ждёт выпуска', awaiting) : '') +
+      statTile('В архиве', stats.archived) +
       '</div>' +
       ratingHtml('Кто нашёл', stats.authors, 'authors') +
       ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
@@ -2894,6 +2911,8 @@
     // первым текстом карточки, крупный итог «всё обработано» и строка
     // последнего события. Проверяются без DOM.
     statusLabel: statusLabel,
+    statsHtml: statsHtml,
+    countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,
     itemHtml: itemHtml,
     liveHtml: liveHtml,

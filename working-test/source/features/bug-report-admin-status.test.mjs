@@ -111,3 +111,43 @@ test('service worker различает жалобу и чат при нажат
   assert.match(sw, /#bugs/, 'адрес жалобы распознаётся');
   assert.match(source, /open-bugs/, 'админка принимает сообщение сервис-воркера');
 });
+
+// Жалоба №11 (04.12.2026): владелец нажал «Выпустить», карточка и счётчики
+// называли жалобу выпущенной, а публикации не было. Подпись «выпущена» имеет
+// право стоять только там, где выпуск подтверждён живой сверкой канала.
+const requested = () => ({
+  report_id: 'bug_' + 'b'.repeat(32),
+  number: 11,
+  status: 'released',
+  message: 'Написано, что выпущена 1.17.52, а по факту ничего не выпущено',
+  created_at: Date.parse('2026-12-04T09:00:00+03:00'),
+  work_state: 'idle',
+  candidate: {summary: 'пять жалоб исправлены', version: '1.17.52', build: 'd520c4f6fab62d12'},
+  decision: {publish: {requested: true, done: false, state: 'requested', at: '2026-12-04T07:01:17.341Z'}},
+  diagnosis: {verdict: 'confirmed'}
+});
+
+test('жалоба с запросом выпуска не называется выпущенной', () => {
+  const label = admin.statusLabel(requested());
+  assert.doesNotMatch(label, /исправлен/i, 'исправление не подтверждено публикацией');
+  assert.doesNotMatch(label, /^выпущена$/, 'слово «выпущена» без публикации — обман');
+  assert.match(label, /выпуск/i);
+});
+
+test('подготовленная версия подписана как «ещё не выпущена»', () => {
+  const html = admin.itemHtml(requested(), true);
+  assert.match(html, /ещё не выпущен/i, 'номер версии не выдаёт себя за выпущенный');
+  assert.match(html, /1\.17\.52/, 'номер подготовленной версии всё же виден');
+});
+
+test('счётчики не записывают в «Выпущено» ждущие публикации', () => {
+  const html = admin.statsHtml({total: 3, released: 3, published: 0, awaitingRelease: 3, archived: 0});
+  assert.match(html, /Выпущено<b>0<\/b>/, 'подтверждённых выпусков нет — ноль');
+  assert.match(html, /Ждёт выпуска<b>3<\/b>/, 'ждущие публикации посчитаны отдельно');
+});
+
+test('в списке статусов ждущее выпуска подписано честно и считается отдельно', () => {
+  const html = admin.countsHtml({released: 5, awaitingRelease: 2, archive: 0});
+  assert.match(html, /ждёт выпуска · 2/, 'фильтр не называет ждущие выпуска выпущенными');
+  assert.doesNotMatch(html, /выпущена · 5/);
+});

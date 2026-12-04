@@ -420,6 +420,12 @@ export async function readBugReports(pool,uid,query={}){
               coalesce(sum(greatest(repeat_count-1,0)),0)::int AS repeats,
               count(*) FILTER (WHERE diagnosis->>'verdict' IN ('confirmed','likely'))::int AS confirmed,
               count(*) FILTER (WHERE status='released')::int AS released,
+              -- Жалоба №11 (04.12.2026): «выпущено» — только подтверждённая
+              -- публикация. Запрос выпуска без подтверждения считается
+              -- отдельно, иначе счётчик обещал выпуск, которого не было.
+              count(*) FILTER (WHERE status='released' AND (decision->'publish'->>'done')='true')::int AS published,
+              count(*) FILTER (WHERE status='released' AND archived_at IS NULL
+                                 AND coalesce(decision->'publish'->>'done','false')<>'true')::int AS awaiting_release,
               count(*) FILTER (WHERE status='working')::int AS working,
               count(*) FILTER (WHERE status='ready')::int AS waiting,
               count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[])
@@ -460,6 +466,7 @@ export async function readBugReports(pool,uid,query={}){
         ...(row.group_id&&groupViews.has(row.group_id)?{group:groupViews.get(row.group_id)}:{}),
         steps:stepMap.get(row.report_id)||[]})),
       stats:{total:Number(totals.total),confirmed:Number(totals.confirmed),released:Number(totals.released),
+             published:Number(totals.published),awaitingRelease:Number(totals.awaiting_release),
              working:Number(totals.working),waiting:Number(totals.waiting),archived:Number(totals.archived),
              human:Number(totals.human),auto:Number(totals.auto),repeats:Number(totals.repeats),
              quarantined,authors,fixers}};

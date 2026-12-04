@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.52'
+REQUIRED_VERSION = '1.17.53'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -526,6 +526,11 @@ ALLOWED_NEW_FILES = {
     # страницы: кнопка «Выход», отсутствие чата в нижнем меню, цикл
     # открыл/закрыл/открыл, фон главной кнопки и текст отказа корзины.
     'tests/global/chat-exit-409-browser.py',
+    # 1.17.53 (жалоба №11, 04.12.2026): «Выпустить» действительно запускает
+    # публикацию, а «выпущено» пишется только после сверки с живым каналом.
+    # Проверка счётчиков на настоящей базе: «Выпущено» — только подтверждённые
+    # публикации, запрос выпуска считается отдельно.
+    'server/tests/bug-store-events.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
