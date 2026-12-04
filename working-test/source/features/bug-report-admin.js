@@ -588,14 +588,22 @@
   }
 
   // Ответ GET/POST /api/v1/bugs/service → договор {paused, pausedAt, pausedBy,
-  // note}. paused оставляем null, если сервер не сказал явно true/false.
+  // note, mode, agentCap, autoStart}. paused оставляем null, если сервер не
+  // сказал явно true/false. Режим по умолчанию — прежняя схема 1.0: если
+  // сервер его не прислал (старая версия), админка не выдумывает 2.0.
   function normalizeServiceState(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
+    const mode = source.mode === '2.0' ? '2.0' : '1.0';
+    const cap = Number(source.agentCap);
+    const auto = Number(source.autoStart);
     return {
       paused: typeof source.paused === 'boolean' ? source.paused : null,
       pausedAt: firstCount(source.pausedAt, source.paused_at),
       pausedBy: source.pausedBy || source.paused_by || null,
-      note: typeof source.note === 'string' ? source.note : null
+      note: typeof source.note === 'string' ? source.note : null,
+      mode: mode,
+      agentCap: Number.isFinite(cap) ? Math.min(5, Math.max(1, Math.floor(cap))) : 3,
+      autoStart: Number.isFinite(auto) ? Math.min(20, Math.max(0, Math.floor(auto))) : 0
     };
   }
 
@@ -653,6 +661,40 @@
       : 'Служба жалоб работает';
   }
 
+  // Переключатель режима «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
+  // Режим — настройка сервера, поэтому откат на прежнюю схему не требует
+  // выпуска. В режиме 2.0 рядом появляются число одновременных задач и порог
+  // автозапуска; в 1.0 они не нужны и не показываются.
+  function serviceModeHtml(state) {
+    const s = state && typeof state === 'object' ? state : {};
+    if (typeof s.mode !== 'string') return '';
+    const isV2 = s.mode === '2.0';
+    const seg = '<span class="bug-pack__mode" data-bug-mode="' + esc(s.mode) + '">' +
+      '<button type="button" class="bug-pack__mode-btn' + (isV2 ? ' is-active' : '') + '"' +
+      ' data-bug-mode-set="2.0" aria-pressed="' + (isV2 ? 'true' : 'false') + '"' +
+      (s.pending ? ' disabled' : '') + '>2.0</button>' +
+      '<button type="button" class="bug-pack__mode-btn' + (!isV2 ? ' is-active' : '') + '"' +
+      ' data-bug-mode-set="1.0" aria-pressed="' + (!isV2 ? 'true' : 'false') + '"' +
+      (s.pending ? ' disabled' : '') + '>1.0</button>' +
+      '</span>';
+    if (!isV2) {
+      return '<span class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
+        '<span class="bug-pack__hint">Режим:</span>' + seg + '</span>';
+    }
+    const capOptions = [1, 2, 3, 4, 5].map(n =>
+      '<option value="' + n + '"' + (n === s.agentCap ? ' selected' : '') + '>' + n + '</option>').join('');
+    const autoOptions = [0, 3, 5, 10].map(n =>
+      '<option value="' + n + '"' + (n === s.autoStart ? ' selected' : '') + '>' +
+      (n === 0 ? 'выкл' : n) + '</option>').join('');
+    return '<span class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
+      '<span class="bug-pack__hint">Режим:</span>' + seg +
+      '<label class="bug-pack__opt">задач одновременно <select data-bug-cap-set' +
+      (s.pending ? ' disabled' : '') + '>' + capOptions + '</select></label>' +
+      '<label class="bug-pack__opt">автозапуск и выпуск от <select data-bug-autostart-set' +
+      (s.pending ? ' disabled' : '') + '>' + autoOptions + '</select></label>' +
+      '</span>';
+  }
+
   // Квадратик Play/Пауза (жалоба №29, 04.12.2026): одно нажатие, подпись — в
   // aria-label и title. Рядом с запуском работы он не должен занимать строку.
   function serviceIconButton(state) {
@@ -690,6 +732,7 @@
         '<span class="bug-pack__service-text">' + esc(serviceStateText(svc)) + '</span>' +
         (svc.pending ? '<span class="bug-pack__hint">переключаю…</span>' : '') +
         (svc.stale ? '<span class="bug-pack__hint">статус не обновлён</span>' : '') +
+        serviceModeHtml(svc) +
         '</div>'
       : '';
     return '<div class="bug-pack" data-bug-pack>' +
@@ -1334,6 +1377,36 @@
     }
     service = serviceAfterResponse(service, outcome);
     service = Object.assign({}, service, { pending: false });
+    await loadService();
+    paint();
+  }
+
+  // Переключение режима «Жалобы 2.0 / 1.0» и настроек (05.12.2026). Как и
+  // пауза: видимое состояние меняет только явный ответ сервера, после чего
+  // статус перечитывается тем же GET. Откат на 1.0 — тоже настройка, без
+  // выпуска: прежняя служба остаётся в коде.
+  async function setMode(next) {
+    if (service.pending || service.available !== true) return;
+    const body = {};
+    if (next && typeof next === 'object') {
+      if (next.mode) body.mode = next.mode;
+      if (next.agentCap !== undefined) body.agentCap = Number(next.agentCap);
+      if (next.autoStart !== undefined) body.autoStart = Number(next.autoStart);
+    } else if (typeof next === 'string') {
+      body.mode = next;
+    }
+    service = Object.assign({}, service, { pending: true });
+    paint();
+    try {
+      const payload = await api('POST', '/api/v1/bugs/service/mode', body);
+      service = Object.assign({}, service, normalizeServiceState(payload), {
+        available: true, pending: false, stale: false, error: null
+      });
+    } catch (error) {
+      if (error && error.code === 'forbidden') fail('Менять режим службы может только администратор');
+      else fail('Режим не переключился: ' + (error && error.message ? error.message : 'нет связи'));
+      service = Object.assign({}, service, { pending: false });
+    }
     await loadService();
     paint();
   }
@@ -3054,6 +3127,9 @@
       // видимое состояние, после ответа статус перечитывается с сервера.
       if (target.closest('[data-bug-service-pause]')) { void toggleService('pause'); return; }
       if (target.closest('[data-bug-service-play]')) { void toggleService('play'); return; }
+      // Режим «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
+      const modeBtn = target.closest('[data-bug-mode-set]');
+      if (modeBtn) { void setMode(modeBtn.dataset.bugModeSet); return; }
       // Ручной запуск пачки: одна кнопка и одна отмена до старта сессии.
       if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
       if (target.closest('[data-bug-rollback-open]')) { openRollbackDialog(); return; }
@@ -3173,7 +3249,15 @@
       if (packRelease) {
         pack = Object.assign({}, pack, { release: packRelease.checked === true });
         paint();
-      }    };
+        return;
+      }
+      // Настройки режима 2.0: число одновременных задач и порог автозапуска.
+      // Меняются сразу на сервере, без отдельной кнопки «сохранить».
+      const capSelect = target.closest('[data-bug-cap-set]');
+      if (capSelect) { void setMode({ agentCap: Number(capSelect.value) }); return; }
+      const autoSelect = target.closest('[data-bug-autostart-set]');
+      if (autoSelect) { void setMode({ autoStart: Number(autoSelect.value) }); return; }
+    };
     // Причина отказа: держим введённый текст в состоянии, чтобы перерисовка
     // (опрос раз в 5 секунд) не стёрла его и не сбросила ошибку.
     host.oninput = event => {
@@ -3299,6 +3383,9 @@
     serviceAfterResponse: serviceAfterResponse,
     serviceHtml: serviceHtml,
     normalizeServiceState: normalizeServiceState,
+    // Режим службы «Жалобы 2.0 / 1.0» (05.12.2026): юнит-тест проверяет, что
+    // переключатель и настройки рисуются только по данным сервера.
+    serviceModeHtml: serviceModeHtml,
     // Повторы и карантин (Task 5): читаются только при наличии полей в ответе.
     repeatInfo: repeatInfo,
     quarantineInfo: quarantineInfo,

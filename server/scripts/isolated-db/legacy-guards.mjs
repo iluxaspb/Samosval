@@ -78,6 +78,9 @@ const definitions = {
   // 059 — заявка на откат тестовой версии (таблица release_rollbacks,
   // жалоба №50). Guard тот же, что у 051–058.
   '059_release_rollback.sql': ['45c30dd46b8b7c68255b377bf5a90fbdf24856df14752938675aebb4a9538e3e', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 060 — режим службы жалоб «2.0 / 1.0» (колонки bug_mode, agent_cap,
+  // auto_start). Guard тот же, что у 051–059.
+  '060_bug_mode.sql': ['1639acf4aa69e82e577a9e9fcbd31922d9b2082e821355ea9c0b013ba6444bde', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

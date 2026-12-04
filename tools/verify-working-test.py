@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.67'
+REQUIRED_VERSION = '1.17.68'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -608,6 +608,19 @@ ALLOWED_NEW_FILES = {
     'server/tests/release-rollback.test.mjs',
     'tools/rollback-release.mjs',
     'tools/rollback-release.test.mjs',
+    # Жалобы 2.0 (задача 5 плана 2026-12-05): один хвост выпуска вместо ручных
+    # шагов — публикация канала перенесена в репозиторий, скрипт выпуска и тест.
+    'tools/publish-working-test.py',
+    'tools/bug-release.mjs',
+    'tools/bug-release.test.mjs',
+    # Жалобы 2.0: проверка рабочего места перед выпуском, режим службы
+    # (миграция 060, чтение/запись настройки, тест) и автозапуск пачки.
+    'tools/bug-preflight.mjs',
+    'tools/bug-preflight.test.mjs',
+    'tools/bug-mode.test.mjs',
+    'server/sql/060_bug_mode.sql',
+    # Жалобы 2.0: браузерная проверка переключателя «2.0 / 1.0» в админке.
+    'tests/global/bug-mode-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

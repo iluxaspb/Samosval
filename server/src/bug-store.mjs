@@ -4,7 +4,7 @@ import {normalizeBugReport,normalizeBugOperation,normalizeBugBulkOperation,bugRa
   normalizeBugFingerprint,classifyBugNoise,FINGERPRINT_VERSION} from './bug-rules.mjs';
 import {recordBugEvent} from './bug-events.mjs';
 import {
-  BUG_SERVICE_PAUSED, lockBugServiceWrite, readBugServiceState, readBugServiceStateLocked, writeBugServiceState,
+  BUG_SERVICE_PAUSED, lockBugServiceWrite, readBugServiceState, readBugServiceStateLocked, writeBugServiceState, writeBugMode,
 } from './bug-service-state.mjs';
 const WS=process.env.WORKSPACE_ID||'main_workspace';
 // Короткий текст жалобы для ленты. Копируется в событие навсегда: жалоба из
@@ -233,8 +233,27 @@ export async function readBugService(pool,uid){
     if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
     const state=await readBugServiceState(client,WS);
     await client.query('COMMIT');
-    // Договор: ровно четыре поля, время — миллисекунды.
-    return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note};
+    // Договор: пауза и режим. Время — миллисекунды.
+    return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart};
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
+// Переключение режима «Жалобы 2.0 / 1.0» и его настроек (05.12.2026).
+// Владелец может вернуться к прежней схеме одной настройкой — без выпуска.
+// Права те же, что у паузы: только владелец (role='admin'). Проверка админа и
+// запись идут в одной транзакции под exclusive-lock, как у паузы.
+export async function setBugServiceMode(pool,uid,{mode,agentCap,autoStart}={}){
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const actor=await profile(client,uid,'FOR SHARE');
+    if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
+    await lockBugServiceWrite(client,WS);
+    const state=await writeBugMode(client,WS,{mode,agentCap,autoStart});
+    await client.query('COMMIT');
+    return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 

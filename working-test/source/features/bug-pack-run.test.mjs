@@ -146,3 +146,39 @@ test('CSS: три управления в строку, квадратик — �
   assert.match(css, /\.bug-pack__pause\s*\{[^}]*width:\s*44px/, 'квадратик шириной 44 px');
   assert.match(css, /\.bug-pack__pause\s*\{[^}]*height:\s*44px/, 'квадратик высотой 44 px');
 });
+
+// ─────────── режим «Жалобы 2.0 / 1.0» (решение владельца 05.12.2026) ───────────
+
+test('переключатель режима: 2.0 активен, рядом число задач и автозапуск', () => {
+  const html = admin.serviceModeHtml({ mode: '2.0', agentCap: 4, autoStart: 5, pending: false });
+  assert.match(html, /data-bug-mode-set="2.0"/);
+  assert.match(html, /data-bug-mode-set="1.0"/);
+  assert.match(html, /data-bug-cap-set/);
+  assert.match(html, /data-bug-autostart-set/);
+  assert.match(html, /<option value="4" selected>4<\/option>/, 'кап из ответа сервера');
+  assert.match(html, /<option value="5" selected>5<\/option>/, 'порог автозапуска из ответа сервера');
+  assert.match(html, /class="bug-pack__mode-btn is-active"[^>]*data-bug-mode-set="2.0"/);
+});
+
+test('переключатель режима: в 1.0 настроек 2.0 нет, активна кнопка 1.0', () => {
+  const html = admin.serviceModeHtml({ mode: '1.0', agentCap: 3, autoStart: 5, pending: false });
+  assert.match(html, /class="bug-pack__mode-btn is-active"[^>]*data-bug-mode-set="1.0"/);
+  assert.doesNotMatch(html, /data-bug-cap-set/);
+  assert.doesNotMatch(html, /data-bug-autostart-set/);
+});
+
+test('переключатель режима: сервер не прислал режим — блок не рисуется', () => {
+  assert.equal(admin.serviceModeHtml({ paused: false }), '');
+  assert.equal(admin.serviceModeHtml(null), '');
+});
+
+test('normalizeServiceState: режим по умолчанию 1.0, числа в границах', () => {
+  const state = admin.normalizeServiceState({ paused: false });
+  assert.equal(state.mode, '1.0', 'без поля режима не выдумываем 2.0');
+  assert.equal(state.agentCap, 3);
+  assert.equal(state.autoStart, 0);
+  const v2 = admin.normalizeServiceState({ paused: false, mode: '2.0', agentCap: 99, autoStart: 99 });
+  assert.equal(v2.mode, '2.0');
+  assert.equal(v2.agentCap, 5, 'кап не больше 5');
+  assert.equal(v2.autoStart, 20, 'автозапуск не больше 20');
+});

@@ -238,3 +238,75 @@ modules: chat-push
 files: working-test/source/features/chat-push.js, working-test/source/service-worker.js, server/src/chat-push.mjs
 data_source: push-подписка браузера и серверная рассылка уведомлений
 note: Кнопка «🔔 Уведомления» в шапке чата. «Уведомления включены, но не приходят» — здесь: приложение проверяет ключ подписки и пересоздаёт отвергнутую, сервер хранит dead_at.
+
+## Элемент bug-report-window
+
+name: Окно подачи жалобы 🐞 (техданные, скриншот, «Указать на объект»)
+screens: line, report, archive, trucks, analytics, admin, backup, tabel
+modules: bug-report
+files: working-test/source/features/bug-report.js, working-test/source/core/02-permissions.js
+data_source: текст жалобы, технические данные страницы (экран, версия, сборка, журнал), снимок экрана
+note: Окно «Что не так» открывается кнопкой 🐞 (право даёт core/02-permissions.js): поле текста, чекбокс техданных, кнопки «Скриншот» и «✏️ Указать на объект» (снимок с обводкой). Окно не открывается, скриншот не снимается, жалоба не уходит — здесь. Тест: tests/global/bug-report-browser.py.
+
+## Элемент bug-admin-card
+
+name: Карточка жалобы в админке (категория, вердикт, «Подробнее», действия)
+screens: admin
+modules: core, bug-report-admin
+files: working-test/source/features/bug-report-admin.js
+data_source: GET /api/v1/bugs — список жалоб с категорией, вердиктом проверки, шагами и действиями
+note: Карточка в разделе «🐞 Жалобы»: метка категории, вердикт проверки и причина, спойлер «Подробнее» с журналом и шагами, кнопки действий (Запустить / Выпустить / Доработать / Отменить). Раскладка карточки, повтор чисел, «Подробнее» не раскрывается — здесь. Тесты: tests/global/bug-admin-layout-browser.py, bug-admin-transparency-browser.py, bug-cancel-button-browser.py.
+
+## Элемент bug-admin-stages-feed
+
+name: Строка статусов жалобы и лента «Ход работы»
+screens: admin
+modules: core, bug-report-admin, bug-events-view
+files: working-test/source/features/bug-report-admin.js, working-test/source/features/bug-events-view.js
+data_source: статус жалобы и GET /api/v1/bugs/events — события хода работы
+note: Этапы жалобы (новая → проверяется → в работе → ждёт решения → выпущено) и лента «Ход работы» с последними событиями. Карточка группы не должна обещать кнопку, которую сервер отвергнет; анимация статусов. «Статус не тот», «стадии группы», «лента пустая» — здесь. Тесты: tests/global/bug-admin-group-stages-browser.py, bug-admin-transparency-browser.py.
+
+## Элемент bug-admin-filters
+
+name: Фильтры и компактный список жалоб
+screens: admin
+modules: core, bug-report-admin
+files: working-test/source/features/bug-report-admin.js
+data_source: выбранный статус/категория и счётчики из ответа списка жалоб
+note: Один компактный список статусов (Все, Новое, Проверяется, В работе, Ждёт решения …) и ряд категорий, счётчики в подписях пунктов. Фильтр занимает много места, выбор сбрасывается после перерисовки, лишний ряд кнопок — здесь. Тест: tests/global/bug-admin-filter-compact-browser.py.
+
+## Элемент bug-admin-launch
+
+name: Запуск жалоб в работу и очередь пачек
+screens: admin
+modules: core, bug-report-admin
+files: working-test/source/features/bug-report-admin.js, server/src/bug-runs.mjs
+data_source: POST /api/v1/bugs/runs — заявка на ручной запуск пачки (таблица bug_runs)
+note: Кнопка «▶ Запустить работу» / «⏳ В очередь» и галочка «сразу выпустить». Сервер только пишет заявку, служба на хосте поднимает одну сессию. Запуск не срабатывает, кнопка обещает недоступную стадию, пачка не стартует — здесь. Тесты: tests/global/bug-pack-browser.py, tests/global/bug-batch-browser.py.
+
+## Элемент bug-admin-service-pause
+
+name: Пауза службы жалоб (▶ / ⏸)
+screens: admin
+modules: core, bug-report-admin
+files: working-test/source/features/bug-report-admin.js, server/src/bug-service-state.mjs
+data_source: GET/POST /api/v1/bugs/service — состояние паузы (таблица bug_service_state)
+note: Квадратик Play/Пауза в строке службы. Состояние берётся только с сервера, локально не выдумывается; на паузе запуск отвечает «сначала нажмите Play». Пауза не держится, служба работает при паузе — здесь. Тест: tools/bug-service-pause.test.mjs.
+
+## Элемент bug-admin-rollback
+
+name: «Прошлые версии» и откат тестовой версии
+screens: admin
+modules: core, bug-report-admin
+files: working-test/source/features/bug-report-admin.js, tools/rollback-release.mjs
+data_source: история выпусков, заявка release_rollbacks и живой version.json канала
+note: Кнопка «↩ Прошлые версии» внизу сводки, окно со списком версий и «Вернуть». Откат идёт службой пачек и сверяется с живым каналом. Кнопки нет, откат не начинается, версия не вернулась — здесь. Тест: tests/global/bug-status-rollback-browser.py.
+
+## Элемент bug-plan
+
+name: План на будущее (галочка «это не жалоба, а план»)
+screens: line, report, archive, trucks, analytics, admin, backup, tabel
+modules: bug-report, bug-report-admin
+files: working-test/source/features/bug-report.js, tools/bug-plan.mjs
+data_source: bug_reports kind='plan' и растущий список пунктов bug_plan_items
+note: Галочка «Это не жалоба, а план на будущее» в окне 🐞: сообщение уходит видом kind='plan' без журнала, в админке — одна растущая карточка пунктов с «Приступить». Галочка не переключает окно, план не появляется в админке — здесь. Тест: tests/global/bug-plan-browser.py.

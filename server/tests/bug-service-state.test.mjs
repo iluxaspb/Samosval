@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {
   BUG_SERVICE_PAUSED, normalizeBugServiceState, readBugServiceState, setBugServicePaused,
 } from '../src/bug-service-state.mjs';
-import {readBugService, setBugServicePause, startsBugWork, submitBugReport} from '../src/bug-store.mjs';
+import {readBugService, setBugServicePause, setBugServiceMode, startsBugWork, submitBugReport} from '../src/bug-store.mjs';
 import {normalizeBugReport} from '../src/bug-rules.mjs';
 
 // Единая пауза службы жалоб (Task 4 плана 2026-12-04). Ни базы, ни сети:
@@ -122,15 +122,17 @@ test('миграция 054: повторный запуск безопасен, 
 
 test('состояние: строки нет — служба работает, время в миллисекундах', async () => {
   const {pool} = fakeBugPool();
-  assert.deepEqual(await readBugServiceState(pool, 'ws'), {paused: false, pausedAt: null, pausedBy: null, note: null});
+  assert.deepEqual(await readBugServiceState(pool, 'ws'),
+    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0});
   const at = new Date('2026-12-04T10:00:00.000Z');
   assert.deepEqual(normalizeBugServiceState({paused: true, paused_at: at, paused_by: 'u1', note: 'обед'}),
-    {paused: true, pausedAt: at.getTime(), pausedBy: 'u1', note: 'обед'});
+    {paused: true, pausedAt: at.getTime(), pausedBy: 'u1', note: 'обед', mode: '1.0', agentCap: 3, autoStart: 0});
 });
 
 test('состояние: нет таблицы — приём не блокируется (миграция могла отстать)', async () => {
   const {pool} = fakeBugPool({missingTable: true});
-  assert.deepEqual(await readBugServiceState(pool, 'ws'), {paused: false, pausedAt: null, pausedBy: null, note: null});
+  assert.deepEqual(await readBugServiceState(pool, 'ws'),
+    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0});
 });
 
 test('переключение: upsert одной строки, при снятии паузы причина и время очищаются', async () => {
@@ -143,7 +145,7 @@ test('переключение: upsert одной строки, при снят�
   const upsert = store.calls.find(call => call.sql.startsWith('INSERT INTO bug_service_state'));
   assert.match(upsert.sql, /ON CONFLICT \(workspace_id\) DO UPDATE/);
   const played = await setBugServicePaused(pool, 'ws', {paused: false, by: 'u_admin'});
-  assert.deepEqual(played, {paused: false, pausedAt: null, pausedBy: 'u_admin', note: null});
+  assert.deepEqual(played, {paused: false, pausedAt: null, pausedBy: 'u_admin', note: null, mode: '1.0', agentCap: 3, autoStart: 0});
 });
 
 test('админский GET: не-администратору 403, администратору ровно четыре поля', async () => {
@@ -151,7 +153,8 @@ test('админский GET: не-администратору 403, админ�
   await assert.rejects(() => readBugService(worker.pool, 'u1'), error => error.code === 'forbidden' && error.status === 403);
   const admin = fakeBugPool({paused: true, pausedAt: new Date(), pausedBy: 'u_admin', note: 'ночь'});
   const state = await readBugService(admin.pool, 'u_author');
-  assert.deepEqual(Object.keys(state).sort(), ['note', 'paused', 'pausedAt', 'pausedBy']);
+  assert.deepEqual(Object.keys(state).sort(),
+    ['agentCap', 'autoStart', 'mode', 'note', 'paused', 'pausedAt', 'pausedBy']);
   assert.equal(state.paused, true);
 });
 
@@ -264,4 +267,78 @@ test('один чат: новая сессия записывается upsert-�
   assert.deepEqual(calls[0].params, ['ws', 'ses_shared'], 'id обрезан по краям');
   assert.equal(await writeWorkSession(pool, 'ws', ''), false, 'пустой id не пишется');
   assert.equal(calls.length, 1);
+});
+
+// ─────────────── режим «Жалобы 2.0 / 1.0» (миграция 060, 05.12.2026) ───────────────
+
+test('миграция 060: аддитивная, с защитой тестовой базы и без DROP', () => {
+  const sql = readFileSync(new URL('../sql/060_bug_mode.sql', import.meta.url), 'utf8');
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS bug_mode text/);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS agent_cap integer/);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS auto_start integer/);
+  assert.match(sql, /current_database\(\)<>'samosval_test' AND current_database\(\)<>'samosval_test_clean'/);
+  assert.doesNotMatch(sql, /DROP TABLE|DROP COLUMN/);
+});
+
+function modePool({mode = null, cap = null, auto = null, rows = null, failRead = false} = {}) {
+  const store = {mode, cap, auto, calls: []};
+  const client = {
+    release() {},
+    async query(sql, params = []) {
+      const text = String(sql).replace(/\s+/g, ' ').trim();
+      store.calls.push({sql: text, params});
+      if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)/.test(text)) return {rows: [], rowCount: 0};
+      if (text.includes('FROM app_users WHERE uid=$1')) {
+        return {rows: [{uid: 'u_admin', role: 'admin', status: 'active', profile: {}}], rowCount: 1};
+      }
+      if (text.includes('pg_advisory_xact_lock')) return {rows: [{pg_advisory_xact_lock: null}], rowCount: 1};
+      if (text.includes('FROM bug_service_state')) {
+        if (failRead && text.includes('bug_mode')) throw Object.assign(new Error('column "bug_mode" does not exist'), {code: '42703'});
+        if (failRead) return {rows: [{paused: false, paused_at: null, paused_by: null, note: null}], rowCount: 1};
+        return {rows: rows || (store.mode ? [{paused: false, paused_at: null, paused_by: null, note: null,
+          bug_mode: store.mode, agent_cap: store.cap, auto_start: store.auto}] : []), rowCount: 1};
+      }
+      if (text.startsWith('INSERT INTO bug_service_state')) {
+        const [, nextMode, nextCap, nextAuto] = params;
+        store.mode = nextMode; store.cap = nextCap; store.auto = nextAuto;
+        return {rows: [{paused: false, paused_at: null, paused_by: null, note: null,
+          bug_mode: nextMode, agent_cap: nextCap, auto_start: nextAuto}], rowCount: 1};
+      }
+      return {rows: [], rowCount: 0};
+    },
+  };
+  return {store, pool: {async connect() { return client; }, async query(sql, params = []) { return client.query(sql, params); }}};
+}
+
+test('режим: владелец переключает 2.0 и обратно 1.0, настройки сохраняются', async () => {
+  const {pool, store} = modePool();
+  const on = await setBugServiceMode(pool, 'u_admin', {mode: '2.0', agentCap: 4, autoStart: 5});
+  assert.equal(on.mode, '2.0');
+  assert.equal(on.agentCap, 4);
+  assert.equal(on.autoStart, 5);
+  const off = await setBugServiceMode(pool, 'u_admin', {mode: '1.0'});
+  assert.equal(off.mode, '1.0');
+  assert.equal(off.agentCap, 4, 'кап не сброшен переключением режима');
+  assert.equal(store.calls.some(call => call.sql.startsWith('INSERT INTO bug_service_state')), true);
+});
+
+test('режим: не-администратору 403 и запись не идёт', async () => {
+  const {pool, store} = modePool();
+  const client = await pool.connect();
+  const original = client.query.bind(client);
+  client.query = async (sql, params) => {
+    const text = String(sql);
+    if (text.includes('FROM app_users WHERE uid=$1')) return {rows: [{uid: 'u1', role: 'worker', status: 'active', profile: {}}], rowCount: 1};
+    return original(sql, params);
+  };
+  await assert.rejects(() => setBugServiceMode(pool, 'u1', {mode: '2.0'}), error => error.status === 403);
+  assert.equal(store.calls.some(call => call.sql.startsWith('INSERT INTO bug_service_state')), false);
+});
+
+test('режим: колонки 060 ещё нет — GET отдаёт 1.0 и не падает', async () => {
+  const {pool} = modePool({failRead: true});
+  const state = await readBugService(pool, 'u_admin');
+  assert.equal(state.mode, '1.0');
+  assert.equal(state.agentCap, 3);
+  assert.equal(state.autoStart, 0);
 });

@@ -31,7 +31,7 @@ import { startShiftOperation } from './shift-start.mjs';
 import { readCatalog, submitControl } from './control-store.mjs';
 import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
-import {submitBugReport,readBugReports,readBugQuarantine,readBatches,readPlan,bugOperation,bulkBugOperation,readBugService,setBugServicePause} from './bug-store.mjs';
+import {submitBugReport,readBugReports,readBugQuarantine,readBatches,readPlan,bugOperation,bulkBugOperation,readBugService,setBugServicePause,setBugServiceMode} from './bug-store.mjs';
 import {readBugRun,requestBugRun,cancelBugRun} from './bug-runs.mjs';
 import {readReleaseRollback,requestReleaseRollback,cancelReleaseRollback} from './release-rollback.mjs';
 import {readBugEvents} from './bug-events.mjs';
@@ -485,6 +485,20 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await setBugServicePause(pool,uid,{paused:false}));}
     catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] play failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Режим службы жалоб «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
+  // Переключение — настройка в базе, поэтому откат на прежнюю схему не требует
+  // выпуска. Тело: {mode:'2.0'|'1.0', agentCap?, autoStart?} — не переданное
+  // поле сохраняет прежнее значение.
+  if(path==='/api/v1/bugs/service/mode'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      const body=await readJson(req).catch(()=>null);
+      const mode=body&&typeof body.mode==='string'?body.mode:undefined;
+      const agentCap=body&&body.agentCap!==undefined?body.agentCap:undefined;
+      const autoStart=body&&body.autoStart!==undefined?body.autoStart:undefined;
+      return send(res,200,await setBugServiceMode(pool,uid,{mode,agentCap,autoStart}));
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] mode failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Ручной запуск пачки готовых жалоб одной сессией (решение владельца
   // 04.12.2026). Кнопка пишет заявку в bug_runs, сессию поднимает служба на

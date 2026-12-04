@@ -734,6 +734,20 @@ body.tabel-open .bug-report-fab {
    формулировка в строку, под ней мелким «экран · просили · сообщений».
    Пожелание — не жалоба: у пункта нет вердикта и шагов, поэтому и оформление
    проще. Цвета только из темы: в тёмной теме карточка остаётся читаемой. */
+/* Режим службы жалоб «Жалобы 2.0 / 1.0» (05.12.2026). Переключатель и его
+   настройки живут в строке состояния службы: компактно, в одну строку с
+   переносом, чтобы не растягивать верх админки. */
+.bug-pack__mode-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.bug-pack__mode { display: inline-flex; border: 1px solid var(--line, rgba(127,127,127,.35)); border-radius: 8px; overflow: hidden; }
+.bug-pack__mode-btn {
+  border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 11px;
+  padding: 2px 8px; cursor: pointer; line-height: 1.5;
+}
+.bug-pack__mode-btn.is-active { background: var(--primary); color: #fff; }
+.bug-pack__mode-btn[disabled] { opacity: .6; cursor: default; }
+.bug-pack__opt { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.bug-pack__opt select { font: inherit; font-size: 11px; padding: 1px 4px; border-radius: 6px; }
+
 .bug-plan-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bug-plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bug-plan-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; }

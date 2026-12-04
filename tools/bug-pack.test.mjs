@@ -299,3 +299,202 @@ test('runStale: старая заявка без итога закрываетс
   assert.equal(runStale({created_at: created}, Date.parse(created) + sixHours + 60 * 1000), true);
   assert.equal(runStale({}, Date.now()), false, 'без даты не гадаем');
 });
+
+// ───────────────────── схема «Жалобы 2.0» (05.12.2026) ─────────────────────
+import {packTask2, reportAddress, parseReportStatuses} from './bug-pack.mjs';
+
+const appMap = {
+  elements: [
+    {id: 'bug-admin-card', name: 'Карточка жалобы', screens: ['admin'],
+      files: ['working-test/source/features/bug-report-admin.js'],
+      note: 'Карточка жалобы. Тест: tests/global/bug-admin-layout-browser.py'},
+    {id: 'bug-admin-filters', name: 'Фильтры жалоб', screens: ['admin'],
+      files: ['working-test/source/features/bug-report-admin.js'],
+      note: 'Фильтры. Тест: tests/global/bug-admin-filter-compact-browser.py'},
+  ],
+};
+
+test('packTask2: адреса из карты, параллельный поиск причин, статус по каждой жалобе', () => {
+  const text = packTask2([
+    report(4, 'Карточка жалобы съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}}),
+    report(5, 'Фильтры не запоминаются', {screen: 'admin'}),
+  ], {release: true, cap: 2, map: appMap});
+  assert.match(text, /Жалобы 2\.0/);
+  assert.match(text, /Жалоба №4 \(экран «Линия»\)/);
+  assert.match(text, /bug-report-admin\.js/);
+  assert.match(text, /одновременно не больше 2 субагентов/);
+  assert.match(text, /subagent/);
+  assert.match(text, /Субагент НИЧЕГО не меняет/);
+  assert.match(text, /"reports"/);
+  assert.match(text, /node tools\/bug-release\.mjs/);
+  assert.match(text, /status="failed"/);
+});
+
+test('packTask2: без галочки выпуска публикация запрещена', () => {
+  const text = packTask2([report(4, 'x')], {release: false, map: null});
+  assert.match(text, /Публикацию в тестовый канал не выполняй/);
+  assert.doesNotMatch(text, /node tools\/bug-release\.mjs/);
+});
+
+test('packTask2: карты нет — адрес честно отсутствует, задание всё равно строится', () => {
+  const text = packTask2([report(7, 'сломано')], {map: null});
+  assert.match(text, /адрес не найден в карте/);
+});
+
+test('reportAddress: прицел важнее экрана, тест берётся из подсказки', () => {
+  const address = reportAddress(
+    report(4, 'x', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-filters'}}}),
+    appMap,
+  );
+  assert.match(address, /Фильтры жалоб/);
+  assert.match(address, /bug-admin-filter-compact-browser\.py/);
+  assert.doesNotMatch(address, /Карточка жалобы/);
+});
+
+test('parseReportStatuses: номера и статусы из итогового блока', () => {
+  const map = parseReportStatuses({reports: [
+    {number: 4, status: 'fixed'}, {number: 5, status: 'failed', note: 'тест красный'},
+    {number: '6', status: 'непонятно'}, {number: 'x'},
+  ]});
+  assert.equal(map.get(4).status, 'fixed');
+  assert.equal(map.get(5).status, 'failed');
+  assert.equal(map.get(5).note, 'тест красный');
+  assert.equal(map.get(6).status, 'fixed', 'неизвестный статус считается исправленным');
+  assert.equal(map.has('x'), false);
+});
+
+test('parseReportStatuses: блока нет — пустая карта, итог общий как в 1.0', () => {
+  assert.equal(parseReportStatuses({summary: 'готово'}).size, 0);
+  assert.equal(parseReportStatuses(null).size, 0);
+});
+
+test('finishPlan: не исправленная жалоба не получает «готово»', () => {
+  const failed = finishPlan({published: true}, {release: true, row: {status: 'failed', note: 'тест красный'}});
+  assert.equal(failed.workState, 'failed');
+  assert.equal(failed.published, false);
+  assert.match(failed.note, /не исправлено: тест красный/);
+  const skipped = finishPlan({published: true}, {release: true, row: {status: 'skipped'}});
+  assert.equal(skipped.workState, 'idle');
+  assert.match(skipped.note, /не бралась/);
+  const fixed = finishPlan({published: true}, {release: true, row: {status: 'fixed'}});
+  assert.equal(fixed.status, 'released');
+});
+
+// ─────────────── пачка 2.0: адреса, статусы по жалобам ───────────────
+
+test('packTask2: у каждой жалобы адрес из карты и параллельный поиск причин', () => {
+  const map = {elements: [{
+    id: 'bug-admin-card', name: 'Карточка жалобы', screens: ['admin'],
+    files: ['working-test/source/features/bug-report-admin.js'],
+    note: 'Карточка жалобы. Тест: tests/global/bug-admin-layout-browser.py',
+  }]};
+  const text = packTask2([report(7, 'Карточка съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}})],
+    {release: true, cap: 2, map});
+  assert.match(text, /Жалобы 2\.0/);
+  assert.match(text, /Карточка жалобы/);
+  assert.match(text, /bug-report-admin\.js/);
+  assert.match(text, /bug-admin-layout-browser\.py/);
+  assert.match(text, /одновременно не больше 2 субагентов/);
+  assert.match(text, /agent: "explore"/);
+  assert.match(text, /Файлы правит только ты/);
+  assert.match(text, /"reports"/);
+  assert.match(text, /node tools\/bug-release\.mjs/);
+});
+
+test('packTask2: без галочки выпуска публикация запрещена', () => {
+  const text = packTask2([report(7, 'x')], {release: false});
+  assert.match(text, /Публикацию в тестовый канал не выполняй/);
+});
+
+test('packTask2: карты нет — задание не падает и говорит искать по тексту', () => {
+  const text = packTask2([report(7, 'x')], {map: null});
+  assert.match(text, /адрес не найден в карте/);
+});
+
+test('parseReportStatuses: номера жалоб и их статусы из итога', () => {
+  const map = parseReportStatuses({reports: [
+    {number: 4, status: 'fixed'}, {number: 5, status: 'failed', note: 'тест красный'},
+    {number: 'x', status: 'fixed'}, {number: 6, status: 'непонятно'},
+  ]});
+  assert.equal(map.get(4).status, 'fixed');
+  assert.equal(map.get(5).status, 'failed');
+  assert.equal(map.get(5).note, 'тест красный');
+  assert.equal(map.get(6).status, 'fixed');
+  assert.equal(map.size, 3);
+});
+
+test('parseReportStatuses: нет блока — пусто, итог общий как в 1.0', () => {
+  assert.equal(parseReportStatuses({summary: 'готово'}).size, 0);
+  assert.equal(parseReportStatuses(null).size, 0);
+});
+
+test('finishPlan: не исправленная жалоба не получает «готово»', () => {
+  const failed = finishPlan({published: true}, {release: true, row: {status: 'failed', note: 'тест красный'}});
+  assert.equal(failed.status, 'checked');
+  assert.equal(failed.workState, 'failed');
+  assert.equal(failed.published, false);
+  assert.match(failed.note, /не исправлено: тест красный/);
+  const skipped = finishPlan({}, {row: {status: 'skipped'}});
+  assert.equal(skipped.workState, 'idle');
+  const fixed = finishPlan({published: true}, {release: true, row: {status: 'fixed'}});
+  assert.equal(fixed.status, 'released');
+});
+
+// ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
+import {maybeAutoStart} from './bug-pack.mjs';
+
+function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = []} = {}) {
+  const calls = [];
+  const pool = {
+    async query(sql, params = []) {
+      const text = String(sql);
+      calls.push({sql: text, params});
+      if (text.includes('FROM bug_service_state')) {
+        return {rows: [{paused, paused_at: null, paused_by: null, note: null,
+          bug_mode: mode, agent_cap: 3, auto_start: autoStart}]};
+      }
+      if (text.includes('FROM bug_runs')) return {rows: active ? [active] : []};
+      if (text.includes('count(*)::int AS n')) return {rows: [{n: ready}]};
+      if (text.includes('SELECT report_id')) return {rows: Array.from({length: Math.min(ready, 5)}, (_, i) => ({report_id: 'r' + i}))};
+      if (text.includes('INSERT INTO bug_runs')) { inserted.push(params); return {rows: [], rowCount: 1}; }
+      return {rows: []};
+    },
+  };
+  return {pool, calls, inserted};
+}
+
+test('автозапуск: накопилось 5 — создаёт заявку с выпуском', async () => {
+  const {pool, inserted} = autoPool({ready: 5});
+  const result = await maybeAutoStart(pool, 'ws');
+  assert.equal(result.state, 'started');
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0][2], 'service', 'заявка от имени службы');
+  assert.deepEqual(JSON.parse(inserted[0][3]), ['r0', 'r1', 'r2', 'r3', 'r4']);
+});
+
+test('автозапуск: порог не достигнут — ждёт', async () => {
+  const {pool, inserted} = autoPool({ready: 3});
+  const result = await maybeAutoStart(pool, 'ws');
+  assert.equal(result.state, 'waiting');
+  assert.equal(inserted.length, 0);
+});
+
+test('автозапуск: выключен в 1.0, при паузе и при нулевом пороге', async () => {
+  assert.equal((await maybeAutoStart(autoPool({mode: '1.0'}).pool, 'ws')).state, 'off');
+  assert.equal((await maybeAutoStart(autoPool({paused: true}).pool, 'ws')).state, 'paused');
+  assert.equal((await maybeAutoStart(autoPool({autoStart: 0}).pool, 'ws')).state, 'off');
+});
+
+test('автозапуск: активная заявка — вторую не создаёт', async () => {
+  const {pool, inserted} = autoPool({ready: 9, active: {run_id: 'run_1', status: 'running'}});
+  const result = await maybeAutoStart(pool, 'ws');
+  assert.equal(result.state, 'busy');
+  assert.equal(inserted.length, 0);
+});
+
+test('автозапуск: dry ничего не вставляет', async () => {
+  const {pool, inserted} = autoPool({ready: 5});
+  const result = await maybeAutoStart(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-start');
+  assert.equal(inserted.length, 0);
+});

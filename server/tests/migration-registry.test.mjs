@@ -111,11 +111,11 @@ const registry = pool => pool
 test('apply-migrations: применяет все файлы sql/ на пустой базе, пишет sha256 и повторяется как no-op', { skip: bootstrapUrl ? false : 'SAMOSVAL_TEST_BOOTSTRAP_URL (или TEST_DATABASE_URL) не задан' }, async () => {
   await withScratchDatabase(async ({ name, pool }) => {
     // 018 применим только в базе резерва samosval_working_test_reserve (guard имени БД).
-    // 53 файла в sql/ минус 018 = 52 применяемые миграции (последняя —
-    // 055_bug_dedupe_quarantine, точный повтор и карантин шума).
+    // 58 файлов в sql/ минус 018 = 57 применяемых миграций (последняя —
+    // 060_bug_mode, режим службы жалоб «2.0 / 1.0»).
     const options = optionsFor(name);
     const first = await applyMigrations(pool, options);
-    assert.equal(first.length, 52, `ожидали 52 миграции (53 файла минус 018), применено ${first.length}`);
+    assert.equal(first.length, 57, `ожидали 57 миграций (58 файлов минус 018), применено ${first.length}`);
     assert.ok(first.every(r => r.status === 'applied'));
 
     // Реестр заполнен целиком, чексуммы — sha256 реальных файлов.
@@ -155,6 +155,7 @@ test('apply-migrations: применяет все файлы sql/ на пуст�
     assert.ok(afterFirst.some(row => row.filename === '057_bug_single_chat.sql'), 'реестр содержит 057_bug_single_chat.sql');
     assert.ok(afterFirst.some(row => row.filename === '058_bug_runs_queue.sql'), 'реестр содержит 058_bug_runs_queue.sql');
     assert.ok(afterFirst.some(row => row.filename === '059_release_rollback.sql'), 'реестр содержит 059_release_rollback.sql');
+    assert.ok(afterFirst.some(row => row.filename === '060_bug_mode.sql'), 'реестр содержит 060_bug_mode.sql');
 
     // 025 действительно создал в public то, что индексирует 026: прежний
     // search_path-притворщик ломался именно здесь (42P01).

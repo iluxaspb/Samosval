@@ -20,6 +20,7 @@
 // Проверка без действий: `node tools/bug-pack.mjs --once --dry`.
 
 import path from 'node:path';
+import {readFileSync} from 'node:fs';
 
 import {
   createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
@@ -31,7 +32,7 @@ import {
 // Тесты пачки импортируют эти правила из bug-pack.mjs: держим один источник.
 export {isFinalAnswer, runStale};
 import {readConnection, loadPg} from './bug-batch.mjs';
-import {readBugServiceState, readWorkSession, writeWorkSession} from '../server/src/bug-service-state.mjs';
+import {readBugServiceState, readWorkSession, writeWorkSession, readBugMode, autoStartDue, BUG_MODE_V2} from '../server/src/bug-service-state.mjs';
 import {
   claimTask, setTaskSession, releaseTask, readTaskLease, isLeaseActive,
 } from './bug-task-lease.mjs';
@@ -147,11 +148,210 @@ export function packTask(reports, {release = false} = {}) {
   return lines.join('\n');
 }
 
+// ───────────────────── пачка по схеме «Жалобы 2.0» ─────────────────────
+
+// Итоговый блок для схемы 2.0: к общей сводке добавлен список статусов по
+// каждой жалобе. Без него служба не знает, какие жалобы пачки исправлены, а
+// какие нет, и ставит всем один общий статус.
+export const RESULT_FORMAT_V2 = `В самом конце ответа выведи блок ровно в таком виде (без него результат не примут):
+
+\`\`\`json
+{"summary":"одна-две фразы: что сделано","reports":[{"number":4,"status":"fixed","note":"что исправлено"}],"files":["путь/файл"],"tests":["что прогнал и с каким итогом"],"version":"1.17.68","build":"хеш сборки","checks":["юнит: зелёные","браузер: зелёные"],"published":false}
+\`\`\`
+
+В "reports" перечисли КАЖДУЮ жалобу пачки: status="fixed" — исправлена и проверена,
+status="failed" — не удалось (в note причина), status="skipped" — не брался.
+Жалобу нельзя молча выкинуть: если её не исправить, это должно быть видно.`;
+
+// Адрес жалобы из карты приложения: экран → элемент → файлы → тест. Это то,
+// ради чего расширена карта (пункт 3 плана): агенту не нужно искать по коду.
+export function reportAddress(report, map) {
+  const understanding = report?.diagnosis?.understanding;
+  const elementId = understanding && typeof understanding.element === 'string' ? understanding.element : null;
+  const elements = Array.isArray(map?.elements) ? map.elements : [];
+  const byId = elementId ? elements.find(element => element.id === elementId) : null;
+  // Нет прицела — берём элементы того же экрана, но не больше двух: подсказка
+  // не должна превращаться в простыню.
+  const screen = report?.screen || '';
+  const sameScreen = elements.filter(element => Array.isArray(element.screens) && element.screens.includes(screen));
+  const picked = (byId ? [byId] : sameScreen).slice(0, 2);
+  if (!picked.length) return null;
+  const lines = [];
+  for (const element of picked) {
+    const files = Array.isArray(element.files) ? element.files.slice(0, 4) : [];
+    lines.push(`  • ${element.name || element.id}: ${files.join(', ') || 'файлы не указаны'}`);
+    if (element.note) lines.push(`    подсказка: ${element.note}`);
+  }
+  const tests = picked
+    .map(element => String(element.note || '').match(/tests\/[\w./-]+\.py/g) || [])
+    .flat();
+  const uniqueTests = [...new Set(tests)];
+  if (uniqueTests.length) lines.push(`  тесты: ${uniqueTests.join(', ')}`);
+  return lines.join('\n');
+}
+
+// Задание пачки по схеме «Жалобы 2.0» (05.12.2026). Отличие от packTask:
+// 1) у каждой жалобы есть адрес из карты приложения — меньше поиска по коду;
+// 2) дорогая часть (поиск причины) идёт параллельно в субагентах — это и есть
+//    ускорение без риска: субагенты только читают и возвращают причину, файлы
+//    правит один агент по очереди, поэтому общие файлы не конфликтуют;
+// 3) итог — статус по каждой жалобе, а не один общий.
+export function packTask2(reports, {release = false, cap = 3, map = null} = {}) {
+  const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
+  const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
+  const briefs = list.map(reportBrief).join('\n\n');
+  const addresses = list.map(report => {
+    const address = reportAddress(report, map);
+    if (!address) return `Жалоба №${report.number}: адрес не найден в карте — искать по тексту жалобы.`;
+    return `Жалоба №${report.number} (экран «${report.screen_title || report.screen || '—'}»):\n${address}`;
+  }).join('\n\n');
+  const lines = [
+    `Ты исправляешь пачку жалоб пользователя тестового канала «Самосвалы» по схеме «Жалобы 2.0». В работе ${list.length} — это одна пачка.`,
+    '',
+    briefs,
+    '',
+    'Адреса из карты приложения (working-test/app-map.json) — начинай с них, а не с поиска по всему коду:',
+    addresses,
+    '',
+    `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
+    '1) ПОИСК ПРИЧИН — параллельно. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,',
+    `   но не больше ${limit} сразу; следующая — как только освободилось место. Каждому субагенту дай текст жалобы,`,
+    '   её адрес из карты и требование: найти КОРНЕВУЮ причину, точное место в коде (файл и строки), чем подтверждено,',
+    '   какие тесты закрывают случай. Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
+    '2) ПРАВКИ — по очереди, сам. По каждому выводу сделай минимальную правку в стиле проекта (systematic-debugging),',
+    '   добавь тест на исправленный случай (TDD). Файлы правит только ты: так общие файлы не конфликтуют.',
+    '   Если две жалобы ведут в один файл — правь их подряд, не параллельно.',
+    '3) ПРОВЕРКИ — по одной области: сначала быстрый тест изменённого участка, потом полный набор.',
+    '4) СБОРКА И ВЫПУСК — одна на всю пачку: tools/build-working-test.py, tools/verify-working-test.py.',
+  ];
+  if (release) {
+    lines.push(
+      'Владелец разрешил сразу выпустить исправления в тестовую версию.',
+      'После зелёных проверок выпусти одной командой: node tools/bug-release.mjs (сборка уже сделана, скрипт сам',
+      'пушит, ждёт CI, публикует и сверяет живой канал). Рабочую (production) версию и рабочую базу не трогай.',
+      'Подтверди published:true только если публикация действительно прошла; иначе оставь false и напиши причину.',
+    );
+  } else {
+    lines.push('Публикацию в тестовый канал не выполняй: её запустит владелец кнопкой «Выпустить».');
+  }
+  lines.push('', NO_QUESTIONS, '', RESULT_FORMAT_V2);
+  return lines.join('\n');
+}
+
+// Статусы жалоб из итогового блока 2.0. Возвращает Map номер → {status, note}.
+// Нет блока или он битый — пустая карта, и итог считается общим, как в 1.0.
+export function parseReportStatuses(candidate) {
+  const map = new Map();
+  const list = candidate && Array.isArray(candidate.reports) ? candidate.reports : [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const number = Number(row.number);
+    if (!Number.isFinite(number)) continue;
+    const status = ['fixed', 'failed', 'skipped'].includes(String(row.status)) ? String(row.status) : 'fixed';
+    map.set(number, {status, note: typeof row.note === 'string' ? row.note : ''});
+  }
+  return map;
+}
+
+// Карта приложения: адреса элементов для задания 2.0. Нет файла или он битый —
+// задание строится без адресов, но служба не встаёт.
+const APP_MAP_FILE = process.env.SAMOSVAL_APP_MAP || path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'working-test', 'app-map.json');
+export function readAppMap(file = APP_MAP_FILE) {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch (error) {
+    log(`карта приложения не прочитана (${firstLine(error)}): задание без адресов`);
+    return null;
+  }
+}
+
+// ───────────────────── автозапуск понятых жалоб ─────────────────────
+
+// Сколько жалоб готово к работе. Тот же отбор, что у кнопки «Запустить»
+// (bug-runs.mjs READY_SQL), плюс не берём те, что в прошлый раз не исправились:
+// иначе автозапуск крутил бы одну и ту же нерешаемую жалобу каждую минуту.
+const READY_COUNT_SQL = `
+  SELECT count(*)::int AS n FROM bug_reports
+   WHERE workspace_id=$1 AND status='checked' AND archived_at IS NULL
+     AND batch_id IS NULL AND quarantined_at IS NULL AND kind<>'plan'
+     AND work_state IS DISTINCT FROM 'failed'`;
+
+const READY_IDS_SQL = `
+  SELECT report_id FROM bug_reports
+   WHERE workspace_id=$1 AND status='checked' AND archived_at IS NULL
+     AND batch_id IS NULL AND quarantined_at IS NULL AND kind<>'plan'
+     AND work_state IS DISTINCT FROM 'failed'
+   ORDER BY created_at, report_id
+   LIMIT 5`;
+
+// Автозапуск (пункт 1 плана): не ждать, пока владелец нажмёт «Запустить».
+// Включается только в режиме 2.0, только при выключенной паузе и только когда
+// готовых жалоб набралось не меньше порога. Заявка создаётся от имени службы и
+// сразу с выпуском: это тестовая линия, «да» владельца на неё не нужно.
+export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) return {state: 'paused'};
+  const mode = await readBugMode(pool, workspace);
+  if (mode.mode !== BUG_MODE_V2) return {state: 'off'};
+  if (mode.autoStart <= 0) return {state: 'off'};
+  const active = await readRun(pool, workspace);
+  if (active) return {state: 'busy', runId: active.run_id};
+  let ready = 0;
+  try {
+    ready = Number((await pool.query(READY_COUNT_SQL, [workspace])).rows[0]?.n) || 0;
+  } catch (error) {
+    if (error?.code === '42P01') return {state: 'off'};
+    throw error;
+  }
+  if (!autoStartDue({mode: mode.mode, autoStart: mode.autoStart, ready, active})) {
+    return {state: 'waiting', ready, need: mode.autoStart};
+  }
+  if (dry) {
+    log(`[dry] автозапуск: готово ${ready}, порог ${mode.autoStart} — создал бы заявку с выпуском`);
+    return {state: 'would-start', ready};
+  }
+  const ids = (await pool.query(READY_IDS_SQL, [workspace])).rows.map(row => row.report_id);
+  if (!ids.length) return {state: 'waiting', ready};
+  const runId = 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  try {
+    await pool.query(
+      `INSERT INTO bug_runs(run_id, workspace_id, requested_by, release_after, status, report_ids, note)
+       VALUES ($1,$2,$3,true,'queued',$4::jsonb,$5)`,
+      [runId, workspace, SERVICE_UID, JSON.stringify(ids), 'автозапуск: накопилось готовых'],
+    );
+  } catch (error) {
+    // Уникальный индекс не дал вставить вторую заявку — её уже создал кто-то.
+    if (error?.code === '23505') return {state: 'busy'};
+    throw error;
+  }
+  log(`автозапуск: создана заявка ${runId} на ${ids.length} жалоб (порог ${mode.autoStart})`);
+  return {state: 'started', runId, count: ids.length};
+}
+
 // Что записать жалобам по итогу сессии. Выпуск подтверждён — released,
 // иначе ready («ждёт решения владельца»). Сбой сессии сюда не попадает:
 // у него отдельная ветка с причиной.
-export function finishPlan(candidate, {release = false} = {}) {
+// row — статус конкретной жалобы из итогового блока 2.0 ({status, note}).
+// Без row (схема 1.0) итог общий, как раньше. Не исправленная жалоба не
+// получает «готово»: она честно остаётся в работе с причиной, иначе владелец
+// решил бы, что исправлено всё.
+export function finishPlan(candidate, {release = false, row = null} = {}) {
   const published = Boolean(candidate && candidate.published === true);
+  const status = row && typeof row.status === 'string' ? row.status : 'fixed';
+  const reason = row && typeof row.note === 'string' ? row.note.trim() : '';
+  if (status === 'failed') {
+    return {
+      status: 'checked', workState: 'failed', published: false,
+      note: ('не исправлено' + (reason ? ': ' + reason : '')).slice(0, 300),
+    };
+  }
+  if (status === 'skipped') {
+    return {
+      status: 'checked', workState: 'idle', published: false,
+      note: ('в этот раз не бралась' + (reason ? ': ' + reason : '')).slice(0, 300),
+    };
+  }
   if (release && published) return {status: 'released', workState: 'done', note: 'выпущено в тестовую версию', published: true};
   if (release && !published) return {status: 'ready', workState: 'done', note: 'работа готова, выпуск не подтверждён', published: false};
   return {status: 'ready', workState: 'done', note: 'исправление готово, ждёт решения владельца', published: false};
@@ -206,38 +406,48 @@ async function closeRun(pool, workspace, run, status, note) {
 // выпуске дополнительно закрываются прочие готовые жалобы — сборка одна на
 // всю копию, отдельно одну жалобу выпустить нельзя.
 async function writePackResult(pool, workspace, reports, candidate, {release}) {
-  let plan = finishPlan(candidate, {release});
-  // Подтверждение агента проверяем живым каналом: «published:true» в ответе
-  // ещё не значит, что сборка вышла (жалоба №11, 04.12.2026). Не совпало —
-  // жалобы честно остаются «готово, ждёт выпуска» с причиной.
-  if (plan.published) {
+  const statuses = parseReportStatuses(candidate);
+  // Живая сверка одна на всю пачку: сборка у пачки общая.
+  const anyPublished = Boolean(candidate && candidate.published === true);
+  let live = null;
+  if (anyPublished) {
     const releaseInfo = readRelease();
-    const live = await liveRelease({
+    live = await liveRelease({
       version: releaseInfo.version || candidate?.version || null,
       build: releaseInfo.build || candidate?.build || null,
     });
-    if (!live.ok) {
-      plan = finishPlan({...(candidate || {}), published: false}, {release});
-      plan.note = `выпуск не подтверждён живой сверкой: ${live.reason}`.slice(0, 300);
-    }
   }
+  const liveOk = Boolean(live && live.ok);
   const at = new Date().toISOString();
-  const ids = reports.map(report => report.report_id);
-  await pool.query(
-    `UPDATE bug_reports
-        SET status=$3, work_state=$4, work_note=$5, candidate=$6::jsonb, updated_at=now()
-      WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-    [workspace, ids, plan.status, plan.workState, plan.note, JSON.stringify(candidate || {})],
-  );
-  for (const report of reports) {
+  // Итог каждой жалобы считается отдельно: в схеме 2.0 агент возвращает статус
+  // по каждой, и «исправлено» не должно достаться той, которую не брали.
+  const plans = reports.map(report => {
+    const row = statuses.get(Number(report.number)) || null;
+    let plan = finishPlan(candidate, {release, row});
+    if (plan.published && !liveOk) {
+      plan = finishPlan({...(candidate || {}), published: false}, {release, row});
+      plan.note = `выпуск не подтверждён живой сверкой: ${live?.reason || 'нет данных'}`.slice(0, 300);
+    }
+    return {report, plan};
+  });
+  for (const {report, plan} of plans) {
+    await pool.query(
+      `UPDATE bug_reports
+          SET status=$3, work_state=$4, work_note=$5, candidate=$6::jsonb, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, plan.status, plan.workState, plan.note, JSON.stringify(candidate || {})],
+    ).catch(error => log(`жалоба №${report.number}: итог не записан — ${firstLine(error)}`));
+  }
+  for (const {report, plan} of plans) {
     try {
       await recordBugEvent(pool, {
         workspaceId: workspace,
         reportId: report.report_id,
         reportNumber: report.number,
         reportTitle: String(report.message || '').slice(0, 60),
-        kind: plan.published ? 'released' : 'ready',
-        title: plan.published ? 'Выпущено в тестовую версию' : 'Ждёт вашего решения',
+        kind: plan.published ? 'released' : (plan.workState === 'failed' ? 'work_failed' : 'ready'),
+        title: plan.published ? 'Выпущено в тестовую версию'
+          : (plan.workState === 'failed' ? 'Не исправлено в этот раз' : 'Ждёт вашего решения'),
         detail: String(candidate?.summary || plan.note).slice(0, NOTE_LIMIT),
         actorUid: SERVICE_UID,
         actorName: SERVICE_NAME,
@@ -246,8 +456,9 @@ async function writePackResult(pool, workspace, reports, candidate, {release}) {
       log(`жалоба №${report.number}: событие не записано — ${firstLine(error)}`);
     }
   }
+  const published = plans.some(({plan}) => plan.published);
   let closed = 0;
-  if (plan.published) {
+  if (published) {
     const releaseInfo = readRelease();
     closed = await closeReadyReports(pool, workspace, {
       version: releaseInfo.version || candidate?.version || null,
@@ -262,7 +473,9 @@ async function writePackResult(pool, workspace, reports, candidate, {release}) {
       at,
     });
   }
-  return {...plan, closed};
+  const failed = plans.filter(({plan}) => plan.workState === 'failed').length;
+  const note = failed ? `выпущено ${plans.length - failed} из ${plans.length}, не исправлено ${failed}` : plans[0]?.plan.note || '';
+  return {status: published ? 'released' : 'ready', workState: 'done', note, published, closed, failed};
 }
 
 // ───────────────────── выпуск по кнопке «Выпустить» ─────────────────────
@@ -502,8 +715,17 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
       log(`заявка ${run.run_id}: слот занят (${lease.state}), жду`);
       return {state: 'busy', runId: run.run_id};
     }
+    // Схема работы выбирается настройкой «Жалобы 2.0 / 1.0» (05.12.2026).
+    // 2.0: адреса из карты, параллельный поиск причин субагентами, статус по
+    // каждой жалобе. 1.0: прежнее задание одной строкой.
+    const serviceMode = await readBugMode(pool, workspace).catch(() => ({mode: '1.0', agentCap: 3, autoStart: 0}));
+    const release = run.release_after === true;
+    const taskText = serviceMode.mode === BUG_MODE_V2
+      ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap()})
+      : packTask(reports, {release});
     if (dry) {
-      log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб, выпуск ${run.release_after ? 'сразу' : 'по кнопке'}`);
+      log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб `
+        + `(режим ${serviceMode.mode}, задач до ${serviceMode.agentCap}), выпуск ${run.release_after ? 'сразу' : 'по кнопке'}`);
       return {state: 'would-start', runId: run.run_id, count: reports.length};
     }
     const claim = await claimTask(pool, workspace, {
@@ -535,7 +757,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
         await apiInterrupt(api, sessionId);
         throw new Error('слот задачи уже принадлежит другому процессу');
       }
-      await promptSession(sessionId, packTask(reports, {release: run.release_after === true}), WORK_SKILLS);
+      await promptSession(sessionId, taskText, WORK_SKILLS);
       prompted = true;
     } catch (error) {
       const reason = firstLine(error);
@@ -685,6 +907,16 @@ async function main() {
     const rolled = await runRollbackPass(pool, conn.workspace, {dry: DRY});
     if (rolled.state !== 'idle') {
       log(`откат: ${rolled.state}${rolled.requestId ? ' — ' + rolled.requestId : ''}${rolled.reason ? ' · ' + rolled.reason : ''}`);
+    }
+    // Автозапуск (Жалобы 2.0): если готовых жалоб накопилось не меньше порога
+    // и заявки ещё нет — создаём её от имени службы. Проверка идёт до разбора
+    // заявки: вновь созданная заявка сразу берётся этим же проходом.
+    const auto = await maybeAutoStart(pool, conn.workspace, {dry: DRY}).catch(error => {
+      log(`автозапуск не сработал: ${firstLine(error)}`);
+      return {state: 'error'};
+    });
+    if (auto.state === 'started' || auto.state === 'would-start') {
+      log(`автозапуск: ${auto.state}${auto.count ? ' — ' + auto.count + ' жалоб' : ''}`);
     }
     const result = await runPass(pool, conn.workspace);
     if (result.state === 'idle') log('заявок нет');
