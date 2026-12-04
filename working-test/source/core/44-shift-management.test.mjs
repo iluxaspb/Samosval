@@ -637,3 +637,66 @@ test('права читаются на каждый вызов: передал �
   assert.equal(denied.code, 'forbidden');
   assert.deepEqual(spy.calls.map(call => call.name), ['addMember'], 'вторая команда на сервер не ушла');
 });
+
+// Жалоба №41 (04.12.2026): смена мастера висела в «закрывается», и закрыть её
+// было нечем. Сервер разрешает закрытие хозяину смены (canCloseShift), а клиент
+// смотрел только на право матрицы close_shift, которого у мастера нет. Теперь
+// клиент повторяет серверное правило: хозяин закрывает свою смену без права.
+test('№41: хозяин-мастер закрывает свою смену без права close_shift', async () => {
+  const owned = { ...shiftA, startedByUid: 'debug_master' };
+  const { management, calls } = setup({
+    rows: [owned],
+    rights: { ...ALL_RIGHTS, close_shift: false },
+    currentUser: { uid: 'debug_master', role: 'master' },
+    contexts: contextWith('shift_a'),
+    handlers: {
+      prepareClose: () => ({ ok: true, result: { phase: 'prepared', closeToken: 'token_1', shiftRevision: 8, archiveId: 'closed_shift_a', archiveRevision: 1 } }),
+      finishClose: () => ({ ok: true, result: { phase: 'closed' } })
+    }
+  });
+  assert.equal(management.canClose('shift_a'), true, 'хозяин видит закрытие');
+  const closed = await management.closeShift({ shiftId: 'shift_a', operationId: 'op_owner_close' });
+  assert.equal(closed.ok, true, 'смена закрылась: ' + JSON.stringify(closed));
+  assert.deepEqual(calls.map(call => call.name), ['prepareClose', 'finishClose']);
+});
+
+test('№41: хозяин-мастер завершает и отменяет зависшее закрытие', async () => {
+  const closing = { ...shiftA, state: 'closing', startedByUid: 'debug_master' };
+  const { management, calls } = setup({
+    rows: [closing],
+    rights: { ...ALL_RIGHTS, close_shift: false },
+    currentUser: { uid: 'debug_master', role: 'master' },
+    contexts: contextWith('shift_a')
+  });
+  assert.equal(management.canClose('shift_a'), true, 'кнопки закрытия доступны хозяину');
+  const cancelled = await management.cancelClose({ shiftId: 'shift_a', operationId: 'op_owner_cancel' });
+  assert.equal(cancelled.ok, true, 'закрытие отменилось: ' + JSON.stringify(cancelled));
+  assert.deepEqual(calls.map(call => call.name), ['cancelClose']);
+});
+
+test('№41: чужой человек без права смену не закрывает', async () => {
+  const owned = { ...shiftA, startedByUid: 'debug_master' };
+  const { management, calls } = setup({
+    rows: [owned],
+    rights: { ...ALL_RIGHTS, close_shift: false },
+    currentUser: { uid: 'u_stranger', role: 'master' },
+    contexts: contextWith('shift_a')
+  });
+  assert.equal(management.canClose('shift_a'), false, 'чужой смены не касается');
+  const denied = await management.closeShift({ shiftId: 'shift_a' });
+  assert.equal(denied.code, 'forbidden');
+  assert.deepEqual(calls, [], 'команда на сервер не ушла');
+});
+
+test('№41: администратор и старший прораб закрывают любую смену', () => {
+  const owned = { ...shiftA, startedByUid: 'debug_master' };
+  for (const role of ['admin', 'senior_foreman']) {
+    const { management } = setup({
+      rows: [owned],
+      rights: { ...ALL_RIGHTS, close_shift: false },
+      currentUser: { uid: 'u_other', role },
+      contexts: contextWith('shift_a')
+    });
+    assert.equal(management.canClose('shift_a'), true, role + ' закрывает смену');
+  }
+});

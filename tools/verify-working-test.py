@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.63'
+REQUIRED_VERSION = '1.17.64'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -532,6 +532,15 @@ ALLOWED_NEW_FILES = {
     'working-test/source/features/bug-report-admin-compact.test.mjs',
     # Жалоба №40: ряд разделов админки стал одной прокручиваемой строкой.
     'working-test/source/features/admin-compact.js',
+    # 1.17.64 (жалобы №41–43, 04.12.2026): браузерные проверки сводки больше не
+    # ищут секции-категории — сводка стала одним списком карточек по статусам.
+    'tests/global/bug-report-browser.py',
+    'tests/global/bug-admin-layout-browser.py',
+    # 1.17.64: зависшую смену закрывает её хозяин, сводка — карточки по
+    # статусам, у статуса «в работе» крутится обводка.
+    'tests/global/shift-close-owner-browser.py',
+    'working-test/source/core/shift-close-owner.test.mjs',
+    'working-test/source/features/bug-report-admin-flat.test.mjs',
     'working-test/source/features/release-history.js',
     'working-test/source/features/working-test-release.js',
     'working-test/source/shell.html',

@@ -233,9 +233,10 @@ test('сводка показывает диагноз и снимает тех�
   assert.match(html, /bug-admin-status is-new[^>]*>/, 'цветной статус в карточке');
   assert.match(html, /bug-admin-meta/, 'дата в карточке');
   assert.match(html, /bug-admin-category/, 'метка баг/предложение в карточке');
-  // Жалоба №29 (04.12.2026): «Показать все · N» дублировало число из заголовка
-  // секции. Полный список открывает сам заголовок — он и есть кнопка.
-  assert.match(html, /bug-dash-block__head[^>]*data-dash-filter="ready"/, 'заголовок секции открывает список');
+  // Жалоба №42 (04.12.2026): сводка — один список карточек без секций, поэтому
+  // полный список открывает отдельная кнопка «Все жалобы и фильтры».
+  assert.match(html, /class="bug-dash-list" data-bug-dash-list/, 'карточки идут одним списком');
+  assert.match(html, /data-dash-list="1"/, 'кнопка полного списка на месте');
   assert.doesNotMatch(html, /Показать все/, 'повторяющейся ссылки «Показать все» нет');
 });
 
@@ -245,8 +246,8 @@ test('сводка не выдаёт страницу API за полный сп
   }));
   const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { new: 137, archive: 0 }, { total: 137, archived: 0 });
   assert.equal((html.match(/data-dash-report=/g) || []).length, 0, 'постраничные строки не выглядят как полный набор');
-  assert.match(html, /bug-dash-block__head[^>]*data-dash-filter="new"[\s\S]{0,400}?bug-dash-block__count">137</,
-    'точное число видно в заголовке секции');
+  assert.match(html, /bug-dash-summary__total"><b>137<\/b>всего/, 'точное число видно в сводке');
+  assert.match(html, /bug-dash-listbar__count">100 жалоб/, 'список честно называет число показанных карточек');
   assert.match(adminSource, /limit=\x27 \+ requestLimit/);
   assert.match(adminSource, /const requestLimit = view === 'dashboard' \? 200 : 100/);
 });
@@ -255,7 +256,7 @@ test('архив открывается отдельно, а возврат из
   const html = admin.SamosvalBugAdmin.dashboardHtml([], {}, { total: 0, archived: 12 });
   assert.match(html, /data-dash-filter="archive"/);
   assert.match(html, /Архив · 12/);
-  assert.match(html, /data-dash-filter="all"/);
+  assert.match(html, /data-dash-list="1"/, 'возврат к полному списку');
   assert.match(adminSource, /categoryFilter = 'all';[\s\S]*?function openDashboard/);
 });
 

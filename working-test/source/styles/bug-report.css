@@ -375,6 +375,44 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-working { color: var(--warning); }
 .bug-admin-status.is-ready { color: var(--danger); }
 .bug-admin-status.is-released { color: var(--success); font-weight: 800; }
+/* Жалоба №43 (04.12.2026): пока жалоба в работе, вокруг статуса крутится
+   обводка прогресса — видно, что дело движется, не раскрывая карточку.
+   Кольцо рисует псевдоэлемент вращающимся градиентом; сама рамка статуса
+   становится прозрачной, чтобы не спорить с обводкой. */
+.bug-admin-status.is-analysis,
+.bug-admin-status.is-working {
+  /* inline-block, а не inline: у строчного элемента рамка-обводка съезжает
+     вниз под текст. */
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  border-color: transparent;
+}
+.bug-admin-status.is-analysis::after,
+.bug-admin-status.is-working::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  background: conic-gradient(from var(--bug-status-angle, 0deg),
+    transparent 0deg 240deg, currentColor 320deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: bug-status-spin 1.4s linear infinite;
+}
+/* Вращается сам градиент, а не рамка: поворот прямоугольника уводил обводку
+   в сторону от текста. */
+@property --bug-status-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes bug-status-spin { to { --bug-status-angle: 360deg; } }
+/* «Уменьшить движение»: обводка остаётся видимой, но не вращается. */
+@media (prefers-reduced-motion: reduce) {
+  .bug-admin-status.is-analysis::after,
+  .bug-admin-status.is-working::after { animation: none; }
+}
 .bug-admin-status.is-archived { color: var(--muted); }
 .bug-admin-status.is-fixed { color: var(--muted); }
 .bug-admin-status.is-rejected { color: var(--muted); }
@@ -693,6 +731,12 @@ body.tabel-open .bug-report-fab {
 .bug-dash-block.is-working .bug-dash-block__count { color: var(--primary); }
 .bug-dash-block.is-done .bug-dash-block__count { color: var(--success); }
 .bug-dash-block__rows { min-width: 0; }
+/* Жалоба №42 (04.12.2026): вместо секций-категорий — один список карточек.
+   Строка счётчика повторяет высоту прежней полосы заголовка, карточки идут
+   столбцом с воздухом между ними. */
+.bug-dash-listbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 44px; border-top: 2px solid var(--border); }
+.bug-dash-listbar__count { color: var(--muted); font-size: 12px; font-weight: 700; }
+.bug-dash-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bug-dash-row { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 5px 2px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .bug-dash-row:hover { background: var(--card); }
 .bug-dash-row__number { flex: 0 0 38px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }

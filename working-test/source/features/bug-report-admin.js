@@ -234,6 +234,24 @@
     return result;
   }
 
+  // Жалоба №42 (04.12.2026): один список карточек. Порядок — по ходу работы:
+  // ждёт решения → разбор → проверено → в работе → ждёт выпуска → другие.
+  const DASH_FLAT_GROUPS = Object.freeze(['action', 'queue', 'verified', 'working', 'done', 'other']);
+  function flatReports(reports, groups) {
+    const split = groups && typeof groups === 'object' ? groups : dashboardSplit(reports);
+    const out = [];
+    for (const key of DASH_FLAT_GROUPS) out.push(...split[key]);
+    return out;
+  }
+
+  // Карточки, которые можно выбрать для массового решения: только рабочие
+  // разделы. Выпущенное и архивное в работу не берём.
+  function selectableReports(reports, groups) {
+    const split = groups && typeof groups === 'object' ? groups : dashboardSplit(reports);
+    return flatReports(reports, split).filter(report => BULK_SECTIONS
+      .some(key => (split[key] || []).indexOf(report) >= 0));
+  }
+
   // ===================== массовые решения (Task 7) =====================
 
   // Выбор есть только в рабочих секциях сводки. «Выпущено» и шум — не набор
@@ -429,7 +447,9 @@
     }
     const groups = dashboardSplit(data.reports);
     for (const box of host.querySelectorAll('[data-bug-select-all]')) {
-      const ids = (groups[box.dataset.bugSelectAll] || []).map(reportIdOf).filter(Boolean);
+      const key = box.dataset.bugSelectAll;
+      const ids = (key === 'all' ? selectableReports(data.reports) : (groups[key] || []))
+        .map(reportIdOf).filter(Boolean);
       box.checked = ids.length > 0 && ids.every(id => selected.has(id));
     }
   }
@@ -2189,66 +2209,35 @@
     // в ответе. Нет ни того, ни другого — «—», не выдуманный ноль.
     const serverNoise = quarantineCount(opts.counters, counts, opts.quarantine);
     const noise = serverNoise !== null ? serverNoise : (groups.noise.length ? groups.noise.length : null);
-    const definitions = [
-      ['action', 'Нужно ваше решение', 'ready'],
-      ['queue', 'Ждут разбора', 'new'],
-      ['verified', 'Проверено — можно запустить', 'checked'],
-      ['working', 'В работе', 'working'],
-      ['done', 'Ждут выпуска', 'released'],
-      ['other', 'Другие открытые', 'all']
-    ];
     const total = counters.unique !== null
       ? counters.unique
       : Object.values(counts || {}).reduce((sum, value) => sum + (Number(value) || 0), 0);
-    const countInfo = key => {
-      const statuses = DASH_STATUS_GROUPS[key] || [];
-      let value = 0, exact = false;
-      // «Выпуск» — только жалобы, которые ещё ждут публикации: выпущенные
-      // уходят в архив (жалоба №6), а серверный counts.released считает и их.
-      if (key === 'done') return { value: groups.done.length, exact: true };
-      for (const status of statuses) {
-        if (counts && counts[status] !== undefined && counts[status] !== null) {
-          value += Number(counts[status]) || 0;
-          exact = true;
-        }
-      }
-      if (key === 'other') {
-        if (stats && Number.isFinite(Number(stats.total))) {
-          const archived = Number(counts && counts.archive) || Number(stats.archived) || 0;
-          const grouped = ['action', 'queue', 'working', 'done']
-            .reduce((sum, name) => sum + countInfo(name).value, 0);
-          value = Math.max(0, Number(stats.total) - archived - grouped);
-          exact = true;
-        } else if (!exact) value = groups.other.length;
-      }
-      return { value: exact ? value : groups[key].length, exact: exact };
-    };
     const archivedCount = Number(counts && counts.archive) || Number(stats && stats.archived) || 0;
-    const blocks = definitions.map(([key, title, status]) => {
-      const items = groups[key];
-      const info = countInfo(key);
-      const selectable = opts.admin === true && BULK_SECTIONS.includes(key) && items.length > 0;
-      const rows = !info.exact || items.length >= info.value
-        ? items.map(item => dashboardCard(item, selectable)).join('') : '';
-      const ids = items.map(reportIdOf).filter(Boolean);
-      const allOn = selectable && ids.length > 0 && ids.every(id => selected.has(id));
-      const selectAll = selectable
-        ? '<label class="bug-dash-select-all">' +
-          '<input type="checkbox" data-bug-select-all="' + key + '"' + (allOn ? ' checked' : '') +
-          ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>все</span></label>'
-        : '';
-      // Жалоба №29 (04.12.2026): «выбрать все» стоит в строке заголовка секции,
-      // а не отдельной строкой: шесть секций давали шесть лишних полос.
-      return '<section class="bug-dash-block is-' + key + '">' +
-        '<div class="bug-dash-block__bar">' +
-        '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
-        '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
-        selectAll +
-        '</div>' +
-        (rows ? '<div class="bug-dash-block__rows">' + rows + '</div>'
-          : '<div class="bug-dash-empty">' + (info.value ? 'Жалобы загрузятся в полном списке' : 'Здесь пока пусто') + '</div>') +
-        '</section>';
-    }).join('');
+    // Жалоба №42 (04.12.2026): сводка — просто карточки. Секции-категории со
+    // счётчиками убраны: карточки идут одним списком, отсортированы по статусу
+    // (сначала то, что ждёт решения владельца, затем разбор, проверка, работа,
+    // выпуск). Номер и статус у каждой карточки уже есть.
+    const flat = flatReports(reports, groups);
+    // Выбирать можно только те карточки, где массовое решение вообще имеет
+    // смысл: выпущенное и архивное в работу не берём.
+    const selectableIds = new Set(selectableReports(reports, groups).map(reportIdOf).filter(Boolean));
+    const flatIds = Array.from(selectableIds);
+    const allOn = flatIds.length > 0 && flatIds.every(id => selected.has(id));
+    const selectAll = opts.admin === true && flatIds.length
+      ? '<label class="bug-dash-select-all">' +
+        '<input type="checkbox" data-bug-select-all="all"' + (allOn ? ' checked' : '') +
+        ' aria-label="Выбрать все жалобы"><span>все</span></label>'
+      : '';
+    const listBar = flatIds.length
+      ? '<div class="bug-dash-listbar"><span class="bug-dash-listbar__count">' +
+        flatIds.length + ' ' + reportsWord(flatIds.length) + '</span>' + selectAll + '</div>'
+      : '';
+    const listBlock = '<div class="bug-dash-list" data-bug-dash-list>' +
+      (flat.length
+        ? flat.map(item => dashboardCard(item,
+          opts.admin === true && selectableIds.has(reportIdOf(item)))).join('')
+        : '<div class="bug-dash-empty">Здесь пока пусто</div>') +
+      '</div>';
     const active = stats && Number.isFinite(Number(stats.total))
       ? Math.max(0, Number(stats.total) - archivedCount)
       : Object.values(groups).reduce((sum, list) => sum + list.length, 0);
@@ -2271,7 +2260,7 @@
         : '<div class="bug-dash-clear" role="status"><b>Все жалобы обработаны</b>' +
           '<span>0 текущих · выполненные заявки в архиве</span></div>') +
       (opts.admin === true ? bulkBarHtml(opts.selected) : '') +
-      '<div class="bug-dashboard__grid">' + blocks + '</div>' +
+      listBar + listBlock +
       // Итерации и статистика жили только в старом списке: владелец видел две
       // разные картины. Теперь это часть единой сводки (жалоба №18).
       (opts.batches ? batchesHtml(opts.batches, opts.pending) : '') +
@@ -2963,8 +2952,9 @@
       }
       const all = target.closest('[data-bug-select-all]');
       if (all) {
-        const groups = dashboardSplit(data.reports);
-        const ids = (groups[all.dataset.bugSelectAll] || []).map(reportIdOf).filter(Boolean);
+        const key = all.dataset.bugSelectAll;
+        const ids = (key === 'all' ? selectableReports(data.reports) : (dashboardSplit(data.reports)[key] || []))
+          .map(reportIdOf).filter(Boolean);
         selected = selectSection(selected, ids, all.checked);
         paint();
         return;

@@ -380,14 +380,13 @@ def main():
         counters = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-chips .bug-dash-chip'))
           .map(e => [e.querySelector('b').textContent.trim(), e.lastChild.textContent.trim()])""")
         assert counters[:4] == [['6', 'уникальных'], ['4', 'от людей'], ['2', 'авто'], ['2', 'новые']], counters
-        sections = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-block__head'))
-          .map(e => [e.querySelector('.bug-dash-block__title').textContent.trim(),
-                     e.querySelector('.bug-dash-block__count').textContent.trim()])""")
-        # «Проверено — можно запустить» — отдельная секция с 1.17.57 (жалобы
-        # №23–26): проверенная жалоба это готовая работа, а не разбор.
-        assert sections == [['Нужно ваше решение', '1'], ['Ждут разбора', '2'],
-                            ['Проверено — можно запустить', '0'], ['В работе', '1'],
-                            ['Ждут выпуска', '1'], ['Другие открытые', '0']], sections
+        # Жалоба №42 (04.12.2026): сводка — один список карточек без секций.
+        # Карточки идут по ходу работы: решение → разбор → работа → выпуск.
+        cards = page.evaluate("""() => Array.from(document.querySelectorAll('.bug-dash-list .bug-admin-item'))
+          .map(e => [e.querySelector('.bug-admin-item__num').textContent.trim(),
+                     e.querySelector('.bug-admin-status').className.replace('bug-admin-status is-', '')])""")
+        assert cards == [['№7', 'ready'], ['№9', 'new'], ['№8', 'new'],
+                         ['№10', 'working'], ['№14', 'released']], cards
         noise = page.evaluate("""() => {
           const box = document.querySelector('.bug-dash-noise');
           return {count: box.querySelector('.bug-dash-noise__count').textContent.trim(),
@@ -422,8 +421,8 @@ def main():
         }""")
         assert chips_style == ['nowrap', 'auto'], chips_style
         page.screenshot(path=str(SHOTS / 'bug-dashboard-summary.png'), full_page=True)
-        print('OK   сводка: счётчики 6/4/2/2 в одном блоке, секции 1/2/0/1/1/0, шум 1, '
-              '«в работе сейчас: 5», плашка «Ждут выпуска: 2» с кнопкой')
+        print('OK   сводка: счётчики 6/4/2/2 в одном блоке, карточки 7/9/8/10/14 по статусам, '
+              'шум 1, «в работе сейчас: 5», плашка «Ждут выпуска: 2» с кнопкой')
 
         # 5.0. Жалоба №18 (04.12.2026): «План на будущее» открывается прямо из
         # сводки, и возврат ведёт обратно в неё же, а не в старый список.
@@ -573,13 +572,16 @@ def main():
         page.evaluate("() => { const p = document.getElementById('errorPanel'); if (p) p.remove(); }")
         print('OK   пауза: кнопка блокируется, ошибка не переключает состояние, Play возвращает работу')
 
-        # 10. Массовый выбор: «выбрать все» только своя секция, счётчик,
-        # «Отклонить» без причины не отправляется, частичный результат и
-        # повтор только отклонённых.
-        page.check('[data-bug-select-all="action"]')
-        page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 1'")
+        # 10. Массовый выбор: «выбрать все» одно на весь список (жалоба №42),
+        # выпущенные в работу не берутся, счётчик, «Отклонить» без причины не
+        # отправляется, частичный результат и повтор только отклонённых.
+        page.check('[data-bug-select-all="all"]')
+        page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 4'")
         assert page.is_checked('[data-bug-select="%s"]' % REPORT['report_id'])
-        assert not page.is_checked('[data-bug-select="%s"]' % NEW['report_id'])
+        assert page.is_checked('[data-bug-select="%s"]' % NEW['report_id'])
+        assert page.is_checked('[data-bug-select="%s"]' % WORKING['report_id'])
+        assert page.locator('[data-bug-select="%s"]' % RELEASED['report_id']).count() == 0, \
+            'у выпущенной жалобы чекбокса нет'
         page.click('[data-bug-select-clear]')
         page.check('[data-bug-select="%s"]' % REPORT['report_id'])
         page.check('[data-bug-select="%s"]' % NEW['report_id'])

@@ -201,11 +201,14 @@ test('проверенная жалоба лежит в «Проверено —
   const fresh = {
     ...checked, report_id: 'bug_' + 'd'.repeat(32), number: 25, status: 'new',
   };
-  const html = admin.dashboardHtml([checked, fresh], {checked: 1, new: 1}, {total: 2}, {admin: true});
-  assert.match(html, /Проверено — можно запустить<\/span><span class="bug-dash-block__count">1/,
-    'проверенная жалоба стоит в своём разделе');
-  assert.match(html, /Ждут разбора<\/span><span class="bug-dash-block__count">1/,
-    'в разборе осталась только новая жалоба');
+  const html = admin.dashboardHtml([fresh, checked], {checked: 1, new: 1}, {total: 2}, {admin: true});
+  // Жалоба №42 (04.12.2026): разделов больше нет, но подпись статуса осталась
+  // честной — проверенную жалобу нельзя называть «ждёт разбора».
+  assert.match(html, /№23/, 'проверенная жалоба в списке');
+  assert.match(html, /№25/, 'новая жалоба в списке');
+  const checkedCard = /bug-admin-item__num">№23[\s\S]{0,400}?bug-admin-status is-([a-z]+)/.exec(html);
+  assert.ok(checkedCard, 'у проверенной жалобы виден статус');
+  assert.equal(checkedCard[1], 'checked', 'статус проверенной — «проверена», а не разбор');
 });
 
 test('проверенная жалоба предлагает «Запустить», а не только разбор', () => {

@@ -46,6 +46,37 @@
     const owner = currentShiftOwnerUid();
     return !!owner && !!currentUid && owner === currentUid;
   }
+  // Хозяин конкретной смены по её id: сначала полоса смен (v2), потом текущий
+  // снимок линии. Один источник для проверки закрытия (жалоба №41, 04.12.2026).
+  function shiftOwnerUidFor(shiftId){
+    const id = typeof shiftId === 'string' ? shiftId : '';
+    let row = null;
+    try {
+      const bridge = typeof nasV2Shifts === 'function' ? nasV2Shifts() : null;
+      const rows = bridge && bridge.store && typeof bridge.store.visibleShifts === 'function'
+        ? bridge.store.visibleShifts() : [];
+      if (Array.isArray(rows)) {
+        row = rows.find(item => item && (item.shiftId === id || item.id === id)) || null;
+      }
+    } catch (error) { row = null; }
+    if (!row && state && state.shift && (!id || state.shift.id === id)) row = state.shift;
+    const owner = row ? (row.ownerUid || row.startedByUid || row.openedByUid || '') : '';
+    if (owner) return owner;
+    return id && state && state.shift && state.shift.id === id ? (shiftOwnerUid || '') : '';
+  }
+  // Кто может закрыть смену: администратор, старший прораб и её хозяин — ровно
+  // как на сервере (canCloseShift). Право матрицы close_shift само по себе
+  // закрытия чужой смены не даёт, поэтому обязательным условием не является.
+  // Жалоба №41 (04.12.2026): у мастера-хозяина этого права нет, и его смена
+  // висела в «закрывается», хотя сервер закрыть её разрешал.
+  function canCloseShiftNow(shiftId){
+    if (currentUserStatus !== 'active') return false;
+    const role = typeof currentUserRole === 'string' ? currentUserRole : '';
+    if (role === 'admin' || role === 'senior_foreman') return true;
+    const owner = shiftOwnerUidFor(shiftId);
+    if (owner && currentUid && owner === currentUid) return true;
+    return hasPermission('close_shift');
+  }
   // Действующее право хозяина: только когда он хозяин этой смены и только из
   // набора `shift_owner`, который настраивает администратор.
   function ownerGrants(kind, name){
@@ -95,6 +126,17 @@
     if(currentUserRole === 'admin') return null;
     const granted = ['shift','table','request','catalog','history'].filter(tab => hasPermission('tabel_tab_' + tab));
     return granted.length ? granted : null;
+  }
+  // Журнал истории — право матрицы ролей, а не хозяйство смены. Сервер
+  // (/api/v1/history) пускает только admin и роли с history_*; хозяин смены
+  // получает через ownerGrants другие действия, и раньше клиент из-за этого
+  // просил журнал и ловил 403 в консоль (жалоба №41, 04.12.2026).
+  function canViewHistoryJournal(){
+    if(currentUserStatus!=='active')return false;
+    if(currentUserRole==='admin')return true;
+    const actions = permissionsConfig[currentUserRole]?.actions;
+    if(!Array.isArray(actions))return false;
+    return ['history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any'].some(action => actions.includes(action));
   }
   function requireEdit(action, actionName) { if (hasPermission(action)) return true; showError('👁 Нет прав на ' + (actionName || 'это действие')); return false; }
 

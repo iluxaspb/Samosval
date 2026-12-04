@@ -103,9 +103,15 @@
   }
   let closeShiftInFlight=false;
   async function closeShift() {
-    if (closeShiftInFlight || !requireEdit('close_shift')) return;
+    if (closeShiftInFlight) return;
     const target=closeTarget();
     if (!target) { appNotice('Смена не начата'); return; }
+    // Жалоба №41 (04.12.2026): закрыть смену может её хозяин, старший прораб и
+    // администратор — так же решает сервер. Раньше требовалось право матрицы
+    // close_shift, которого у мастера-хозяина нет: смена висела в «закрывается»,
+    // и сделать с ней было нечего.
+    const allowed=typeof canCloseShiftNow==='function'?canCloseShiftNow(target.shiftId):hasPermission('close_shift');
+    if(!allowed){showError('Закрыть смену может её хозяин, старший прораб или администратор');return;}
     if(offlinePendingCount()){showError('Сначала синхронизируйте действия перед закрытием смены');return;}
     const shiftId=target.shiftId;
     closeShiftInFlight=true;

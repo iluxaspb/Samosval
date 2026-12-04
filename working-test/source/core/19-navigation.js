@@ -1084,7 +1084,17 @@
       return box;
     };
     const activeShiftId = store.activeShiftId ? store.activeShiftId() : null;
-    const activeRow = (store.visibleShifts ? store.visibleShifts() : []).find(row => row.shiftId === activeShiftId) || null;
+    const visibleRows = store.visibleShifts ? store.visibleShifts() : [];
+    const activeRow = visibleRows.find(row => row.shiftId === activeShiftId) || null;
+    // Жалоба №41 (04.12.2026): смена может зависнуть в «закрывается» и при этом
+    // не быть выбранной — тогда кнопок закрытия не было вовсе. Если своей
+    // активной смены нет, лист берёт закрывающуюся смену, которую человек
+    // вправе закрыть (хозяин, старший прораб, администратор).
+    const stuckRow = activeRow ? null : visibleRows.find(row => row
+      && (row.state === 'closing' || row.closing === true)
+      && management.canClose(row.shiftId)) || null;
+    const targetShiftId = activeShiftId || (stuckRow ? stuckRow.shiftId : null);
+    const targetRow = activeRow || stuckRow;
 
     // Создать смену: объект, дата и тип уходят в createShift без локальных подмен.
     const createBox = section('Создать смену');
@@ -1208,9 +1218,11 @@
         focus: 'cancel', enterConfirms: false
       });
     };
-    const activeShiftName = activeRow && activeRow.objectName
-      ? activeRow.objectName + (activeRow.shiftType === 'night' ? ', Ночь' : activeRow.shiftType === 'day' ? ', День' : '')
+    const nameOfRow = row => row && row.objectName
+      ? row.objectName + (row.shiftType === 'night' ? ', Ночь' : row.shiftType === 'day' ? ', День' : '')
       : 'эта смена';
+    const activeShiftName = nameOfRow(activeRow);
+    const targetShiftName = nameOfRow(targetRow);
     for (const member of members) {
       const row = document.createElement('div');
       row.className = 'shift-management-member';
@@ -1356,8 +1368,8 @@
 
     // Смена уже закрывается: закрывать её второй раз нечего, зато её можно
     // вернуть в работу. Права те же, что у закрытия (хозяин, старший прораб,
-    // администратор) — их и проверяет management.canClose().
-    const closingNow = !!activeShiftId && [activeRow, snapshotShift].some(row => row
+    // администратор) — их и проверяет management.canClose(shiftId).
+    const closingNow = !!targetShiftId && [targetRow, snapshotShift].some(row => row
       && typeof row === 'object'
       && (row.state === 'closing' || row.closing === true));
     if (closingNow) {
@@ -1372,7 +1384,7 @@
       const finishButton = document.createElement('button');
       finishButton.className = 'btn btn-danger';
       finishButton.textContent = 'Завершить закрытие';
-      finishButton.disabled = !management.canClose();
+      finishButton.disabled = !management.canClose(targetShiftId);
       finishButton.addEventListener('click', function () {
         closeShiftManagement();
         if (typeof window.closeShift === 'function') window.closeShift();
@@ -1381,11 +1393,11 @@
       const cancelButton = document.createElement('button');
       cancelButton.className = 'btn btn-secondary';
       cancelButton.textContent = 'Отменить закрытие';
-      cancelButton.disabled = !management.canClose();
+      cancelButton.disabled = !management.canClose(targetShiftId);
       cancelButton.addEventListener('click', async () => {
         const ok = await confirmAction(
           'Отменить закрытие',
-          'Отменить закрытие смены «' + activeShiftName + '»? Смена снова станет рабочей, участники смогут присоединяться.',
+          'Отменить закрытие смены «' + targetShiftName + '»? Смена снова станет рабочей, участники смогут присоединяться.',
           'Отменить закрытие',
           'Оставить как есть',
           'primary'
@@ -1393,7 +1405,7 @@
         if (!ok) return;
         cancelButton.disabled = true;
         try {
-          const result = await management.cancelClose({ shiftId: activeShiftId });
+          const result = await management.cancelClose({ shiftId: targetShiftId });
           report(result, 'Закрытие отменено');
           if (result.ok) {
             // Смена снова рабочая: обновляем полосу, лобби и сам лист, чтобы
@@ -1404,7 +1416,7 @@
             openShiftManagement();
           }
         } finally {
-          cancelButton.disabled = !management.canClose();
+          cancelButton.disabled = !management.canClose(targetShiftId);
         }
       });
       cancelBox.appendChild(cancelButton);
@@ -1426,12 +1438,12 @@
     const closeButton = document.createElement('button');
     closeButton.className = 'btn btn-danger';
     closeButton.textContent = 'Закрыть смену';
-    closeButton.disabled = !activeShiftId || !management.canClose();
+    closeButton.disabled = !targetShiftId || !management.canClose(targetShiftId);
     closeButton.addEventListener('click', async () => {
-      if (!activeShiftId) return;
+      if (!targetShiftId) return;
       const ok = await confirmAction(
         'Закрыть смену',
-        'Закрыть смену «' + activeShiftName + '»? Данные уйдут в архив, участники вернутся на приветственный экран.',
+        'Закрыть смену «' + targetShiftName + '»? Данные уйдут в архив, участники вернутся на приветственный экран.',
         'Закрыть',
         'Отмена'
       );
@@ -1439,14 +1451,14 @@
       closeButton.disabled = true;
       try {
         const result = await management.closeShift({
-          shiftId: activeShiftId,
+          shiftId: targetShiftId,
           materialId: materialInput.value.trim() || undefined,
           volume: volumeInput.value === '' ? undefined : Number(volumeInput.value)
         });
         report(result, 'Смена закрыта');
         if (result.ok) { renderAll(); closeShiftManagement(); }
       } finally {
-        closeButton.disabled = !activeShiftId || !management.canClose();
+        closeButton.disabled = !targetShiftId || !management.canClose(targetShiftId);
       }
     });
     closeBox.appendChild(materialInput);

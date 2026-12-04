@@ -240,11 +240,12 @@ def main():
         assert page.locator('[data-bug-bulk]').count() == 0, 'после снятия выбора панель осталась'
         print('OK   снятие выбора убирает панель')
 
-        # 8. Заголовок секции открывает полный список (вместо «Показать все»).
-        page.click('.bug-dash-block.is-action [data-dash-filter="ready"]')
+        # 8. Жалоба №42 (04.12.2026): секций больше нет — полный список с
+        # фильтрами открывает отдельная кнопка сводки.
+        page.click('[data-dash-list]')
         page.wait_for_timeout(400)
         assert page.locator('.bug-admin-item').count() >= 1, 'полный список не открылся'
-        print('OK   заголовок секции открывает полный список')
+        print('OK   кнопка сводки открывает полный список')
 
         # 8. Жалоба №32 (04.12.2026): после обновления открыта та же вкладка.
         page.evaluate("() => switchTab('analytics', document.getElementById('nav-analytics'))")

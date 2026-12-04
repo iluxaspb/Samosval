@@ -102,9 +102,11 @@ test('интеграция: перевод и оставшиеся рейсы п
 test('интеграция: отмена закрытия есть в листе и уходит через мост v2', () => {
   // Смена в закрытии: закрывать её второй раз нечего, зато можно вернуть в
   // работу. Команда идёт только через v2-мост (management.cancelClose).
-  assert.match(navigation, /management\.cancelClose\(\{ shiftId: activeShiftId \}\)/);
+  // Жалоба №41 (04.12.2026): целью может быть и зависшая смена, которая не
+  // выбрана, поэтому команда берёт targetShiftId, а не только активную.
+  assert.match(navigation, /management\.cancelClose\(\{ shiftId: targetShiftId \}\)/);
   assert.match(navigation, /Отменить закрытие/);
-  assert.match(navigation, /Отменить закрытие смены «' \+ activeShiftName \+ '»\? Смена снова станет рабочей, участники смогут присоединяться\./);
+  assert.match(navigation, /Отменить закрытие смены «' \+ targetShiftName \+ '»\? Смена снова станет рабочей, участники смогут присоединяться\./);
   assert.match(navigation, /'Оставить как есть'/);
   assert.match(navigation, /report\(result, 'Закрытие отменено'\)/);
   assert.match(navigation, /closing === true/);

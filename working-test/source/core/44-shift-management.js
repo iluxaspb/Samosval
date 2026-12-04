@@ -264,7 +264,29 @@
 
     function canCreate() { return hasRight(RIGHTS.create); }
     function canManageMembers() { return hasRight(RIGHTS.members); }
-    function canClose() { return hasRight(RIGHTS.close); }
+
+    // Смена, открытая сейчас: по ней решается доступ к закрытию, когда экран
+    // не передал конкретный id.
+    function activeRow() {
+      let id = '';
+      try { id = typeof store.activeShiftId === 'function' ? store.activeShiftId() : ''; } catch (_) { id = ''; }
+      return id ? rowOfShift(id) : null;
+    }
+
+    // Закрытие смены повторяет серверное правило (canCloseShift): хозяин смены,
+    // старший прораб и администратор. Право матрицы `close_shift` само по себе
+    // закрытия чужой смены не даёт — сервер всё равно откажет, — но прежнее
+    // поведение для прораба сохраняем. Жалоба №41 (04.12.2026): без хозяйства в
+    // проверке смена мастера висела в «закрывается», и закрыть её было нечем.
+    function canClose(input) {
+      const actor = currentActor();
+      if (actor.role === 'admin' || actor.role === 'senior_foreman') return true;
+      const row = input === undefined || input === null ? activeRow() : rowOfShift(input);
+      const owner = ownerUidOf(row);
+      if (isNonEmptyString(owner) && isNonEmptyString(actor.uid) && owner === actor.uid) return true;
+      return hasRight(RIGHTS.close);
+    }
+
     function canForceTransfer() { return hasRight(RIGHTS.forceTransfer); }
 
     // ---------- передача смены ----------
@@ -441,9 +463,9 @@
 
     async function closeShift(input) {
       const settings = input || {};
-      if (!canClose()) return fail('forbidden', { right: RIGHTS.close });
       const shiftId = text(settings.shiftId);
       if (!shiftId) return fail('invalid-shift-id', { field: 'shiftId' });
+      if (!canClose(shiftId)) return fail('forbidden', { right: RIGHTS.close });
       const context = readContext(shiftId);
       const expectedShiftRevision = shiftRevisionOf(context);
       if (expectedShiftRevision === null) return fail('revision-unknown', { shiftId, field: 'shift' });
@@ -537,9 +559,9 @@
     // только operationId, как у остальных команд (§5).
     async function cancelClose(input) {
       const settings = input || {};
-      if (!canClose()) return fail('forbidden', { right: RIGHTS.close });
       const shiftId = text(settings.shiftId);
       if (!shiftId) return fail('invalid-shift-id', { field: 'shiftId' });
+      if (!canClose(shiftId)) return fail('forbidden', { right: RIGHTS.close });
       const operationId = operationFor(settings.operationId);
       if (!operationId) return fail('invalid-operation-id', { field: 'operationId' });
       const response = await transport.cancelClose({ operationId, shiftId });

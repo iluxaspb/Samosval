@@ -159,8 +159,10 @@
   function genId() {
     return 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
   }
+  // Тот же гейт, что у сервера: журнал — право роли, а не хозяйство смены.
+  // Иначе хозяин смены просил /api/v1/history и получал 403 (жалоба №41).
   function canUndo() {
-    return currentUserRole==='admin'||['history_view','history_undo_own','history_undo_any','history_redo_own','history_redo_any'].some(hasPermission);
+    return canViewHistoryJournal();
   }
 
   function allowedHistory(direction,action){

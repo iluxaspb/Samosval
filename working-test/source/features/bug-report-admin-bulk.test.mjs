@@ -106,8 +106,10 @@ test('разметка: чекбоксы и «выбрать все» тольк
     { admin: true, selected: [id('a')] });
   assert.match(html, /data-bug-select="bug_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"/, 'у активной жалобы есть чекбокс');
   assert.doesNotMatch(html, /data-bug-select="bug_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"/, 'у выпущенной чекбокса нет');
-  assert.match(html, /data-bug-select-all="action"/, 'выбрать все в секции решения');
-  assert.doesNotMatch(html, /data-bug-select-all="done"/, 'в выпущенных глобального выбора нет');
+  // Жалоба №42 (04.12.2026): секций больше нет, поэтому «выбрать все» одно —
+  // на весь список карточек.
+  assert.match(html, /data-bug-select-all="all"/, 'выбрать все жалобы списка');
+  assert.equal((html.match(/data-bug-select-all=/g) || []).length, 1, 'глобальный выбор один');
   assert.match(html, /Выбрано: 1/, 'счётчик выбранного виден');
   assert.match(html, /Принять/);
   assert.match(html, /Отклонить/);
@@ -150,14 +152,14 @@ test('CSS: touch-цели и отсутствие горизонтального
   assert.match(css, /min-width:\s*0/, 'длинный текст не растягивает строку');
 });
 
-// Жалоба №29 (04.12.2026): «выбрать все» переехал в строку заголовка секции.
-// Отдельная полоса под заголовком давала шесть лишних строк на экране.
-test('«выбрать все» стоит в строке заголовка секции, а не отдельной полосой', () => {
+// Жалоба №42 (04.12.2026): вместе с секциями ушла и их полоса заголовка.
+// «Выбрать все» стоит в одной строке со счётчиком карточек.
+test('«выбрать все» стоит в строке счётчика карточек', () => {
   const ready = { report_id: id('a'), number: 1, status: 'ready', message: 'готова', created_at: 1 };
   const html = admin.dashboardHtml([ready], { ready: 1 }, { total: 1 }, { admin: true });
   assert.match(html,
-    /class="bug-dash-block__bar">\s*<button[^>]*data-dash-filter="ready"[\s\S]{0,400}?data-bug-select-all="action"/,
-    'заголовок и «все» — одна строка');
+    /class="bug-dash-listbar">[\s\S]{0,400}?data-bug-select-all="all"/,
+    'счётчик и «все» — одна строка');
   assert.doesNotMatch(html, /bug-dash-block__select/, 'отдельной полосы выбора нет');
-  assert.match(css, /\.bug-dash-block__bar\s*\{[^}]*display:\s*flex/, 'строка заголовка — flex');
+  assert.match(css, /\.bug-dash-listbar\s*\{[^}]*display:\s*flex/, 'строка счётчика — flex');
 });

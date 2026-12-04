@@ -24,7 +24,7 @@ function harness(env) {
     'state', 'currentUid', 'currentUserRole', 'currentUserStatus', 'permissionsLoaded',
     'permissionsConfig', 'shiftOwnerRights', 'shiftMemberSelfRights', 'shiftOwnerUid',
     'FORCED_ADMIN_EMAIL',
-    source + '\nreturn {hasPermission, hasTabAccess, isShiftOwnerNow, currentShiftOwnerUid};',
+    source + '\nreturn {hasPermission, hasTabAccess, isShiftOwnerNow, currentShiftOwnerUid, canViewHistoryJournal};',
   );
   return factory(
     env.state ?? null,
@@ -130,4 +130,30 @@ test('before permissions are loaded only the line tab is open', () => {
   assert.equal(loading.hasTabAccess('line'), true);
   assert.equal(loading.hasTabAccess('archive'), false);
   assert.equal(loading.hasPermission('view_gai_report'), false);
+});
+
+
+// Жалоба №41 (04.12.2026): хозяин смены просил журнал истории и получал 403.
+// Журнал — право роли, а не хозяйство смены: сервер пускает только admin и
+// роли с history_*. Проверяем, что клиент больше не расширяет этот гейт.
+test('журнал истории — право роли, хозяйство смены его не даёт', () => {
+  const owner = harness({
+    state: { shift: { id: 'shift_a', ownerUid: 'user_owner' } },
+    permissionsConfig: { master: MASTER },
+    shiftOwnerRights: { tabs: [], actions: ['undo_action', 'close_shift', 'view_gai_report'] },
+  });
+  assert.equal(owner.hasPermission('undo_action'), true, 'хозяин может отменять действие');
+  assert.equal(owner.canViewHistoryJournal(), false, 'но журнал истории ему не открыт');
+});
+
+test('журнал истории открыт администратору и роли с history_view', () => {
+  const admin = harness({ currentUserRole: 'admin', permissionsConfig: { admin: MASTER } });
+  assert.equal(admin.canViewHistoryJournal(), true, 'администратор видит журнал');
+  const foreman = harness({
+    currentUserRole: 'foreman',
+    permissionsConfig: { foreman: { tabs: [], actions: ['history_view'] } },
+  });
+  assert.equal(foreman.canViewHistoryJournal(), true, 'роль с history_view видит журнал');
+  const master = harness({ permissionsConfig: { master: MASTER } });
+  assert.equal(master.canViewHistoryJournal(), false, 'мастер без history_* журнал не видит');
 });
