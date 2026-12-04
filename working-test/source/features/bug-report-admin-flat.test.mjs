@@ -111,3 +111,27 @@ test('№43: при «уменьшить движение» обводка ст�
   assert.ok(reduced, 'статус «в работе» есть в правиле уменьшенного движения');
   assert.match(reduced, /animation:\s*none/, 'анимация выключается');
 });
+
+// Жалоба №45 (04.12.2026): «У цветного статуса обдумывается нет анимации,
+// надо тоже добавить, потому что это тоже рабочий процесс». «Обдумывается» —
+// такая же движущаяся стадия, как «на анализе» и «в работе».
+test('№45: у статуса «обдумывается» тоже крутится обводка прогресса', () => {
+  const mulling = ringOf('mulling');
+  assert.ok(mulling, 'обводка статуса «обдумывается» есть');
+  assert.match(mulling[1], /animation\s*:/, 'обводка анимирована');
+});
+
+test('№45: у «обдумывается» свой цвет, чтобы обводка была видна', () => {
+  assert.match(css, /\.bug-admin-status\.is-mulling\s*\{[^}]*color\s*:/,
+    'цвет статуса задан переменной темы');
+});
+
+test('№45: при «уменьшить движение» обводка «обдумывается» стоит', () => {
+  const blocks = [];
+  const re = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g;
+  let hit;
+  while ((hit = re.exec(css))) blocks.push(hit[1]);
+  const reduced = blocks.find(text => /bug-admin-status\.is-mulling/.test(text));
+  assert.ok(reduced, 'статус «обдумывается» есть в правиле уменьшенного движения');
+  assert.match(reduced, /animation:\s*none/, 'анимация выключается');
+});

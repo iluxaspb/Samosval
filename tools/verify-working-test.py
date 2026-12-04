@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.64'
+REQUIRED_VERSION = '1.17.65'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -539,6 +539,11 @@ ALLOWED_NEW_FILES = {
     # 1.17.64: зависшую смену закрывает её хозяин, сводка — карточки по
     # статусам, у статуса «в работе» крутится обводка.
     'tests/global/shift-close-owner-browser.py',
+    # 1.17.65 (жалобы №44–45, 04.12.2026): полоса «Последнее действие»
+    # обновляется сразу после «Приехал», «Погрузка» и «ТТН», а у статуса
+    # «обдумывается» крутится обводка прогресса.
+    'tests/global/ticker-live-browser.py',
+    'working-test/source/core/ticker-live-refresh.test.mjs',
     'working-test/source/core/shift-close-owner.test.mjs',
     'working-test/source/features/bug-report-admin-flat.test.mjs',
     'working-test/source/features/release-history.js',

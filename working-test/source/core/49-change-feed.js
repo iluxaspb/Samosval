@@ -115,6 +115,12 @@
     if(kinds.line){
       // Линия: снимок ведёт v2-мост (или v1, если мост недоступен).
       if(!nasLegacyLineReadAllowed()){try{nasV2Bridge?.handle?.wake?.();}catch(_){}}else void nasRefreshLine().catch(fail('nas'));
+      // Жалоба №44 (04.12.2026): полоса «Последнее действие» берёт записи из
+      // списка уведомлений, а он собирается из line_history. Журнал помечает
+      // такую запись видом `line`, а не `auxiliary`, поэтому без этого чтения
+      // полоса не менялась при «Приехал», «Погрузка» и «ТТН» до страховочной
+      // минуты — и выглядела зависшей.
+      void refreshNasAuxiliary().catch(fail('nas-auxiliary'));
       if(nasRestoredContexts.length)void nasRefreshRestoredContexts({force:true}).catch(()=>{});
     }
     if(kinds.tabel)void nasFeedTabel(kinds.tabel).catch(()=>{});

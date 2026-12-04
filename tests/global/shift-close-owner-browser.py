@@ -10,6 +10,7 @@
 №42 — сводка жалоб: один список простых карточек по статусам, без разделов.
 №43 — у статусов «в работе» и «на анализе» крутится обводка прогресса, а при
       «уменьшить движение» стоит на месте.
+№45 — у «обдумывается» такая же обводка: это тоже рабочая стадия.
 
 Chromium 393×852. Сеть подменена, настоящий сервер не нужен.
 """
@@ -122,16 +123,23 @@ SUMMARY = """() => {
   const analysis = document.createElement('span');
   analysis.className = 'bug-admin-status is-analysis';
   analysis.textContent = 'на анализе';
+  const mulling = document.createElement('span');
+  mulling.className = 'bug-admin-status is-mulling';
+  mulling.textContent = 'обдумывается';
   host.appendChild(ring);
   host.appendChild(analysis);
+  host.appendChild(mulling);
   const style = getComputedStyle(ring, '::after');
   const analysisStyle = getComputedStyle(analysis, '::after');
+  const mullingStyle = getComputedStyle(mulling, '::after');
   return {
     blocks: host.querySelectorAll('.bug-dash-block').length,
     cards,
     ringAnimation: style.animationName,
     ringGradient: /conic-gradient/.test(style.backgroundImage),
-    analysisAnimation: analysisStyle.animationName
+    analysisAnimation: analysisStyle.animationName,
+    mullingAnimation: mullingStyle.animationName,
+    mullingGradient: /conic-gradient/.test(mullingStyle.backgroundImage)
   };
 }"""
 
@@ -189,23 +197,30 @@ def main():
         assert summary['ringAnimation'] == 'bug-status-spin', summary['ringAnimation']
         assert summary['ringGradient'] is True, 'обводка не градиент'
         assert summary['analysisAnimation'] == 'bug-status-spin', summary['analysisAnimation']
+        assert summary['mullingAnimation'] == 'bug-status-spin', summary['mullingAnimation']
+        assert summary['mullingGradient'] is True, 'у «обдумывается» обводка не градиент'
         page.screenshot(path=str(SHOTS / 'bug-summary-cards.png'), full_page=True)
         print('OK   №42: сводка — карточки по статусам без разделов; '
-              '№43: у «в работе» и «на анализе» крутится обводка')
+              '№43: у «в работе» и «на анализе» крутится обводка; '
+              '№45: у «обдумывается» та же обводка')
 
-        # 3. №43: «уменьшить движение» останавливает обводку.
+        # 3. №43 и №45: «уменьшить движение» останавливает обводку.
         page.emulate_media(reduced_motion='reduce')
         page.wait_for_timeout(200)
         reduced = page.evaluate("""() => {
-          const ring = document.createElement('span');
-          ring.className = 'bug-admin-status is-working';
-          ring.textContent = 'в работе';
-          document.body.appendChild(ring);
-          return getComputedStyle(ring, '::after').animationName;
+          const make = (status) => {
+            const ring = document.createElement('span');
+            ring.className = 'bug-admin-status is-' + status;
+            ring.textContent = status;
+            document.body.appendChild(ring);
+            return getComputedStyle(ring, '::after').animationName;
+          };
+          return {working: make('working'), mulling: make('mulling')};
         }""")
-        assert reduced == 'none', 'при уменьшенном движении обводка всё ещё крутится: ' + reduced
+        assert reduced['working'] == 'none', 'при уменьшенном движении обводка «в работе» всё ещё крутится: ' + reduced['working']
+        assert reduced['mulling'] == 'none', 'при уменьшенном движении обводка «обдумывается» всё ещё крутится: ' + reduced['mulling']
         page.emulate_media(reduced_motion='no-preference')
-        print('OK   №43: при «уменьшить движение» обводка стоит на месте')
+        print('OK   №43/№45: при «уменьшить движение» обводка стоит на месте')
 
         assert not errors, 'pageerror: %s' % errors
         assert not failed, 'незагруженные файлы страницы: %s' % failed

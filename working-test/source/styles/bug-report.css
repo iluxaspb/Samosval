@@ -371,6 +371,9 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-checked { color: var(--success); }
 /* Путь работы по жалобе (решение владельца 02.12.2026): каждая стадия своим
    цветом, чтобы в списке было видно, где что стоит, не раскрывая карточку. */
+/* Жалоба №45 (04.12.2026): «обдумывается» — тоже рабочая стадия, поэтому у
+   неё свой цвет и такая же обводка прогресса, как у «на анализе» и «в работе». */
+.bug-admin-status.is-mulling { color: var(--violet); }
 .bug-admin-status.is-analysis { color: var(--primary); border-style: dashed; }
 .bug-admin-status.is-working { color: var(--warning); }
 .bug-admin-status.is-ready { color: var(--danger); }
@@ -380,7 +383,8 @@ body.tabel-open .bug-report-fab {
    Кольцо рисует псевдоэлемент вращающимся градиентом; сама рамка статуса
    становится прозрачной, чтобы не спорить с обводкой. */
 .bug-admin-status.is-analysis,
-.bug-admin-status.is-working {
+.bug-admin-status.is-working,
+.bug-admin-status.is-mulling {
   /* inline-block, а не inline: у строчного элемента рамка-обводка съезжает
      вниз под текст. */
   display: inline-flex;
@@ -389,7 +393,8 @@ body.tabel-open .bug-report-fab {
   border-color: transparent;
 }
 .bug-admin-status.is-analysis::after,
-.bug-admin-status.is-working::after {
+.bug-admin-status.is-working::after,
+.bug-admin-status.is-mulling::after {
   content: '';
   position: absolute;
   inset: -2px;
@@ -411,7 +416,8 @@ body.tabel-open .bug-report-fab {
 /* «Уменьшить движение»: обводка остаётся видимой, но не вращается. */
 @media (prefers-reduced-motion: reduce) {
   .bug-admin-status.is-analysis::after,
-  .bug-admin-status.is-working::after { animation: none; }
+  .bug-admin-status.is-working::after,
+  .bug-admin-status.is-mulling::after { animation: none; }
 }
 .bug-admin-status.is-archived { color: var(--muted); }
 .bug-admin-status.is-fixed { color: var(--muted); }

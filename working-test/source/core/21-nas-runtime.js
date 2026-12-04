@@ -1234,6 +1234,13 @@
           const all=offlineJournalRead(),saved=all.find(x=>x.id===op.id&&x.status==='pending');
           if(!saved)continue;
           Object.assign(saved,{status:result.outcome,result:result.reason||result.outcome,resolvedAt:Date.now(),effectsDelivered:true,savedResult:{status:result.status||null,log:result.log||null}});
+          // Жалоба №44 (04.12.2026): своё действие уже принято сервером, но
+          // список уведомлений полосы читается отдельно и мог ещё не знать о
+          // нём. Сначала догоняем уведомления, и только потом убираем локальную
+          // запись: иначе полоса на миг откатывалась на предыдущее действие и
+          // «дёргалась».
+          await refreshNasAuxiliary().catch(()=>{});
+          if(!live())return;
           offlineJournalWrite(all);offlineAdoptResult(op,result);offlineTransportRecovered();
           // Подтверждённая операция линии (прибытие, погрузка, ТТН,
           // направление) — пересчитываем материалы в Табеле текущей смены.

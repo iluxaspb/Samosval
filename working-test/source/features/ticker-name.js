@@ -357,7 +357,13 @@
       }
 
       // === Анимация слайда при новом уведомлении (как в оригинале) ===
-      if (isNewId || !t.querySelector('.ticker-left.active')) {
+      const activeText = t.querySelector('.ticker-left.active');
+      // Жалоба №44 (04.12.2026): локальная запись офлайн-очереди и её
+      // серверная копия несут один и тот же текст, но разные id. Повторный
+      // слайд того же текста и читался как «анимация дёргается». Слайд — только
+      // при смене видимого текста.
+      const sameText = !!activeText && activeText.innerHTML === cleanHtml;
+      if ((isNewId || !activeText) && !sameText) {
         const reverse = isNewId && (last.timestamp || 0) <= lastTickerTs;
         const wrapper = t.querySelector('.ticker-text-wrapper');
         const oldText = wrapper.querySelector('.ticker-left.active');
@@ -407,10 +413,13 @@
 
         lastTickerTs = last.timestamp || 0;
         lastTickerId = last.id;
-      } else {
-        // The same NAS event can acquire a human-readable plate after catalog hydration.
-        const currentText = t.querySelector('.ticker-left.active');
-        if (currentText && currentText.innerHTML !== cleanHtml) currentText.innerHTML = cleanHtml;
+      } else if (activeText) {
+        // The same NAS event can acquire a human-readable plate after catalog
+        // hydration, and a local queue entry is replaced by its server copy
+        // without any visible change. Update in place, then remember the id.
+        if (activeText.innerHTML !== cleanHtml) activeText.innerHTML = cleanHtml;
+        lastTickerTs = last.timestamp || 0;
+        lastTickerId = last.id;
       }
 
       // Имя всегда обновляем (не зависит от анимации нижней строки)
