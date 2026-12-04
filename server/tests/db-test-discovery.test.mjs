@@ -89,7 +89,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // частичный результат; база и сеть подменены).
   // 148 = 146 + the manual pack run unit root (договор заявки bug_runs) и its
   // db root (одна активная заявка, пауза, права, отмена — миграция 056).
-  assert.equal(discovery.roots.length, 148);
+  // 149 = 148 + the release rollback unit root (заявка на откат тестовой
+  // версии: правила тела, вид ответа; миграция 059).
+  assert.equal(discovery.roots.length, 149);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

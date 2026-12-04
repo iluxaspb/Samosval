@@ -72,6 +72,12 @@ const definitions = {
   // 057 — один чат на все жалобы (bug_service_state.work_session_id,
   // bug_runs.session_mark). Guard тот же, что у 051–056.
   '057_bug_single_chat.sql': ['3d08149ea9fd573f9280de37d4e281c01edd8387e7ad45a04d90b58f98b2e6b8', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 058 — очередь следующей пачки (жалоба №48): вместо одного активного
+  // индекса два — одна идущая и одна ждущая заявка. Guard тот же, что у 051–057.
+  '058_bug_runs_queue.sql': ['12af36feaecbdac779b4b7e3917fab859f801ba77db2b63703c8184a74c93678', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 059 — заявка на откат тестовой версии (таблица release_rollbacks,
+  // жалоба №50). Guard тот же, что у 051–058.
+  '059_release_rollback.sql': ['45c30dd46b8b7c68255b377bf5a90fbdf24856df14752938675aebb4a9538e3e', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.66'
+REQUIRED_VERSION = '1.17.67'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -596,6 +596,18 @@ ALLOWED_NEW_FILES = {
     # вплотную к блоку запуска, один блок чисел без повторов, «План на будущее»
     # категорией, панель выбора только при выборе и одной строкой.
     'tests/global/bug-admin-layout-browser.py',
+    # 1.17.67 (жалобы №47–51, 04.12.2026): скриншот в окне жалобы (058 не
+    # нужен, это правило сервера), очередь следующей пачки (миграция 058),
+    # откат тестовой версии без нейросети (миграция 059, модуль сервера и
+    # служба на хосте) — всё это новые файлы задачи.
+    # Браузерная проверка статусов и «Прошлых версий» (жалобы №47–50).
+    'tests/global/bug-status-rollback-browser.py',
+    'server/sql/058_bug_runs_queue.sql',
+    'server/sql/059_release_rollback.sql',
+    'server/src/release-rollback.mjs',
+    'server/tests/release-rollback.test.mjs',
+    'tools/rollback-release.mjs',
+    'tools/rollback-release.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

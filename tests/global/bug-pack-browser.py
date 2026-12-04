@@ -7,7 +7,7 @@
   interaction-keyboard-operable — галочка и кнопка доступны с клавиатуры
   states-no-empty-state         — блок скрыт, пока сервер не ответил
   states-paused                 — на паузе блок прямо говорит «сначала Play», кнопка выключена
-  states-running                — во время работы вторая заявка недоступна
+  states-running                — во время работы вторая пачка встаёт в очередь
   layout-long-content-safety    — на 320 px нет горизонтальной прокрутки
   runtime:*                     — нет ошибок страницы и неудачных запросов
 
@@ -51,6 +51,17 @@ LIST = {
 
 RUN_IDLE = {'ready': 3, 'paused': False, 'active': None, 'last': None}
 RUN_PAUSED = {'ready': 3, 'paused': True, 'active': None, 'last': None}
+# Жалоба №48 (04.12.2026): пока пачка в работе, есть готовые жалобы для
+# следующей — кнопка предлагает очередь, а не выключена.
+RUN_QUEUE_READY = {
+    'ready': 4, 'paused': False,
+    'active': {'runId': 'run_1', 'status': 'running', 'release': True, 'count': 3,
+               'requestedBy': 'debug_admin', 'sessionId': 'ses_1', 'note': 'в работе 3',
+               'createdAt': 1796159000000, 'startedAt': 1796159100000, 'finishedAt': None},
+    'next': None,
+    'last': None,
+}
+
 RUN_WORKING = {
     'ready': 0, 'paused': False,
     'active': {'runId': 'run_1', 'status': 'running', 'release': True, 'count': 3,
@@ -176,6 +187,15 @@ def main():
                 except ValueError:
                     body = {}
                 state['posts'].append(body)
+                if state.get('queue'):
+                    run = {'runId': 'run_2', 'status': 'queued', 'release': body.get('release') is True,
+                           'count': 4, 'requestedBy': 'debug_admin', 'sessionId': None,
+                           'note': None, 'createdAt': 1796159000000, 'startedAt': None,
+                           'finishedAt': None}
+                    state['run'] = dict(state['run'], next=run)
+                    return route.fulfill(status=200, content_type='application/json',
+                                         body=json.dumps({'already': False, 'queued': True,
+                                                          'run': run, 'ready': 4}))
                 run = {'runId': 'run_1', 'status': 'queued', 'release': body.get('release') is True,
                        'count': 3, 'requestedBy': 'debug_admin', 'sessionId': None,
                        'note': None, 'createdAt': 1796159000000, 'startedAt': None,
@@ -287,6 +307,34 @@ def main():
             'у идущей работы не должно быть кнопки отмены'
         page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'pack-running.png'))
         print('OK   states-running: «Работает: 3», повтор и отмена недоступны')
+
+        # 7б. Жалоба №48: пока пачка работает, вторая встаёт в очередь.
+        state['run'] = RUN_QUEUE_READY
+        state['queue'] = True
+        reload()
+        text = page.locator('[data-bug-pack]').first.inner_text()
+        assert 'Работает: 3' in text, 'нет статуса работы: ' + text
+        start = page.locator('[data-bug-pack-start]')
+        assert start.is_enabled(), 'пока есть готовые жалобы, кнопка должна ставить очередь'
+        assert 'В очередь · 4' in start.inner_text(), 'кнопка не предлагает очередь: ' + start.inner_text()
+        # Галочка показывает выбор следующей пачки: её можно снять.
+        assert page.locator('[data-bug-pack-release]').is_checked(), \
+            'галочка показывает выбор идущей пачки'
+        page.locator('[data-bug-pack-release]').click()
+        assert not page.locator('[data-bug-pack-release]').is_checked(), 'галочка не снялась'
+        posts_before = len(state['posts'])
+        start.click()
+        page.wait_for_function("() => document.querySelector('[data-bug-pack]')"
+                               ".innerText.includes('далее в очереди: 4')", timeout=8000)
+        assert state['posts'][posts_before:] == [{'release': False}], \
+            'очередь отправила не то тело: ' + json.dumps(state['posts'][posts_before:], ensure_ascii=False)
+        assert not page.locator('[data-bug-pack-start]').is_enabled(), \
+            'очередь уже занята — второй быть не должно'
+        assert page.locator('[data-bug-pack-cancel]').inner_text().strip() == 'Отменить очередь', \
+            'кнопка отмены не называет очередь'
+        page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'pack-next-queued.png'))
+        print('OK   states-queue: «Работает: 3 · далее в очереди: 4», тело {"release": false}')
+        state['queue'] = False
 
         # 8. layout-long-content-safety: на 320 px нет горизонтальной прокрутки.
         page.set_viewport_size({'width': 320, 'height': 800})

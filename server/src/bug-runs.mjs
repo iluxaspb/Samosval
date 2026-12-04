@@ -51,13 +51,14 @@ export function runPayload(row) {
   };
 }
 
-// Активная заявка вне транзакции — её читают и сервер, и служба на хосте.
+// Идущая работа и следующая в очереди — разные заявки (жалоба №48,
+// 04.12.2026). Идущая всегда важнее: очередь не должна подменять её.
 // Нет таблицы — активной заявки нет: отставшая миграция не должна ронять
 // раздел жалоб.
-export async function readActiveRun(pool, workspace = WS) {
+export async function readRunningRun(pool, workspace = WS) {
   try {
     const {rows} = await pool.query(
-      `SELECT * FROM bug_runs WHERE workspace_id=$1 AND status IN ('queued','running')
+      `SELECT * FROM bug_runs WHERE workspace_id=$1 AND status='running'
         ORDER BY created_at DESC LIMIT 1`,
       [workspace],
     );
@@ -66,6 +67,26 @@ export async function readActiveRun(pool, workspace = WS) {
     if (error?.code === '42P01') return null;
     throw error;
   }
+}
+
+export async function readQueuedRun(pool, workspace = WS) {
+  try {
+    const {rows} = await pool.query(
+      `SELECT * FROM bug_runs WHERE workspace_id=$1 AND status='queued'
+        ORDER BY created_at DESC LIMIT 1`,
+      [workspace],
+    );
+    return rows[0] || null;
+  } catch (error) {
+    if (error?.code === '42P01') return null;
+    throw error;
+  }
+}
+
+// Активная заявка: сначала идущая, иначе ждущая запуска. Так её видят
+// отмена и старые вызовы, которым не важно, кто именно активен.
+export async function readActiveRun(pool, workspace = WS) {
+  return (await readRunningRun(pool, workspace)) || (await readQueuedRun(pool, workspace));
 }
 
 // Последняя закрытая заявка: админке полезно видеть, чем кончился прошлый
@@ -99,14 +120,18 @@ export async function readBugRun(pool, uid) {
     // строки не нужна — права не меняются за время одного запроса.
     await requireAdmin(client, uid, '');
     const ready = (await client.query(READY_SQL, [WS])).rows.length;
-    const activeRow = await readActiveRun(client, WS);
-    const lastRow = activeRow ? null : await readLastRun(client, WS);
+    const runningRow = await readRunningRun(client, WS);
+    // Пока пачка работает, очередь — отдельная строка: админка показывает и
+    // «работает», и «следующая в очереди».
+    const queuedRow = await readQueuedRun(client, WS);
+    const lastRow = runningRow || queuedRow ? null : await readLastRun(client, WS);
     const service = await readBugServiceState(client, WS);
     await client.query('COMMIT');
     return {
       ready,
       paused: service.paused === true,
-      active: runPayload(activeRow),
+      active: runPayload(runningRow || queuedRow),
+      next: runningRow ? runPayload(queuedRow) : null,
       last: runPayload(lastRow),
     };
   } catch (error) {
@@ -117,8 +142,10 @@ export async function readBugRun(pool, uid) {
   }
 }
 
-// Создать заявку. Повторное нажатие, пока заявка активна, не запускает вторую
-// сессию: возвращаем уже существующую заявку с already=true.
+// Создать заявку. Пока пачка работает, вторая заявка становится следующей в
+// очереди (жалоба №48, 04.12.2026): она начнётся сама, как только текущая
+// закончится. Повторное нажатие, пока заявка уже стоит, не плодит третью:
+// возвращаем существующую с already=true.
 export async function requestBugRun(pool, uid, input = {}) {
   const {release} = normalizeRunRequest(input);
   const client = await pool.connect();
@@ -129,22 +156,23 @@ export async function requestBugRun(pool, uid, input = {}) {
     // нажал Stop, значит новая сессия не поднимается.
     const service = await readBugServiceState(client, WS);
     if (service.paused) throw fail(BUG_SERVICE_PAUSED, 409);
-    const existing = await readActiveRun(client, WS);
-    if (existing) {
+    const running = await readRunningRun(client, WS);
+    const queued = await readQueuedRun(client, WS);
+    if (queued) {
       await client.query('COMMIT');
-      return {already: true, run: runPayload(existing), ready: null};
+      return {already: true, queued: Boolean(running), run: runPayload(queued), ready: null};
     }
     const readyRows = (await client.query(READY_SQL, [WS])).rows;
     if (!readyRows.length) throw fail('no-ready-reports', 409);
     const ids = readyRows.map(row => row.report_id);
     const runId = 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const {rows} = await client.query(
-      `INSERT INTO bug_runs(run_id, workspace_id, requested_by, release_after, status, report_ids)
-       VALUES ($1,$2,$3,$4,'queued',$5::jsonb) RETURNING *`,
-      [runId, WS, uid, release, JSON.stringify(ids)],
+      `INSERT INTO bug_runs(run_id, workspace_id, requested_by, release_after, status, report_ids, note)
+       VALUES ($1,$2,$3,$4,'queued',$5::jsonb,$6) RETURNING *`,
+      [runId, WS, uid, release, JSON.stringify(ids), running ? 'следующая пачка' : null],
     );
     await client.query('COMMIT');
-    return {already: false, run: runPayload(rows[0]), ready: ids.length};
+    return {already: false, queued: Boolean(running), run: runPayload(rows[0]), ready: ids.length};
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     if (error?.code === '42P01') {
@@ -152,8 +180,8 @@ export async function requestBugRun(pool, uid, input = {}) {
     }
     // Гонка двух нажатий: уникальный индекс не дал вставить вторую заявку.
     if (error?.code === '23505') {
-      const existing = await readActiveRun(pool, WS);
-      if (existing) return {already: true, run: runPayload(existing), ready: null};
+      const queued = await readQueuedRun(pool, WS);
+      if (queued) return {already: true, queued: true, run: runPayload(queued), ready: null};
     }
     throw error;
   } finally {
@@ -161,16 +189,16 @@ export async function requestBugRun(pool, uid, input = {}) {
   }
 }
 
-// Снять заявку можно только до запуска сессии: идущую работу останавливает
-// пауза службы, а не удаление заявки (сессия уже правит файлы).
+// Снять можно только ждущую заявку: идущую работу останавливает пауза службы,
+// а не удаление заявки (сессия уже правит файлы). Если в очереди ничего нет,
+// снимать нечего — даже когда идёт работа.
 export async function cancelBugRun(pool, uid) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await requireAdmin(client, uid);
-    const existing = await readActiveRun(client, WS);
+    const existing = await readQueuedRun(client, WS);
     if (!existing) throw fail('no-active-run', 409);
-    if (existing.status !== 'queued') throw fail('bug-run-running', 409);
     const {rows} = await client.query(
       `UPDATE bug_runs SET status='cancelled', note='снята владельцем', finished_at=now()
         WHERE workspace_id=$1 AND run_id=$2 AND status='queued' RETURNING *`,

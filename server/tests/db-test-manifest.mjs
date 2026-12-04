@@ -11,7 +11,7 @@ const unitFiles = [
   'shift-archive-direction', 'shift-lobby-rules', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
   'truck-phone', 'updater', 'v2-archive-restore', 'v2-router',
   'line-rules-direction', 'report-destination', 'bug-service-state', 'bug-dedupe-quarantine',
-  'bug-bulk', 'bug-runs'
+  'bug-bulk', 'bug-runs', 'release-rollback'
 ];
 
 const dbFiles = [

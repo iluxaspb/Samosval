@@ -33,6 +33,7 @@ import {readSettings,submitSettings} from './settings-store.mjs';
 import {submitArchive} from './archive-store.mjs';
 import {submitBugReport,readBugReports,readBugQuarantine,readBatches,readPlan,bugOperation,bulkBugOperation,readBugService,setBugServicePause} from './bug-store.mjs';
 import {readBugRun,requestBugRun,cancelBugRun} from './bug-runs.mjs';
+import {readReleaseRollback,requestReleaseRollback,cancelReleaseRollback} from './release-rollback.mjs';
 import {readBugEvents} from './bug-events.mjs';
 import {checkBugBody} from './bug-rules.mjs';
 import {readChat,postChat,deleteChat,markChatRead,registerChatFile,readChatFile,assertChatWrite,chatFileUnused,staleChatAttachments} from './chat-store.mjs';
@@ -507,6 +508,26 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{return send(res,200,await cancelBugRun(pool,uid));}
     catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] run cancel failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  // Откат тестовой версии без нейросети (жалоба №50, 04.12.2026). Заявку
+  // выполняет служба на хосте по таймеру пачек: сервер в контейнере до
+  // git-копии канала не достаёт.
+  if(path==='/api/v1/bugs/releases/rollback'&&req.method==='GET'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await readReleaseRollback(pool,uid));}
+    catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] rollback state failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/bugs/releases/rollback'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{
+      const body=await readJson(req).catch(()=>null);
+      return send(res,200,await requestReleaseRollback(pool,uid,body));
+    }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] rollback request failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
+  }
+  if(path==='/api/v1/bugs/releases/rollback/cancel'&&req.method==='POST'){
+    const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
+    try{return send(res,200,await cancelReleaseRollback(pool,uid));}
+    catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] rollback cancel failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Общий чат бригады (спецификация 2026-12-02). Чтение — право tab_chat,
   // отправка — chat_write; проверяет само хранилище, чтобы правило не

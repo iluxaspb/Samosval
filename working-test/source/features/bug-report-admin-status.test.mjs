@@ -15,6 +15,7 @@ import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, 'bug-report-admin.js'), 'utf8');
+const css = readFileSync(join(here, '..', 'styles', 'bug-report.css'), 'utf8');
 
 function loadModule() {
   const sandbox = { console };
@@ -217,4 +218,107 @@ test('проверенная жалоба предлагает «Запусти�
     archived_at: null, decision: {}, work_state: 'idle',
   };
   assert.ok(admin.actionKinds(checked).includes('launch'), 'запуск в работу доступен');
+});
+
+// Жалоба №48 (04.12.2026): «обдумывается» стоял фиолетовым рядом с фиолетовой
+// меткой «предложение» и сливался с ней. Цвет статуса — нейтральный цвет темы
+// (в тёмной теме почти белый), а не фиолетовый.
+test('№48: статус «обдумывается» не фиолетовый, а нейтральный цвет темы', () => {
+  const rule = /\.bug-admin-status\.is-mulling\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'у статуса «обдумывается» есть своё правило цвета');
+  assert.doesNotMatch(rule[1], /--violet/, 'фиолетовый цвет убран');
+  assert.match(rule[1], /var\(--text\)/, 'цвет берётся из темы — в тёмной теме он белый');
+});
+
+// Жалоба №50 (04.12.2026): где нужен шаг владельца — ободок плавно пульсирует,
+// где работа уже идёт — ободок крутится. Это разные состояния, и их нельзя
+// путать: пульсация зовёт нажать кнопку, вращение говорит «идёт работа».
+test('№50: статусы, требующие действия, плавно пульсируют', () => {
+  assert.match(css, /@keyframes bug-status-pulse/, 'есть анимация пульсации');
+  for (const status of ['new', 'checked', 'ready', 'released']) {
+    assert.match(
+      css,
+      new RegExp(`\\.bug-admin-status\\.is-${status}::before[^{]*\\{[^}]*bug-status-pulse`),
+      `статус «${status}» пульсирует`,
+    );
+  }
+});
+
+test('№50: рабочие статусы крутят ободок, в том числе «проверяется»', () => {
+  const spinRule = /\.bug-admin-status\.is-analysis[\s\S]{0,1500}?bug-status-spin/.exec(css);
+  assert.ok(spinRule, 'у рабочих статусов есть вращение');
+  assert.match(spinRule[0], /\.is-checking/, '«проверяется» тоже рабочая стадия');
+  assert.match(spinRule[0], /\.is-mulling/, '«обдумывается» тоже рабочая стадия');
+});
+
+test('№50: при «уменьшить движение» пульсация и вращение выключаются', () => {
+  const reduced = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(reduced, 'есть блок «уменьшить движение»');
+  assert.match(reduced[1], /is-new::before[\s\S]{0,300}?animation: none/, 'пульсация выключена');
+  assert.match(reduced[1], /is-analysis::after[\s\S]{0,200}?animation: none/, 'вращение выключено');
+});
+
+// Жалоба №48 (04.12.2026): пока пачка в работе, вторая ставится в очередь и
+// начнётся сама. Кнопка меняется на «В очередь», галочка «выпустить сразу»
+// остаётся доступной, а идущая работа не прерывается.
+test('№48: пока пачка работает, кнопка ставит следующую в очередь', () => {
+  const state = {
+    available: true, ready: 3, paused: false, release: true,
+    active: {runId: 'run_1', status: 'running', count: 2, release: true},
+    next: null,
+  };
+  const html = admin.packHtml(state, true, {});
+  assert.match(html, /data-bug-pack-start="1"(?![^>]*disabled)/, 'кнопка запуска доступна');
+  assert.match(html, /В очередь · 3/, 'подпись честно говорит про очередь');
+  assert.match(html, /Сразу выпустить/, 'галочка выпуска осталась');
+  assert.doesNotMatch(html, /data-bug-pack-start="1"[^>]*disabled/, 'кнопка не выключена');
+});
+
+test('№48: очередь уже занята — второй очереди не предлагаем', () => {
+  const state = {
+    available: true, ready: 3, paused: false, release: false,
+    active: {runId: 'run_1', status: 'running', count: 2},
+    next: {runId: 'run_2', status: 'queued', count: 3},
+  };
+  const html = admin.packHtml(state, true, {});
+  assert.match(html, /data-bug-pack-start="1"[^>]*disabled/, 'кнопка выключена: очередь занята');
+  assert.match(html, /Отменить очередь/, 'видно, что снимается именно очередь');
+  assert.match(admin.packStatusText(state), /далее в очереди: 3/, 'статус называет очередь');
+});
+
+test('№48: следующая заявка приходит с сервера отдельно от идущей', () => {
+  const next = admin.packAfterLoad({}, {
+    ready: 4, paused: false,
+    active: {runId: 'run_1', status: 'running', count: 2, release: true},
+    next: {runId: 'run_2', status: 'queued', count: 4, release: false},
+    last: null,
+  });
+  assert.equal(next.active.runId, 'run_1');
+  assert.equal(next.next.runId, 'run_2');
+  assert.equal(next.release, false, 'галочка показывает выбор следующей заявки');
+});
+
+// Жалоба №50 (04.12.2026): «Прошлые версии» внизу сводки. Кнопка только у
+// администратора, откат — с подтверждением и без нейросети.
+test('№50: кнопка «Прошлые версии» есть внизу сводки только у администратора', () => {
+  const adminHtml = admin.dashboardHtml([], {}, {total: 0}, {admin: true});
+  assert.match(adminHtml, /data-bug-rollback-open="1"/, 'кнопка отката у администратора');
+  assert.match(adminHtml, /Прошлые версии/, 'подпись кнопки');
+  assert.ok(adminHtml.indexOf('data-bug-rollback-open') > adminHtml.indexOf('bug-dashboard__footer'),
+    'кнопка стоит в самом низу сводки');
+  const userHtml = admin.dashboardHtml([], {}, {total: 0}, {admin: false});
+  assert.doesNotMatch(userHtml, /data-bug-rollback-open/, 'обычный пользователь откат не видит');
+});
+
+test('№50: состояние отката называется простыми словами', () => {
+  assert.equal(admin.rollbackStateText({active: null, last: null}), '');
+  assert.match(admin.rollbackStateText({active: {status: 'running', version: '1.17.60'}}), /идёт/);
+  assert.match(admin.rollbackStateText({active: {status: 'queued', version: '1.17.60'}}), /в очереди/);
+  assert.match(admin.rollbackStateText({last: {status: 'done', version: '1.17.60'}}), /канал обновлён/);
+  assert.match(admin.rollbackStateText({last: {status: 'failed', note: 'нет сборки'}}), /не удался · нет сборки/);
+});
+
+test('№50: список прошлых версий берётся из истории версий', () => {
+  const historySource = readFileSync(join(here, 'release-history.js'), 'utf8');
+  assert.match(historySource, /window\.WORKING_TEST_RELEASES\s*=/, 'история версий отдаёт список окну отката');
 });

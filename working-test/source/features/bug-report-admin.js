@@ -129,9 +129,12 @@
   // проверенных жалоб уйдёт в работу, `active` — текущая заявка, `release` —
   // галочка «сразу выпустить» (по умолчанию снята).
   let pack = {
-    available: false, ready: 0, paused: false, active: null, last: null,
+    available: false, ready: 0, paused: false, active: null, next: null, last: null,
     release: false, pending: false, error: ''
   };
+  // Откат тестовой версии (жалоба №50, 04.12.2026). Кнопка «Прошлые версии»
+  // стоит внизу сводки; `active` — идущий откат, `last` — прошлый.
+  let rollback = { available: false, active: null, last: null, pending: false, error: '' };
 
   // ===================== помощники =====================
 
@@ -611,10 +614,12 @@
   // запуск. Владельцу не нужен runId — только число жалоб и время.
   function packStatusText(state = pack) {
     const active = state.active;
+    const next = state.next && typeof state.next === 'object' ? state.next : null;
+    const nextText = next ? ' · далее в очереди: ' + (Number(next.count) || 0) + ' ' + reportsWord(Number(next.count) || 0) : '';
     if (active && active.status === 'running') {
       const count = Number(active.count) || 0;
       const since = active.startedAt ? ' · с ' + hhmm(active.startedAt) : '';
-      return 'Работает: ' + count + ' ' + reportsWord(count) + since;
+      return 'Работает: ' + count + ' ' + reportsWord(count) + since + nextText;
     }
     if (active && active.status === 'queued') {
       const count = Number(active.count) || 0;
@@ -667,10 +672,15 @@
     const opts = extra && typeof extra === 'object' ? extra : {};
     const svc = opts.service && typeof opts.service === 'object' ? opts.service : null;
     const active = s.active;
+    const next = s.next && typeof s.next === 'object' ? s.next : null;
+    const running = Boolean(active && active.status === 'running');
     const ready = Number(s.ready) || 0;
-    const busy = s.pending === true || Boolean(active);
+    // Пока пачка работает, кнопка не выключается, а ставит следующую пачку в
+    // очередь (жалоба №48, 04.12.2026). Очередь одна: вторую не предлагаем.
+    const busy = s.pending === true || Boolean(active && active.status === 'queued');
+    const canStart = ready > 0 && !busy && !running && s.paused !== true;
+    const canQueue = running && !next && ready > 0 && s.pending !== true && s.paused !== true;
     const status = packStatusText(s);
-    const canStart = ready > 0 && !busy && s.paused !== true;
     // Жалоба №29: «Остановить» и «Ход работы» стоят в одном ряду с запуском.
     // Состояние службы — строкой выше, чтобы владелец видел, что именно
     // переключает квадратик.
@@ -706,13 +716,14 @@
       'Сразу выпустить в тестовую версию</label>' +
       '<div class="bug-pack__actions">' +
       '<button type="button" class="btn btn-primary btn-small bug-pack__run" data-bug-pack-start="1"' +
-      (canStart ? '' : ' disabled') + '>▶ Запустить работу' + (ready ? ' · ' + ready : '') + '</button>' +
+      (canStart || canQueue ? '' : ' disabled') + '>' +
+      (canQueue ? '⏳ В очередь' : '▶ Запустить работу') + (ready ? ' · ' + ready : '') + '</button>' +
       (opts.events === false ? ''
         : '<button type="button" class="btn btn-secondary btn-small bug-pack__events" data-bug-events-open="1">Ход работы</button>') +
       (svc ? serviceIconButton(svc) : '') +
-      (active && active.status === 'queued'
+      (next || (active && active.status === 'queued')
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
-          (s.pending ? ' disabled' : '') + '>Отменить</button>'
+          (s.pending ? ' disabled' : '') + '>Отменить' + (next ? ' очередь' : '') + '</button>'
         : '') +
       '</div>' +
       (s.pending ? '<div class="bug-admin-note">отправляю…</div>' : '') +
@@ -730,20 +741,30 @@
   async function startPack() {
     if (pack.pending || pack.available !== true) return;
     const count = Number(pack.ready) || 0;
-    if (!count || pack.active) return;
+    const running = Boolean(pack.active && pack.active.status === 'running');
+    const next = pack.next && typeof pack.next === 'object' ? pack.next : null;
+    // Пока пачка работает, второе нажатие ставит следующую в очередь; третье
+    // не нужно — очередь уже занята.
+    if (!count || (pack.active && !running) || (running && next)) return;
     const word = reportsWord(count);
-    const ok = await ask(pack.release
-      ? 'Запустить ' + count + ' ' + word + ' в работу? После зелёных проверок исправления сразу выйдут в тестовую версию.'
-      : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
+    const ok = await ask(running
+      ? 'Поставить в очередь ' + count + ' ' + word + '? Они начнутся сами, когда текущая пачка выпустится.'
+      : pack.release
+        ? 'Запустить ' + count + ' ' + word + ' в работу? После зелёных проверок исправления сразу выйдут в тестовую версию.'
+        : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
     if (!ok) return;
     pack.pending = true;
     paint();
     try {
       const payload = await api('POST', '/api/v1/bugs/run', { release: pack.release === true });
       if (payload && payload.run) {
-        pack = Object.assign({}, pack, { active: payload.run, error: '' });
+        pack = payload.queued
+          ? Object.assign({}, pack, { next: payload.run, error: '' })
+          : Object.assign({}, pack, { active: payload.run, error: '' });
       }
-      toast(payload && payload.already ? 'Заявка уже стоит в очереди' : 'Пачка отправлена в работу');
+      toast(payload && payload.already
+        ? 'Заявка уже стоит в очереди'
+        : (payload && payload.queued ? 'Следующая пачка поставлена в очередь' : 'Пачка отправлена в работу'));
     } catch (error) {
       const code = error && error.code;
       if (code === 'forbidden') fail('Запускать работу может только администратор');
@@ -775,6 +796,167 @@
       await load();
     }
   }
+
+  // ===================== прошлые версии и откат (№50) =====================
+
+  // Состояние отката строкой: идёт или чем кончился прошлый.
+  function rollbackStateText(state = rollback) {
+    const s = state && typeof state === 'object' ? state : {};
+    const active = s.active;
+    if (active && active.status) {
+      const target = active.version ? ' на ' + active.version : '';
+      if (active.status === 'running') return 'Откат' + target + ' идёт';
+      return 'Откат' + target + ' в очереди';
+    }
+    const last = s.last;
+    if (!last) return '';
+    if (last.status === 'done') return 'Прошлый откат: ' + last.version + ' — канал обновлён';
+    if (last.status === 'failed') return 'Прошлый откат не удался' + (last.note ? ' · ' + last.note : '');
+    if (last.status === 'cancelled') return 'Прошлый откат снят';
+    return '';
+  }
+
+  // Кнопка внизу сводки. «В самом низу» — просьба владельца: откат не должен
+  // мешать ежедневной работе, но обязан быть под рукой.
+  function rollbackHtml(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    if (opts.admin !== true) return '';
+    const state = rollbackStateText();
+    return '<div class="bug-rollback" data-bug-rollback>' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-rollback-open="1">↩ Прошлые версии</button>' +
+      (state ? '<span class="bug-rollback__state" data-bug-rollback-state>' + esc(state) + '</span>' : '') +
+      '</div>';
+  }
+
+  function rollbackVersions() {
+    const list = root.WORKING_TEST_RELEASES;
+    return Array.isArray(list) ? list : [];
+  }
+
+  // Окно «Прошлые версии»: тот же список, что в истории версий, плюс кнопка
+  // «Вернуть». Откат выполняет служба на хосте — без нейросети.
+  function openRollbackDialog() {
+    if (document.getElementById('bugRollbackDialog')) return;
+    const versions = rollbackVersions();
+    const dialog = document.createElement('dialog');
+    dialog.id = 'bugRollbackDialog';
+    dialog.className = 'release-dialog bug-rollback-dialog';
+    dialog.setAttribute('aria-labelledby', 'bugRollbackTitle');
+    const header = document.createElement('div');
+    header.className = 'release-heading';
+    const title = document.createElement('h2');
+    title.id = 'bugRollbackTitle';
+    title.textContent = 'Прошлые версии';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Закрыть прошлые версии');
+    close.onclick = () => dialog.close();
+    header.append(title, close);
+    dialog.append(header);
+
+    const body = document.createElement('div');
+    body.className = 'release-body';
+    if (!versions.length) {
+      const empty = document.createElement('p');
+      empty.className = 'release-note';
+      empty.textContent = 'Список версий недоступен.';
+      body.append(empty);
+    }
+    const busy = Boolean(rollback.active);
+    versions.forEach((release, index) => {
+      const section = document.createElement('section');
+      section.className = 'bug-rollback-item' + (index === 0 ? ' is-current' : '');
+      const head = document.createElement('div');
+      head.className = 'bug-rollback-item__head';
+      const version = document.createElement('b');
+      version.textContent = release.version;
+      head.append(version);
+      if (release.date) {
+        const date = document.createElement('span');
+        date.className = 'bug-rollback-item__date';
+        date.textContent = release.date;
+        head.append(date);
+      }
+      if (index === 0) {
+        const now = document.createElement('span');
+        now.className = 'bug-rollback-item__now';
+        now.textContent = 'сейчас';
+        head.append(now);
+      } else {
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'btn btn-secondary btn-small';
+        back.textContent = 'Вернуть';
+        back.disabled = busy;
+        back.dataset.bugRollbackVersion = release.version;
+        back.addEventListener('click', () => { void startRollback(release.version, dialog); });
+        head.append(back);
+      }
+      section.append(head);
+      const heading = document.createElement('div');
+      heading.className = 'bug-rollback-item__title';
+      heading.textContent = release.title || '';
+      section.append(heading);
+      if (Array.isArray(release.items) && release.items.length) {
+        const list = document.createElement('ul');
+        for (const item of release.items.slice(0, 4)) {
+          const li = document.createElement('li');
+          li.textContent = item;
+          list.append(li);
+        }
+        section.append(list);
+      }
+      body.append(section);
+    });
+    const note = document.createElement('p');
+    note.className = 'release-note';
+    note.textContent = 'Откат возвращает файлы прошлой сборки в тестовый канал. Он выполняется без нейросети: служба восстанавливает уже проверенные файлы. Рабочая (production) версия не меняется.';
+    body.append(note);
+    dialog.append(body);
+    document.body.append(dialog);
+    dialog.addEventListener('close', () => dialog.remove(), {once: true});
+    dialog.showModal();
+    close.focus();
+  }
+
+  // Откат: подтверждение обязательно — приложение у всех обновится назад.
+  async function startRollback(version, dialog) {
+    if (rollback.pending) return;
+    const ok = await ask('Откатить тестовую версию на ' + version + '? Приложение у всех обновится на неё, а текущая сборка останется в истории. Рабочая версия не меняется.');
+    if (!ok) return;
+    rollback.pending = true;
+    try {
+      const payload = await api('POST', '/api/v1/bugs/releases/rollback', {version});
+      if (dialog && typeof dialog.close === 'function') dialog.close();
+      toast(payload && payload.already ? 'Откат уже идёт' : 'Откат на ' + version + ' отправлен');
+    } catch (error) {
+      const code = error && error.code;
+      if (code === 'forbidden') fail('Откатывать версию может только администратор');
+      else if (code === 'invalid-rollback-target') fail('Не понял, какую версию вернуть');
+      else if (code === 'rollback-unavailable') fail('Нужна миграция 059 — обновите тестовую версию сервера');
+      else fail('Не откатилось: ' + (error && error.message ? error.message : 'нет связи'));
+    } finally {
+      rollback.pending = false;
+      await load();
+    }
+  }
+
+  async function loadRollback() {
+    try {
+      const payload = await api('GET', '/api/v1/bugs/releases/rollback');
+      rollback = Object.assign({}, rollback, {
+        available: true,
+        active: payload && payload.active && typeof payload.active === 'object' ? payload.active : null,
+        last: payload && payload.last && typeof payload.last === 'object' ? payload.last : null,
+        error: ''
+      });
+    } catch (error) {
+      rollback = Object.assign({}, rollback, { available: false, error: error && error.code ? error.code : 'network' });
+    }
+    return rollback;
+  }
+
 
   // Строка службы в сводке: состояние + Stop/Play. Кнопки — только админу;
   // пока ответа нет, кнопка выключена, а подпись говорит «переключаю…».
@@ -970,7 +1152,10 @@
         loadPack(),
         // Последние события «Хода работы» (жалоба №9): строка состояния в
         // сводке обновляется тем же опросом, что и список.
-        loadEvents()
+        loadEvents(),
+        // Откат тестовой версии (жалоба №50): состояние кнопки «Прошлые
+        // версии». Старый сервер без маршрута просто скроет её.
+        loadRollback()
       ]);
       data = {
         worker: payload.worker || null,
@@ -1053,14 +1238,17 @@
     const source = payload && typeof payload === 'object' ? payload : null;
     if (!source) return Object.assign({}, before, { available: false, error: '' });
     const active = source.active && typeof source.active === 'object' ? source.active : null;
+    const next = source.next && typeof source.next === 'object' ? source.next : null;
     const wasActive = Boolean(before.active && before.active.runId);
+    const shown = next || active;
     return Object.assign({}, before, {
       available: true,
       ready: Number(source.ready) || 0,
       paused: source.paused === true,
       active,
+      next,
       last: source.last && typeof source.last === 'object' ? source.last : null,
-      release: active ? active.release === true : (wasActive ? false : before.release === true),
+      release: shown ? shown.release === true : (wasActive ? false : before.release === true),
       error: ''
     });
   }
@@ -1355,7 +1543,18 @@
       if (!item || typeof item !== 'object') continue;
       lines.push('· ' + String(item.t || '') + ' ' + String(item.s || '') + ': ' + String(item.x || '').slice(0, 200));
     }
-    return 'Версия ' + esc(version) + ' · сборка ' + esc(build) + ' · экран ' + esc(screen) + ' · роль ' + esc(role) +
+    // Жалоба №47 (04.12.2026): к жалобе может быть приложен скриншот. Показываем
+    // его картинкой, а не текстом: владельцу нужно увидеть место, о котором
+    // говорят. Принимаем только data URL картинки и не больше 24 КБ — тот же
+    // предел, что у сервера; чужую строку в src не пускаем.
+    const shot = typeof tech.shot === 'string' && tech.shot.length <= 24 * 1024 &&
+      /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(tech.shot) ? tech.shot : '';
+    const shotNote = shot && typeof tech.shotNote === 'string' ? tech.shotNote.slice(0, 60) : '';
+    const shotHtml = shot
+      ? '<div class="bug-admin-shot"><b>Скриншот' + (shotNote ? ' · ' + esc(shotNote) : '') + '</b>' +
+        '<img src="' + shot + '" alt="Скриншот жалобы" loading="lazy"></div>'
+      : '';
+    return shotHtml + 'Версия ' + esc(version) + ' · сборка ' + esc(build) + ' · экран ' + esc(screen) + ' · роль ' + esc(role) +
       (lines.length ? '\n' + esc(lines.join('\n')) : '');
   }
 
@@ -2267,6 +2466,8 @@
       ratingsHtml(stats) +
       noiseHtml(noise, opts.quarantine && opts.quarantine.items, opts.admin) +
       '<div class="bug-dashboard__footer">В работе сейчас: ' + active + ' · обновление каждые 5 секунд</div>' +
+      // Откат версии — в самом низу сводки (жалоба №50).
+      rollbackHtml({ admin: opts.admin }) +
       '</section>' +
       (opts.admin === true && bulk.reasonOpen ? bulkReasonHtml() : '');
   }
@@ -2855,6 +3056,7 @@
       if (target.closest('[data-bug-service-play]')) { void toggleService('play'); return; }
       // Ручной запуск пачки: одна кнопка и одна отмена до старта сессии.
       if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
+      if (target.closest('[data-bug-rollback-open]')) { openRollbackDialog(); return; }
       if (target.closest('[data-bug-pack-cancel]')) { void cancelPack(); return; }
       if (target.closest('[data-dash-list]')) { view = 'list'; void load(); return; }
       const dashFilter = target.closest('[data-dash-filter]');
@@ -3131,6 +3333,11 @@
     packHtml: packHtmlFor,
     packStatusText: packStatusText,
     packAfterLoad: packAfterLoad,
+    // Откат тестовой версии (жалоба №50): кнопка внизу сводки, её состояние и
+    // текст подтверждения проверяются без DOM.
+    rollbackHtml: rollbackHtml,
+    rollbackStateText: rollbackStateText,
+    rollbackVersions: rollbackVersions,
     // Жалобы №6, №9, №10 (04.12.2026): статус с версией выпуска, итог работ
     // первым текстом карточки, крупный итог «всё обработано» и строка
     // последнего события. Проверяются без DOM.

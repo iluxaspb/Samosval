@@ -15,7 +15,7 @@ import {setBugServicePaused} from '../src/bug-service-state.mjs';
 // клонируется из шаблона, и таблицы bug_runs в нём ещё нет. Без
 // TEST_DATABASE_URL файл не запускался — это отдельный DB-прогон.
 let schemaReady = null;
-const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(56) : Promise.resolve([]));
+const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(58) : Promise.resolve([]));
 
 const workspace = process.env.WORKSPACE_ID || 'main_workspace';
 const uid = prefix => `${prefix}_${randomUUID().replaceAll('-', '')}`;
@@ -144,8 +144,44 @@ test('bug.run: отмена возможна до старта и освобож
     assert.equal(second.already, false);
     assert.notEqual(second.run.runId, first.run.runId);
     // Идущую сессию отменить нельзя: её останавливает пауза, а не удаление.
+    // Ждущей заявки нет — снимать нечего.
     await pool.query("UPDATE bug_runs SET status='running' WHERE run_id=$1", [second.run.runId]);
-    await assert.rejects(() => cancelBugRun(pool, adminUid), error => error.code === 'bug-run-running');
+    await assert.rejects(() => cancelBugRun(pool, adminUid), error => error.code === 'no-active-run');
+  });
+});
+
+test('bug.run: пока пачка работает, следующая встаёт в очередь и не мешает идущей', {skip: !process.env.TEST_DATABASE_URL}, async () => {
+  await withRun(async ({pool, adminUid, reports}) => {
+    const firstReady = await addReady(pool, reports);
+    const first = await requestBugRun(pool, adminUid, {release: true});
+    // Сессия начала работу: заявка running, её жалоба уже «в работе».
+    await pool.query("UPDATE bug_runs SET status='running', started_at=now() WHERE run_id=$1", [first.run.runId]);
+    await pool.query("UPDATE bug_reports SET status='working' WHERE workspace_id=$1 AND report_id=$2", [workspace, firstReady]);
+    // Вторая готовая жалоба ждёт своей очереди.
+    const secondReady = await addReady(pool, reports);
+    const second = await requestBugRun(pool, adminUid, {release: false});
+    assert.equal(second.already, false);
+    assert.equal(second.queued, true, 'заявка встала в очередь, а не запустилась второй сессией');
+    assert.equal(second.run.status, 'queued');
+    assert.equal(second.run.release, false);
+    const state = await readBugRun(pool, adminUid);
+    assert.equal(state.active.runId, first.run.runId, 'идующая заявка осталась первой');
+    assert.equal(state.active.status, 'running');
+    assert.equal(state.next.runId, second.run.runId, 'следующая видна отдельно');
+    assert.deepEqual(
+      (await pool.query('SELECT report_ids FROM bug_runs WHERE run_id=$1', [second.run.runId])).rows[0].report_ids,
+      [secondReady],
+    );
+    // Третья заявка не нужна: очередь уже занята.
+    const third = await requestBugRun(pool, adminUid, {release: true});
+    assert.equal(third.already, true);
+    assert.equal(third.run.runId, second.run.runId);
+    // Отмена снимает именно очередь, а идущая работа продолжается.
+    const cancelled = await cancelBugRun(pool, adminUid);
+    assert.equal(cancelled.run.runId, second.run.runId);
+    const after = await readBugRun(pool, adminUid);
+    assert.equal(after.active.status, 'running');
+    assert.equal(after.next, null);
   });
 });
 

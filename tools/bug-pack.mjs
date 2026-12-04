@@ -37,6 +37,7 @@ import {
 } from './bug-task-lease.mjs';
 import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
+import {runRollbackPass} from './rollback-release.mjs';
 
 const DRY = process.argv.includes('--dry');
 const SERVICE_UID = 'service';
@@ -162,7 +163,7 @@ async function readRun(pool, workspace) {
   try {
     const {rows} = await pool.query(
       `SELECT * FROM bug_runs WHERE workspace_id=$1 AND status IN ('queued','running')
-        ORDER BY created_at DESC LIMIT 1`,
+        ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, created_at DESC LIMIT 1`,
       [workspace],
     );
     return rows[0] || null;
@@ -680,6 +681,11 @@ async function main() {
   const {Pool} = await loadPg();
   const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
   try {
+    // Откат версии (жалоба №50): тот же таймер, отдельного сервиса нет.
+    const rolled = await runRollbackPass(pool, conn.workspace, {dry: DRY});
+    if (rolled.state !== 'idle') {
+      log(`откат: ${rolled.state}${rolled.requestId ? ' — ' + rolled.requestId : ''}${rolled.reason ? ' · ' + rolled.reason : ''}`);
+    }
     const result = await runPass(pool, conn.workspace);
     if (result.state === 'idle') log('заявок нет');
     else if (result.state === 'started') log(`итог прохода: пачка ${result.count} жалоб в сессии ${result.sessionId}`);
