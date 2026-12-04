@@ -81,7 +81,12 @@ test('сводка без текущих жалоб крупно говорит,
 test('сводка показывает последнее событие работы с временем', () => {
   const at = Date.parse('2026-12-04T09:41:00+03:00');
   const html = admin.liveHtml([{ at, title: 'Жалоба №6: правка', detail: 'шаг тесты' }]);
-  assert.match(html, /09:41/, 'время последнего события');
+  // Время выводится по часам устройства, поэтому ожидание считаем так же:
+  // тест обязан проходить и на сервере CI, где часы стоят по UTC.
+  const shown = new Date(at);
+  const hhmm = String(shown.getHours()).padStart(2, '0') + ':' +
+    String(shown.getMinutes()).padStart(2, '0');
+  assert.match(html, new RegExp(hhmm.replace(':', '\\:')), 'время последнего события');
   assert.match(html, /Жалоба №6: правка/, 'краткое описание по-русски');
 });
 
