@@ -53,7 +53,34 @@
     }
   }
   function renderTrash() { let c = document.getElementById('trashContainer'); if(!state.trash.length) { c.innerHTML=''; return; } let e = hasPermission('archive_edit'); c.innerHTML = `<div class="trash-group"><div class="trash-header">Корзина</div><div class="trash-list">${state.trash.map(i=>`<div class="trash-item"><div class="info"><b>${escapeHtml(objectTitle(i.shift.objectId,i.shift.objectName))}</b> · ${escapeHtml(i.shift.date)}</div>${e?`<button class="btn-del" onclick="purgeFromTrash('${i.id}')">X</button>`:''}</div>`).join('')}</div></div>`; }
-  async function purgeFromTrash(id) { if(!requireEdit('archive_delete') || !(await appConfirm('Удалить навсегда?'))) return; try{if(isNasRuntime()){await nasArchiveAction('trash.purge',id);return;}await tfAwait(refs.trash.doc(id).delete());}catch(e){showError(e.message);} }
+  async function purgeFromTrash(id) {
+    if(!requireEdit('archive_delete') || !(await appConfirm('Удалить навсегда?'))) return;
+    try{
+      if(isNasRuntime()){await nasArchiveAction('trash.purge',id);return;}
+      await tfAwait(refs.trash.doc(id).delete());
+    }catch(e){
+      // 409 — это отказ по правилам сервера, а не сбой связи. Сервер отвечает
+      // стабильным кодом: у записи есть история ревизий (стирать её нельзя —
+      // потеряются аудит и возможность восстановления) или запись уже
+      // изменилась. Показываем причину по-русски, а не «api-http-409»
+      // (жалоба владельца 04.12.2026).
+      const code=e&&(e.serverCode||e.code);
+      if(code==='archive-purge-blocked'){
+        showError('Удалить навсегда нельзя: у этой смены есть история ревизий. Запись остаётся в архиве — так сохраняются аудит и возможность восстановления.');
+        return;
+      }
+      if(code==='archive-changed'){
+        showError('Запись уже изменилась. Список корзины обновлён — повторите удаление.');
+        if(typeof refreshNasArchive==='function'){try{await refreshNasArchive();}catch(_){/* обновим при следующем открытии */}}
+        return;
+      }
+      if(code==='archive-series-immutable'){
+        showError('Эту архивную запись нельзя удалить: у неё неизменяемая история. Данные не изменены.');
+        return;
+      }
+      showError(e&&e.message?e.message:'Не удалось удалить запись из корзины.');
+    }
+  }
   function openArchiveModal(id) { let s = state.archive.find(x=>x.id===id); if(!s) return; if (viewingArchiveId !== id) { viewingArchiveId=id; if (typeof window !== 'undefined') window.__wtArchiveRevisionView = null; } viewingArchiveGAITable = false; renderArchiveModalContent(s); document.getElementById('archiveModal').classList.add('open'); }
   function toggleArchiveReportType() { viewingArchiveGAITable = !viewingArchiveGAITable; let s = state.archive.find(x=>x.id===viewingArchiveId); if (s) renderArchiveModalContent(s); }
   // История ревизий и provenance приходят только инжектированным провайдером:

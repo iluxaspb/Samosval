@@ -646,3 +646,64 @@ test('глобальные хендлеры openArchiveRevision/closeArchiveRevi
   );
   assert.doesNotMatch(handlers, /\bfetch\s*\(|XMLHttpRequest|nasArchiveAction/, 'хендлеры без сети и v1-подмен');
 });
+
+// Жалоба №5 (04.12.2026): «При попытке удалить из корзины вылезает ошибка
+// 409». Сервер отвечает стабильным кодом: у записи есть история ревизий
+// (archive-purge-blocked) или она уже изменилась (archive-changed). Раньше
+// экран показывал сырое «api-http-409», по которому нельзя понять, что делать.
+// Теперь — причина по-русски, а устаревшая запись ещё и перечитывается.
+function loadTrashPurge(action) {
+  const errors = [];
+  const calls = { refreshed: 0 };
+  const sandbox = {
+    console,
+    window: {},
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    state: {
+      trash: [{ id: 'trash_1', revision: 3, shift: { objectId: 'object_1', objectName: 'Невский проспект', date: '23.11.2026' } }],
+      archive: []
+    },
+    requireEdit: () => true,
+    appConfirm: async () => true,
+    isNasRuntime: () => true,
+    nasArchiveAction: action,
+    showError: message => errors.push(message),
+    showToastEl: () => {},
+    refreshNasArchive: async () => { calls.refreshed += 1; },
+    hasPermission: () => true,
+    hasTabAccess: () => true,
+    escapeHtml: value => String(value),
+    objectTitle: (id, name) => name || id
+  };
+  const context = vm.createContext(sandbox);
+  vm.runInContext('var viewingArchiveId = null; var viewingArchiveGAITable = false;', context);
+  vm.runInContext(readFileSync(here + '10-archive.js', 'utf8'), context, { filename: '10-archive.js' });
+  return { errors, calls, context };
+}
+
+test('корзина: запрет удаления из-за истории ревизий объяснён по-русски', async () => {
+  const { errors, context } = loadTrashPurge(async () => {
+    const error = Error('api-http-409');
+    error.serverCode = 'archive-purge-blocked';
+    throw error;
+  });
+  await vm.runInContext('purgeFromTrash("trash_1")', context);
+  assert.equal(errors.length, 1, 'показана одна причина');
+  assert.match(errors[0], /история ревизий/, 'сказано, почему удалить нельзя');
+  assert.match(errors[0], /остаётся в архиве/, 'сказано, что данные не потеряны');
+  assert.doesNotMatch(errors[0], /api-http-409/, 'технический код не показывается');
+});
+
+test('корзина: устаревшая запись перечитывается и просит повторить', async () => {
+  const { errors, calls, context } = loadTrashPurge(async () => {
+    const error = Error('api-http-409');
+    error.serverCode = 'archive-changed';
+    throw error;
+  });
+  await vm.runInContext('purgeFromTrash("trash_1")', context);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Запись уже изменилась/);
+  assert.match(errors[0], /повторите удаление/i);
+  assert.equal(calls.refreshed, 1, 'список корзины перечитан с сервера');
+  assert.doesNotMatch(errors[0], /api-http-409/);
+});

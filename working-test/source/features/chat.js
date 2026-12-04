@@ -941,12 +941,16 @@
     const sendButton = byId('chatSend');
     const refreshButton = byId('chatRefresh');
     const notify = byId('chatNotify');
+    const closeButton = byId('chatClose');
     const area = byId('chatText');
     if (attach && input) attach.addEventListener('click', () => input.click());
     if (input) input.addEventListener('change', () => { pickFiles(input.files); input.value = ''; });
     if (sendButton) sendButton.addEventListener('click', send);
     if (refreshButton) refreshButton.addEventListener('click', () => { refresh(); });
     if (notify) notify.addEventListener('click', onNotify);
+    // «Выход» — кнопка в шапке окна: закрывает чат тем же путём, что и
+    // сворачивание в иконку (жалоба владельца 04.12.2026).
+    if (closeButton) closeButton.addEventListener('click', close);
     if (area) area.addEventListener('input', () => { draftId = ''; autoGrow(); });
     document.addEventListener('wt-chat-push-state', paintPush);
     document.addEventListener('wt-chat-window', onWindowEvent);

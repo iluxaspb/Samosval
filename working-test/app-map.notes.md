@@ -219,7 +219,16 @@ screens: chat
 modules: chat
 files: working-test/source/features/chat.js, working-test/source/styles/chat.css
 data_source: сообщения и файлы общего чата с сервера
-note: Вкладка «Чат»: свои сообщения справа, чужие слева, фото превью, файлы до 50 МБ. Поле ввода уходит под полосу смен, сообщения не подтягиваются, вложение не отправляется — здесь.
+note: Окно «Чат»: свои сообщения справа, чужие слева, фото превью, файлы до 50 МБ. Сообщения не подтягиваются, вложение не отправляется — здесь.
+
+## Элемент chat-window
+
+name: Окно чата и плавающая иконка
+screens: chat
+modules: chat-window, chat-bubble
+files: working-test/source/features/chat-window.js, working-test/source/features/chat-bubble.js, working-test/source/styles/chat.css
+data_source: состояние окна в браузере (без сервера)
+note: Окно поверх экрана: открывается из плавающей иконки, закрывается кнопкой «Выход» и сворачивается обратно. Окно не открывается или сразу закрывается, кнопки «Выход» нет, в нижнем меню лишняя кнопка «Чат» — здесь.
 
 ## Элемент chat-push-notifications
 

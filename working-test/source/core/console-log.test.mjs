@@ -277,3 +277,26 @@ test('session-client пишет каждый запрос в журнал: ме�
     else globalThis.__wtLogRequest = previous;
   }
 });
+
+// Жалобы №3 и №4 (04.12.2026): «[авто] net: POST /api/v1/presence → нет
+// ответа» и «GET /api/v2/shifts → нет ответа». Причина — не сервер: при
+// возврате на экран приложение само обрывает зависшие чтения (abortInflight),
+// и транспорт помечает такой обрыв кодом api-aborted. Журнал обязан отличать
+// его от настоящего таймаута: обрыв по своей команде не заводит авто-жалобу,
+// а реальный таймаут и 5xx — по-прежнему повод.
+test('свой обрыв (api-aborted) не заводит авто-жалобу, а таймаут заводит', () => {
+  const app = createApp();
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push({ kind, text });
+
+  app.run(`__wtLogRequest({ method: 'POST', path: '/api/v1/presence', status: 0, ms: 20000, code: 'api-aborted' })`);
+  const aborted = app.logs()[0];
+  assert.match(aborted.text, /POST \/api\/v1\/presence → нет ответа/, 'запись в журнале остаётся');
+  assert.match(aborted.text, /код api-aborted/);
+  assert.deepEqual(complaints, [], 'свой обрыв — не сбой приложения');
+
+  app.run(`__wtLogRequest({ method: 'GET', path: '/api/v2/shifts', status: 0, ms: 20000, code: 'api-timeout' })`);
+  assert.equal(complaints.length, 1, 'настоящий таймаут остаётся поводом для жалобы');
+  assert.equal(complaints[0].kind, 'net');
+  assert.match(complaints[0].text, /GET \/api\/v2\/shifts → нет ответа/);
+});

@@ -68,6 +68,9 @@ function stand(options = {}) {
 
   const tabChat = el('tab-chat');
   nodes.set('tab-chat', tabChat);
+  // Кнопка «Выход» в шапке чата (жалоба владельца 04.12.2026).
+  const chatClose = el('chatClose');
+  nodes.set('chatClose', chatClose);
 
   // Штатное переключение вкладок: как в core/19-navigation.js — сначала гасит
   // все вкладки, потом включает нужную. Здесь только то, что видит chat.js.
@@ -103,7 +106,7 @@ function stand(options = {}) {
   }
 
   return {
-    calls, tabChat, body, fireWindow,
+    calls, tabChat, chatClose, body, fireWindow,
     poll() { return calls.intervals.filter(item => item.ms === 3000).length; },
     restore() {
       delete globalThis.document; delete globalThis.location;
@@ -181,5 +184,19 @@ test('пока права не загружены, open() тоже не откр
     assert.deepEqual(bench.calls.errors, ['Подождите, идёт загрузка прав...']);
     assert.equal(bench.calls.opened, 0, 'окно не открылось');
     assert.equal(bench.poll(), 0, 'опрос не включился');
+  } finally { await flush(); bench.restore(); }
+});
+
+// Жалоба №1 (04.12.2026): «Внутри чата нет кнопки Выход, нужно сделать
+// обязательно». Кнопка живёт в шапке окна и закрывает его тем же путём, что и
+// сворачивание в плавающую иконку.
+test('кнопка «Выход» закрывает окно чата', async () => {
+  const bench = stand({ withWindow: true });
+  try {
+    const chat = load();
+    globalThis.switchTab('chat');
+    assert.equal(bench.calls.opened, 1, 'окно открыто');
+    bench.chatClose.fire('click');
+    assert.equal(bench.calls.closed, 1, 'кнопка «Выход» закрыла окно');
   } finally { await flush(); bench.restore(); }
 });

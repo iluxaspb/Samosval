@@ -97,6 +97,11 @@
       shade.id = BACKDROP_ID;
       shade.className = 'chat-window-backdrop';
       shade.hidden = true;
+      // Закрытие по затемнению требует настоящего нажатия на него: клик,
+      // которым открыли окно, браузер доставляет уже затемнению (панель
+      // появляется между pointerup и click). Без этой проверки чат
+      // «разворачивался и сразу сворачивался» (жалоба владельца 04.12.2026).
+      shade.addEventListener('pointerdown', onBackdropDown);
       shade.addEventListener('click', onBackdrop);
       backdrop = shade;
     }
@@ -279,7 +284,18 @@
 
   // ===================== закрытие жестами =====================
 
-  function onBackdrop() { close(); }
+  // Нажатие на затемнение запоминаем отдельно от клика: клик от того же тапа,
+  // которым окно открыли, приходит уже затемнению и закрывать чат не должен.
+  let backdropDown = false;
+
+  function onBackdropDown() { backdropDown = true; }
+
+  function onBackdrop() {
+    const pressed = backdropDown;
+    backdropDown = false;
+    if (!pressed) return;   // это «эхо» тапа, открывшего окно
+    close();
+  }
 
   function onCollapse() { close(); }
 

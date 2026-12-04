@@ -12,7 +12,9 @@
 //   8. слой окна (10070) ниже окон подтверждения (10080), а сообщения чата
 //      (тост) видны поверх окна, но ниже подтверждений;
 //   9. пока окно открыто, его верх следует за высотой шапки (полоса
-//      «Последнее действие»), а при закрытии слежение снимается.
+//      «Последнее действие»), а при закрытии слежение снимается;
+//  10. клик, которым окно открыли (эхо тапа по иконке), не закрывает его, а
+//      цикл «открыл — закрыл — открыл» повторяется без залипаний.
 //
 // Запуск: /home/iluxa/.local/node22/bin/node --test working-test/source/features/chat-window.test.mjs
 import { test } from 'node:test';
@@ -359,11 +361,51 @@ test('нажатие на затемнение закрывает окно', () 
     const chat = load();
     chat.open();
     const backdrop = bench.document.getElementById('chatWindowBackdrop');
+    // Настоящее нажатие: pointerdown пришёл на затемнение, следом click.
+    backdrop.fire('pointerdown', { target: backdrop });
     backdrop.fire('click', { target: backdrop });
     bench.flush();
     assert.equal(chat.isOpen(), false);
     assert.equal(bench.document.getElementById('chatWindow').hidden, true);
     assert.deepEqual(bench.opens(), [true, false]);
+  } finally { bench.restore(); }
+});
+
+// Жалоба №1 (04.12.2026): «нажимаешь Развернуть на иконку — анимация
+// появляется и опять сворачивается». Панель появляется между pointerup и
+// click, поэтому клик, которым открыли чат, браузер доставляет уже затемнению.
+// Без защиты этот «эхо-клик» сразу закрывал окно.
+test('клик, которым открыли окно, не закрывает его', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    const backdrop = bench.document.getElementById('chatWindowBackdrop');
+    backdrop.fire('click', { target: backdrop }); // pointerdown был на иконке
+    assert.equal(chat.isOpen(), true, 'окно осталось открытым');
+    assert.equal(
+      bench.document.getElementById('chatWindow').classList.contains('chat-window-out'),
+      false,
+      'сворачивание не началось'
+    );
+    assert.ok(!bench.timers.some(timer => timer.ms === 220), 'анимации закрытия нет');
+    assert.deepEqual(bench.opens(), [true], 'события о закрытии нет');
+    assert.equal(bench.document.getElementById('chatWindow').hidden, false);
+  } finally { bench.restore(); }
+});
+
+test('нажал — развернулось, закрыл — свернулось, нажал снова — развернулось', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    chat.close();
+    bench.flush();
+    assert.equal(chat.isOpen(), false, 'после «Выхода» окно свёрнуто');
+    assert.equal(chat.open(), true, 'повторное нажатие снова разворачивает');
+    assert.equal(chat.isOpen(), true);
+    assert.equal(bench.document.getElementById('chatWindow').hidden, false);
+    assert.deepEqual(bench.opens(), [true, false, true], 'цикл открыт/закрыт/открыт');
   } finally { bench.restore(); }
 });
 

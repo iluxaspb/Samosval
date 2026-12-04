@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.50'
+REQUIRED_VERSION = '1.17.51'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -520,6 +520,12 @@ ALLOWED_NEW_FILES = {
     # входит в порядок Tab; проверка ленты теперь отбрасывает `disabled`, иначе
     # Tab от соседней кнопки уходил не к заголовку итерации.
     'tests/global/bug-batch-browser.py',
+    # 1.17.51: пять жалоб от 04.12.2026 одной задачей — кнопка «Выход» в чате и
+    # сворачивание окна без «эха» тапа, читаемая кнопка .btn-primary, понятная
+    # причина 409 при удалении из корзины. Браузерная проверка собранной
+    # страницы: кнопка «Выход», отсутствие чата в нижнем меню, цикл
+    # открыл/закрыл/открыл, фон главной кнопки и текст отказа корзины.
+    'tests/global/chat-exit-409-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
