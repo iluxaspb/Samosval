@@ -19,6 +19,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const feedSrc = readFileSync(here + '49-change-feed.js', 'utf8');
@@ -58,7 +59,100 @@ test('№44: одинаковый текст не запускает слайд 
   );
   assert.match(
     tickerSrc,
-    /sameText[\s\S]{0,2000}?lastTickerId = last\.id/,
-    'при совпадении текста запись запоминается без слайда',
+    /action === 'slide' && \(!activeText \|\| !sameText\)/,
+    'слайд не запускается, когда текст не изменился',
+  );
+  assert.match(
+    tickerSrc,
+    /if \(action !== 'hold'\) \{[\s\S]{0,200}?lastTickerKey = eventKey/,
+    'показанное действие запоминается без слайда',
   );
 });
+
+// ===== Жалоба №46 (04.12.2026) =====
+// «При смене событий анимация должна происходить один раз. Одно уведомление
+// выталкивает другое и всё, другого не должно быть. Сейчас оно раз пройдет,
+// потом обратно уйдет, потом два пройдет».
+//
+// Причина: у одного действия в полосе несколько обёрток — локальная запись
+// очереди (`op_…`), серверная копия (`nas_op_…`) и копия с подтверждённым
+// рейсом. Полоса считала каждую обёртку новым событием и слайдила заново.
+// Хуже: пока серверный рейс погрузки не подтверждён, серверная копия для
+// полосы не годится, «последним» становится предыдущее действие, и полоса
+// уезжала назад, а после подтверждения — снова вперёд. Отсюда «раз пройдет,
+// потом обратно уйдет, потом два пройдет».
+//
+// Правило: слайд — на действие, а не на обёртку; отставшее уведомление не
+// откатывает полосу назад. Решение вынесено чистыми функциями, поэтому
+// проверяется без браузера (как functionBody в 39-line-calm.test.mjs).
+
+function functionSource(src, name) {
+  const start = src.indexOf('function ' + name);
+  assert.ok(start >= 0, 'нет функции ' + name);
+  const parens = src.indexOf('(', start);
+  let parenDepth = 0, bodyOpen = -1;
+  for (let i = parens; i < src.length && bodyOpen < 0; i++) {
+    if (src[i] === '(') parenDepth++;
+    else if (src[i] === ')') { parenDepth--; if (!parenDepth) bodyOpen = src.indexOf('{', i); }
+  }
+  let depth = 0, end = bodyOpen;
+  for (let i = bodyOpen; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') { depth--; if (!depth) { end = i; break; } }
+  }
+  return src.slice(start, end + 1);
+}
+
+function tickerRules() {
+  const context = vm.createContext({});
+  vm.runInContext(functionSource(tickerSrc, 'tickerEventKey') + '\n' +
+    functionSource(tickerSrc, 'tickerTransition'), context);
+  return context;
+}
+
+test('№46: локальная запись и серверная копия — одно действие', () => {
+  const { tickerEventKey } = tickerRules();
+  assert.equal(tickerEventKey({ id: 'op_1796_abc' }), 'op_1796_abc');
+  assert.equal(tickerEventKey({ id: 'nas_op_1796_abc' }), 'op_1796_abc');
+  assert.equal(tickerEventKey({ id: 'nas_op_1796_abc', actionId: 'op_1796_abc' }), 'op_1796_abc');
+  assert.notEqual(tickerEventKey({ id: 'op_1' }), tickerEventKey({ id: 'op_2' }));
+});
+
+test('№46: серверная копия того же действия не запускает слайд', () => {
+  const { tickerEventKey, tickerTransition } = tickerRules();
+  const local = { id: 'op_1', timestamp: 1000, html: '⚡ Погрузка ☁️ ОФЛАЙН' };
+  const server = { id: 'nas_op_1', timestamp: 900, html: '⚡ Погрузка' };
+  assert.equal(tickerTransition(server, tickerEventKey(local), [local, server]), 'update');
+});
+
+test('№46: полоса не откатывается назад, пока рейс не подтверждён', () => {
+  const { tickerEventKey, tickerTransition } = tickerRules();
+  const shown = { id: 'op_2', timestamp: 2000 };
+  const copy = { id: 'nas_op_2', timestamp: 1900, type: 'load', logId: null };
+  const prev = { id: 'nas_1', timestamp: 1000, type: 'arrive' };
+  assert.equal(tickerTransition(prev, tickerEventKey(shown), [copy, prev]), 'hold');
+});
+
+test('№46: новое действие запускает один слайд', () => {
+  const { tickerEventKey, tickerTransition } = tickerRules();
+  const shown = { id: 'nas_1', timestamp: 1000 };
+  const next = { id: 'nas_2', timestamp: 2000 };
+  assert.equal(tickerTransition(next, tickerEventKey(shown), [next, shown]), 'slide');
+});
+
+test('№46: отменённое действие не держит полосу', () => {
+  const { tickerEventKey, tickerTransition } = tickerRules();
+  const shown = { id: 'nas_2', timestamp: 2000 };
+  const prev = { id: 'nas_1', timestamp: 1000 };
+  assert.equal(tickerTransition(prev, tickerEventKey(shown), [prev], ['nas_2']), 'slide');
+});
+
+test('№46: рендер слайдит действие, а не обёртку', () => {
+  assert.match(tickerSrc, /const action\s*=\s*tickerTransition\(/,
+    'решение о слайде принимает tickerTransition');
+  assert.match(tickerSrc, /const eventKey\s*=\s*tickerEventKey\(last\)/,
+    'рендер знает ключ показанного действия');
+  assert.doesNotMatch(tickerSrc, /const reverse\s*=/,
+    'слайд назад по времени убран: полоса не откатывается');
+});
+

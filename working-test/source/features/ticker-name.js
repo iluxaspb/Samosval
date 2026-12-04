@@ -176,6 +176,41 @@
       return null;
     }
 
+    // ===== Одно действие — один слайд (жалоба №46, 04.12.2026) =====
+    // У одного действия в полосе несколько обёрток: локальная запись очереди
+    // (`op_…`), серверная копия (`nas_op_…`) и копия с подтверждённым рейсом.
+    // Слайд должен считаться по действию, а не по обёртке: иначе одно нажатие
+    // проигрывает анимацию дважды и в разные стороны.
+    function tickerEventKey(item) {
+      if (!item) return '';
+      const id = String(item.id || '');
+      // Сервер собирает уведомления из line_history и кладёт туда же action_id —
+      // это и есть id операции клиента.
+      return String(item.actionId || id.replace(/^nas_/, '')) || id;
+    }
+    // Решение по показу: 'slide' — новое действие, 'update' — та же операция в
+    // другой обёртке, 'hold' — отставшее уведомление (полоса не откатывается).
+    function tickerTransition(item, shownKey, list, undone) {
+      if (!item) return 'hold';
+      const key = tickerEventKey(item);
+      if (key === shownKey) return 'update';
+      const rows = Array.isArray(list) ? list : [];
+      const skip = undone && typeof undone.has === 'function' ? undone : new Set(undone || []);
+      const chosenAt = rows.indexOf(item);
+      // Показываемое действие ищем только среди того, что полоса вправе
+      // показать: отменённая запись не держит полосу, чужая смена — тоже.
+      const shiftId = (typeof state !== 'undefined' && state && state.shift && state.shift.id) ? state.shift.id : '';
+      const shownAt = shownKey ? rows.findIndex(row => !skip.has(row.id)
+        && tickerEventKey(row) === shownKey
+        && (typeof tickerBelongsToShift !== 'function' || tickerBelongsToShift(row, shiftId))) : -1;
+      // Пока серверный рейс погрузки не подтверждён, серверная копия для полосы
+      // не годится и «последним» становится предыдущее действие. Если полоса уже
+      // показывает более новое действие, это отставшее уведомление, а не новое
+      // событие: держим показанное, назад не уезжаем.
+      if (shownAt >= 0 && (chosenAt < 0 || shownAt < chosenAt)) return 'hold';
+      return 'slide';
+    }
+
     // Заголовок полосы называет объект, когда открыто несколько смен: без
     // этого действие одного объекта читается как действие другого.
     function tickerScopeLabel(item) {
@@ -289,6 +324,8 @@
     // ===== Оригинальные трекеры =====
     let lastTickerTs = 0;
     let lastTickerId = null;
+    // Ключ показанного действия, а не обёртки (жалоба №46).
+    let lastTickerKey = '';
 
     // ===== renderStatusTicker — оригинальная логика анимации =====
     window.renderStatusTicker = function() {
@@ -309,6 +346,7 @@
               t.innerHTML = '';
               lastTickerTs = 0;
               lastTickerId = null;
+              lastTickerKey = '';
             }
           }, 800);
           return;
@@ -318,12 +356,11 @@
         t.innerHTML = '';
         lastTickerTs = 0;
         lastTickerId = null;
+        lastTickerKey = '';
         t.removeAttribute('data-ticker-v9');
         return;
       }
 
-      const isNew = (last.timestamp || 0) !== lastTickerTs;
-      const isNewId = last.id !== lastTickerId;
       const userName = getUserNameForTicker(last);
       const cleanHtml = stripUserName(last.html || '', userName);
       const userLabel = userName ? '· 👤 ' + userName : '';
@@ -349,6 +386,7 @@
         `;
         lastTickerTs = last.timestamp || 0;
         lastTickerId = last.id;
+        lastTickerKey = tickerEventKey(last);
         t.classList.remove('flash');
         void t.offsetWidth;
         t.classList.add('flash');
@@ -356,15 +394,19 @@
         return;
       }
 
-      // === Анимация слайда при новом уведомлении (как в оригинале) ===
+      // === Анимация слайда: одно действие — один слайд (жалоба №46) ===
       const activeText = t.querySelector('.ticker-left.active');
       // Жалоба №44 (04.12.2026): локальная запись офлайн-очереди и её
       // серверная копия несут один и тот же текст, но разные id. Повторный
-      // слайд того же текста и читался как «анимация дёргается». Слайд — только
-      // при смене видимого текста.
+      // слайд того же текста и читался как «анимация дёргается».
       const sameText = !!activeText && activeText.innerHTML === cleanHtml;
-      if ((isNewId || !activeText) && !sameText) {
-        const reverse = isNewId && (last.timestamp || 0) <= lastTickerTs;
+      // Жалоба №46 (04.12.2026): полоса слайдит действие, а не обёртку.
+      // Локальная запись очереди, её серверная копия и копия с подтверждённым
+      // рейсом — одна операция. Пока рейс не подтверждён, «последним» для
+      // полосы становится предыдущее действие; назад не откатываемся.
+      const eventKey = tickerEventKey(last);
+      const action = tickerTransition(last, lastTickerKey, state.notifications, undoneTickerIds);
+      if (action === 'slide' && (!activeText || !sameText)) {
         const wrapper = t.querySelector('.ticker-text-wrapper');
         const oldText = wrapper.querySelector('.ticker-left.active');
 
@@ -374,15 +416,15 @@
         });
         {
           const newText = document.createElement('div');
-          newText.className = reverse ? 'ticker-left enter-reverse' : 'ticker-left enter';
+          newText.className = 'ticker-left enter';
           newText.innerHTML = cleanHtml;
           wrapper.appendChild(newText);
           void newText.offsetWidth;
           if (oldText) {
             oldText.classList.remove('active');
-            oldText.classList.add(reverse ? 'leave-reverse' : 'leave');
+            oldText.classList.add('leave');
           }
-          newText.classList.remove('enter', 'enter-reverse');
+          newText.classList.remove('enter');
           newText.classList.add('active');
           setTimeout(() => { if (oldText && oldText.parentNode) oldText.remove(); }, 800);
         }
@@ -410,16 +452,16 @@
         t.classList.remove('flash');
         void t.offsetWidth;
         t.classList.add('flash');
-
-        lastTickerTs = last.timestamp || 0;
-        lastTickerId = last.id;
-      } else if (activeText) {
-        // The same NAS event can acquire a human-readable plate after catalog
-        // hydration, and a local queue entry is replaced by its server copy
-        // without any visible change. Update in place, then remember the id.
+      } else if (action !== 'hold' && activeText) {
+        // Та же операция в новой обёртке (или тот же текст): обновляем на
+        // месте. Отставшее уведомление (hold) полосу не трогает — назад не
+        // откатываемся.
         if (activeText.innerHTML !== cleanHtml) activeText.innerHTML = cleanHtml;
+      }
+      if (action !== 'hold') {
         lastTickerTs = last.timestamp || 0;
         lastTickerId = last.id;
+        lastTickerKey = eventKey;
       }
 
       // Имя всегда обновляем (не зависит от анимации нижней строки)
