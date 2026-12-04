@@ -11,12 +11,12 @@ const unitFiles = [
   'shift-archive-direction', 'shift-lobby-rules', 'shift-start-rules', 'tabel-access', 'tabel-backend', 'tabel-remote',
   'truck-phone', 'updater', 'v2-archive-restore', 'v2-router',
   'line-rules-direction', 'report-destination', 'bug-service-state', 'bug-dedupe-quarantine',
-  'bug-bulk'
+  'bug-bulk', 'bug-runs'
 ];
 
 const dbFiles = [
   'api-pool-resilience', 'archive-consumers-latest', 'archive-parallel-restore', 'archive-read', 'archive-revisions', 'archive-schema-025', 'archive-store', 'auxiliary-store',
-  'backup-store', 'bug-batch', 'bug-comment', 'bug-dedupe-quarantine-db', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-plan-db', 'bug-plan-schema', 'bug-service-state-db', 'bug-store-events', 'bug-task-lease-db', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
+  'backup-store', 'bug-batch', 'bug-comment', 'bug-dedupe-quarantine-db', 'bug-events', 'bug-events-schema', 'bug-group-actions', 'bug-groups-schema', 'bug-plan-db', 'bug-plan-schema', 'bug-runs-db', 'bug-service-state-db', 'bug-store-events', 'bug-task-lease-db', 'change-feed-db', 'chat-http', 'chat-store', 'control-store', 'game-store', 'history-store',
   'identity-store', 'legacy-shift-resolution', 'line-read', 'line-store', 'line-store-direction',
   'notification-store',
   'parallel-shifts-historicalization', 'parallel-shifts-maintenance-db', 'parallel-shifts-migration-core',
@@ -171,6 +171,17 @@ const consumersByFile = {
   // Единая пауза службы жалоб (Task 4): приём при паузе, повтор квитанции и
   // сериализация переключений на настоящей тестовой базе. Схему до 054 доводит
   // привилегированный bootstrap.
+  // Заявка на ручной запуск пачки (решение владельца 04.12.2026): одна
+  // активная заявка, пауза и права на настоящей тестовой базе. Схему до 056
+  // доводит привилегированный bootstrap.
+  "bug-runs-db": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/bug-runs-db.test.mjs:db-env",
+    "tests/bug-runs-db.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
+  ],
   "bug-service-state-db": [
     "scripts/apply-migrations.mjs:pg",
     "tests/bug-service-state-db.test.mjs:db-env",
@@ -786,6 +797,9 @@ const bootstrapEnvByFile = {
   // 054 создаёт bug_service_state; схему доводим тем же привилегированным
   // bootstrap-соединением.
   'bug-service-state-db': ['bootstrap-url'],
+  // 056 создаёт bug_runs (заявка на ручную пачку); стенд клонируется из S24,
+  // схему доводим привилегированным bootstrap-соединением.
+  'bug-runs-db': ['bootstrap-url'],
   // 055 добавляет fingerprint/repeat_count/quarantine к bug_reports и таблицу
   // bug_quarantine; стенд клонируется из S24, поэтому схему доводим
   // привилегированным bootstrap-соединением.

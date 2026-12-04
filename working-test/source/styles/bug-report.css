@@ -887,3 +887,38 @@ body.tabel-open .bug-report-fab {
   justify-content: flex-end;
 }
 .bug-bulk-modal__actions .btn { min-height: 44px; }
+
+/* Ручной запуск пачки готовых жалоб (решение владельца 04.12.2026).
+   Блок — плотная карточка: число готовых, галочка выпуска и одна кнопка.
+   Галочка и кнопка не меньше 44 px по высоте: на телефоне нажимают пальцем. */
+.bug-pack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.bug-pack__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.bug-pack__count { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.bug-pack__state { flex: 1 1 100%; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.bug-pack__release {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bug-pack__release input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; }
+.bug-pack__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bug-pack__run,
+.bug-pack__cancel { min-height: 44px; }
+.bug-pack__run:focus-visible,
+.bug-pack__cancel:focus-visible,
+.bug-pack__release input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bug-pack .bug-admin-note.is-bad { color: var(--danger); }

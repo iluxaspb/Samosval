@@ -151,6 +151,7 @@ test('apply-migrations: применяет все файлы sql/ на пуст�
     assert.ok(afterFirst.some(row => row.filename === '053_bug_task_lease.sql'), 'реестр содержит 053_bug_task_lease.sql');
     assert.ok(afterFirst.some(row => row.filename === '054_bug_service_state.sql'), 'реестр содержит 054_bug_service_state.sql');
     assert.ok(afterFirst.some(row => row.filename === '055_bug_dedupe_quarantine.sql'), 'реестр содержит 055_bug_dedupe_quarantine.sql');
+    assert.ok(afterFirst.some(row => row.filename === '056_bug_runs.sql'), 'реестр содержит 056_bug_runs.sql');
 
     // 025 действительно создал в public то, что индексирует 026: прежний
     // search_path-притворщик ломался именно здесь (42P01).

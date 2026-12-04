@@ -114,6 +114,13 @@
     gate: null, pending: false, kind: '', note: '', result: null,
     reasonOpen: false, reason: '', reasonError: ''
   };
+  // Ручной запуск пачки (решение владельца 04.12.2026). `ready` — сколько
+  // проверенных жалоб уйдёт в работу, `active` — текущая заявка, `release` —
+  // галочка «сразу выпустить» (по умолчанию снята).
+  let pack = {
+    available: false, ready: 0, paused: false, active: null, last: null,
+    release: false, pending: false, error: ''
+  };
 
   // ===================== помощники =====================
 
@@ -545,6 +552,118 @@
     return Object.assign({}, before, next, { available: true, stale: false, error: null });
   }
 
+  // Строка состояния пачки: что происходит сейчас или чем кончился прошлый
+  // запуск. Владельцу не нужен runId — только число жалоб и время.
+  function packStatusText(state = pack) {
+    const active = state.active;
+    if (active && active.status === 'running') {
+      const count = Number(active.count) || 0;
+      const since = active.startedAt ? ' · с ' + hhmm(active.startedAt) : '';
+      return 'Работает: ' + count + ' ' + reportsWord(count) + since;
+    }
+    if (active && active.status === 'queued') {
+      const count = Number(active.count) || 0;
+      return 'Ждёт запуска: ' + count + ' ' + reportsWord(count);
+    }
+    const last = state.last;
+    if (!last) return '';
+    if (last.status === 'failed') return 'Прошлый запуск не удался' + (last.note ? ' · ' + last.note : '');
+    if (last.status === 'done') {
+      return last.release ? 'Прошлый запуск: выпущено в тестовую версию' : 'Прошлый запуск: готово, ждёт решения';
+    }
+    if (last.status === 'cancelled') return 'Прошлый запуск отменён';
+    return '';
+  }
+
+  // Блок ручного запуска: сколько жалоб готово, галочка «сразу выпустить» и
+  // одна кнопка. Пока идёт работа, кнопка и галочка недоступны: вторая сессия
+  // в той же копии проекта только помешала бы.
+  function packHtmlFor(state, admin) {
+    const s = state && typeof state === 'object' ? state : {};
+    if (admin !== true || s.available !== true) return '';
+    const active = s.active;
+    const ready = Number(s.ready) || 0;
+    const busy = s.pending === true || Boolean(active);
+    const status = packStatusText(s);
+    const canStart = ready > 0 && !busy && s.paused !== true;
+    return '<div class="bug-pack" data-bug-pack>' +
+      '<div class="bug-pack__head">' +
+      '<span class="bug-pack__count" data-bug-pack-count>Готовы к работе: ' + ready + ' ' + reportsWord(ready) + '</span>' +
+      (status ? '<span class="bug-pack__state" data-bug-pack-state>' + esc(status) + '</span>' : '') +
+      '</div>' +
+      (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
+      (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
+      '<label class="bug-pack__release"><input type="checkbox" data-bug-pack-release="1"' +
+      (s.release ? ' checked' : '') + (busy ? ' disabled' : '') + '> ' +
+      'Сразу выпустить в тестовую версию</label>' +
+      '<div class="bug-pack__actions">' +
+      '<button type="button" class="btn btn-primary btn-small bug-pack__run" data-bug-pack-start="1"' +
+      (canStart ? '' : ' disabled') + '>▶ Запустить в работу' + (ready ? ' · ' + ready : '') + '</button>' +
+      (active && active.status === 'queued'
+        ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
+          (s.pending ? ' disabled' : '') + '>Отменить</button>'
+        : '') +
+      '</div>' +
+      (s.pending ? '<div class="bug-admin-note">отправляю…</div>' : '') +
+      '</div>';
+  }
+
+  function packHtml() {
+    return packHtmlFor(pack, isAdmin());
+  }
+
+  // Отправка заявки: одно нажатие — одна заявка. Подтверждение говорит, будет
+  // ли публикация: это единственное последствие, которое владелец выбирает
+  // галочкой.
+  async function startPack() {
+    if (pack.pending || pack.available !== true) return;
+    const count = Number(pack.ready) || 0;
+    if (!count || pack.active) return;
+    const word = reportsWord(count);
+    const ok = await ask(pack.release
+      ? 'Запустить ' + count + ' ' + word + ' в работу? После зелёных проверок исправления сразу выйдут в тестовую версию.'
+      : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
+    if (!ok) return;
+    pack.pending = true;
+    paint();
+    try {
+      const payload = await api('POST', '/api/v1/bugs/run', { release: pack.release === true });
+      if (payload && payload.run) {
+        pack = Object.assign({}, pack, { active: payload.run, error: '' });
+      }
+      toast(payload && payload.already ? 'Заявка уже стоит в очереди' : 'Пачка отправлена в работу');
+    } catch (error) {
+      const code = error && error.code;
+      if (code === 'forbidden') fail('Запускать работу может только администратор');
+      else if (code === 'bug-service-paused') fail('Служба жалоб на паузе — сначала нажмите Play');
+      else if (code === 'no-ready-reports') fail('Готовых к работе жалоб нет');
+      else if (code === 'bug-runs-unavailable') fail('Нужна миграция 056 — обновите тестовую версию сервера');
+      else fail('Не запустилось: ' + (error && error.message ? error.message : 'нет связи'));
+    } finally {
+      pack.pending = false;
+      await load();
+    }
+  }
+
+  // Отмена возможна только до старта сессии: идущую работу останавливает
+  // пауза службы, а не удаление заявки.
+  async function cancelPack() {
+    if (pack.pending) return;
+    const ok = await ask('Снять заявку? Сессия ещё не запускалась, работа не начнётся.');
+    if (!ok) return;
+    pack.pending = true;
+    paint();
+    try {
+      await api('POST', '/api/v1/bugs/run/cancel', {});
+      toast('Заявка снята');
+    } catch (error) {
+      fail('Не удалось снять заявку: ' + (error && error.message ? error.message : 'нет связи'));
+    } finally {
+      pack.pending = false;
+      await load();
+    }
+  }
+
   // Строка службы в сводке: состояние + Stop/Play. Кнопки — только админу;
   // пока ответа нет, кнопка выключена, а подпись говорит «переключаю…».
   function serviceHtml(state, options) {
@@ -728,7 +847,7 @@
       const requestLimit = view === 'dashboard' ? 200 : 100;
       // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
       // нет таблицы), список жалоб всё равно обязан загрузиться.
-      const [payload, batches, quarantine] = await Promise.all([
+      const [payload, batches, quarantine, plan, service, runState] = await Promise.all([
         api('GET', '/api/v1/bugs?status=' + encodeURIComponent(requestFilter) +
           '&category=' + encodeURIComponent(requestCategory) + '&limit=' + requestLimit),
         loadBatches(),
@@ -739,7 +858,10 @@
         loadPlan(),
         // Статус службы (пауза) — отдельный запрос: старый сервер без него не
         // должен ронять список жалоб, а кнопки Stop/Play просто не появятся.
-        loadService()
+        loadService(),
+        // Заявка на ручной запуск пачки (решение владельца 04.12.2026).
+        // Старый сервер без маршрута просто не покажет блок запуска.
+        loadPack()
       ]);
       data = {
         worker: payload.worker || null,
@@ -761,6 +883,7 @@
             ? payload.quarantine
             : (payload.noise && typeof payload.noise === 'object' ? payload.noise : null))
       };
+      pack = packAfterLoad(pack, runState);
       offline = false;
       paint();
       paintBadge();
@@ -777,8 +900,7 @@
 
   // Итерации пачек и готовые жалобы вне итерации. Сбой запроса не должен
   // ломать админку: лента просто пустая, а «срочную» добавить не из чего.
-  async function loadBatches() {
-    try {
+  async function loadBatches() {    try {
       const payload = await api('GET', '/api/v1/bugs/batches?limit=10');
       return {
         batches: Array.isArray(payload && payload.batches) ? payload.batches : [],
@@ -787,6 +909,36 @@
     } catch (error) {
       return { batches: [], pending: [] };
     }
+  }
+
+  // Заявка на ручной запуск пачки (решение владельца 04.12.2026). Сбой или
+  // старый сервер без маршрута не ломают жалобы: блок запуска просто скрыт.
+  async function loadPack() {
+    try {
+      return await api('GET', '/api/v1/bugs/run');
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Ответ GET /api/v1/bugs/run → состояние блока. Галочка «сразу выпустить»
+  // сбрасывается, когда заявка закрылась: следующая пачка по умолчанию снова
+  // безопасная (без публикации).
+  function packAfterLoad(current, payload) {
+    const before = current && typeof current === 'object' ? current : {};
+    const source = payload && typeof payload === 'object' ? payload : null;
+    if (!source) return Object.assign({}, before, { available: false, error: '' });
+    const active = source.active && typeof source.active === 'object' ? source.active : null;
+    const wasActive = Boolean(before.active && before.active.runId);
+    return Object.assign({}, before, {
+      available: true,
+      ready: Number(source.ready) || 0,
+      paused: source.paused === true,
+      active,
+      last: source.last && typeof source.last === 'object' ? source.last : null,
+      release: active ? active.release === true : (wasActive ? false : before.release === true),
+      error: ''
+    });
   }
 
   // Карантин шума (Task 5): отдельная выдача, только администратору. Сбой или
@@ -1819,6 +1971,7 @@
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       serviceHtml(service, { admin: isAdmin() }) +
+      packHtml() +
       barHtml() +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
@@ -1843,6 +1996,7 @@
       '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       barHtml() +
+      packHtml() +
       batchesHtml(data.batches, data.pending) +
       countsHtml(data.counts || {}) +
       categoriesHtml(data.categories || {}) +
@@ -2267,6 +2421,9 @@
       // видимое состояние, после ответа статус перечитывается с сервера.
       if (target.closest('[data-bug-service-pause]')) { void toggleService('pause'); return; }
       if (target.closest('[data-bug-service-play]')) { void toggleService('play'); return; }
+      // Ручной запуск пачки: одна кнопка и одна отмена до старта сессии.
+      if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
+      if (target.closest('[data-bug-pack-cancel]')) { void cancelPack(); return; }
       if (target.closest('[data-dash-list]')) { view = 'list'; void load(); return; }
       const dashReport = target.closest('[data-dash-report]');
       if (dashReport) { openReportFromDashboard(dashReport.dataset.dashReport); return; }
@@ -2372,10 +2529,18 @@
         return;
       }
       const select = target.closest('[data-bug-filter-select]');
-      if (!select) return;
-      filter = select.value || 'all';
-      void load();
-    };
+      if (select) {
+        filter = select.value || 'all';
+        void load();
+        return;
+      }
+      // Галочка «сразу выпустить»: только выбор владельца, без запроса к
+      // серверу — заявка уйдёт вместе с нажатием кнопки.
+      const packRelease = target.closest('[data-bug-pack-release]');
+      if (packRelease) {
+        pack = Object.assign({}, pack, { release: packRelease.checked === true });
+        paint();
+      }    };
     // Причина отказа: держим введённый текст в состоянии, чтобы перерисовка
     // (опрос раз в 5 секунд) не стёрла его и не сбросила ошибку.
     host.oninput = event => {
@@ -2505,6 +2670,11 @@
     makeBulkGate: makeBulkGate,
     planBulkAction: planBulkAction,
     bulkConsequence: bulkConsequence,
-    bulkCodeLabel: bulkCodeLabel
+    bulkCodeLabel: bulkCodeLabel,
+    // Ручной запуск пачки (решение владельца 04.12.2026): разметка блока и
+    // перенос состояния заявки в видимое состояние кнопки.
+    packHtml: packHtmlFor,
+    packStatusText: packStatusText,
+    packAfterLoad: packAfterLoad
   });
 })(typeof window !== 'undefined' ? window : globalThis);

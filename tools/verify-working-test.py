@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.49'
+REQUIRED_VERSION = '1.17.50'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -83,7 +83,7 @@ OLD_STORAGE_KEYS = (
 # владельцем в переписке; это НЕ результаты текущей задачи и они не должны
 # попадать в git add/commit.
 BASELINE_CHANGES = {
-    'M': {'AGENTS.md', 'server/src/index.mjs', 'index.html'},
+    'M': {'AGENTS.md', 'index.html'},
     '??': {
         'PROJECT_STATE.md',
         'dino',
@@ -500,6 +500,26 @@ ALLOWED_NEW_FILES = {
     'tools/make-push-badge-icon.py',
     'tests/pwa/push-badge-browser.py',
     '.github/workflows/working-test-browser-acceptance.yml',
+    # 1.17.50: ручной запуск пачки готовых жалоб одной сессией (решение
+    # владельца 04.12.2026). Заявка в базе (миграция 056), маршруты
+    # /api/v1/bugs/run, сторож на хосте с таймером, блок в админке с галочкой
+    # «сразу выпустить», юнит- и браузерная проверки.
+    'server/sql/056_bug_runs.sql',
+    'server/src/bug-runs.mjs',
+    'server/src/index.mjs',
+    'server/tests/bug-runs.test.mjs',
+    'server/tests/bug-runs-db.test.mjs',
+    'server/tests/migration-registry.test.mjs',
+    'tools/bug-pack.mjs',
+    'tools/bug-pack.test.mjs',
+    'tools/bug-work.mjs',
+    'tools/systemd/samosval-bug-pack.service',
+    'tools/systemd/samosval-bug-pack.timer',
+    'tests/global/bug-pack-browser.py',
+    # 1.17.50: блок запуска добавил в админку отключённую кнопку, которая не
+    # входит в порядок Tab; проверка ленты теперь отбрасывает `disabled`, иначе
+    # Tab от соседней кнопки уходил не к заголовку итерации.
+    'tests/global/bug-batch-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

@@ -356,18 +356,21 @@ def main():
         #    доходим настоящим Tab с соседнего элемента, а не программным focus():
         #    только клавиатурный переход даёт :focus-visible и видимую обводку.
         reload()
+        # Отключённые кнопки в порядке Tab не участвуют, хотя селектор их
+        # находит: без фильтра `disabled` соседний блок (например, кнопка
+        # «Запустить в работу» без готовых жалоб) ломал переход по Tab.
         order = page.evaluate("""() => [...document.querySelectorAll(
             'a[href],button,input,select,textarea,[tabindex]')]
-          .filter(el => el.tabIndex >= 0 && el.checkVisibility(
-            {checkOpacity: true, checkVisibilityCSS: true}))
+          .filter(el => el.tabIndex >= 0 && !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+            && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))
           .map(el => el.matches('.bug-admin-batch__head') ? 'HEAD' : el.tagName)""")
         index = order.index('HEAD')
         assert index > 0, 'interaction-keyboard-operable: заголовок не в порядке Tab'
         page.evaluate("""(i) => {
           const all = [...document.querySelectorAll(
             'a[href],button,input,select,textarea,[tabindex]')]
-            .filter(el => el.tabIndex >= 0 && el.checkVisibility(
-              {checkOpacity: true, checkVisibilityCSS: true}));
+            .filter(el => el.tabIndex >= 0 && !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+              && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
           all[i - 1].focus();
         }""", index)
         page.keyboard.press('Tab')

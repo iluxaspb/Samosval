@@ -65,6 +65,10 @@ const definitions = {
   // тот же, что у 051–054: две тестовые базы, замена подставляет имя временной
   // базы вместо последнего литерала.
   '055_bug_dedupe_quarantine.sql': ['256c4276e46bf026ba184cc923748f4ef35ae706ccd39d79864b6d695cccf56b', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 056 — заявка на ручной запуск пачки жалоб (таблица bug_runs). Guard тот
+  // же, что у 051–055: две тестовые базы, замена подставляет имя временной
+  // базы вместо последнего литерала.
+  '056_bug_runs.sql': ['2e2c5a0462dec2a50d71332bb77390843678e72e291aeda76d774c2484b5b5b4', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

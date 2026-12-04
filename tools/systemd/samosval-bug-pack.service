@@ -1,0 +1,25 @@
+[Unit]
+Description=Ручной запуск пачки жалоб «Самосвал» (working-test): одна сессия на все проверенные жалобы
+# Без docker не прочитать окружение контейнера с параметрами базы; без сети не
+# достучаться до шлюза моделей.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Служба работает от владельца: у него есть доступ к docker без sudo,
+# к рабочей копии репозитория и к конфигурации OpenCode.
+User=iluxa
+# Каталог — рабочая копия с веткой release/working-test (тестовый канал).
+# Это та же копия, где идёт одиночная работа: общий слот задачи не даёт
+# двум сессиям править одни файлы.
+WorkingDirectory=/home/iluxa/.local/share/opencode/worktree/83b6a4/testline-direction-material
+ExecStart=/usr/bin/node tools/bug-pack.mjs --once
+# Проход без заявки занимает секунды. С заявкой он только поднимает сессию и
+# уходит; итог забирают следующие проходы, поэтому запас небольшой.
+TimeoutStartSec=300
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+// Ручной запуск пачки готовых жалоб одной сессией (решение владельца
+// 04.12.2026, спецификация
+// docs/superpowers/specs/2026-12-04-bug-pack-run-design.md).
+//
+// Что делает: раз в минуту смотрит заявку в bug_runs (её создаёт кнопка
+// «Запустить в работу» в админке). Заявки нет — проход заканчивается сразу,
+// без сессии и без расхода моделей. Заявка есть — собирает все проверенные
+// жалобы в ОДНУ сессию OpenCode в общей рабочей копии, следит за ней и пишет
+// итог всем жалобам пачки. Если владелец поставил галочку «сразу выпускать»,
+// сессия после зелёных проверок публикует тестовую версию.
+//
+// Почему отдельная служба, а не сервер API: сервер живёт в контейнере и не
+// имеет доступа ни к OpenCode, ни к рабочей копии проекта. Параметры базы
+// читаются так же, как у соседних служб (tools/bug-work.mjs,
+// tools/bug-batch.mjs): из окружения контейнера через docker inspect, пароль
+// не пишется ни в файлы, ни в лог.
+//
+// Запуск: systemd-таймер раз в минуту, `node tools/bug-pack.mjs --once`.
+// Проверка без действий: `node tools/bug-pack.mjs --once --dry`.
+
+import path from 'node:path';
+
+import {
+  createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
+  reportBrief, parseCandidate, closeReadyReports, readRelease,
+  NO_QUESTIONS, RESULT_FORMAT,
+} from './bug-work.mjs';
+import {readConnection, loadPg} from './bug-batch.mjs';
+import {readBugServiceState} from '../server/src/bug-service-state.mjs';
+import {
+  claimTask, setTaskSession, releaseTask, readTaskLease, isLeaseActive,
+} from './bug-task-lease.mjs';
+import {recordBugEvent} from '../server/src/bug-events.mjs';
+
+const DRY = process.argv.includes('--dry');
+const SERVICE_UID = 'service';
+const SERVICE_NAME = 'Служба';
+const WORK_SKILLS = ['systematic-debugging', 'test-driven-development', 'verification-before-completion'];
+// Итоговый ответ сессии может быть длинным: в карточку кладём только сводку,
+// полный текст остаётся в сессии.
+const NOTE_LIMIT = 1000;
+
+function log(message) {
+  const stamp = new Date().toLocaleTimeString('ru-RU', {hour12: false});
+  console.log(`[${stamp}] ${message}`);
+}
+
+function firstLine(error) {
+  const text = String(error?.stderr || error?.message || error || '').trim();
+  return text.split('\n')[0].slice(0, 300);
+}
+
+// ───────────────────────── тексты и чистые правила ─────────────────────────
+
+// Заголовок сессии: по нему владелец находит работу в списке сессий OpenCode.
+export function packTitle(count, at = new Date()) {
+  const time = at.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit', hour12: false});
+  return `Пачка жалоб: ${count} — ${time}`;
+}
+
+// Задание на всю пачку. Одна сессия правит все жалобы: список идёт подряд,
+// чтобы агент видел общий контекст и не делал по сессии на жалобу.
+export function packTask(reports, {release = false} = {}) {
+  const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
+  const briefs = list.map(reportBrief).join('\n\n');
+  const lines = [
+    `Ты исправляешь пачку жалоб пользователя тестового канала «Самосвалы». В работе ${list.length} — это одна задача.`,
+    '',
+    briefs,
+    '',
+    'Это одна задача: исправь всё перечисленное.',
+    '1) найди причину каждой (systematic-debugging), 2) сделай минимальные правки в стиле проекта,',
+    '3) добавь тест на каждый исправленный случай (TDD), 4) прогони относящиеся тесты,',
+    '5) собери тестовую сборку (tools/build-working-test.py) и прогони проверку (tools/verify-working-test.py).',
+  ];
+  if (release) {
+    lines.push(
+      'Владелец разрешил сразу выпустить исправления в тестовую версию.',
+      'После зелёных проверок выполни штатную процедуру выпуска тестовой линии по правилам проекта:',
+      'сборка, обязательные проверки, публикация в канал, сверка живого index/build-manifest/sw,',
+      'отметка в release-history.js. Рабочую (production) версию и рабочую базу не трогай.',
+      'Подтверди published:true только если публикация действительно прошла; иначе оставь false и напиши причину.',
+    );
+  } else {
+    lines.push('Публикацию в тестовый канал не выполняй: её запустит владелец кнопкой «Выпустить».');
+  }
+  lines.push('', NO_QUESTIONS, '', RESULT_FORMAT);
+  return lines.join('\n');
+}
+
+// Что записать жалобам по итогу сессии. Выпуск подтверждён — released,
+// иначе ready («ждёт решения владельца»). Сбой сессии сюда не попадает:
+// у него отдельная ветка с причиной.
+export function finishPlan(candidate, {release = false} = {}) {
+  const published = Boolean(candidate && candidate.published === true);
+  if (release && published) return {status: 'released', workState: 'done', note: 'выпущено в тестовую версию', published: true};
+  if (release && !published) return {status: 'ready', workState: 'done', note: 'работа готова, выпуск не подтверждён', published: false};
+  return {status: 'ready', workState: 'done', note: 'исправление готово, ждёт решения владельца', published: false};
+}
+
+// ───────────────────────── база ─────────────────────────
+
+async function readRun(pool, workspace) {
+  try {
+    const {rows} = await pool.query(
+      `SELECT * FROM bug_runs WHERE workspace_id=$1 AND status IN ('queued','running')
+        ORDER BY created_at DESC LIMIT 1`,
+      [workspace],
+    );
+    return rows[0] || null;
+  } catch (error) {
+    // Нет таблицы — заявок нет: отставшая миграция не должна ронять таймер
+    // каждую минуту. Кнопка в админке в это время честно скажет про 056.
+    if (error?.code === '42P01') return null;
+    throw error;
+  }
+}
+
+// Жалобы пачки: только те, что ещё живы и всё ещё проверены. Пропавшую или
+// архивную жалобу молча пропускаем — она уже не работа.
+async function readPackReports(pool, workspace, ids) {
+  if (!Array.isArray(ids) || !ids.length) return [];
+  const {rows} = await pool.query(
+    `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
+            b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate,
+            b.work_state, b.work_stage,
+            (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b
+      WHERE b.workspace_id=$1 AND b.report_id=ANY($2::text[])
+        AND b.archived_at IS NULL AND b.quarantined_at IS NULL
+      ORDER BY b.created_at, b.report_id`,
+    [workspace, ids],
+  );
+  return rows;
+}
+
+async function closeRun(pool, workspace, run, status, note) {
+  await pool.query(
+    `UPDATE bug_runs SET status=$3, note=$4, finished_at=now()
+      WHERE workspace_id=$1 AND run_id=$2 AND status IN ('queued','running')`,
+    [workspace, run.run_id, status, String(note || '').slice(0, NOTE_LIMIT)],
+  );
+}
+
+// Итог работы: всем жалобам пачки один и тот же статус. При подтверждённом
+// выпуске дополнительно закрываются прочие готовые жалобы — сборка одна на
+// всю копию, отдельно одну жалобу выпустить нельзя.
+async function writePackResult(pool, workspace, reports, candidate, {release}) {
+  const plan = finishPlan(candidate, {release});
+  const at = new Date().toISOString();
+  const ids = reports.map(report => report.report_id);
+  await pool.query(
+    `UPDATE bug_reports
+        SET status=$3, work_state=$4, work_note=$5, candidate=$6::jsonb, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+    [workspace, ids, plan.status, plan.workState, plan.note, JSON.stringify(candidate || {})],
+  );
+  for (const report of reports) {
+    try {
+      await recordBugEvent(pool, {
+        workspaceId: workspace,
+        reportId: report.report_id,
+        reportNumber: report.number,
+        reportTitle: String(report.message || '').slice(0, 60),
+        kind: plan.published ? 'released' : 'ready',
+        title: plan.published ? 'Выпущено в тестовую версию' : 'Ждёт вашего решения',
+        detail: String(candidate?.summary || plan.note).slice(0, NOTE_LIMIT),
+        actorUid: SERVICE_UID,
+        actorName: SERVICE_NAME,
+      });
+    } catch (error) {
+      log(`жалоба №${report.number}: событие не записано — ${firstLine(error)}`);
+    }
+  }
+  let closed = 0;
+  if (plan.published) {
+    const releaseInfo = readRelease();
+    closed = await closeReadyReports(pool, workspace, {
+      version: releaseInfo.version || candidate?.version || null,
+      build: releaseInfo.build || candidate?.build || null,
+      at,
+    });
+  }
+  return {...plan, closed};
+}
+
+// ───────────────────────── один проход ─────────────────────────
+
+export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
+  const run = await readRun(pool, workspace);
+  if (!run) return {state: 'idle'};
+
+  const reports = await readPackReports(pool, workspace, run.report_ids);
+  // Пауза службы: заявка ждёт, сессия не поднимается. Уже идущую сессию
+  // доводим — пауза останавливает новую работу, а не начатую.
+  if (run.status === 'queued') {
+    const service = await readBugServiceState(pool, workspace);
+    if (service.paused) {
+      log(`заявка ${run.run_id}: служба жалоб на паузе, запуск ждёт Play`);
+      return {state: 'paused', runId: run.run_id};
+    }
+  }
+
+  if (run.status === 'queued') {
+    if (!reports.length) {
+      if (!dry) await closeRun(pool, workspace, run, 'done', 'готовых жалоб не осталось');
+      log(`заявка ${run.run_id}: готовых жалоб не осталось`);
+      return {state: 'empty', runId: run.run_id};
+    }
+    // Общий слот задачи: если им занят одиночный проход, пачка ждёт
+    // следующего тика. Две сессии в одной копии правили бы одни файлы.
+    const lease = await readTaskLease(pool, workspace);
+    if (isLeaseActive(lease)) {
+      log(`заявка ${run.run_id}: слот занят (${lease.state}), жду`);
+      return {state: 'busy', runId: run.run_id};
+    }
+    if (dry) {
+      log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб, выпуск ${run.release_after ? 'сразу' : 'по кнопке'}`);
+      return {state: 'would-start', runId: run.run_id, count: reports.length};
+    }
+    const claim = await claimTask(pool, workspace, {
+      taskKey: `pack:${run.run_id}`,
+      kind: 'pack',
+      reportIds: reports.map(report => report.report_id),
+    });
+    if (!claim.won) {
+      log(`заявка ${run.run_id}: слот занят другим процессом (${claim.reason || 'busy'})`);
+      return {state: 'busy', runId: run.run_id};
+    }
+    // Пауза могла включиться между проверкой и claim: слот возвращаем, заявка
+    // остаётся в очереди до Play.
+    const pausedNow = await readBugServiceState(pool, workspace);
+    if (pausedNow.paused) {
+      await releaseTask(pool, workspace, claim.fencingToken, 'служба жалоб на паузе')
+        .catch(error => log(`заявка ${run.run_id}: слот не освобождён — ${firstLine(error)}`));
+      log(`заявка ${run.run_id}: пауза включена, запуск ждёт Play`);
+      return {state: 'paused', runId: run.run_id};
+    }
+    let sessionId = null;
+    let prompted = false;
+    try {
+      sessionId = await createSession(packTitle(reports.length));
+      const saved = await setTaskSession(pool, workspace, claim.fencingToken, sessionId);
+      if (!saved.updated) {
+        await apiInterrupt(api, sessionId);
+        throw new Error('слот задачи уже принадлежит другому процессу');
+      }
+      await promptSession(sessionId, packTask(reports, {release: run.release_after === true}), WORK_SKILLS);
+      prompted = true;
+    } catch (error) {
+      const reason = firstLine(error);
+      if (sessionId && !prompted) await apiInterrupt(api, sessionId);
+      if (!prompted) {
+        await releaseTask(pool, workspace, claim.fencingToken, `запуск не удался: ${reason}`.slice(0, 300))
+          .catch(releaseError => log(`заявка ${run.run_id}: слот не освобождён — ${firstLine(releaseError)}`));
+        await pool.query(
+          `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+            WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+          [workspace, reports.map(report => report.report_id), `запуск не удался: ${reason}`.slice(0, 300)],
+        ).catch(() => {});
+      }
+      await closeRun(pool, workspace, run, 'failed', `запуск не удался: ${reason}`);
+      log(`заявка ${run.run_id}: запуск не удался — ${reason}`);
+      return {state: 'failed', runId: run.run_id, reason};
+    }
+    await pool.query(
+      `UPDATE bug_runs SET status='running', session_id=$3, lease_token=$4, started_at=now(), note=$5
+        WHERE workspace_id=$1 AND run_id=$2`,
+      [workspace, run.run_id, sessionId, claim.fencingToken, `в работе ${reports.length}`],
+    );
+    await pool.query(
+      `UPDATE bug_reports SET status='working', work_state='running', work_session_id=$3,
+              work_stage=NULL, work_note='работает', updated_at=now()
+        WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+      [workspace, reports.map(report => report.report_id), sessionId],
+    );
+    log(`заявка ${run.run_id}: одна сессия ${sessionId} на ${reports.length} жалоб, выпуск ${run.release_after ? 'сразу' : 'по кнопке'}`);
+    return {state: 'started', runId: run.run_id, sessionId, count: reports.length};
+  }
+
+  // running: опрашиваем сессию.
+  if (!run.session_id) {
+    await closeRun(pool, workspace, run, 'failed', 'у заявки нет сессии');
+    return {state: 'failed', runId: run.run_id, reason: 'нет session_id'};
+  }
+  let state;
+  try {
+    state = await sessionState(run.session_id);
+  } catch (error) {
+    log(`заявка ${run.run_id}: состояние сессии недоступно — ${firstLine(error)}`);
+    return {state: 'unreachable', runId: run.run_id};
+  }
+  if (state.busy) {
+    log(`заявка ${run.run_id}: сессия работает`);
+    return {state: 'running', runId: run.run_id};
+  }
+  // Исхода нет — не выдумываем ни готово, ни провал: ждём следующего тика.
+  if (state.terminal !== true) {
+    log(`заявка ${run.run_id}: исход сессии не подтверждён, жду`);
+    return {state: 'waiting', runId: run.run_id};
+  }
+  let messages;
+  try {
+    messages = await sessionMessages(run.session_id);
+  } catch (error) {
+    log(`заявка ${run.run_id}: сообщения не прочитаны — ${firstLine(error)}`);
+    return {state: 'waiting', runId: run.run_id};
+  }
+  const text = answerFrom(messages);
+  if (state.succeeded !== true) {
+    const reason = `сессия завершилась с исходом ${state.outcome || 'неизвестно'}`;
+    if (!dry) {
+      await pool.query(
+        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+        [workspace, reports.map(report => report.report_id), reason.slice(0, 300)],
+      ).catch(() => {});
+      await closeRun(pool, workspace, run, 'failed', reason);
+      await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
+    }
+    log(`заявка ${run.run_id}: ${reason}`);
+    return {state: 'failed', runId: run.run_id, reason};
+  }
+  if (!text.trim()) {
+    log(`заявка ${run.run_id}: пустой ответ сессии, жду следующего прохода`);
+    return {state: 'waiting', runId: run.run_id};
+  }
+  const candidate = parseCandidate(text);
+  if (dry) {
+    log(`[dry] заявка ${run.run_id}: записал бы итог ${finishPlan(candidate, {release: run.release_after === true}).status}`);
+    return {state: 'would-finish', runId: run.run_id};
+  }
+  const result = await writePackResult(pool, workspace, reports, candidate, {release: run.release_after === true});
+  await closeRun(pool, workspace, run, 'done',
+    result.published ? `выпущено${candidate?.version ? ' ' + candidate.version : ''}`
+      : result.note + (result.closed ? `; закрыто готовых: ${result.closed}` : ''));
+  await releaseTask(pool, workspace, run.lease_token, 'пачка завершена').catch(() => {});
+  log(`заявка ${run.run_id}: готово — ${result.status}${result.published ? ', выпущено' : ''}`);
+  return {state: 'done', runId: run.run_id, status: result.status, published: result.published};
+}
+
+async function apiInterrupt(api, sessionId) {
+  if (!sessionId) return;
+  if (typeof api === 'function') {
+    await api('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
+    return;
+  }
+  await oc('POST', `/api/session/${sessionId}/interrupt`, {}).catch(() => {});
+}
+
+async function main() {
+  const conn = await readConnection();
+  const {Pool} = await loadPg();
+  const pool = new Pool({host: conn.host, port: conn.port, database: conn.database, user: conn.user, password: conn.password, max: 3});
+  try {
+    const result = await runPass(pool, conn.workspace);
+    if (result.state === 'idle') log('заявок нет');
+    else if (result.state === 'started') log(`итог прохода: пачка ${result.count} жалоб в сессии ${result.sessionId}`);
+    else log(`итог прохода: ${result.state}${result.reason ? ' — ' + result.reason : ''}`);
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
+const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+if (invokedDirectly) {
+  main().catch(error => {
+    log(`ошибка: ${firstLine(error)}`);
+    process.exitCode = 1;
+  });
+}

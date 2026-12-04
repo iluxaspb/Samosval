@@ -87,7 +87,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // repeats, bug_quarantine).
   // 146 = 145 + the bulk bug operations unit root (Task 7: один id на набор,
   // частичный результат; база и сеть подменены).
-  assert.equal(discovery.roots.length, 146);
+  // 148 = 146 + the manual pack run unit root (договор заявки bug_runs) и its
+  // db root (одна активная заявка, пауза, права, отмена — миграция 056).
+  assert.equal(discovery.roots.length, 148);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

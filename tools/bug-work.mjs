@@ -231,12 +231,14 @@ export async function sessionState(sessionId) {
 // Последний ответ агента: берём только текстовые части, рассуждения не нужны.
 // Сообщения читаются одним запросом: по ним же считается шаг работы, и второй
 // запрос за тем же самым только удлинял бы проход таймера.
-async function sessionMessages(sessionId) {
+// Экспорт для службы пачки (tools/bug-pack.mjs): ей нужен последний ответ
+// сессии, чтобы записать итог всем жалобам пачки.
+export async function sessionMessages(sessionId) {
   const data = await oc('GET', `/api/session/${sessionId}/message`);
   return data?.data || data || [];
 }
 
-function answerFrom(messages) {
+export function answerFrom(messages) {
   const list = Array.isArray(messages) ? messages : [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
     const message = list[i];
@@ -311,7 +313,7 @@ export function reportBrief(report) {
   return lines.join('\n');
 }
 
-const RESULT_FORMAT = `В самом конце ответа выведи блок ровно в таком виде (без него результат не примут):
+export const RESULT_FORMAT = `В самом конце ответа выведи блок ровно в таком виде (без него результат не примут):
 
 \`\`\`json
 {"summary":"одна-две фразы: что сделано","files":["путь/файл"],"tests":["что прогнал и с каким итогом"],"version":"1.17.13","build":"хеш сборки","checks":["юнит: зелёные","браузер: зелёные"],"published":false}
@@ -322,7 +324,7 @@ const RESULT_FORMAT = `В самом конце ответа выведи бло
 // которого может не быть в этой программе, — и задача повисает навсегда.
 // Решение владельца приходит через админку приложения, поэтому вопрос агенту
 // нужно не задавать, а дописать блоком в конце ответа.
-const NO_QUESTIONS = `ВАЖНО: никогда не задавай вопросов человеку и не вызывай инструмент question.
+export const NO_QUESTIONS = `ВАЖНО: никогда не задавай вопросов человеку и не вызывай инструмент question.
 Владельца может не быть в OpenCode, и задача повиснет. Решай сам по правилам проекта и
 памяти; если решение действительно за владельцем — не спрашивай, а допиши в самом конце
 ответа отдельным блоком:
