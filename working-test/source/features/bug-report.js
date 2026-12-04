@@ -268,6 +268,11 @@
     if (typeof factory !== 'function') return null;
     const width = Math.max(1, Number(root.innerWidth) || 360);
     const height = Math.max(1, Number(root.innerHeight) || 640);
+    // Снимок — то, что человек видит сейчас. Если страница прокручена,
+    // html2canvas без поправки снимает верх документа, и на картинке не то,
+    // на что человек показывает пальцем (жалоба №52, 05.12.2026).
+    const scrollX = Math.max(0, Number(root.scrollX) || 0);
+    const scrollY = Math.max(0, Number(root.scrollY) || 0);
     const previous = dialog ? dialog.style.visibility : '';
     if (dialog && dialog.open) dialog.style.visibility = 'hidden';
     try {
@@ -284,9 +289,40 @@
           windowWidth: width,
           windowHeight: height,
           scrollX: 0,
-          scrollY: 0
+          scrollY: 0,
+          // В клоне html2canvas анимации запускаются заново: вкладка с
+          // animation: tabFadeSlide начинает с translateY(10px) и прозрачности,
+          // поэтому содержимое снимка «уезжало» вниз на 10 px (жалоба №52).
+          // Выключаем анимации и переходы только в копии — живой экран не
+          // трогаем, он в этот момент и так скрыт окном жалобы.
+          onclone: function (doc) {
+            const style = doc.createElement('style');
+            style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
+            (doc.head || doc.documentElement).appendChild(style);
+          }
         }
-      }).from(document.body).toContainer();
+      }).from(document.body).toContainer().then(function () {
+        // Контейнер html2pdf по умолчанию — лист A4 шириной около 794 px.
+        // Внутри него страница раскладывается шире телефона и центрируется,
+        // поэтому снимок вырезал левый верхний угол: экран «уезжал» вправо и
+        // вниз, а правый и нижний край терялись (жалоба №52, 05.12.2026).
+        // Ширину контейнера приравниваем к экрану — так же делают выгрузки
+        // PNG в core/08-png-export.js и features/paper-viewer.js.
+        this.prop.container.style.width = width + 'px';
+        this.prop.container.style.maxWidth = 'none';
+        this.prop.container.style.margin = '0';
+        this.prop.container.style.height = 'auto';
+        this.prop.container.style.overflow = 'visible';
+        // Прокрутку переносим на копию страницы: поднимаем её на столько же,
+        // на сколько прокручен настоящий экран, и в снимок попадает видимый
+        // кусок. Закреплённые элементы (шапка, кнопка жалобы) остаются на
+        // своих местах — их html2canvas рисует от начала снимка.
+        const body = this.prop.container.querySelector('body');
+        if (body) {
+          body.style.marginTop = (-scrollY) + 'px';
+          body.style.marginLeft = (-scrollX) + 'px';
+        }
+      });
       const canvas = await worker.toCanvas().get('canvas');
       return canvas && canvas.width ? canvas : null;
     } catch (error) {
@@ -298,11 +334,16 @@
 
   // Из canvas — JPEG нужного размера. Ширину и качество уменьшаем, пока
   // картинка не влезет в SHOT_MAX. Так снимок 393 px весит около 10–12 КБ.
+  // Лестница длиннее, чем кажется нужным: на «тяжёлом» экране (фотографии,
+  // шумный фон, много цвета) полный снимок 393×852 не влезает даже при
+  // качестве 0.34, и раньше человек получал «Не удалось подготовить
+  // скриншот» (жалоба №52, 05.12.2026). Последние ступени гарантируют
+  // картинку: лучше мелкий снимок, чем никакого.
+  const SHOT_WIDTHS = [420, 393, 360, 320, 300, 260, 240, 220, 200, 180];
+  const SHOT_QUALITIES = [0.6, 0.5, 0.42, 0.34, 0.28, 0.24, 0.2];
   function shotFromCanvas(canvas) {
     if (!canvas || !canvas.width) return '';
-    const widths = [420, 360, 300, 240];
-    const qualities = [0.6, 0.5, 0.42, 0.34];
-    for (const width of widths) {
+    for (const width of SHOT_WIDTHS) {
       const scale = Math.min(1, width / canvas.width);
       const out = document.createElement('canvas');
       out.width = Math.max(1, Math.round(canvas.width * scale));
@@ -310,8 +351,11 @@
       const ctx = out.getContext('2d');
       if (!ctx) return '';
       ctx.drawImage(canvas, 0, 0, out.width, out.height);
-      for (const quality of qualities) {
-        const url = out.toDataURL('image/jpeg', quality);
+      for (const quality of SHOT_QUALITIES) {
+        let url = '';
+        // toDataURL может отказать (например, при нехватке памяти на большом
+        // снимке) — тогда пробуем следующую, меньшую ступень, а не падаем.
+        try { url = out.toDataURL('image/jpeg', quality); } catch (error) { url = ''; }
         if (shotAllowed(url)) return url;
       }
     }
@@ -351,12 +395,20 @@
 
       let drawing = false;
       let last = null;
+      // Координаты пальца → координаты картинки. Канвас на экране показывается
+      // целиком (object-fit: contain), поэтому по краям остаются поля, и просто
+      // поделить на ширину элемента нельзя: штрих уезжал бы от пальца
+      // (жалоба №52, 05.12.2026). Считаем ту же рамку, что строит contain.
       const point = event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return null;
+        const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+        if (!scale) return null;
+        const left = rect.left + (rect.width - canvas.width * scale) / 2;
+        const top = rect.top + (rect.height - canvas.height * scale) / 2;
         return {
-          x: (event.clientX - rect.left) * canvas.width / rect.width,
-          y: (event.clientY - rect.top) * canvas.height / rect.height
+          x: (event.clientX - left) / scale,
+          y: (event.clientY - top) / scale
         };
       };
       const stroke = (from, to) => {

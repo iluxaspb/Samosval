@@ -1289,3 +1289,53 @@ test('№47: в карточке админки скриншот виден ка
   assert.match(html, /<img[^>]+src="data:image\/jpeg;base64,/, 'скриншот показан картинкой');
   assert.match(html, /Скриншот/, 'у картинки есть подпись');
 });
+
+// ---------- жалоба №52: снимок для разметки совпадает с экраном ----------
+
+test('№52: снимок снимается шириной экрана, а не листа A4', () => {
+  // html2pdf по умолчанию раскладывает копию на листе A4 (~794 px): внутри
+  // него .container с max-width:600px центрируется, и снимок 393 px вырезал
+  // левый угол — экран «уезжал» вправо, правый край терялся.
+  assert.match(reportSource, /this\.prop\.container\.style\.width\s*=\s*width\s*\+\s*'px'/,
+    'ширина контейнера html2pdf равна ширине экрана');
+  assert.match(reportSource, /this\.prop\.container\.style\.maxWidth\s*=\s*'none'/,
+    'ограничение ширины контейнера снято');
+});
+
+test('№52: в копии для снимка выключены анимации — иначе вкладка съезжает на 10 px', () => {
+  // .tab-content.active { animation: tabFadeSlide } начинается с
+  // translateY(10px) и opacity:0. В клоне html2canvas анимация запускается
+  // заново, и на снимке содержимое оказывается ниже и бледнее.
+  assert.match(reportSource, /onclone/, 'у снимка есть обработчик копии документа');
+  assert.match(reportSource, /animation:none!important/, 'анимации в копии выключены');
+  assert.match(reportSource, /transition:none!important/, 'переходы в копии выключены');
+});
+
+test('№52: снимок учитывает прокрутку — видно то, на что показывает человек', () => {
+  assert.match(reportSource, /root\.scrollY/, 'берётся текущая прокрутка страницы');
+  assert.match(reportSource, /body\.style\.marginTop\s*=\s*\(-scrollY\)/, 'копия поднимается на величину прокрутки');
+  assert.match(reportSource, /body\.style\.marginLeft\s*=\s*\(-scrollX\)/, 'горизонтальная прокрутка тоже учтена');
+});
+
+test('№52: снимок не пропадает на «тяжёлом» экране — лестница доходит до мелких размеров', () => {
+  // Полный снимок 393×852 с фотографиями не влезает в 18 КБ даже при 0.34;
+  // раньше человек получал «Не удалось подготовить скриншот».
+  const widths = /const SHOT_WIDTHS = \[([^\]]+)\]/.exec(reportSource);
+  const qualities = /const SHOT_QUALITIES = \[([^\]]+)\]/.exec(reportSource);
+  assert.ok(widths && qualities, 'ступени сжатия заданы списками');
+  const minWidth = Math.min(...widths[1].split(',').map(Number));
+  const minQuality = Math.min(...qualities[1].split(',').map(Number));
+  assert.ok(minWidth <= 240, 'есть ступень не шире 240 px');
+  assert.ok(minQuality <= 0.3, 'есть качество не выше 0.3');
+});
+
+test('№52: штрих ложится под палец с учётом полей object-fit: contain', () => {
+  // Картинка показывается целиком в области ниже полосы, по краям остаются
+  // поля; без их учёта штрих уезжал от пальца.
+  assert.match(reportSource, /const scale = Math\.min\(rect\.width \/ canvas\.width, rect\.height \/ canvas\.height\)/,
+    'масштаб показа считается как у contain');
+  assert.match(reportSource, /const left = rect\.left \+ \(rect\.width - canvas\.width \* scale\) \/ 2/,
+    'левое поле учтено');
+  assert.match(reportSource, /const top = rect\.top \+ \(rect\.height - canvas\.height \* scale\) \/ 2/,
+    'верхнее поле учтено');
+});

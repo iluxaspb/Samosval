@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.68'
+REQUIRED_VERSION = '1.17.69'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -621,6 +621,12 @@ ALLOWED_NEW_FILES = {
     'server/sql/060_bug_mode.sql',
     # Жалобы 2.0: браузерная проверка переключателя «2.0 / 1.0» в админке.
     'tests/global/bug-mode-browser.py',
+    # 1.17.69 (жалоба №52, 05.12.2026): «Указать на объект» сдвигало экран
+    # вправо и вниз — снимок снимался с листа A4 и с повторным запуском
+    # анимации вкладки. Браузерная проверка собранной страницы 393×852:
+    # картинка совпадает с экраном (сверху и после прокрутки), штрих ложится
+    # под палец, «тяжёлый» экран не теряет снимок.
+    'tests/global/bug-report-shot-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
