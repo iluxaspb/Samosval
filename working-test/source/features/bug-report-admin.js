@@ -1151,6 +1151,54 @@
       '<div class="bug-center-status__message">' + esc(message) + '</div></section>';
   }
 
+  function queueCounts(reports, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const uid = String(opts.uid || '');
+    const now = Number(opts.now) || Date.now();
+    const list = Array.isArray(reports) ? reports : [];
+    return list.reduce((out, report) => {
+      if (!report || isArchivedReport(report)) return out;
+      if (uid && String(report.assignee_uid || report.assigneeUid || '') === uid) out.mine += 1;
+      if (report.waiting_for === 'requester' || report.waitingFor === 'requester') out.waiting += 1;
+      const due = timeOf(report.due_at || report.dueAt);
+      if (due && due < now) out.overdue += 1;
+      return out;
+    }, { mine: 0, waiting: 0, overdue: 0 });
+  }
+
+  function mobileCardHtml(report) {
+    const item = report && typeof report === 'object' ? report : {};
+    const number = Number(item.number) > 0 ? '№' + Number(item.number) : 'Обращение';
+    const author = String(item.author_name || item.authorName || 'Не указан');
+    const assignee = String(item.assignee_name || item.assigneeName || 'Не назначен');
+    return '<article class="bug-mobile-card" data-bug-mobile-card>' +
+      '<header class="bug-mobile-card__head"><b>' + esc(number) + '</b><span>' + esc(userStatus(item).label) + '</span></header>' +
+      '<div class="bug-mobile-card__author">' + esc(author) + '</div>' +
+      '<div class="bug-mobile-card__message">' + esc(item.message || 'Без описания') + '</div>' +
+      '<div class="bug-mobile-card__field"><span>Ответственный</span><b>' + esc(assignee) + '</b></div>' +
+      '<section class="bug-mobile-card__engineering"><b>Инженерная работа</b><span>Проверка → анализ → OpenCode → выпуск</span></section>' +
+      '</article>';
+  }
+
+  function queueHtml(reports, options) {
+    const queues = queueCounts(reports, options);
+    return '<div class="bug-queue" aria-label="Очереди обращений" data-bug-queues>' +
+      '<button type="button" class="bug-queue__item" data-bug-queue="mine"><b>' + queues.mine + '</b><span>Мои</span></button>' +
+      '<button type="button" class="bug-queue__item" data-bug-queue="waiting"><b>' + queues.waiting + '</b><span>Ждут ответа</span></button>' +
+      '<button type="button" class="bug-queue__item" data-bug-queue="overdue"><b>' + queues.overdue + '</b><span>Просрочены</span></button>' +
+      '</div>';
+  }
+
+  function fabCountersHtml(counts) {
+    const source = counts && typeof counts === 'object' ? counts : {};
+    const value = key => Math.max(0, Number(source[key]) || 0);
+    return '<div class="bug-fab-counters" aria-label="Счётчики обращений">' +
+      '<span>Новые<b>' + value('new') + '</b></span>' +
+      '<span>В работе<b>' + value('working') + '</b></span>' +
+      '<span>Ждут ответа<b>' + value('waiting') + '</b></span>' +
+      '</div>';
+  }
+
   // Заголовок итерации: «Итерация №3 · срез 12:40 · 3 жалобы → 2 задачи · окно
   // отмены». Номер и время дают владельцу привязку ко времени, а не к id.
   // Статус — отдельной меткой: цвет несёт смысл (окно отмены, готово), а сам
@@ -2282,6 +2330,7 @@
       packHtml() +
       barHtml() +
       planButtonHtml() +
+      queueHtml(data.reports, { uid: root.currentUid }) +
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
@@ -3020,6 +3069,10 @@
     statusLabel: statusLabel,
     userStatus: userStatus,
     centerStatusHtml: centerStatusHtml,
+    queueCounts: queueCounts,
+    mobileCardHtml: mobileCardHtml,
+    queueHtml: queueHtml,
+    fabCountersHtml: fabCountersHtml,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

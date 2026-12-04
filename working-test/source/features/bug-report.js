@@ -800,6 +800,16 @@
     node.setAttribute('aria-label', node.title);
   }
 
+  function countersFromPayload(bugs) {
+    // Контракт старого бейджа: новые обращения берутся из bugs.counts.new.
+    const counts = bugs && bugs.counts && typeof bugs.counts === 'object' ? bugs.counts : {};
+    return {
+      new: Math.max(0, Number(counts.new) || 0),
+      working: Math.max(0, Number(counts.working || counts.analysis) || 0),
+      waiting: Math.max(0, Number(counts.waiting || counts.ready) || 0)
+    };
+  }
+
   async function refreshBadge() {
     const node = button;
     if (!node) return;
@@ -815,8 +825,12 @@
       const list = batches && Array.isArray(batches.batches) ? batches.batches : [];
       const busy = list.filter(batch => BATCH_BUSY.includes(String(batch && batch.status || '')));
       const stages = [...new Set(busy.map(batch => BATCH_STAGE_LABELS[String(batch.status)]).filter(Boolean))];
-      const fresh = Number(bugs && bugs.counts && bugs.counts.new) || 0;
+      const counters = countersFromPayload(bugs);
+      const fresh = counters.new;
       paintBadge(node, busy.length, fresh, stages);
+      node.dataset.bugCounters = counters.new + ' · ' + counters.working + ' · ' + counters.waiting;
+      node.title = 'Новые: ' + counters.new + ' · В работе: ' + counters.working + ' · Ждут ответа: ' + counters.waiting;
+      node.setAttribute('aria-label', node.title);
     } catch (error) {
       /* значок не критичен */
     } finally {
@@ -967,6 +981,7 @@
     autoReport: autoReport,
     autoFingerprint: autoFingerprint,
     refreshBadge: refreshBadge,
+    countersFromPayload: countersFromPayload,
     openAdminBugs: openAdminBugs
   });
   // Окно ошибки (18-line-ui.js, кнопка «Отправить разработчику») зовёт эту

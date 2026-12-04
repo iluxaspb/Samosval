@@ -236,3 +236,32 @@ test('верхняя строка центра обращений честно �
   });
   assert.match(stale, /нет свежего сигнала/);
 });
+
+test('очередь обращений выделяет мои, ожидающие ответа и просроченные', () => {
+  const now = Date.now();
+  const reports = [
+    {status: 'new', assignee_uid: 'me', updated_at: now},
+    {status: 'ready', assignee_uid: 'other', due_at: now - 1000},
+    {status: 'working', assignee_uid: 'me', due_at: now + 60000},
+    {status: 'checking', waiting_for: 'requester', updated_at: now}
+  ];
+  const queues = admin.queueCounts(reports, {uid: 'me', now});
+  assert.equal(queues.mine, 2);
+  assert.equal(queues.waiting, 1);
+  assert.equal(queues.overdue, 1);
+});
+
+test('мобильная карточка отделяет обращение от инженерной работы', () => {
+  const html = admin.mobileCardHtml({number: 42, message: 'Не сохраняется рейс', status: 'working', author_name: 'Иван', assignee_name: 'Олег'});
+  assert.match(html, /Не сохраняется рейс/);
+  assert.match(html, /Исправляем/);
+  assert.match(html, /Ответственный/);
+  assert.match(html, /Инженерная работа/);
+});
+
+test('счётчики плавающей кнопки показывают новые, в работе и ждут ответа', () => {
+  const html = admin.fabCountersHtml({new: 3, working: 2, waiting: 1});
+  assert.match(html, /Новые<b>3<\/b>/);
+  assert.match(html, /В работе<b>2<\/b>/);
+  assert.match(html, /Ждут ответа<b>1<\/b>/);
+});
