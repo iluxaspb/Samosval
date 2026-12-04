@@ -990,6 +990,23 @@ body.tabel-open .bug-report-fab {
   .bug-event__head { flex-wrap: wrap; gap: 4px 7px; }
   .bug-event__title { flex-basis: calc(100% - 48px); }
   .bug-event__kind { margin-left: 0; }
+  .bug-dashboard__overview { padding: 9px 10px; }
+  .bug-dashboard__overview h2 { font-size: 15px; }
+  .bug-dashboard__overview p { font-size: 11px; }
+  .bug-dash-live,
+  .bug-dash-counters,
+  .bug-bulk,
+  .bug-dashboard__footer,
+  .bug-dash-noise,
+  .bug-dashboard__grid .bug-dash-block.is-empty,
+  .bug-dashboard__actions .bug-dashboard__list[data-dash-filter="archive"] { display: none; }
+  .bug-dashboard__grid { display: flex; flex-direction: column; gap: 0; }
+  .bug-dash-block { border-top: 1px solid var(--border); }
+  .bug-dash-block__head { min-height: 48px; padding-inline: 2px; }
+  .bug-dash-block__rows { display: block; }
+  .bug-dash-block:not(.is-empty) .bug-dash-empty { display: none; }
+  .bug-dashboard__actions { margin-top: 2px; }
+  .bug-dashboard__list { min-height: 44px; }
 }
 
 @media (max-width: 360px) {

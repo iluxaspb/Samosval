@@ -2175,7 +2175,7 @@
           '<input type="checkbox" data-bug-select-all="' + key + '"' + (allOn ? ' checked' : '') +
           ' aria-label="Выбрать все в разделе ' + esc(title) + '"><span>Выбрать все</span></label></div>'
         : '';
-      return '<section class="bug-dash-block is-' + key + '">' +
+      return '<section class="bug-dash-block is-' + key + (info.value ? '' : ' is-empty') + '">' +
         '<button type="button" class="bug-dash-block__head" data-dash-filter="' + status + '">' +
         '<span class="bug-dash-block__title">' + title + '</span><span class="bug-dash-block__count">' + info.value + '</span></button>' +
         selectAll +

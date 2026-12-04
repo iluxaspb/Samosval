@@ -265,3 +265,9 @@ test('счётчики плавающей кнопки показывают но
   assert.match(html, /В работе<b>2<\/b>/);
   assert.match(html, /Ждут ответа<b>1<\/b>/);
 });
+
+test('сводка помечает пустые очереди для компактного мобильного режима', () => {
+  const html = admin.dashboardHtml([], {new: 0, working: 0, ready: 0}, {total: 0}, {admin: true});
+  assert.match(html, /bug-dash-block is-queue is-empty/);
+  assert.match(html, /bug-dash-block is-working is-empty/);
+});
