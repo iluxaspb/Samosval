@@ -166,11 +166,19 @@ const firebaseConfig = {
       //   • собственный обрыв (`api-aborted`, `request-aborted`, `session-changed`);
       //   • таймаут в фоне (страница скрыта — сеть телефона засыпает);
       //   • таймаут отметки присутствия: сервер сам знает, что человек ушёл.
+      // Жалобы №20–22 (04.12.2026): «GET /api/v1/games», «truck-phones» и
+      // «archive/snapshot» → нет ответа с кодом api-unreachable за 9–30 мс.
+      // По журналу Caddy эти запросы до сервера не дошли: браузер оборвал их
+      // сам при уходе телефона в фон (net::ERR_ABORTED приходит как
+      // «Failed to fetch»). Поэтому недоступность в фоне, как и таймаут в
+      // фоне, — не сбой приложения.
       const deliberate = code === 'api-aborted' || code === 'request-aborted' ||
         code === 'session-changed';
       const background = typeof document !== 'undefined' && document.hidden === true;
       const presence = /presence|heartbeat/i.test(path);
-      const quiet = deliberate || (code === 'api-timeout' && (background || presence));
+      const quiet = deliberate ||
+        (background && (code === 'api-timeout' || code === 'api-unreachable')) ||
+        (code === 'api-timeout' && presence);
       if ((!status || status >= 500) && !quiet) {
         try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
       }

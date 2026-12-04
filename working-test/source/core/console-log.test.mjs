@@ -324,6 +324,33 @@ test('таймаут в фоне и таймаут отметки присутс
   assert.equal(complaints.length, 1, 'на экране настоящий таймаут по-прежнему виден');
 });
 
+// Жалобы №20–22 (04.12.2026): «GET /api/v1/games → нет ответа»,
+// «GET /api/v1/truck-phones → нет ответа» и «GET /api/v1/archive/snapshot →
+// нет ответа» с кодом api-unreachable и временем 9–30 мс. По журналу Caddy
+// эти запросы до сервера не дошли: браузер оборвал их сам, когда телефон
+// ушёл в фон (net::ERR_ABORTED приходит как «Failed to fetch»). Это тот же
+// случай, что таймаут в фоне, — авто-жалобы быть не должно. На экране
+// недоступность сервера по-прежнему остаётся поводом.
+test('обрыв связи в фоне (api-unreachable) не заводит авто-жалобу, а на экране заводит', () => {
+  const background = createApp({ hidden: true });
+  const bgComplaints = [];
+  background.context.window.__wtAutoError = (kind, text) => bgComplaints.push(text);
+  for (const path of ['/api/v1/games', '/api/v1/truck-phones', '/api/v1/archive/snapshot']) {
+    background.run(`__wtLogRequest({ method: 'GET', path: '${path}', status: 0, ms: 18, code: 'api-unreachable' })`);
+  }
+  const bgLogs = background.logs();
+  assert.equal(bgLogs.length, 3, 'журнал всё равно пишет строку на каждый запрос');
+  assert.match(bgLogs[0].text, /GET \/api\/v1\/games → нет ответа/);
+  assert.match(bgLogs[0].text, /код api-unreachable/);
+  assert.deepEqual(bgComplaints, [], 'телефон в фоне — не сбой приложения');
+
+  const visible = createApp();
+  const complaints = [];
+  visible.context.window.__wtAutoError = (kind, text) => complaints.push(text);
+  visible.run(`__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 18, code: 'api-unreachable' })`);
+  assert.equal(complaints.length, 1, 'на экране недоступность сервера по-прежнему видна');
+});
+
 // Браузер отвергает fetch с «signal is aborted without reason», когда клиент
 // сам закрывает запрос. Это отмена, а не исключение: в журнале строка остаётся
 // спокойной (info), авто-жалоба не уходит.
