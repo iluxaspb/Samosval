@@ -165,18 +165,98 @@ status="failed" — не удалось (в note причина), status="skippe
 
 // Адрес жалобы из карты приложения: экран → элемент → файлы → тест. Это то,
 // ради чего расширена карта (пункт 3 плана): агенту не нужно искать по коду.
-export function reportAddress(report, map) {
-  const understanding = report?.diagnosis?.understanding;
-  const elementId = understanding && typeof understanding.element === 'string' ? understanding.element : null;
+// Слова, которые есть почти в каждой жалобе и почти в каждой подсказке карты:
+// по ним сопоставлять нельзя — иначе любой элемент «подходит» любой жалобе.
+const ADDRESS_STOP = new Set([
+  'экран', 'кнопка', 'кнопки', 'кнопку', 'надо', 'также', 'если', 'чтобы', 'очень',
+  'сейчас', 'потом', 'когда', 'будет', 'было', 'меня', 'себе', 'этого', 'этому',
+  'весь', 'все', 'они', 'она', 'его', 'мне', 'тоже', 'просто', 'можно', 'нужно',
+  'должен', 'должна', 'должно', 'должны', 'бывает', 'иногда', 'вместо', 'какой',
+  'какая', 'такой', 'такая', 'такие', 'этот', 'эта', 'эти', 'при', 'для', 'без',
+  'над', 'под', 'про', 'как', 'или', 'что', 'это', 'уже', 'ещё', 'еще', 'там',
+  'тут', 'где', 'есть', 'нет', 'вот', 'если', 'чем', 'тем', 'ее', 'её', 'их',
+]);
+
+// Основы слов для сопоставления жалобы с картой. Русская морфология простая:
+// первые пять букв — «указательный» и «указать» дают одну основу «указа».
+export function addressStems(text) {
+  return String(text || '')
+    .toLowerCase()
+    .split(/[^a-zа-яё0-9]+/)
+    .filter(word => word.length >= 4 && !ADDRESS_STOP.has(word))
+    .map(word => (word.length > 5 ? word.slice(0, 5) : word));
+}
+
+// Насколько жалоба похожа на элемент карты. Вес слова обратен числу элементов,
+// где оно встречается: «объект» есть только у окна жалобы и значит много,
+// «жалоб»/«стату» — почти везде и почти ничего. Экран даёт небольшой бонус:
+// жалоба часто приходит с того экрана, где человек был, а дефект живёт в шапке.
+//
+// Порог не константа: он растёт с размером карты. Одно уникальное слово в карте
+// из 26 элементов — уже вес log(27)≈3,3, а в карте из двух элементов — 1,1.
+// Требуем не меньше двух общих слов и вес не ниже «одного уникального слова»:
+// одного случайного совпадения для адреса мало.
+const ADDRESS_MIN_SHARED = 2;
+
+function addressIndex(map) {
   const elements = Array.isArray(map?.elements) ? map.elements : [];
+  const docs = elements.map(element => ({
+    element,
+    stems: new Set(addressStems(`${element.name || ''} ${element.note || ''}`)),
+  }));
+  const df = new Map();
+  for (const doc of docs) for (const stem of doc.stems) df.set(stem, (df.get(stem) || 0) + 1);
+  return {docs, df, total: docs.length};
+}
+
+function elementMatch(report, doc, df, total) {
+  const reportStems = new Set(addressStems([
+    report?.message, report?.expected,
+    report?.diagnosis?.cause, report?.diagnosis?.next_step,
+  ].filter(Boolean).join(' ')));
+  let score = 0;
+  let shared = 0;
+  for (const stem of reportStems) {
+    if (!doc.stems.has(stem)) continue;
+    score += Math.log(1 + total / (df.get(stem) || 1));
+    shared += 1;
+  }
+  if (Array.isArray(doc.element.screens) && doc.element.screens.includes(report?.screen)) score += 0.3;
+  return {score, shared};
+}
+
+// Какие элементы карты подсказать для жалобы. Прицел автопроверки главнее
+// всего. Без прицела подбираем по словам жалобы и её разбора: один уверенный
+// элемент, при близком втором — два как «возможные места». Ничего похожего —
+// адреса нет вовсе. Раньше здесь брались первые элементы экрана, и любая
+// жалоба получала один и тот же совет про «Люди онлайн»: подсказка уводила
+// агента в чужой файл.
+export function addressElements(report, map) {
+  const elements = Array.isArray(map?.elements) ? map.elements : [];
+  const elementId = report?.diagnosis?.understanding?.element;
   const byId = elementId ? elements.find(element => element.id === elementId) : null;
-  // Нет прицела — берём элементы того же экрана, но не больше двух: подсказка
-  // не должна превращаться в простыню.
-  const screen = report?.screen || '';
-  const sameScreen = elements.filter(element => Array.isArray(element.screens) && element.screens.includes(screen));
-  const picked = (byId ? [byId] : sameScreen).slice(0, 2);
+  if (byId) return [byId];
+  if (!elements.length) return [];
+  const {docs, df, total} = addressIndex(map);
+  const minScore = Math.log(1 + total);
+  const scored = docs
+    .map(doc => ({element: doc.element, ...elementMatch(report, doc, df, total)}))
+    .filter(row => row.shared >= ADDRESS_MIN_SHARED && row.score >= minScore)
+    .sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  if (!top) return [];
+  // Второй элемент показываем, только если он почти не уступает первому:
+  // два равноправных варианта честнее одной уверенной ошибки.
+  const second = scored[1];
+  if (second && second.score >= top.score * 0.6) return [top.element, second.element];
+  return [top.element];
+}
+
+export function reportAddress(report, map) {
+  const picked = addressElements(report, map);
   if (!picked.length) return null;
   const lines = [];
+  if (picked.length > 1) lines.push('  возможные места, начни с первого:');
   for (const element of picked) {
     const files = Array.isArray(element.files) ? element.files.slice(0, 4) : [];
     lines.push(`  • ${element.name || element.id}: ${files.join(', ') || 'файлы не указаны'}`);
@@ -212,6 +292,8 @@ export function packTask2(reports, {release = false, cap = 3, map = null} = {}) 
     '',
     'Адреса из карты приложения (working-test/app-map.json) — начинай с них, а не с поиска по всему коду:',
     addresses,
+    '',
+    'Адрес — подсказка, а не приговор: если по тексту жалобы видно, что элемент другой, ищи по коду сам и в итоге назови настоящий файл.',
     '',
     `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
     '1) ПОИСК ПРИЧИН — параллельно. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,',

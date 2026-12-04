@@ -351,6 +351,34 @@ test('reportAddress: прицел важнее экрана, тест берёт
   assert.doesNotMatch(address, /Карточка жалобы/);
 });
 
+// Регрессия: раньше без прицела брались первые элементы экрана, и любая
+// жалоба получала один и тот же адрес («Счётчик «Люди онлайн»»). Неверная
+// подсказка хуже её отсутствия: агент шёл в чужой файл.
+test('reportAddress: без прицела общие слова экрана адреса не дают', () => {
+  assert.equal(reportAddress(report(9, 'Что-то не так, надо исправить', {screen: 'admin'}), appMap), null);
+});
+
+test('reportAddress: без прицела адрес находится по словам самой жалобы', () => {
+  const address = reportAddress(
+    report(9, 'Карточка жалобы съезжает, тест не проходит', {screen: 'admin'}),
+    appMap,
+  );
+  // Первым идёт элемент, с которым совпало больше слов.
+  assert.match(address, /Карточка жалобы/);
+  assert.ok(address.indexOf('Карточка жалобы') < address.indexOf('Фильтры жалоб') || !address.includes('Фильтры жалоб'));
+});
+
+test('reportAddress: два равных места показываются как возможные', () => {
+  const map = {elements: [
+    {id: 'queue-button', name: 'Кнопка очереди', screens: ['admin'], files: ['a.js'], note: 'Очередь пачек запуск'},
+    {id: 'queue-status', name: 'Статус очереди', screens: ['admin'], files: ['b.js'], note: 'Очередь пачек запуск'},
+  ]};
+  const address = reportAddress(report(9, 'Очередь пачек и запуск', {screen: 'admin'}), map);
+  assert.match(address, /возможные места/);
+  assert.match(address, /Кнопка очереди/);
+  assert.match(address, /Статус очереди/);
+});
+
 test('parseReportStatuses: номера и статусы из итогового блока', () => {
   const map = parseReportStatuses({reports: [
     {number: 4, status: 'fixed'}, {number: 5, status: 'failed', note: 'тест красный'},
