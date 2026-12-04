@@ -38,18 +38,28 @@ const event = (extra = {}) => ({event_key: 'report:bug_1', title: 'Нужно о
 const enabled = () => true;
 const delivered = () => ({sent: 1, failed: 0, removed: 0});
 
-test('текст push: заголовок, обрезка тела до 160 и адрес админки жалоб', () => {
+test('текст push: заголовок, обрезка тела до 160 и адрес раздела жалоб', () => {
   const short = pushPayload({title: 'Нужно обновление', body: 'короткий текст'});
   assert.equal(short.title, 'Нужно обновление');
   assert.equal(short.body, 'короткий текст');
   assert.equal(short.tag, 'bug-release');
-  assert.match(short.url, /index-working-test\.html#admin$/);
+  assert.match(short.url, /index-working-test\.html#bugs$/);
   const long = pushPayload({title: 'x'.repeat(200), body: 'y'.repeat(500)});
   assert.equal(long.title.length, 80);
   assert.ok(long.body.length <= 160, 'тело не длиннее 160 символов');
   assert.ok(long.body.endsWith('…'), 'длинное тело обрезано многоточием');
   // Пустое событие — не повод для уведомления.
   assert.equal(pushPayload({}).title, 'Жалобы');
+});
+
+// Жалоба №7–8 (04.12.2026): нажатие на уведомление переносит к самой жалобе,
+// а не в чат. Адрес несёт id жалобы, и у каждой жалобы своя метка — иначе
+// второе уведомление молча заменило бы первое.
+test('push о жалобе ведёт на её карточку, а не в чат', () => {
+  const payload = pushPayload({title: 'Нужно обновление', body: 'Жалоба №12', reportId: 'bug_' + 'a'.repeat(32)});
+  assert.equal(payload.url, './index-working-test.html#bugs=bug_' + 'a'.repeat(32));
+  assert.doesNotMatch(payload.url, /chat/);
+  assert.equal(payload.tag, 'bug-report-bug_' + 'a'.repeat(32));
 });
 
 test('очередь: повтор того же события не создаёт вторую строку', async () => {
@@ -96,7 +106,8 @@ test('успешная доставка: событие помечается sen
   assert.equal(result.failed, 0);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].payload.title, 'Нужно обновление');
-  assert.equal(sent[0].payload.tag, 'bug-release');
+  assert.equal(sent[0].payload.tag, 'bug-report-bug_1');
+  assert.equal(sent[0].payload.url, './index-working-test.html#bugs=bug_1', 'нажатие ведёт к жалобе');
   const update = updates.find(item => /state='sent'/.test(item.sql));
   assert.ok(update, 'событие помечено отправленным');
   assert.equal(update.params[1], 'report:bug_1');

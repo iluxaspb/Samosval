@@ -341,7 +341,14 @@ test('после выпуска закрываются все готовые ж�
   assert.equal(closed, 2);
   const updates = pool.calls.filter(call => call.sql.includes("status='released'"));
   assert.equal(updates.length, 2);
-  for (const call of updates) assert.match(String(call.params[2]), /"version":"1\.17\.14"/);
+  for (const call of updates) {
+    assert.match(String(call.params[2]), /"version":"1\.17\.14"/);
+    // Жалоба №6 (04.12.2026): выпущенная заявка уходит в архив, иначе она
+    // навсегда висит в текущих и сводка не показывает «0 текущих».
+    assert.match(call.sql, /archived_at=now\(\)/, 'выпущенная жалоба закрывается');
+    assert.match(call.sql, /archived_reason='released'/, 'причина архива — выпуск');
+    assert.match(String(call.params[3]), /1\.17\.14/, 'в архиве виден номер версии');
+  }
   const events = eventCalls(pool);
   assert.equal(events.length, 2);
   assert.deepEqual(events.map(call => call.params[4]), ['released', 'released']);

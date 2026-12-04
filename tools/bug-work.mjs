@@ -674,11 +674,18 @@ async function finishWork(pool, workspace, report, text, kind) {
     const version = release.version || candidate.version;
     const build = release.build || candidate.build;
     const at = new Date().toISOString();
+    const archiveNote = ('исправлено и выпущено' + (version ? ' в ' + version : '')).slice(0, 300);
+    // Жалоба №6 (04.12.2026): выпущенная заявка уходит в архив. Без archived_at
+    // она навсегда оставалась в текущих, и сводка не могла честно показать
+    // «все жалобы обработаны, 0 текущих».
     await pool.query(
-      `UPDATE bug_reports SET work_state='done', work_note=$3, decision=$4::jsonb, updated_at=now()
+      `UPDATE bug_reports SET work_state='done', work_note=$3, decision=$4::jsonb,
+              prev_status=status, status='released', archived_at=now(),
+              archived_reason='released', archive_note=$5, updated_at=now()
         WHERE workspace_id=$1 AND report_id=$2`,
       [workspace, report.report_id, `выпущено ${version || ''}`.trim(),
-        JSON.stringify(publishDecision(report, {done: true, state: 'done', version, build, at}))],
+        JSON.stringify(publishDecision(report, {done: true, state: 'done', version, build, at})),
+        archiveNote],
     );
     await recordEvent(pool, workspace, report, 'released', {version, build});
     // Выпуск один на всю папку: все готовые жалобы закрываются этой же версией
@@ -717,10 +724,17 @@ export async function closeReadyReports(pool, workspace, {version = null, build 
     [workspace],
   );
   for (const row of rows) {
+    // Жалоба №6: выпущенная заявка уходит в архив (archived_at), но статус
+    // остаётся released — по нему считается статистика выпусков. Архивный
+    // список сервер отдаёт по archived_at, поэтому карточка сразу видна в
+    // архиве и исчезает из текущих.
+    const archiveNote = ('исправлено и выпущено' + (version ? ' в ' + version : '')).slice(0, 300);
     await pool.query(
-      `UPDATE bug_reports SET status='released', decision=$3::jsonb, updated_at=now()
+      `UPDATE bug_reports SET status='released', decision=$3::jsonb, updated_at=now(),
+              prev_status=status, archived_at=now(), archived_reason='released', archive_note=$4
         WHERE workspace_id=$1 AND report_id=$2`,
-      [workspace, row.report_id, JSON.stringify(publishDecision(row, {done: true, state: 'done', version, build, at}))],
+      [workspace, row.report_id, JSON.stringify(publishDecision(row, {done: true, state: 'done', version, build, at})),
+        archiveNote],
     );
     await recordEvent(pool, workspace, row, 'released', {version, build});
   }

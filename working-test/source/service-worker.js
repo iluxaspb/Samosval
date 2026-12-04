@@ -208,6 +208,13 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   const address = (event.notification.data && event.notification.data.url) || './index-working-test.html#chat';
   const target = new URL(address, self.registration.scope);
+  // Куда ведёт нажатие, решает адрес уведомления (жалобы №7–8, 04.12.2026):
+  // «#bugs=bug_…» — карточка жалобы, «#chat» — чат. Раньше любое уведомление
+  // просило открыть чат, и push о жалобе уводил не туда.
+  const bug = /^#bugs(?:=([A-Za-z0-9_-]+))?$/.exec(target.hash || '');
+  const message = bug
+    ? { type: 'open-bugs', reportId: bug[1] || '' }
+    : { type: 'open-chat' };
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
@@ -215,7 +222,7 @@ self.addEventListener('notificationclick', event => {
       try { current = new URL(client.url); } catch (error) { current = null; }
       if (current && current.pathname === target.pathname) {
         try { await client.focus(); } catch (error) { /* окно могло закрыться */ }
-        client.postMessage({ type: 'open-chat' });
+        client.postMessage(message);
         return;
       }
     }

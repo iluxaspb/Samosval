@@ -922,3 +922,53 @@ body.tabel-open .bug-report-fab {
 .bug-pack__cancel:focus-visible,
 .bug-pack__release input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .bug-pack .bug-admin-note.is-bad { color: var(--danger); }
+
+/* Жалобы №6, №9, №10 (04.12.2026): в архиве первым читается итог работ,
+   сводка крупно говорит «всё обработано», а строка «Ход работы сейчас»
+   показывает последнее событие службы. Всё переносится по словам и не
+   вылезает за экран 393 px: min-width:0 и overflow-wrap:anywhere. */
+.bug-admin-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--success);
+  border-radius: 8px;
+  background: var(--card);
+}
+.bug-admin-outcome__title { font-size: 14px; font-weight: 700; }
+.bug-admin-outcome__asked,
+.bug-admin-outcome__done,
+.bug-admin-outcome__release {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bug-admin-outcome__release { color: var(--success); font-weight: 600; }
+.bug-dash-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.bug-dash-live__label { flex: 0 0 auto; font-weight: 700; }
+.bug-dash-live__text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+.bug-dash-clear {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--success);
+  border-radius: 10px;
+  background: var(--card);
+}
+.bug-dash-clear b { font-size: 20px; line-height: 1.2; }
+.bug-dash-clear span { font-size: 12px; color: var(--muted); }

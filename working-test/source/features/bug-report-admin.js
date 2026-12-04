@@ -77,8 +77,16 @@
   let offline = false;
   let data = {
     worker: null, counts: {}, categories: {}, reports: [], stats: null,
-    batches: [], pending: [], counters: null, quarantine: null
+    batches: [], pending: [], counters: null, quarantine: null,
+    // Последние события ленты «Ход работы» (жалоба №9): строка состояния в
+    // сводке показывает, что служба правда делает прямо сейчас.
+    events: []
   };
+  // Жалоба, которую надо открыть по ссылке из push-уведомления (жалобы №7–8):
+  // id ждёт первой загрузки списка и не теряется между опросами.
+  let pendingFocus = '';
+  let focusBusy = false;
+  let focusAttempts = 0;
   // Единая пауза службы жалоб (Task 4). Состояние берётся только с сервера
   // (GET /api/v1/bugs/service): админка не изображает паузу сама и не меняет
   // видимое состояние до явного ответа. `available:false` — старый сервер или
@@ -208,7 +216,7 @@
     const result = { action: [], queue: [], working: [], done: [], other: [], noise: [] };
     for (const report of Array.isArray(reports) ? reports : []) {
       const status = String(report && report.status || '');
-      if (['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at) continue;
+      if (isArchivedReport(report)) continue;
       if (quarantineInfo(report)) { result.noise.push(report); continue; }
       let matched = false;
       for (const [group, statuses] of Object.entries(DASH_STATUS_GROUPS)) {
@@ -847,7 +855,7 @@
       const requestLimit = view === 'dashboard' ? 200 : 100;
       // Лента итераций идёт отдельным запросом: если он упал (старый сервер,
       // нет таблицы), список жалоб всё равно обязан загрузиться.
-      const [payload, batches, quarantine, plan, service, runState] = await Promise.all([
+      const [payload, batches, quarantine, plan, service, runState, events] = await Promise.all([
         api('GET', '/api/v1/bugs?status=' + encodeURIComponent(requestFilter) +
           '&category=' + encodeURIComponent(requestCategory) + '&limit=' + requestLimit),
         loadBatches(),
@@ -861,7 +869,10 @@
         loadService(),
         // Заявка на ручной запуск пачки (решение владельца 04.12.2026).
         // Старый сервер без маршрута просто не покажет блок запуска.
-        loadPack()
+        loadPack(),
+        // Последние события «Хода работы» (жалоба №9): строка состояния в
+        // сводке обновляется тем же опросом, что и список.
+        loadEvents()
       ]);
       data = {
         worker: payload.worker || null,
@@ -881,12 +892,16 @@
           ? quarantine
           : (payload.quarantine && typeof payload.quarantine === 'object'
             ? payload.quarantine
-            : (payload.noise && typeof payload.noise === 'object' ? payload.noise : null))
+            : (payload.noise && typeof payload.noise === 'object' ? payload.noise : null)),
+        events: Array.isArray(events) ? events : []
       };
       pack = packAfterLoad(pack, runState);
       offline = false;
       paint();
       paintBadge();
+      // Ссылка из push (жалобы №7–8): открываем нужную карточку, когда данные
+      // уже есть. Ошибка ссылки не ломает список.
+      void openPendingFocus();
     } catch (error) {
       // Права и отказ сервера — отдельный разговор; пропавшая сеть — только
       // пометка «нет связи»: опрос повторится сам через 5 секунд.
@@ -918,6 +933,17 @@
       return await api('GET', '/api/v1/bugs/run');
     } catch (error) {
       return null;
+    }
+  }
+
+  // Последние события ленты «Ход работы». Отдельный запрос, потому что лента
+  // живёт своим маршрутом; сбой не должен ломать список жалоб.
+  async function loadEvents() {
+    try {
+      const payload = await api('GET', '/api/v1/bugs/events?limit=5');
+      return Array.isArray(payload && payload.events) ? payload.events : [];
+    } catch (error) {
+      return [];
     }
   }
 
@@ -1518,6 +1544,16 @@
   });
   const ARCHIVED_STATUSES = Object.freeze(['archived', 'fixed', 'rejected', 'duplicate']);
 
+  // Архив — это закрытый статус, дата закрытия или подтверждённый выпуск.
+  // Жалоба №6 (04.12.2026): старые выпуски не проставляли archived_at, и
+  // опубликованная жалоба оставалась в текущих. Признак публикации (publish
+  // done) — такой же авторитетный, как дата: выпущенное в текущих не висит.
+  function isArchivedReport(report) {
+    if (!report) return false;
+    const status = String(report.status || '');
+    return Boolean(report.archived_at) || ARCHIVED_STATUSES.includes(status) || Boolean(publishedInfo(report));
+  }
+
   // Стадии живых участников группы. Сервер меняет статус всем сразу, поэтому
   // кнопка доступна, только когда она подходит каждому участнику. Раньше
   // карточка смотрела на одну ведущую жалобу: №5 «ждёт решения», а №6 и №7
@@ -1526,8 +1562,8 @@
     const own = String(report.status || 'new');
     if (!group) return [own];
     const list = group.members
-      .map(member => String(member.status || 'new'))
-      .filter(status => !ARCHIVED_STATUSES.includes(status));
+      .filter(member => !isArchivedReport(member))
+      .map(member => String(member.status || 'new'));
     return list.length ? list : [own];
   }
 
@@ -1553,7 +1589,7 @@
   function actionKinds(report, group) {
     const status = String(report.status || 'new');
     const statuses = liveStatuses(report, group);
-    if (Boolean(report.archived_at) || ARCHIVED_STATUSES.includes(status)) return ['restore'];
+    if (isArchivedReport(report)) return ['restore'];
     // Отсеянная как шум запись не идёт по обычному пути: у неё отдельное
     // действие возврата, и только если сервер его поддерживает.
     if (quarantineInfo(report)) return [];
@@ -1598,20 +1634,66 @@
     return html;
   }
 
+  // Публикация подтверждена службой: «выпущено» пишем только тогда, когда
+  // служба сама сказала done и назвала версию (жалоба №10). Пока выпуск ждёт
+  // или собирается, карточка не имеет права называть жалобу исправленной.
+  function publishedInfo(report) {
+    const direct = report && report.publish && typeof report.publish === 'object' ? report.publish : null;
+    const decision = report && report.decision && typeof report.decision === 'object' ? report.decision : null;
+    const publish = direct || (decision && decision.publish && typeof decision.publish === 'object' ? decision.publish : null);
+    if (!publish) return null;
+    const done = publish.state === 'done' || publish.done === true;
+    if (!done) return null;
+    return Object.assign({}, publish, { state: 'done' });
+  }
+
   // Название статуса в шапке карточки. «Выпущена» — только когда публикация
   // действительно прошла: иначе шапка врала бы так же, как раньше кнопка.
   function statusLabel(report) {
     const status = String(report.status || 'new');
+    const published = publishedInfo(report);
+    // Жалоба №10: везде, где показана жалоба, видно, что она исправлена и в
+    // какой версии вышла. Это важнее формального статуса строки.
+    if (published) return 'исправлена · ' + (published.version || 'версия выпущена');
     if (status === 'released') {
       const publish = report.publish && typeof report.publish === 'object' ? report.publish : null;
       if (!publish || publish.state === 'none') return 'выпуск запрошен';
-      if (publish.state === 'done') return STATUS_LABELS.released;
       if (publish.state === 'failed') return 'выпуск не удался';
       if (publish.state === 'waiting') return 'выпуск ждёт';
       return 'выпускается';
     }
     return STATUS_LABELS[status] || status;
   }
+
+  // Итог работ первым текстом карточки (жалоба №6): владелец открывает архив и
+  // сразу читает, что было заявлено и что сделано. Вердикт, шаги и служебные
+  // поля остаются ниже — они нужны для разбора, а не для первого взгляда.
+  function outcomeHtml(report) {
+    const status = String(report && report.status || '');
+    const archived = isArchivedReport(report);
+    const published = publishedInfo(report);
+    if (!published && !archived) return '';
+    const message = String(report.message || '').replace(/^\[авто\]\s*/i, '').trim();
+    const asked = message.length > 220 ? message.slice(0, 219).trimEnd() + '…' : message;
+    const candidate = report.candidate && typeof report.candidate === 'object' ? report.candidate : {};
+    const done = String(candidate.summary || '').trim() ||
+      (published ? 'исправлено и выпущено' : String(report.archive_note || report.work_note || 'закрыта').trim());
+    const lines = [];
+    if (asked) lines.push('<div class="bug-admin-outcome__asked"><b>Заявлено:</b> ' + esc(asked) + '</div>');
+    lines.push('<div class="bug-admin-outcome__done"><b>Сделано:</b> ' + esc(done) + '</div>');
+    if (published) {
+      const parts = [];
+      if (published.version) parts.push('версия ' + published.version);
+      if (published.build) parts.push('сборка ' + published.build);
+      if (published.at) parts.push(dateTime(timeOf(published.at)));
+      if (parts.length) lines.push('<div class="bug-admin-outcome__release">Исправлена, выпущена: ' +
+        esc(parts.join(' · ')) + '</div>');
+    }
+    return '<div class="bug-admin-outcome">' +
+      '<div class="bug-admin-outcome__title">' + (published ? 'Исправлено и выпущено' : 'Закрыто') + '</div>' +
+      lines.join('') + '</div>';
+  }
+
 
   // Вопрос службы владельцу (решение владельца 02.12.2026, жалоба №14).
   // Служба жалоб больше не спрашивает через OpenCode: если ей действительно
@@ -1679,10 +1761,10 @@
       (rows.length ? '<div>' + esc(rows.join('\n')) + '</div>' : '') + restore + '</div>';
   }
 
-  function itemHtml(report) {
+  function itemHtml(report, forceOpen) {
     const id = reportIdOf(report);
     const status = String(report.status || 'new');
-    const isOpen = expanded.has(id);
+    const isOpen = forceOpen === true || expanded.has(id);
     const number = reportNumber(report);
     const message = String(report.message || '');
     const short = message.length > 90 ? message.slice(0, 90) + '…' : message;
@@ -1726,6 +1808,7 @@
         notesHtml(report);
     const body =
       '<div class="bug-admin-item__body">' +
+      outcomeHtml(report) +
       repeatHtml(report) +
       quarantineHtml(report) +
       main +
@@ -1790,7 +1873,7 @@
     const diagnosis = report && report.diagnosis && typeof report.diagnosis === 'object' ? report.diagnosis : {};
     const summary = String(diagnosis.what || report.message || 'Без описания').replace(/^\[авто\]\s*/i, '').trim();
     const text = summary.length > 150 ? summary.slice(0, 149).trimEnd() + '…' : summary;
-    const label = STATUS_LABELS[String(report && report.status || '')] || 'жалоба';
+    const label = statusLabel(report);
     const row = '<button type="button" class="bug-dash-row" data-dash-report="' + esc(id) + '"' +
       ' data-dash-status="' + esc(report && report.status || '') + '">' +
       '<span class="bug-dash-row__number">' + (number ? '№' + number : '—') + '</span>' +
@@ -1868,6 +1951,24 @@
       '</details>';
   }
 
+  // Строка состояния «что происходит сейчас» (жалоба №9). Показывает последнее
+  // по времени событие службы простыми словами: время и краткое описание.
+  // Это не дубль ленты «Ход работы», а её свежая строка прямо в сводке.
+  function liveHtml(events) {
+    const list = Array.isArray(events) ? events : [];
+    const last = list
+      .filter(event => event && event.title)
+      .sort((a, b) => timeOf(b.at) - timeOf(a.at))[0] || null;
+    const text = last
+      ? '<b>' + hhmm(timeOf(last.at)) + '</b> · ' + esc(String(last.title)) +
+        (last.detail ? ' — ' + esc(String(last.detail)) : '')
+      : 'Пока событий нет';
+    return '<div class="bug-dash-live" aria-live="polite">' +
+      '<span class="bug-dash-live__label">Ход работы сейчас</span>' +
+      '<span class="bug-dash-live__text" data-bug-live>' + text + '</span>' +
+      '</div>';
+  }
+
   function dashboardHtml(reports, counts, stats, options) {
     const opts = options && typeof options === 'object' ? options : {};
     const groups = dashboardSplit(reports);
@@ -1880,7 +1981,7 @@
       ['action', 'Нужно ваше решение', 'ready'],
       ['queue', 'Ждут разбора', 'new'],
       ['working', 'В работе', 'working'],
-      ['done', 'Выпущено', 'released'],
+      ['done', 'Ждут выпуска', 'released'],
       ['other', 'Другие открытые', 'all']
     ];
     const total = counters.unique !== null
@@ -1889,6 +1990,9 @@
     const countInfo = key => {
       const statuses = DASH_STATUS_GROUPS[key] || [];
       let value = 0, exact = false;
+      // «Выпуск» — только жалобы, которые ещё ждут публикации: выпущенные
+      // уходят в архив (жалоба №6), а серверный counts.released считает и их.
+      if (key === 'done') return { value: groups.done.length, exact: true };
       for (const status of statuses) {
         if (counts && counts[status] !== undefined && counts[status] !== null) {
           value += Number(counts[status]) || 0;
@@ -1931,9 +2035,18 @@
     const active = stats && Number.isFinite(Number(stats.total))
       ? Math.max(0, Number(stats.total) - archivedCount)
       : Object.values(groups).reduce((sum, list) => sum + list.length, 0);
+    // Число текущих известно, только когда сервер отдал статистику или
+    // счётчики: иначе «0 текущих» было бы выдумкой (правило сводки).
+    const activeKnown = Boolean(stats && Number.isFinite(Number(stats.total))) ||
+      Boolean(counts && Object.keys(counts).length);
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
       '<div class="bug-dashboard__overview"><div><h2>Сводка жалоб</h2><p>Текущие обращения и их состояние</p></div>' +
       '<div class="bug-dashboard__total"><b>' + total + '</b><span>всего</span></div></div>' +
+      liveHtml(opts.events) +
+      (activeKnown && active === 0
+        ? '<div class="bug-dash-clear" role="status"><b>Все жалобы обработаны</b>' +
+          '<span>0 текущих · выполненные заявки в архиве</span></div>'
+        : '') +
       countersHtml(counters) +
       (opts.admin === true ? bulkBarHtml() : '') +
       '<div class="bug-dashboard__grid">' + blocks + '</div>' +
@@ -1957,11 +2070,97 @@
     if (!report) return;
     categoryFilter = 'all';
     const status = String(report.status || '');
-    filter = ['archived', 'fixed', 'rejected', 'duplicate'].includes(status) || report.archived_at ? 'archive' : status || 'all';
+    filter = isArchivedReport(report) ? 'archive' : status || 'all';
     categoryFilter = 'all';
     expanded.add(id);
     view = 'list';
     paint();
+  }
+
+  // Ссылка из push-уведомления о жалобе (жалобы №7–8): адрес вида
+  // «#bugs=bug_…» ведёт на карточку, «#bugs» — просто в раздел жалоб.
+  // Чат сюда не подставляется: это отдельный адрес «#chat».
+  function bugLinkId(hash) {
+    const match = /^#bugs(?:=([A-Za-z0-9_-]+))?$/.exec(String(hash || '').trim());
+    return match ? String(match[1] || '') : null;
+  }
+
+  function openAdminBugsSection() {
+    try {
+      if (typeof root.switchTab === 'function') root.switchTab('admin', document.getElementById('nav-admin'));
+      if (typeof root.switchAdminTab === 'function') {
+        const tab = document.querySelector('.admin-tab-btn[onclick*="switchAdminTab(\'bugs\'"]');
+        root.switchAdminTab('bugs', tab);
+      }
+    } catch (error) { /* раздел недоступен — остаёмся на месте */ }
+  }
+
+  function focusReport(id) {
+    pendingFocus = String(id || '');
+    focusAttempts = 0;
+    openAdminBugsSection();
+    if (pendingFocus) void openPendingFocus();
+  }
+
+  // Открыть жалобу, когда список уже загружен. Выпущенная жалоба живёт в
+  // архиве, поэтому при отсутствии в текущем списке читаем архив отдельно.
+  async function openPendingFocus() {
+    const id = pendingFocus;
+    if (!id || !isAdmin() || focusBusy) return;
+    focusBusy = true;
+    try {
+      let report = (data.reports || []).find(item => reportIdOf(item) === id);
+      if (!report) {
+        try {
+          const payload = await api('GET', '/api/v1/bugs?status=archive&limit=200');
+          const archived = Array.isArray(payload && payload.reports) ? payload.reports : [];
+          const found = archived.find(item => reportIdOf(item) === id);
+          if (found) {
+            data.reports = archived.concat(data.reports || []);
+            report = found;
+          }
+        } catch (error) { /* останется сводка */ }
+      }
+      if (pendingFocus !== id) return;
+      if (!report) {
+        // Список мог ещё не прийти: пробуем в следующих загрузках, но не
+        // бесконечно — после трёх попыток ссылка считается битой.
+        if (++focusAttempts >= 3) pendingFocus = '';
+        return;
+      }
+      pendingFocus = '';
+      focusAttempts = 0;
+      const status = String(report.status || '');
+      filter = isArchivedReport(report) ? 'archive' : status || 'all';
+      categoryFilter = 'all';
+      expanded.add(id);
+      view = 'list';
+      paint();
+      try {
+        const row = document.querySelector('[data-bug-toggle="' + id + '"]');
+        if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'start' });
+      } catch (error) { /* прокрутка не критична */ }
+    } finally {
+      focusBusy = false;
+    }
+  }
+
+  // Адрес с жалобой открываем и после запуска приложения, и по hashchange, и
+  // по сообщению сервис-воркера. Права приходят чуть позже разметки, поэтому
+  // ждём администратора, а не сдаёмся с первого раза.
+  function focusFromHashId(id) {
+    if (isAdmin()) { focusReport(id); return; }
+    let tries = 0;
+    const timer = setInterval(() => {
+      if (isAdmin()) { clearInterval(timer); focusReport(id); return; }
+      if (++tries > 120) clearInterval(timer);
+    }, 500);
+  }
+
+  function focusFromHash() {
+    const id = bugLinkId(root.location && root.location.hash);
+    if (id === null) return;
+    focusFromHashId(id);
   }
 
   function paintDashboard() {
@@ -1976,6 +2175,7 @@
       dashboardHtml(data.reports, data.counts, data.stats, {
         counters: data.counters,
         quarantine: data.quarantine,
+        events: data.events,
         admin: isAdmin()
       }) + '</div>';
     bind(host);
@@ -2607,6 +2807,20 @@
       sync();
       if (isAdmin()) startBadge();
     });
+    // Нажатие на push-уведомление о жалобе (жалобы №7–8): сервис-воркер
+    // присылает id жалобы, админка открывает её карточку, а не чат.
+    if (root.navigator && root.navigator.serviceWorker &&
+      typeof root.navigator.serviceWorker.addEventListener === 'function') {
+      root.navigator.serviceWorker.addEventListener('message', event => {
+        const message = event && event.data;
+        if (!message || message.type !== 'open-bugs') return;
+        focusFromHashId(String(message.reportId || ''));
+      });
+    }
+    if (root.location && typeof root.addEventListener === 'function') {
+      root.addEventListener('hashchange', focusFromHash);
+    }
+    focusFromHash();
     // Права приходят после разметки: значок и опрос включаем, когда появился
     // администратор, и гасим при выходе (updateNavUI зовётся на смене сеанса).
     const previous = root.updateNavUI;
@@ -2675,6 +2889,15 @@
     // перенос состояния заявки в видимое состояние кнопки.
     packHtml: packHtmlFor,
     packStatusText: packStatusText,
-    packAfterLoad: packAfterLoad
+    packAfterLoad: packAfterLoad,
+    // Жалобы №6, №9, №10 (04.12.2026): статус с версией выпуска, итог работ
+    // первым текстом карточки, крупный итог «всё обработано» и строка
+    // последнего события. Проверяются без DOM.
+    statusLabel: statusLabel,
+    outcomeHtml: outcomeHtml,
+    itemHtml: itemHtml,
+    liveHtml: liveHtml,
+    // Жалобы №7–8: ссылка из push ведёт на жалобу, а не в чат.
+    bugLinkId: bugLinkId
   });
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -304,8 +304,13 @@ export async function readBugReports(pool,uid,query={}){
       `SELECT * FROM (SELECT b.*, row_number() OVER (ORDER BY b.created_at, b.report_id) AS number
                         FROM bug_reports b WHERE b.workspace_id=$1) t
         WHERE kind<>'plan' AND quarantined_at IS NULL
-          AND (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])))
+          -- Жалоба №6 (04.12.2026): опубликованная жалоба — архив, даже если
+          -- archived_at не проставлен старыми выпусками. Иначе «выпущено»
+          -- навсегда висело бы в текущих и сводка не показала бы «0 текущих».
+          AND (($2::text='archive' AND (archived_at IS NOT NULL OR status=ANY($5::text[])
+                 OR (status='released' AND (decision->'publish'->>'done')='true')))
             OR ($2::text<>'archive' AND archived_at IS NULL AND NOT (status=ANY($5::text[]))
+                AND NOT (status='released' AND (decision->'publish'->>'done')='true')
                 AND ($2::text='' OR $2::text='all' OR status=$2)))
           AND ($4::text='' OR ($4::text='none' AND category IS NULL) OR category=$4)
         ORDER BY created_at DESC, report_id DESC LIMIT $3`,
@@ -387,7 +392,8 @@ export async function readBugReports(pool,uid,query={}){
     const counts=Object.fromEntries(STATUSES.map(name=>[name,0]));
     for(const row of countRows)if(row.status in counts)counts[row.status]=Number(row.n);
     // Архив одним числом: явно закрытые плюс записи прошлых выпусков
-    // (fixed/rejected/duplicate) — иначе кнопка «Архив (N)» врала бы.
+    // (fixed/rejected/duplicate). Итог уточняется ниже по авторитетному
+    // счётчику archived_at — туда входят и выпущенные жалобы (жалоба №6).
     counts.archive=ARCHIVE_STATUSES.reduce((sum,name)=>sum+counts[name],0);
     // Карантин шума — отдельное число, а не статус: в counts по статусам его
     // нет, иначе он попал бы в «новые» и в сумму активных.
@@ -416,8 +422,13 @@ export async function readBugReports(pool,uid,query={}){
               count(*) FILTER (WHERE status='released')::int AS released,
               count(*) FILTER (WHERE status='working')::int AS working,
               count(*) FILTER (WHERE status='ready')::int AS waiting,
-              count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[]))::int AS archived
+              count(*) FILTER (WHERE archived_at IS NOT NULL OR status=ANY($2::text[])
+                                 OR (status='released' AND (decision->'publish'->>'done')='true'))::int AS archived
          FROM bug_reports WHERE workspace_id=$1 AND kind<>'plan' AND quarantined_at IS NULL`,[WS,ARCHIVE_STATUSES])).rows[0];
+    // Архив — авторитетный счётчик: закрытые статусы плюс всё, что закрыто по
+    // archived_at. Сюда входят и выпущенные жалобы (жалоба №6): они уходят из
+    // текущих в архив, поэтому кнопка «Архив (N)» и «0 текущих» сходятся.
+    counts.archive=Number(totals.archived);
     const authors=(await client.query(
       `SELECT uid,(array_agg(author_name ORDER BY created_at DESC))[1] AS name,
               count(*)::int AS reports,

@@ -30,16 +30,29 @@ const BATCH = 20;
 const BODY_MAX = 400;
 
 // Тело push-сообщения: заголовок и текст, обрезанные по договору чата (160
-// символов на тело). Открытие — админка жалоб, а не чат.
-export function pushPayload({title, body}) {
+// символов на тело). Открытие — карточка жалобы, а не чат: адрес несёт id
+// жалобы («#bugs=bug_…»), чтобы нажатие переносило владельца к самой записи
+// (жалобы №7–8, 04.12.2026). Событие без жалобы (итерация) открывает раздел.
+export function pushPayload({title, body, reportId}) {
   const cleanTitle = String(title || 'Жалобы').slice(0, 80);
   const text = String(body || '').trim();
+  const id = typeof reportId === 'string' ? reportId.trim().slice(0, 120) : '';
   return {
     title: cleanTitle,
     body: text.length > 160 ? text.slice(0, 157) + '…' : text,
-    url: './index-working-test.html#admin',
-    tag: 'bug-release'
+    url: './index-working-test.html#bugs' + (id ? '=' + encodeURIComponent(id) : ''),
+    // Своя метка на каждую жалобу: два вердикта подряд не должны молча
+    // заменить уведомление друг друга.
+    tag: id ? 'bug-report-' + id : 'bug-release'
   };
+}
+
+// Ключ события очереди — единственная нить к жалобе: «report:<id>» ставит
+// разбор по конкретной жалобе, «batch:<id>» — готовность итерации. Из него и
+// берётся адрес уведомления, без новой колонки в очереди.
+export function pushReportId(eventKey) {
+  const key = String(eventKey || '');
+  return key.startsWith('report:') ? key.slice('report:'.length) : '';
 }
 
 // Поставить событие в очередь. Работает в транзакции вызывающего (как
@@ -123,7 +136,11 @@ export async function deliverBugPush(pool, {send, deliver, pushConfigured, limit
     let result = {sent: 0, failed: 0, removed: 0};
     if (subs.length) {
       try {
-        result = await push.deliver(pool, subs, pushPayload({title: row.title, body: row.body}), {send});
+        result = await push.deliver(pool, subs, pushPayload({
+          title: row.title,
+          body: row.body,
+          reportId: pushReportId(row.event_key)
+        }), {send});
       } catch (error) {
         result = {sent: 0, failed: 1, removed: 0};
         console.error('[bug-push] delivery failed', error?.code || 'unknown');
