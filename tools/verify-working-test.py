@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.54'
+REQUIRED_VERSION = '1.17.55'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -505,6 +505,14 @@ ALLOWED_NEW_FILES = {
     # /api/v1/bugs/run, сторож на хосте с таймером, блок в админке с галочкой
     # «сразу выпустить», юнит- и браузерная проверки.
     'server/sql/056_bug_runs.sql',
+    # 1.17.55 (жалоба №19, 04.12.2026): кнопок «Конфликты» и «Обновить»
+    # в шапке нет; конфликт показывается сам окном с читаемыми различиями,
+    # «Позже» возвращает его через пять минут.
+    'working-test/tabel-v2/conflict-view.mjs',
+    'working-test/tabel-v2/workspace.mjs',
+    'working-test/source/core/tabel-status-line.test.mjs',
+    'tests/tabel-v2/conflict-reminder.test.mjs',
+    'tests/tabel-v2/shift-scroll-browser.cjs',
     # 1.17.54 (жалобы №12–18, 04.12.2026): один чат на все жалобы
     # (миграция 057), push называет версию, старые released закрываются
     # подтверждённым выпуском, сводка стала единым центром управления.

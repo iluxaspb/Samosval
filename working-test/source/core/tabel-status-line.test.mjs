@@ -2,7 +2,8 @@
 // Раньше внизу висела полоса «Убунту подключён · очередь пуста · …», а данные
 // дублировались сверху растущим многострочным блоком. Теперь нижней строки нет,
 // состояние показывается одной строкой 14 px вверху и только при проблеме;
-// длинный текст едет бегущей строкой, кнопки «↻» и «Конфликты» переехали в шапку.
+// длинный текст едет бегущей строкой. Кнопок «↻» и «Конфликты» в шапке нет:
+// конфликты показывает автоматическое модальное окно (жалоба №19, 04.12.2026).
 // Запуск: node --test working-test/source/core/tabel-status-line.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -45,13 +46,15 @@ test("нижней строки состояния (footer.tn-status) больш
   assert.equal(/\.tn-alert/.test(css), false, "старое .tn-alert удалено");
 });
 
-test("кнопки «↻» и «Конфликты» стоят в шапке табеля", () => {
+test("кнопок «↻» и «Конфликты» в шапке больше нет: конфликты показываются сами", () => {
   const header = headerHtml();
-  assert.match(header, /btn\("↻",\s*"sync"/);
-  assert.match(header, /btn\("Конфликты",\s*"conflicts"/);
-  // Обработчики остались на месте: переехала только разметка.
-  assert.match(mjs, /querySelector\("\[data-action=sync\]"\)\.onclick/);
-  assert.match(mjs, /querySelector\("\[data-action=conflicts\]"\)\.onclick/);
+  assert.doesNotMatch(header, /btn\("↻",\s*"sync"/);
+  assert.doesNotMatch(header, /btn\("Конфликты",\s*"conflicts"/);
+  // Обработчики удалены вместе с разметкой: мёртвых querySelector не остаётся.
+  assert.equal(mjs.includes('querySelector("[data-action=sync]")'), false);
+  assert.equal(mjs.includes('querySelector("[data-action=conflicts]")'), false);
+  // Автоматический показ конфликтов по-прежнему подключён к табелю.
+  assert.match(mjs, /s\.conflictUI\s*=\s*autoConflicts\(s\)/);
 });
 
 test("верхняя строка — компактная tn-status-line высотой 14 px", () => {

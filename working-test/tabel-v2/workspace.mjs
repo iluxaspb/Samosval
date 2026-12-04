@@ -803,7 +803,7 @@ async function render(s) {
       navViewsNow[0]?.[0];
     if (fallback) s.view = fallback;
   }
-  s.root.innerHTML = `<p class="tn-status-line" data-status role="status" hidden></p><header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}${btn("↻", "sync", 'aria-label="Синхронизировать"')}${btn("Конфликты", "conflicts")}</header><nav>${navViewsNow
+  s.root.innerHTML = `<p class="tn-status-line" data-status role="status" hidden></p><header class="tn-header${s.view === "request" ? " tn-request-address" : ""}"><select data-object aria-label="Объект" ${s.view === "request" && s.requestLocked ? "disabled" : ""}>${[...new Map([...(s.object ? [s.object] : []), ...(s.host.data().objects || [])].map((o) => [o.id, o])).values()].map((o) => `<option value="${esc(o.id)}" ${o.id === s.object?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>${s.view === "request" ? '<button type="submit" form="tn-request-form" data-action="request-save-top">Сохранить</button>' : ""}${btn("＋ Объект", "object", s.view === "request" && s.requestLocked ? "disabled" : "")}${btn("⚙", "settings-menu", 'aria-label="Настройки объекта"')}</header><nav>${navViewsNow
     .map(([id, label]) =>
       btn(label, "view", `data-view="${id}" aria-pressed="${s.view === id}"`),
     )
@@ -857,18 +857,6 @@ async function render(s) {
         render(s).catch(error);
       }),
   );
-  s.root.querySelector("[data-action=sync]").onclick = async () => {
-    await s.store.flush();
-    if (s.object) {
-      await s.store.pull(s.key("config"));
-      await s.store.pull("_catalog/config");
-      await s.store.pull("_defaults/config");
-      await s.store.pullObject(s.object.id);
-      await s.store.pullHistory(s.object.id);
-    }
-    await render(s);
-  };
-  s.root.querySelector("[data-action=conflicts]").onclick = () => conflicts(s);
   bind(s.root, "settings-menu", () => s.openSettings());
   s.status();
   const main = s.root.querySelector("main");
@@ -1602,11 +1590,6 @@ function settings(s, main) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-}
-function conflicts(s) {
-  return import("./conflict-view.mjs")
-    .then((m) => m.showConflicts(s))
-    .catch(error);
 }
 function history(s, main) {
   main.innerHTML =

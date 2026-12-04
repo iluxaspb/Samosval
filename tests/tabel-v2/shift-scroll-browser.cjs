@@ -58,7 +58,9 @@ const server = spawn('python3',['-m','http.server','8831','--bind','127.0.0.1'],
    await page.locator('dialog[open] [type=submit]').click();
    await page.locator('dialog[open]').waitFor({state:'hidden'});
    assert(Math.abs(await position()-before)<2,'five days must retain scroll');
-   await page.locator('[data-action=sync]').click();
+   // Обновление теперь без кнопки «↻»: повторный переход на текущий вид
+   // перерисовывает экран так же, как это делала кнопка (жалоба №19).
+   await page.locator('button[data-action="view"][data-view="shift"]').click();
    assert(Math.abs(await position()-before)<2,'refresh must retain scroll');
    await target.click();
    await page.locator('dialog[open] [data-action=close]').first().click();

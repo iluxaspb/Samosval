@@ -3,9 +3,11 @@
 
 Требование владельца: нижней строки «Убунту подключён · очередь пуста · локально 0
 · конфликты 0» нет совсем; состояние показывается одной строкой 14 px в самом
-верху табеля, текст в ней бежит, как на вкладке «Линия». Кнопки «↻» и «Конфликты»
-переехали из низа в шапку табеля. Проверяем на настоящей странице в Chromium
-393×852.
+верху табеля, текст в ней бежит, как на вкладке «Линия».
+
+Жалоба №19 (04.12.2026): кнопок «↻» и «Конфликты» в шапке больше нет. Конфликт
+показывается сам модальным окном с читаемой таблицей различий и кнопкой «Позже».
+Проверяем на настоящей странице в Chromium 393×852.
 """
 import http.server
 import threading
@@ -40,6 +42,27 @@ MOUNT = """async () => {
     refs: {}, users: async () => [], snapshot: () => ({})
   };
   await entry.open(host).catch(() => {});
+}"""
+
+# Настоящий конфликт: модуль табеля получает состояние с одной неразрешённой
+# записью. Кнопки в шапке нет, поэтому окно обязано открыться само.
+CONFLICT = """async () => {
+  const m = await import(new URL('./working-test/tabel-v2/conflict-view.mjs', document.baseURI).href);
+  const now = Date.now();
+  const s = {
+    store: {
+      closed: false,
+      state: {jobs: [{id: 'qa-conflict', key: 'qa-object/day:1', status: 'conflict',
+        before: {data: {note: 'до правок'}},
+        remote: {data: {note: 'версия сервера'}, authorName: 'Сервер', time: now - 1000},
+        data: {note: 'моя версия'}, author: {name: 'Я'}, time: now}]},
+      get: () => ({data: {}}),
+      listeners: new Set(),
+    },
+    host: {data: () => ({objects: [{id: 'qa-object', name: 'Объект QA'}]})},
+    root: document.querySelector('.tn-app'),
+  };
+  window.__qaConflictUI = m.autoConflicts(s);
 }"""
 
 # Длинная проблема — ровно та, что владелец видел на пол-экрана. Теперь она
@@ -84,16 +107,31 @@ def main():
         assert footer is None, f'нижняя панель осталась: {footer!r}'
         print('OK   нижней строки состояния нет')
 
-        # 2. Кнопки «↻» и «Конфликты» теперь в шапке.
+        # 2. Кнопок «↻» и «Конфликты» в шапке больше нет (жалоба №19).
         header = page.evaluate("""() => {
           const h = document.querySelector('.tn-app > .tn-header');
           if (!h) return null;
           return {sync: !!h.querySelector('[data-action="sync"]'),
                   conflicts: !!h.querySelector('[data-action="conflicts"]')};
         }""")
-        assert header and header['sync'], 'в шапке нет кнопки синхронизации'
-        assert header['conflicts'], 'в шапке нет кнопки «Конфликты»'
-        print('OK   кнопки «↻» и «Конфликты» в шапке табеля')
+        assert header is not None, 'в табеле нет шапки'
+        assert not header['sync'], 'в шапке осталась кнопка синхронизации'
+        assert not header['conflicts'], 'в шапке осталась кнопка «Конфликты»'
+        print('OK   в шапке нет кнопок «↻» и «Конфликты»')
+
+        # 2б. Конфликт показывается сам: читаемая таблица различий и «Позже».
+        page.evaluate(CONFLICT)
+        page.wait_for_selector('dialog.tn-conflict-dialog[open]', timeout=5000)
+        text = page.evaluate("() => document.querySelector('dialog.tn-conflict-dialog[open]').innerText")
+        assert 'Примечание' in text, f'в окне нет различий: {text[:200]!r}'
+        assert 'версия сервера' in text and 'моя версия' in text, f'окно не показывает обе версии: {text[:200]!r}'
+        defer = page.evaluate("() => document.querySelector('dialog.tn-conflict-dialog[open] footer [data-action=close]').textContent.trim()")
+        assert defer == 'Позже', f'кнопка отложить называется {defer!r}'
+        page.screenshot(path=str(SHOTS / 'tabel-conflict-auto.png'))
+        page.locator('dialog.tn-conflict-dialog[open] footer [data-action=close]').click()
+        page.wait_for_selector('dialog.tn-conflict-dialog', state='detached', timeout=5000)
+        page.evaluate("() => window.__qaConflictUI?.dispose()")
+        print('OK   конфликт открывается сам, различия читаются, «Позже» откладывает')
 
         # 3. При порядке строки нет и места она не занимает.
         clean = page.evaluate("() => { const a = document.querySelector('.tn-app [data-status]');"
