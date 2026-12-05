@@ -283,6 +283,33 @@ def main():
         print(f'OK   кнопка 🐞 открывает маленькое окно {round(dialog_box["width"])}×'
               f'{round(dialog_box["height"])}: одна строка, чекбокс, «Закрыть» сверху')
 
+        # 1.0. Скриншот жалобы (№54, 05.12.2026). На экране «Линия» есть
+        # современные цвета (color-mix: вкладки смены, список людей), а
+        # html2canvas внутри html2pdf их не разбирает и бросает весь снимок.
+        # Проверяем именно такой экран: элемент с color-mix добавлен нарочно,
+        # иначе проверка проходила бы на пустой странице и ничего не ловила.
+        page.evaluate("""() => {
+          const probe = document.createElement('div');
+          probe.id = 'shot-color-probe';
+          probe.textContent = 'вкладка смены';
+          probe.style.cssText = 'width:140px;height:40px;padding:4px;' +
+            'background:color-mix(in srgb, #123456 22%, #ffffff);' +
+            'box-shadow:0 0 0 2px color-mix(in srgb, #ff0000 20%, transparent)';
+          document.getElementById('tab-line').appendChild(probe);
+        }""")
+        page.click('[data-bug-shot]')
+        page.wait_for_function("() => { const n = document.querySelector('[data-bug-shot-note]');"
+                               " return n && n.textContent.trim() === 'снимок экрана'; }", timeout=30000)
+        shot_src = page.evaluate("() => { const i = document.querySelector('[data-bug-shot-img]');"
+                                 " return i ? String(i.getAttribute('src') || '') : ''; }")
+        assert shot_src.startswith('data:image/jpeg;base64,'), \
+            'снимок не получен: ' + shot_src[:80]
+        assert len(shot_src) > 1000, 'снимок подозрительно пустой: ' + str(len(shot_src))
+        preview = page.locator('[data-bug-shot-preview]')
+        assert preview.is_visible(), 'предпросмотр снимка не показан'
+        page.screenshot(path=str(SHOTS / 'bug-report-shot.png'))
+        print(f'OK   скриншот жалобы на экране с color-mix: {len(shot_src)} символов, предпросмотр виден')
+
         # 1.1. Окно двигается за заголовок — чтобы, пока говоришь, видеть экран.
         head = page.locator('.bug-report-head').bounding_box()
         page.mouse.move(head['x'] + 40, head['y'] + head['height'] / 2)

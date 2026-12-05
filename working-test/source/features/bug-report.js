@@ -260,12 +260,97 @@
     return /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
   }
 
+  // html2canvas внутри html2pdf не знает современных функций цвета: Chrome
+  // отдаёт вычисленное значение color-mix() строкой color(srgb …), а разборщик
+  // падает с «Attempting to parse an unsupported color function "color"». На
+  // экране «Линия» такие цвета есть у вкладок смены и списка людей, поэтому
+  // снимок не получался вовсе (жалоба №54, 05.12.2026). Переводим такие
+  // значения в привычный rgb()/rgba() в копии страницы — живой экран не трогаем.
+  const SHOT_COLOR_PROPS = [
+    'color', 'background-color', 'background-image',
+    'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+    'outline-color', 'text-decoration-color', 'box-shadow', 'caret-color',
+    'fill', 'stroke', '-webkit-text-stroke-color'
+  ];
+
+  function shotColorNumber(raw) {
+    const text = String(raw).trim();
+    if (!text) return NaN;
+    if (text.endsWith('%')) return parseFloat(text) / 100;
+    return parseFloat(text);
+  }
+
+  // Линейный sRGB в обычный: цвет(color-mix()) браузер считает в sRGB, но
+  // color(srgb-linear …) встречается в чужих стилях — пусть будет верно.
+  function shotColorChannel(space, value) {
+    const key = String(space || '').toLowerCase();
+    if (key === 'srgb-linear') {
+      return value <= 0.0031308 ? 12.92 * value : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+    }
+    // srgb и display-p3: считаем как sRGB. Лучше чуть иной оттенок, чем
+    // отсутствующий снимок.
+    return value;
+  }
+
+  function shotCssColors(value) {
+    if (typeof value !== 'string' || value.indexOf('color(') < 0) return value;
+    return value.replace(/color\(\s*([a-z0-9-]+)\s+([^)]*)\)/gi, function (whole, space, body) {
+      const chunks = String(body).split('/');
+      const channels = chunks[0].trim().split(/\s+/).map(shotColorNumber);
+      if (channels.length < 3 || channels.slice(0, 3).some(n => !Number.isFinite(n))) return whole;
+      const alphaRaw = chunks[1] !== undefined ? shotColorNumber(chunks[1]) : 1;
+      const alpha = Number.isFinite(alphaRaw) ? Math.min(1, Math.max(0, alphaRaw)) : 1;
+      const rgb = channels.slice(0, 3).map(v => {
+        const channel = shotColorChannel(space, Math.min(1, Math.max(0, v)));
+        return Math.round(Math.min(1, Math.max(0, channel)) * 255);
+      });
+      if (alpha >= 1) return 'rgb(' + rgb.join(', ') + ')';
+      return 'rgba(' + rgb.join(', ') + ', ' + Math.round(alpha * 1000) / 1000 + ')';
+    });
+  }
+
+  // Проходим по копии страницы и подставляем переведённые цвета в те свойства,
+  // которые читает html2canvas. Только там, где цвет действительно современный:
+  // обычные rgb()/hex не трогаем, чтобы не менять вид снимка зря.
+  function shotFixColors(doc) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return;
+    const view = doc.defaultView;
+    if (!view || typeof view.getComputedStyle !== 'function') return;
+    let nodes = [];
+    try { nodes = Array.prototype.slice.call(doc.querySelectorAll('*')); } catch (error) { return; }
+    for (const node of nodes) {
+      const style = node && node.style;
+      if (!style || typeof style.setProperty !== 'function') continue;
+      const computed = view.getComputedStyle(node);
+      if (!computed || typeof computed.getPropertyValue !== 'function') continue;
+      for (const prop of SHOT_COLOR_PROPS) {
+        const current = computed.getPropertyValue(prop);
+        if (!current || current.indexOf('color(') < 0) continue;
+        try { style.setProperty(prop, shotCssColors(current), 'important'); } catch (error) { /* пусть html2canvas пробует сам */ }
+      }
+    }
+  }
+
+  // Причина сбоя словами: английская ошибка библиотеки человеку ничего не
+  // говорит, а «недоступен» скрывает настоящую причину от разбора жалобы.
+  function shotFailReason(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return 'причина неизвестна';
+    if (/unsupported color function/i.test(text)) return 'на экране современный цвет, который снимок пока не понимает';
+    return text.slice(0, 160);
+  }
+
   // Снимок экрана через html2pdf: он уже загружен в оболочке и умеет отрисовать
   // страницу в canvas. Окно жалобы на время снимка прячем — владелец просил
   // «скриншот текущего экрана без открытого окна».
+  let shotReason = '';
   async function captureCanvas() {
+    shotReason = '';
     const factory = root.html2pdf;
-    if (typeof factory !== 'function') return null;
+    if (typeof factory !== 'function') {
+      shotReason = 'средство снимка не загрузилось';
+      return null;
+    }
     const width = Math.max(1, Number(root.innerWidth) || 360);
     const height = Math.max(1, Number(root.innerHeight) || 640);
     // Снимок — то, что человек видит сейчас. Если страница прокручена,
@@ -299,6 +384,9 @@
             const style = doc.createElement('style');
             style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important}';
             (doc.head || doc.documentElement).appendChild(style);
+            // Современные цвета (color-mix → color(srgb …)) переводим в rgb(),
+            // иначе html2canvas бросает разбор всего снимка (жалоба №54).
+            shotFixColors(doc);
           }
         }
       }).from(document.body).toContainer().then(function () {
@@ -324,8 +412,13 @@
         }
       });
       const canvas = await worker.toCanvas().get('canvas');
-      return canvas && canvas.width ? canvas : null;
+      if (canvas && canvas.width) return canvas;
+      shotReason = 'страница не отрисовалась в картинку';
+      return null;
     } catch (error) {
+      // Ошибку не глотаем молча: без неё в жалобе остаётся только
+      // «недоступен», и причину приходится угадывать (жалоба №54).
+      shotReason = String((error && error.message) || error || '');
       return null;
     } finally {
       if (dialog) dialog.style.visibility = previous;
@@ -489,7 +582,7 @@
     buttons.forEach(node => { node.disabled = true; });
     try {
       const base = await captureCanvas();
-      if (!base) { fail('Скриншот на этом устройстве недоступен'); return; }
+      if (!base) { fail('Скриншот не получился: ' + shotFailReason(shotReason)); return; }
       const dataUrl = mark ? await annotate(base) : shotFromCanvas(base);
       if (!dataUrl) { fail('Не удалось подготовить скриншот'); return; }
       setShot(dataUrl, mark ? 'обведено вручную' : 'снимок экрана');
@@ -1246,6 +1339,9 @@
     sentText: sentText,
     // Скриншот жалобы (№47): проверка картинки и ограничение размера.
     shotAllowed: shotAllowed,
+    // Жалоба №54: перевод современных цветов и честная причина сбоя снимка.
+    shotCssColors: shotCssColors,
+    shotFailReason: shotFailReason,
     // Автоловля (часть 1) и бейдж (часть 4): по ним проверяются ограничители —
     // дедупликация по отпечатку, лимит за сессию и число на кнопке.
     autoReport: autoReport,
