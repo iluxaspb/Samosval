@@ -3,8 +3,8 @@
 
 Что проверяется на настоящем Chromium в мобильном виде 393×852:
 
-  interaction-target-size       — галочка «сразу выпустить» и кнопка запуска не меньше 44 px
-  interaction-keyboard-operable — галочка и кнопка доступны с клавиатуры
+  interaction-target-size       — кнопка запуска не меньше 44 px
+  interaction-keyboard-operable — запуск доступен с клавиатуры
   states-no-empty-state         — блок скрыт, пока сервер не ответил
   states-paused                 — на паузе блок прямо говорит «сначала Play», кнопка выключена
   states-running                — во время работы вторая пачка встаёт в очередь
@@ -13,7 +13,9 @@
 
 Сеть подменена: настоящий сервер и база не нужны. Запросы запуска и отмены
 перехватываются, тело проверяется — админка обязана отправить ровно
-`{"release": true|false}`.
+`{"release": false}`: галочки выпуска в блоке больше нет (жалоба №75,
+05.12.2026), выпуск — отдельным решением владельца. Ход работы показывается
+таймлайном последних событий (жалоба №77).
 """
 import http.server
 import json
@@ -55,7 +57,7 @@ RUN_PAUSED = {'ready': 3, 'paused': True, 'active': None, 'last': None}
 # следующей — кнопка предлагает очередь, а не выключена.
 RUN_QUEUE_READY = {
     'ready': 4, 'paused': False,
-    'active': {'runId': 'run_1', 'status': 'running', 'release': True, 'count': 3,
+    'active': {'runId': 'run_1', 'status': 'running', 'count': 3,
                'requestedBy': 'debug_admin', 'sessionId': 'ses_1', 'note': 'в работе 3',
                'createdAt': 1796159000000, 'startedAt': 1796159100000, 'finishedAt': None},
     'next': None,
@@ -64,7 +66,7 @@ RUN_QUEUE_READY = {
 
 RUN_WORKING = {
     'ready': 0, 'paused': False,
-    'active': {'runId': 'run_1', 'status': 'running', 'release': True, 'count': 3,
+    'active': {'runId': 'run_1', 'status': 'running', 'count': 3,
                'requestedBy': 'debug_admin', 'sessionId': 'ses_1', 'note': 'в работе 3',
                'createdAt': 1796159000000, 'startedAt': 1796159100000, 'finishedAt': None},
     'last': None,
@@ -174,7 +176,7 @@ def main():
             if '/api/v1/bugs/run/cancel' in request.url and request.method == 'POST':
                 state['cancels'] += 1
                 state['run'] = {'ready': 3, 'paused': False, 'active': None,
-                                'last': {'runId': 'run_1', 'status': 'cancelled', 'release': False,
+                                'last': {'runId': 'run_1', 'status': 'cancelled',
                                          'count': 3, 'requestedBy': 'debug_admin',
                                          'sessionId': None, 'note': 'снята владельцем',
                                          'createdAt': 1796159000000, 'startedAt': None,
@@ -206,6 +208,11 @@ def main():
             if '/api/v1/bugs/run' in request.url and request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(state['run']))
+            if '/api/v1/bugs/events' in request.url:
+                # Жалоба №77: таймлайн берёт последние события. В этом тесте
+                # событий нет — проверяем пустое состояние «Пока событий нет».
+                return route.fulfill(status=200, content_type='application/json',
+                                     body=json.dumps({'events': []}))
             if '/api/v1/bugs/quarantine' in request.url:
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps({'counts': {'quarantined': 0}, 'items': []}))
@@ -234,50 +241,46 @@ def main():
             page.wait_for_selector('[data-bug-pack]', timeout=8000)
             page.wait_for_timeout(250)
 
-        # 1. Блок запуска: число готовых, галочка снята, кнопка активна.
+        # 1. Блок запуска: число готовых, таймлайн хода работы, кнопка активна.
         reload()
         block = page.locator('[data-bug-pack]').first
         text = block.inner_text()
         assert 'Готовы к работе: 3' in text, 'нет числа готовых: ' + text
-        assert 'Сразу выпустить в тестовую версию' in text, 'нет галочки выпуска: ' + text
-        assert page.locator('[data-bug-pack-release]').is_checked() is False, \
-            'галочка выпуска должна быть снята по умолчанию'
+        # Жалоба №75: галочки выпуска в блоке нет.
+        assert 'Сразу выпустить' not in text, 'галочка выпуска вернулась: ' + text
+        assert page.locator('[data-bug-pack-release]').count() == 0, 'галочки выпуска нет в разметке'
+        # Жалоба №77: вместо бегущей строки — таймлайн событий.
+        assert page.locator('.bug-pack__timeline').count() == 1, 'нет таймлайна «Ход работы»'
+        assert 'Ход работы' in text, 'нет заголовка таймлайна: ' + text
+        assert page.locator('.bug-pack__live').count() == 0, 'бегущая строка вернулась'
         assert page.locator('[data-bug-pack-start]').is_enabled(), 'кнопка запуска выключена без причины'
         assert '· 3' in page.locator('[data-bug-pack-start]').inner_text(), 'на кнопке нет числа жалоб'
         block.screenshot(path=str(EVIDENCE / 'pack-idle.png'))
-        print('OK   блок: «Готовы к работе: 3», галочка снята, кнопка активна')
+        print('OK   блок: «Готовы к работе: 3», таймлайн «Ход работы», галочки выпуска нет')
 
-        # 2. interaction-target-size: галочка и кнопка — цели не меньше 44 px.
-        targets = page.evaluate(TARGET_SIZE, '.bug-pack__release, [data-bug-pack-start]')
+        # 2. interaction-target-size: кнопка запуска — цель не меньше 44 px.
+        targets = page.evaluate(TARGET_SIZE, '[data-bug-pack-start]')
         (EVIDENCE / 'target-size.json').write_text(
             json.dumps(targets, ensure_ascii=False, indent=2), encoding='utf8')
-        assert len(targets) >= 2, 'не найдены цель галочки и кнопки: ' + str(targets)
+        assert targets, 'не найдена кнопка запуска: ' + str(targets)
         for t in targets:
             assert t['h'] >= 44, 'interaction-target-size: высота %d px < 44: %s' % (t['h'], t['text'])
             assert t['effective44'], 'interaction-target-size: цель нажатия уже 44 px: ' + t['text']
-        print('OK   interaction-target-size: галочка и кнопка %s px, вся площадь нажимается'
+        print('OK   interaction-target-size: кнопка %s px, вся площадь нажимается'
               % sorted({t['h'] for t in targets}))
 
-        # 3. interaction-keyboard-operable: галочка переключается пробелом.
-        page.locator('[data-bug-pack-release]').focus()
-        page.keyboard.press('Space')
-        page.wait_for_timeout(150)
-        assert page.locator('[data-bug-pack-release]').is_checked(), \
-            'interaction-keyboard-operable: пробел не включил галочку'
-        print('OK   interaction-keyboard-operable: галочка включается пробелом')
-
-        # 4. Запуск: тело запроса ровно {"release": true}, кнопка гаснет, виден статус.
-        page.click('[data-bug-pack-start]')
+        # 3-4. interaction-keyboard-operable и запуск: Enter на кнопке ставит
+        # заявку, тело запроса ровно {"release": false}, кнопка гаснет.
+        page.locator('[data-bug-pack-start]').focus()
+        page.keyboard.press('Enter')
         page.wait_for_function("() => document.querySelector('[data-bug-pack]')"
                                ".innerText.includes('Ждёт запуска: 3')", timeout=8000)
-        assert state['posts'] == [{'release': True}], \
+        assert state['posts'] == [{'release': False}], \
             'админка отправила не то тело: ' + json.dumps(state['posts'], ensure_ascii=False)
         assert not page.locator('[data-bug-pack-start]').is_enabled(), \
             'после заявки кнопка запуска должна быть выключена'
-        assert page.locator('[data-bug-pack-release]').is_disabled(), \
-            'после заявки галочка выпуска должна быть недоступна'
         page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'pack-queued.png'))
-        print('OK   запуск: тело {"release": true}, «Ждёт запуска: 3», повтор выключен')
+        print('OK   запуск с клавиатуры: тело {"release": false}, «Ждёт запуска: 3», повтор выключен')
 
         # 5. Отмена заявки до старта: кнопка «Отменить» и понятный итог.
         page.click('[data-bug-pack-cancel]')
@@ -317,11 +320,8 @@ def main():
         start = page.locator('[data-bug-pack-start]')
         assert start.is_enabled(), 'пока есть готовые жалобы, кнопка должна ставить очередь'
         assert 'В очередь · 4' in start.inner_text(), 'кнопка не предлагает очередь: ' + start.inner_text()
-        # Галочка показывает выбор следующей пачки: её можно снять.
-        assert page.locator('[data-bug-pack-release]').is_checked(), \
-            'галочка показывает выбор идущей пачки'
-        page.locator('[data-bug-pack-release]').click()
-        assert not page.locator('[data-bug-pack-release]').is_checked(), 'галочка не снялась'
+        # Жалоба №75: очередь тоже ставится только в работу, без выпуска.
+        assert page.locator('[data-bug-pack-release]').count() == 0, 'галочки выпуска нет'
         posts_before = len(state['posts'])
         start.click()
         page.wait_for_function("() => document.querySelector('[data-bug-pack]')"

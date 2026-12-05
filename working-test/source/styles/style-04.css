@@ -623,10 +623,13 @@
       padding-top: 10px; font-size: 12px; line-height: 1.6;
       color: var(--muted, #94a3b8); white-space: pre-wrap;
     }
-    .error-panel-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-    .error-panel .error-panel-more { flex-shrink: 0; }
+    /* Жалоба №79 (05.12.2026): три кнопки в один ряд и делят ширину поровну —
+       «Подробнее», «Сообщить о проблеме», «Понятно». Раньше они разъезжались
+       по строкам на узком экране. */
+    .error-panel-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: nowrap; }
+    .error-panel-actions .btn { flex: 1 1 0; min-width: 0; }
+    .error-panel-hint { font-size: 11px; line-height: 1.4; color: var(--muted, #94a3b8); }
     .error-panel-tech { font-size: 11px; opacity: .7; margin-top: 6px; word-break: break-all; }
-    .error-panel .error-panel-close { flex-shrink: 0; }
 
     .ru-plate { background: #ffffff; color: #000000; border: 2px solid #1e293b; border-radius: 6px; display: inline-flex; align-items: stretch; font-family: 'Courier New', Courier, monospace, sans-serif; font-weight: 900; box-shadow: inset 0 0 0 1px #000, 0 2px 5px rgba(0,0,0,0.3); overflow: hidden; text-transform: none; vertical-align: middle; margin: 0 2px; transform: scale(0.85); transform-origin: left center; }
     .ru-plate-main { padding: 2px 6px; display: flex; align-items: center; gap: 2px; font-size: 15px; letter-spacing: 1px; }

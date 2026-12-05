@@ -131,8 +131,8 @@ test('окно ошибки шлёт ту же жалобу с kind=error и б�
   assert.match(reportSource, /kind: 'error'/, 'сбой приложения помечается kind=error');
   assert.match(reportSource, /expected: '',/, 'у сбоя пустое ожидание');
   assert.match(reportSource, /root\.sendBugReportFromError = /, 'окно ошибки зовёт отправку по имени');
-  assert.match(lineUi, /error-panel-send/, 'в окне ошибки есть кнопка «Отправить разработчику»');
-  assert.match(lineUi, /Отправить разработчику/);
+  assert.match(lineUi, /error-panel-send/, 'в окне ошибки есть кнопка «Сообщить о проблеме»');
+  assert.match(lineUi, /Сообщить о проблеме/);
   assert.match(lineUi, /window\.sendBugReportFromError\(text\)/, 'нажатие зовёт модуль жалоб');
   assert.match(lineUi, /sendBtn\.hidden = pending \|\| \(!alreadySent && !allowed\)/, 'до результата нет CTA, после — только при праве либо подтверждённой отправке');
 });

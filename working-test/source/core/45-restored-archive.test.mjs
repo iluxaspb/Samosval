@@ -707,3 +707,54 @@ test('корзина: устаревшая запись перечитывает
   assert.equal(calls.refreshed, 1, 'список корзины перечитан с сервера');
   assert.doesNotMatch(errors[0], /api-http-409/);
 });
+
+// Жалоба №74 (05.12.2026): «Удалить навсегда нельзя: у этой смены есть история
+// ревизий». Сервер с 26.11.2026 всегда отклоняет purge записи с живой цепочкой
+// ревизий, а ревизия создаётся при каждом закрытии смены. Кнопка «X» при этом
+// показывалась у всех записей — то есть была мёртвой. Теперь «X» есть только у
+// legacy-записи без цепочки ревизий и только с правом archive_delete, а у
+// серийной записи стоит замок с пояснением.
+function loadTrashRender(permissions, items) {
+  const node = { innerHTML: '' };
+  const sandbox = {
+    console,
+    window: {},
+    document: { getElementById: id => (id === 'trashContainer' ? node : null) },
+    state: { trash: items, archive: [] },
+    hasPermission: name => permissions.includes(name),
+    escapeHtml: value => String(value),
+    objectTitle: (id, name) => name || id
+  };
+  const context = vm.createContext(sandbox);
+  vm.runInContext(readFileSync(here + '10-archive.js', 'utf8'), context, { filename: '10-archive.js' });
+  vm.runInContext('renderTrash()', context);
+  return node.innerHTML;
+}
+
+const seriesTrash = [{
+  id: 'archive_1', revision: 4, archiveId: 'archive_1',
+  shift: { objectId: 'object_1', objectName: 'Невский проспект', date: '23.11.2026' }
+}];
+const legacyTrash = [{
+  id: 'trash_1', revision: 1,
+  shift: { objectId: 'object_1', objectName: 'Невский проспект', date: '23.11.2026' }
+}];
+
+test('корзина №74: у серийной записи нет кнопки удаления, есть замок с пояснением', () => {
+  const html = loadTrashRender(['archive_edit', 'archive_delete'], seriesTrash);
+  assert.doesNotMatch(html, /purgeFromTrash/, 'мёртвой кнопки «X» нет');
+  assert.match(html, /trash-lock/, 'стоит замок');
+  assert.match(html, /история ревизий/, 'замок объясняет причину');
+});
+
+test('корзина №74: у legacy-записи кнопка удаления остаётся', () => {
+  const html = loadTrashRender(['archive_edit', 'archive_delete'], legacyTrash);
+  assert.match(html, /purgeFromTrash\('trash_1'\)/, 'legacy-запись по-прежнему удаляется');
+  assert.doesNotMatch(html, /trash-lock/, 'замка у удаляемой записи нет');
+});
+
+test('корзина №74: без права archive_delete кнопки удаления нет', () => {
+  const html = loadTrashRender(['archive_edit'], legacyTrash);
+  assert.doesNotMatch(html, /purgeFromTrash/, 'права archive_edit мало для удаления');
+  assert.match(html, /trash-lock/, 'вместо кнопки — замок с пояснением');
+});

@@ -259,18 +259,19 @@ test('№50: при «уменьшить движение» пульсация �
 });
 
 // Жалоба №48 (04.12.2026): пока пачка в работе, вторая ставится в очередь и
-// начнётся сама. Кнопка меняется на «В очередь», галочка «выпустить сразу»
-// остаётся доступной, а идущая работа не прерывается.
+// начнётся сама. Кнопка меняется на «В очередь», идущая работа не прерывается.
+// Жалоба №75 (05.12.2026): галочки «выпустить сразу» больше нет — запуск
+// только в работу, выпуск отдельным решением владельца.
 test('№48: пока пачка работает, кнопка ставит следующую в очередь', () => {
   const state = {
-    available: true, ready: 3, paused: false, release: true,
-    active: {runId: 'run_1', status: 'running', count: 2, release: true},
+    available: true, ready: 3, paused: false,
+    active: {runId: 'run_1', status: 'running', count: 2},
     next: null,
   };
   const html = admin.packHtml(state, true, {});
   assert.match(html, /data-bug-pack-start="1"(?![^>]*disabled)/, 'кнопка запуска доступна');
   assert.match(html, /В очередь · 3/, 'подпись честно говорит про очередь');
-  assert.match(html, /Сразу выпустить/, 'галочка выпуска осталась');
+  assert.doesNotMatch(html, /data-bug-pack-release/, 'галочки выпуска нет (жалоба №75)');
   assert.doesNotMatch(html, /data-bug-pack-start="1"[^>]*disabled/, 'кнопка не выключена');
 });
 
@@ -289,13 +290,15 @@ test('№48: очередь уже занята — второй очереди 
 test('№48: следующая заявка приходит с сервера отдельно от идущей', () => {
   const next = admin.packAfterLoad({}, {
     ready: 4, paused: false,
-    active: {runId: 'run_1', status: 'running', count: 2, release: true},
-    next: {runId: 'run_2', status: 'queued', count: 4, release: false},
+    active: {runId: 'run_1', status: 'running', count: 2},
+    next: {runId: 'run_2', status: 'queued', count: 4},
     last: null,
   });
   assert.equal(next.active.runId, 'run_1');
   assert.equal(next.next.runId, 'run_2');
-  assert.equal(next.release, false, 'галочка показывает выбор следующей заявки');
+  // Жалоба №75: выпуск больше не выбирается в блоке пачки, поэтому состояния
+  // release в нём нет вовсе.
+  assert.equal('release' in next, false, 'выбора выпуска в блоке пачки нет');
 });
 
 // Жалоба №50 (04.12.2026): «Прошлые версии» внизу сводки. Кнопка только у

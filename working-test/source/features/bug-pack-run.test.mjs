@@ -45,13 +45,16 @@ test('блок показывает число готовых и кнопку с
   assert.match(html, /data-bug-pack-start="1"/);
 });
 
-test('галочка «сразу выпустить» по умолчанию снята', () => {
+// Жалоба №75 (05.12.2026): «Хочу убрать из настроек чекбокс, который сразу
+// выпускает тестовую версию… Нажата — значит, всегда выпускается». Галочка
+// жила в памяти на весь сеанс и не снималась, пока идёт работа. Теперь её нет:
+// запуск работы всегда без выпуска, выпуск — отдельное действие по жалобе.
+test('№75: галочки «сразу выпустить» больше нет', () => {
   const html = admin.packHtml(state(), true);
-  assert.match(html, /data-bug-pack-release="1"/);
-  assert.doesNotMatch(html, /data-bug-pack-release="1" checked/);
-  assert.match(html, /Сразу выпустить в тестовую версию/);
-  // Включённая галочка видна.
-  assert.match(admin.packHtml(state({ release: true }), true), /data-bug-pack-release="1" checked/);
+  assert.doesNotMatch(html, /data-bug-pack-release/, 'галочки выпуска нет');
+  assert.doesNotMatch(html, /Сразу выпустить/, 'подписи галочки нет');
+  assert.doesNotMatch(admin.packHtml(state({ release: true }), true), /data-bug-pack-release/,
+    'даже из старого состояния галочка не возвращается');
 });
 
 test('кнопка выключена без готовых жалоб, на паузе и во время работы', () => {
@@ -82,23 +85,20 @@ test('подпись состояния: работа, ожидание, про�
   assert.equal(admin.packStatusText(state()), '');
 });
 
-test('packAfterLoad: число и заявка из ответа, галочка не сбрасывается зря', () => {
-  const next = admin.packAfterLoad({ release: true }, { ready: 2, paused: true, active: null, last: null });
+// Жалоба №75: состояния галочки выпуска больше нет — выбор не может
+// «залипнуть» между запусками. Проверяем только данные ответа сервера.
+test('packAfterLoad: число и заявка из ответа', () => {
+  const next = admin.packAfterLoad({}, { ready: 2, paused: true, active: null, last: null });
   assert.equal(next.available, true);
   assert.equal(next.ready, 2);
   assert.equal(next.paused, true);
-  assert.equal(next.release, true, 'галочка остаётся, пока заявка не начиналась');
-  // Заявка идёт: галочка показывает выбор, сделанный при запуске.
-  const running = admin.packAfterLoad({ release: false }, {
+  assert.equal('release' in next, false, 'галочки выпуска в состоянии нет');
+  const running = admin.packAfterLoad({}, {
     ready: 0, paused: false, last: null,
     active: { runId: 'run_1', status: 'running', release: true, count: 2 }
   });
-  assert.equal(running.release, true);
-  // Заявка закрылась: следующая пачка снова безопасная, без публикации.
-  const closed = admin.packAfterLoad({ release: true, active: { runId: 'run_1' } }, {
-    ready: 1, paused: false, active: null, last: { runId: 'run_1', status: 'done' }
-  });
-  assert.equal(closed.release, false);
+  assert.equal(running.active.runId, 'run_1');
+  assert.equal('release' in running, false, 'состояние галочки не возвращается');
 });
 
 test('packAfterLoad: старый сервер без маршрута не ломает админку', () => {
@@ -114,22 +114,24 @@ test('стили блока: пальцем нажимается, тёмная �
   assert.match(css, /\.bug-pack\s*\{[^}]*var\(--card\)/);
 });
 
-// Жалоба №29 (04.12.2026): «Остановить» — квадратик play/пауза, а «Ход работы»
-// стоит рядом с запуском. Все три управления — одна строка, а состояние службы
-// живёт в том же блоке: иначе владелец видел их в трёх разных местах.
-test('блок запуска: запуск, ход работы и квадратик паузы в одной строке', () => {
+// Жалоба №29 (04.12.2026): «Остановить» — квадратик play/пауза рядом с запуском.
+// Жалоба №77 (05.12.2026): кнопки «Ход работы» в блоке больше нет — её место
+// занял таймлайн событий. В ряду остаются запуск и квадратик паузы, состояние
+// службы — в том же блоке.
+test('блок запуска: запуск и квадратик паузы в одной строке, «Ход работы» — таймлайном', () => {
   const html = admin.packHtml(state(), true,
-    { service: { available: true, paused: false, pending: false } });
+    { service: { available: true, paused: false, pending: false },
+      live: [{ at: Date.now(), title: 'Шаг: правка', stage: 'edit' }] });
   const row = html.slice(html.indexOf('bug-pack__actions'));
   assert.match(row, /data-bug-pack-start="1"/, 'первая — запуск работы');
-  assert.match(row, /data-bug-events-open="1"/, 'вторая — ход работы');
-  assert.match(row, /data-bug-service-pause="1"/, 'третья — квадратик паузы');
-  assert.ok(row.indexOf('data-bug-pack-start') < row.indexOf('data-bug-events-open'),
-    'порядок: запуск, ход работы, пауза');
-  assert.ok(row.indexOf('data-bug-events-open') < row.indexOf('data-bug-service-pause'),
-    'пауза последняя');
+  assert.doesNotMatch(row, /data-bug-events-open="1"/, 'кнопки «Ход работы» в ряду нет');
+  assert.doesNotMatch(row, /bug-pack__events/, 'старой кнопки-действия в ряду нет');
+  assert.match(row, /data-bug-service-pause="1"/, 'рядом — квадратик паузы');
+  assert.ok(row.indexOf('data-bug-pack-start') < row.indexOf('data-bug-service-pause'),
+    'порядок: запуск, пауза');
   assert.match(row, /▶ Запустить работу/, 'подпись запуска по-русски');
   assert.match(html, /Служба жалоб работает/, 'состояние службы в том же блоке');
+  assert.match(html, /bug-pack__timeline/, 'ход работы показан таймлайном');
 });
 
 test('квадратик паузы: на паузе становится Play, без данных службы не рисуется', () => {
@@ -155,6 +157,9 @@ test('переключатель режима: 2.0 активен, рядом ч
   assert.match(html, /data-bug-mode-set="1.0"/);
   assert.match(html, /data-bug-cap-set/);
   assert.match(html, /data-bug-autostart-set/);
+  // Жалоба №75: автозапуск больше не обещает выпуск — только запуск в работу.
+  assert.match(html, /автозапуск от/);
+  assert.doesNotMatch(html, /автозапуск и выпуск/, 'автозапуск не выпускает тестовую версию');
   assert.match(html, /<option value="4" selected>4<\/option>/, 'кап из ответа сервера');
   assert.match(html, /<option value="5" selected>5<\/option>/, 'порог автозапуска из ответа сервера');
   assert.match(html, /class="bug-pack__mode-btn is-active"[^>]*data-bug-mode-set="2.0"/);

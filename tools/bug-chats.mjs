@@ -1,34 +1,47 @@
-// Постоянные чаты разбора жалоб (решение владельца 05.12.2026).
+// Постоянные чаты разбора жалоб (решение владельца 05.12.2026, уточнено
+// жалобой №78).
 //
 // Было: на каждую жалобу создавался новый чат «Разбор жалобы №N», а он ещё
 // поднимал субагента отдельным чатом. За день в списке сессий появлялись
 // десятки «Разбор жалобы №68» и безымянных explore-чатов.
 //
-// Стало: пять постоянных чатов, у каждого агента свой. Чат создаётся один раз,
-// его id хранится в базе (таблица bug_chat_sessions, миграция 062) и дальше
-// просто продолжается новым заданием.
+// Стало (жалоба №78): пять постоянных чатов авторазбора, у каждого агент
+// `plan`. Каждый чат делает разбор жалобы ЦЕЛИКОМ — находит причину, проверяет
+// по коду и выдаёт итог. Двухступенчатой схемы «помощник explore → бригадир
+// plan» больше нет: она удваивала число чатов и время разбора.
 //
-//   analysis-chief    «Разбор номер один»                  plan    — бригадир:
-//                     проверяет причину по коду и выдаёт итог;
-//   analysis-helper-1 «Агент по разбору номер один»         explore — ищет причину;
-//   analysis-helper-2 «Агент по разбору номер два»          explore — ищет причину;
-//   pack-helper-1     «Агент по разбору жалоб номер один»   explore — пачка;
-//   pack-helper-2     «Агент по разбору жалоб номер два»    explore — пачка.
+//   analysis-1 «Разбор номер один»   plan — разбор целиком;
+//   analysis-2 «Разбор номер два»    plan — разбор целиком;
+//   analysis-3 «Разбор номер три»    plan — разбор целиком;
+//   analysis-4 «Разбор номер четыре» plan — разбор целиком;
+//   analysis-5 «Разбор номер пять»   plan — разбор целиком;
+//   pack-helper-1 «Агент по разбору жалоб номер один» explore — пачка;
+//   pack-helper-2 «Агент по разбору жалоб номер два»  explore — пачка.
+//
+// Чат создаётся один раз, его id хранится в базе (таблица bug_chat_sessions,
+// миграция 062) и дальше просто продолжается новым заданием.
 //
 // Модуль без сети по умолчанию: клиент OpenCode подставляется параметром, как
 // в ensureWorkSession (tools/bug-pack.mjs), поэтому правила проверяются тестами
 // без настоящей службы.
 
 export const ANALYSIS_CHATS = Object.freeze([
-  {key: 'analysis-chief', title: 'Разбор номер один', agent: 'plan'},
-  {key: 'analysis-helper-1', title: 'Агент по разбору номер один', agent: 'explore'},
-  {key: 'analysis-helper-2', title: 'Агент по разбору номер два', agent: 'explore'},
+  {key: 'analysis-1', title: 'Разбор номер один', agent: 'plan'},
+  {key: 'analysis-2', title: 'Разбор номер два', agent: 'plan'},
+  {key: 'analysis-3', title: 'Разбор номер три', agent: 'plan'},
+  {key: 'analysis-4', title: 'Разбор номер четыре', agent: 'plan'},
+  {key: 'analysis-5', title: 'Разбор номер пять', agent: 'plan'},
   {key: 'pack-helper-1', title: 'Агент по разбору жалоб номер один', agent: 'explore'},
   {key: 'pack-helper-2', title: 'Агент по разбору жалоб номер два', agent: 'explore'},
 ]);
 
-export const CHIEF_KEY = 'analysis-chief';
-export const HELPER_KEYS = Object.freeze(['analysis-helper-1', 'analysis-helper-2']);
+// Слоты авторазбора: пять постоянных чатов агента plan.
+export const ANALYSIS_KEYS = Object.freeze([
+  'analysis-1', 'analysis-2', 'analysis-3', 'analysis-4', 'analysis-5',
+]);
+// Сколько разборов идёт одновременно, если настройка не задана (жалоба №78).
+export const ANALYSIS_SLOTS = ANALYSIS_KEYS.length;
+// Помощники пачки: по-прежнему explore, каждый ищет причину по своей части.
 export const PACK_HELPER_KEYS = Object.freeze(['pack-helper-1', 'pack-helper-2']);
 
 export function chatByKey(key) {
@@ -92,7 +105,7 @@ export async function ensureChat(pool, workspace, key, {api = null, create = nul
   return sessionId;
 }
 
-// Все пять чатов одним вызовом: {key: sessionId}.
+// Все постоянные чаты одним вызовом: {key: sessionId}.
 export async function ensureAllChats(pool, workspace, options = {}) {
   const out = {};
   for (const chat of ANALYSIS_CHATS) out[chat.key] = await ensureChat(pool, workspace, chat.key, options);

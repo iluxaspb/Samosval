@@ -130,11 +130,11 @@
     reasonOpen: false, reason: '', reasonError: ''
   };
   // Ручной запуск пачки (решение владельца 04.12.2026). `ready` — сколько
-  // проверенных жалоб уйдёт в работу, `active` — текущая заявка, `release` —
-  // галочка «сразу выпустить» (по умолчанию снята).
+  // проверенных жалоб уйдёт в работу, `active` — текущая заявка. Галочки
+  // «сразу выпустить» нет (жалоба №75): выпуск — отдельное действие.
   let pack = {
     available: false, ready: 0, paused: false, active: null, next: null, last: null,
-    release: false, pending: false, error: ''
+    pending: false, error: ''
   };
   // Откат тестовой версии (жалоба №50, 04.12.2026). Кнопка «Прошлые версии»
   // стоит внизу сводки; `active` — идущий откат, `last` — прошлый.
@@ -702,7 +702,7 @@
       (isV2
         ? '<label class="bug-pack__opt">задач одновременно <select data-bug-cap-set' +
           (s.pending ? ' disabled' : '') + '>' + capOptions + '</select></label>' +
-          '<label class="bug-pack__opt">автозапуск и выпуск от <select data-bug-autostart-set' +
+          '<label class="bug-pack__opt" title="Когда готовых жалоб наберётся столько, служба сама поставит их в работу. Выпуск — только вручную по жалобе">автозапуск от <select data-bug-autostart-set' +
           (s.pending ? ' disabled' : '') + '>' + autoOptions + '</select></label>'
         : '') +
       '<label class="bug-pack__analysis"><input type="checkbox" data-bug-autoanalysis-set="1"' +
@@ -871,15 +871,14 @@
       (Array.isArray(opts.live) ? packLiveHtml(opts.live) : '') +
       (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
       (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
-      '<label class="bug-pack__release"><input type="checkbox" data-bug-pack-release="1"' +
-      (s.release ? ' checked' : '') + (busy ? ' disabled' : '') + '> ' +
-      'Сразу выпустить в тестовую версию</label>' +
+      // Жалоба №75 (05.12.2026): галочки «сразу выпустить» больше нет. Она
+      // жила в памяти на весь сеанс и не снималась, пока идёт работа, — одно
+      // нажатие включало публикацию навсегда. Выпуск остаётся отдельным
+      // действием «Выпустить» по конкретной жалобе.
       '<div class="bug-pack__actions">' +
       '<button type="button" class="btn btn-primary btn-small bug-pack__run" data-bug-pack-start="1"' +
       (canStart || canQueue ? '' : ' disabled') + '>' +
       (canQueue ? '⏳ В очередь' : '▶ Запустить работу') + (ready ? ' · ' + ready : '') + '</button>' +
-      (opts.events === false ? ''
-        : '<button type="button" class="btn btn-secondary btn-small bug-pack__events" data-bug-events-open="1">Ход работы</button>') +
       (svc ? serviceIconButton(svc) : '') +
       (next || (active && active.status === 'queued')
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
@@ -908,15 +907,13 @@
     if (!count || (pack.active && !running) || (running && next)) return;
     const word = reportsWord(count);
     const ok = await ask(running
-      ? 'Поставить в очередь ' + count + ' ' + word + '? Они начнутся сами, когда текущая пачка выпустится.'
-      : pack.release
-        ? 'Запустить ' + count + ' ' + word + ' в работу? После зелёных проверок исправления сразу выйдут в тестовую версию.'
-        : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
+      ? 'Поставить в очередь ' + count + ' ' + word + '? Они начнутся сами, когда текущая пачка закончится.'
+      : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
     if (!ok) return;
     pack.pending = true;
     paint();
     try {
-      const payload = await api('POST', '/api/v1/bugs/run', { release: pack.release === true });
+      const payload = await api('POST', '/api/v1/bugs/run', { release: false });
       if (payload && payload.run) {
         pack = payload.queued
           ? Object.assign({}, pack, { next: payload.run, error: '' })
@@ -1380,10 +1377,12 @@
   }
 
   // Последние события ленты «Ход работы». Отдельный запрос, потому что лента
-  // живёт своим маршрутом; сбой не должен ломать список жалоб.
+  // живёт своим маршрутом; сбой не должен ломать список жалоб. Жалоба №77
+  // (05.12.2026): берём 20 событий — таймлайн показывает 5–8, а запас нужен,
+  // чтобы повторы одного шага не вытеснили более ранние разные события.
   async function loadEvents() {
     try {
-      const payload = await api('GET', '/api/v1/bugs/events?limit=5');
+      const payload = await api('GET', '/api/v1/bugs/events?limit=20');
       return Array.isArray(payload && payload.events) ? payload.events : [];
     } catch (error) {
       return [];
@@ -1408,7 +1407,6 @@
       active,
       next,
       last: source.last && typeof source.last === 'object' ? source.last : null,
-      release: shown ? shown.release === true : (wasActive ? false : before.release === true),
       error: ''
     });
   }
@@ -2626,15 +2624,56 @@
       : 'Пока событий нет';
   }
 
-  // Строка «Ход работы сейчас» в верхнем блоке запуска. Внутренняя обёртка
-  // нужна бегущей строке: при нехватке места она сдвигается, а не ломает
-  // высоту блока.
+  // «Ход работы» в верхнем блоке запуска (жалоба №77, 05.12.2026). Раньше это
+  // была бегущая строка с одним событием — читать историю было нельзя. Теперь
+  // таймлайн из 5–8 последних событий: время, что случилось и этап. Кнопка
+  // «Ход работы» из блока убрана: её место занял таймлайн.
+  const TIMELINE_LIMIT = 6;
+  // Этап события: поле stage («edit» → «правка») или заголовок «Шаг: тесты».
+  function stageLabelOf(event) {
+    const key = String(event && event.stage || '');
+    const found = WORK_STAGES.find(stage => stage.key === key);
+    if (found) return found.label;
+    const match = String(event && event.title || '').match(/^Шаг:\s*(.+)$/);
+    return match ? match[1] : '';
+  }
   function packLiveHtml(events) {
-    return '<div class="bug-pack__live">' +
-      '<span class="bug-pack__live-label">Ход работы сейчас</span>' +
-      '<span class="bug-pack__live-text" data-bug-live>' +
-      '<span class="bug-pack__live-inner">' + liveText(events) + '</span>' +
-      '</span></div>';
+    const list = Array.isArray(events) ? events : [];
+    // Свежие сверху. Повтор «время + заголовок» не дублируем: служба пишет
+    // шаг по каждой жалобе пачки, и один шаг не должен занять весь таймлайн.
+    const seen = new Set();
+    const rows = [];
+    const sorted = list.filter(event => event && event.title)
+      .sort((a, b) => timeOf(b.at) - timeOf(a.at));
+    for (const event of sorted) {
+      const stamp = hhmm(timeOf(event.at));
+      const title = String(event.title);
+      const key = stamp + '|' + title;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ event, title, stamp });
+      if (rows.length >= TIMELINE_LIMIT) break;
+    }
+    // «Вся история» — тонкая ссылка в шапке таймлайна, а не отдельная кнопка
+    // в ряду действий: место в ряду отдано запуску и паузе (жалоба №77).
+    const head = '<div class="bug-pack__timeline-head">' +
+      '<span>Ход работы</span>' +
+      '<button type="button" class="bug-pack__timeline-more" data-bug-events-open="1">вся история →</button>' +
+      '</div>';
+    if (!rows.length) {
+      return '<div class="bug-pack__timeline" data-bug-live>' + head +
+        '<div class="bug-pack__tl-empty">Пока событий нет</div></div>';
+    }
+    const items = rows.map(({ event, title, stamp }) => {
+      const stage = stageLabelOf(event);
+      return '<li class="bug-pack__tl-item">' +
+        '<span class="bug-pack__tl-time">' + stamp + '</span>' +
+        '<span class="bug-pack__tl-title">' + esc(title) + '</span>' +
+        (stage ? '<span class="bug-pack__tl-stage">' + esc(stage) + '</span>' : '') +
+        '</li>';
+    }).join('');
+    return '<div class="bug-pack__timeline" data-bug-live aria-live="polite">' + head +
+      '<ol class="bug-pack__timeline-list">' + items + '</ol></div>';
   }
 
   function liveHtml(events) {
@@ -2941,7 +2980,9 @@
     if (view !== 'list') return;
     const worker = workerLine(data.worker);
     const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
-    const packBlock = packHtml();
+    // Жалоба №77: таймлайн «Ход работы» есть и в полном списке — иначе при
+    // открытом списке ссылка «вся история» оставалась бы недоступной.
+    const packBlock = packHtml({ live: data.events });
     const focus = captureEditorFocus();
     host.innerHTML = '<div class="bug-admin">' +
       '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
@@ -3501,14 +3542,6 @@
       if (select) {
         filter = select.value || 'all';
         void load();
-        return;
-      }
-      // Галочка «сразу выпустить»: только выбор владельца, без запроса к
-      // серверу — заявка уйдёт вместе с нажатием кнопки.
-      const packRelease = target.closest('[data-bug-pack-release]');
-      if (packRelease) {
-        pack = Object.assign({}, pack, { release: packRelease.checked === true });
-        paint();
         return;
       }
       // Настройки режима 2.0: число одновременных задач и порог автозапуска.

@@ -4,7 +4,8 @@
 Проверяем собранную страницу канала в настоящем Chromium 393×852. Владелец
 просил:
 
-  1. «Запустить работу», «Ход работы» и квадратик Play/Пауза — одна строка.
+  1. «Запустить работу» и квадратик Play/Пауза — одна строка; «Ход работы»
+     над ними таймлайном (жалоба №77).
   2. Сводка стоит вплотную к этому блоку, а числа не повторяются трижды.
   3. «План на будущее» — обычная категория, отдельной кнопки-бара нет.
   4. «Показать все · N» у секций нет: полный список открывает заголовок.
@@ -109,7 +110,7 @@ GEOMETRY = """() => {
   return {
     pack: rect('[data-bug-pack]'),
     run: rect('[data-bug-pack-start]'),
-    events: rect('[data-bug-events-open]'),
+    timeline: rect('.bug-pack__timeline'),
     pause: rect('[data-bug-service-pause]'),
     summary: rect('[data-bug-summary]'),
     list: rect('[data-bug-dash-list]'),
@@ -206,21 +207,24 @@ def main():
         assert gap['gap'] <= 12, f'над вкладками админки пустая полоса {gap["gap"]} px'
         print(f'OK   над списком жалоб нет заголовка-пустышки: вкладки через {gap["gap"]} px после шапки')
 
-        # 1. Три управления — одна строка: одинаковый верх и высота, без переноса.
+        # 1. Запуск и квадратик паузы — одна строка; «Ход работы» — таймлайном
+        # над ними (жалоба №77: бегущую строку и кнопку-действие убрали).
         geo = page.evaluate(GEOMETRY)
         (EVIDENCE / 'geometry.json').write_text(
             json.dumps(geo, ensure_ascii=False, indent=2), encoding='utf8')
-        for name in ('run', 'events', 'pause'):
+        for name in ('run', 'pause'):
             assert geo[name], f'нет управления «{name}»'
-        tops = {geo['run']['y'], geo['events']['y'], geo['pause']['y']}
-        assert len(tops) == 1, f'кнопки не в одну строку: {tops}'
-        assert geo['run']['x'] < geo['events']['x'] < geo['pause']['x'], geo
+        assert geo['run']['y'] == geo['pause']['y'], \
+            f'запуск и пауза не в одну строку: {geo["run"]} {geo["pause"]}'
+        assert geo['run']['x'] < geo['pause']['x'], geo
         assert geo['pause']['w'] >= 44 and geo['pause']['h'] >= 44, \
             f'квадратик меньше 44 px: {geo["pause"]}'
-        assert geo['events']['right'] <= 393 and geo['pause']['right'] <= 393, \
-            f'строка вылезает за экран: {geo}'
-        print('OK   три управления в одну строку: запуск → ход работы → квадратик %d×%d'
-              % (geo['pause']['w'], geo['pause']['h']))
+        assert geo['pause']['right'] <= 393, f'строка вылезает за экран: {geo}'
+        assert geo['timeline'], 'нет таймлайна «Ход работы»'
+        assert geo['timeline']['bottom'] <= geo['run']['y'], \
+            f'таймлайн не над кнопками запуска: {geo["timeline"]} {geo["run"]}'
+        print('OK   запуск и пауза в одну строку, «Ход работы» таймлайном над ними')
+        print('     квадратик %d×%d' % (geo['pause']['w'], geo['pause']['h']))
 
         # 2. Жалоба №73 (05.12.2026): «Этот блок надо переместить вниз списка
         # жалоб, где последняя жалоба, ниже неё вот этот блок должен быть».

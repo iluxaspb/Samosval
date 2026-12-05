@@ -319,3 +319,12 @@ modules: bug-report, bug-report-admin
 files: working-test/source/features/bug-report.js, tools/bug-plan.mjs
 data_source: bug_reports kind='plan' и растущий список пунктов bug_plan_items
 note: Галочка «Это не жалоба, а план на будущее» в окне 🐞: сообщение уходит видом kind='plan' без журнала, в админке — одна растущая карточка пунктов с «Приступить». Галочка не переключает окно, план не появляется в админке — здесь. Тест: tests/global/bug-plan-browser.py.
+
+## Элемент error-panel
+
+name: Окно ошибки с подсказкой «Сообщить о проблеме»
+screens: line, report, archive, trucks, analytics, admin, backup, tabel
+modules: core
+files: working-test/source/core/18-line-ui.js, working-test/source/styles/style-04.css
+data_source: текст ошибки и технические подробности сбоя
+note: Всплывающее окно длинной ошибки и отказа действия. Внутри: текст ошибки, подсказка «Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему», кнопки «Подробнее», «Сообщить о проблеме» и «Понятно» стоят в один ряд и делят ширину. Жалоба №79 (05.12.2026): раньше кнопка называлась «Отправить разработчику» и кнопки разъезжались по строкам. Неверная подпись, кнопки в два ряда, нет подсказки, окно не закрывается — здесь. Тест: working-test/source/core/error-panel.test.mjs, tests/global/bug-report-browser.py.

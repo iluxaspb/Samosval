@@ -5,7 +5,7 @@
 393×852: кнопка видна администратору, окно открывается маленьким и двигается
 за заголовок (жалоба №12), жалоба уходит тем телом, которое ждёт сервер
 (экран, версия, сборка, журнал), без сети жалоба ложится в очередь телефона, в
-окне ошибки есть «Отправить разработчику», а раздел админки «🐞 Жалобы»
+окне ошибки есть «Сообщить о проблеме», а раздел админки «🐞 Жалобы»
 показывает состояние службы, счётчики, категорию, вердикт и шаги проверки.
 
 Сеть подменена: настоящий сервер не нужен, все запросы к /api/v1/bugs
@@ -407,9 +407,18 @@ def main():
         print('OK   при восстановлении связи очередь ушла сама')
 
         # 4. Кнопка в окне ошибки.
+        # Жалоба №79 (05.12.2026): кнопка называется «Сообщить о проблеме», в окне
+        # есть подсказка, а кнопки стоят в один ряд (не разъезжаются по строкам).
         page.evaluate("() => showErrorPanel('Прибытие уже изменено другим оператором')")
         page.wait_for_selector('#errorPanel')
-        assert page.locator('.error-panel-send').is_visible(), 'в окне ошибки нет «Отправить разработчику»'
+        assert page.locator('.error-panel-send').is_visible(), 'в окне ошибки нет «Сообщить о проблеме»'
+        send_text = page.locator('.error-panel-send').inner_text()
+        assert 'Сообщить о проблеме' in send_text, 'кнопка называется «Сообщить о проблеме»: ' + send_text
+        hint = page.locator('.error-panel-hint')
+        assert hint.is_visible(), 'в окне ошибки нет подсказки'
+        assert 'Сообщить о проблеме' in hint.inner_text(), 'подсказка не называет кнопку: ' + hint.inner_text()
+        actions = page.evaluate("() => { const a = document.querySelector('.error-panel-actions'); return getComputedStyle(a).flexWrap; }")
+        assert actions == 'nowrap', 'кнопки окна разъезжаются по строкам: ' + actions
         page.screenshot(path=str(SHOTS / 'bug-report-error-panel.png'))
         before = len(sent)
         page.click('.error-panel-send')
@@ -418,7 +427,7 @@ def main():
         assert len(sent) == before + 1, 'отчёт об ошибке не ушёл'
         assert sent[-1]['kind'] == 'error', sent[-1]['kind']
         assert 'Прибытие уже изменено' in sent[-1]['message'], sent[-1]['message']
-        print('OK   «Отправить разработчику» отправляет сбой приложения (kind=error)')
+        print('OK   «Сообщить о проблеме» отправляет сбой приложения (kind=error)')
 
         # 5. Админский раздел «Жалобы»: сначала сводка. Проверяем счётчики,
         # секции, шум и общую строку — это новая разметка дашборда.
@@ -479,11 +488,11 @@ def main():
         assert page.locator('[data-bug-summary]').count() == 1, 'числа сводки — один блок'
         assert page.locator('.bug-dash-chips .bug-dash-chip').count() >= 9, 'все счётчики в одном блоке'
         assert page.locator('[data-bug-category="plan"]').count() == 1, 'план недоступен из сводки'
-        # Жалобы №35 и №38 (04.12.2026): «Ход работы сейчас» живёт в верхнем
-        # блоке запуска, а не отдельной строкой ниже.
-        live = page.locator('.bug-pack .bug-pack__live')
-        assert live.count() == 1, 'строки «Ход работы сейчас» нет в блоке запуска'
-        assert 'Ход работы сейчас' in live.inner_text(), live.inner_text()
+        # Жалобы №35, №38, №77: «Ход работы» живёт в верхнем блоке запуска
+        # таймлайном последних событий, а не бегущей строкой и не ниже.
+        live = page.locator('.bug-pack .bug-pack__timeline')
+        assert live.count() == 1, 'таймлайна «Ход работы» нет в блоке запуска'
+        assert 'Ход работы' in live.inner_text(), live.inner_text()
         assert page.locator('.bug-dash-live').count() == 0, 'строка хода работы дублируется ниже'
         # Жалоба №40 (04.12.2026): плитки сводки идут одной прокручиваемой строкой.
         chips_style = page.evaluate("""() => {
@@ -594,7 +603,12 @@ def main():
         # 8. Архив: отдельный пункт списка со счётчиком, закрытая жалоба и
         # кнопка «Вернуть».
         page.select_option('[data-bug-filter-select]', 'archive')
-        page.wait_for_timeout(800)
+        # Ждём именно запрос архива, а не фиксированную паузу: под нагрузкой
+        # 800 мс не хватало, и тест падал не на дефекте, а на гонке.
+        for _ in range(25):
+            if any('status=archive' in url for url in gets):
+                break
+            page.wait_for_timeout(200)
         assert any('status=archive' in url for url in gets), gets[-3:]
         archived = page.locator('#bugAdminRoot').inner_text()
         assert 'Архив' in archived, 'нет пункта архива'

@@ -33,7 +33,7 @@ const BODY_MAX = 400;
 // символов на тело). Открытие — карточка жалобы, а не чат: адрес несёт id
 // жалобы («#bugs=bug_…»), чтобы нажатие переносило владельца к самой записи
 // (жалобы №7–8, 04.12.2026). Событие без жалобы (итерация) открывает раздел.
-export function pushPayload({title, body, reportId}) {
+export function pushPayload({title, body, reportId, kind = 'report'}) {
   const cleanTitle = String(title || 'Жалобы').slice(0, 80);
   const text = String(body || '').trim();
   const id = typeof reportId === 'string' ? reportId.trim().slice(0, 120) : '';
@@ -42,17 +42,28 @@ export function pushPayload({title, body, reportId}) {
     body: text.length > 160 ? text.slice(0, 157) + '…' : text,
     url: './index-working-test.html#bugs' + (id ? '=' + encodeURIComponent(id) : ''),
     // Своя метка на каждую жалобу: два вердикта подряд не должны молча
-    // заменить уведомление друг друга.
-    tag: id ? 'bug-report-' + id : 'bug-release'
+    // заменить уведомление друг друга. У готового разбора своя метка
+    // (жалоба №76, 05.12.2026): «Разбор готов» не затирает «Нужно обновление».
+    tag: id ? (kind === 'analysis' ? 'bug-analysis-' : 'bug-report-') + id : 'bug-release'
   };
 }
 
 // Ключ события очереди — единственная нить к жалобе: «report:<id>» ставит
 // разбор по конкретной жалобе, «batch:<id>» — готовность итерации. Из него и
 // берётся адрес уведомления, без новой колонки в очереди.
+// Ключ события разбора — тоже про конкретную жалобу: «analysis:<id>» ставит
+// готовый разбор (жалоба №76). Оба префикса ведут на карточку жалобы.
 export function pushReportId(eventKey) {
   const key = String(eventKey || '');
-  return key.startsWith('report:') ? key.slice('report:'.length) : '';
+  if (key.startsWith('report:')) return key.slice('report:'.length);
+  if (key.startsWith('analysis:')) return key.slice('analysis:'.length);
+  return '';
+}
+
+// Вид события для метки уведомления. Разбор и вердикт по одной жалобе — разные
+// уведомления и не должны заменять друг друга.
+export function pushEventKind(eventKey) {
+  return String(eventKey || '').startsWith('analysis:') ? 'analysis' : 'report';
 }
 
 // Поставить событие в очередь. Работает в транзакции вызывающего (как
@@ -139,7 +150,8 @@ export async function deliverBugPush(pool, {send, deliver, pushConfigured, limit
         result = await push.deliver(pool, subs, pushPayload({
           title: row.title,
           body: row.body,
-          reportId: pushReportId(row.event_key)
+          reportId: pushReportId(row.event_key),
+          kind: pushEventKind(row.event_key)
         }), {send});
       } catch (error) {
         result = {sent: 0, failed: 1, removed: 0};

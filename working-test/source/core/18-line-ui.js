@@ -511,7 +511,7 @@
   // «человек прочитал». Раньше отказ вроде «прибытие уже отметил другой
   // оператор» висел в шапке, пока не зайдёшь в «Онлайн» → «Диагностика» и не
   // пролистаешь вниз; теперь достаточно прочитать окно и нажать любую кнопку.
-  // Кнопка «Отправить разработчику» в окне ошибки (договор
+  // Кнопка «Сообщить о проблеме» в окне ошибки (договор
   // docs/bug-report-20261201.md, п. 1.1): отправка только по нажатию. Жалобу
   // уводит модуль features/bug-report.js — тем же путём, что и кнопка 🐞.
   function showErrorPanel(html, options) {
@@ -527,13 +527,17 @@
       panel.className = 'error-panel';
       panel.setAttribute('role', 'alert');
       panel.innerHTML = '<div class="error-panel-text"></div>'
+        // Жалоба №79 (05.12.2026): владельцу непонятно, что делает кнопка.
+        // Подсказка прямо в окне объясняет: нажмите «Сообщить о проблеме» —
+        // разработчик исправит.
+        + '<div class="error-panel-hint">Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему</div>'
         + '<div class="error-panel-details" hidden></div>'
         + '<div class="error-panel-actions">'
         + '<button type="button" class="btn btn-secondary error-panel-more" hidden>Подробнее</button>'
-        // «Отправить разработчику» — только по кнопке, без автоматической
+        // «Сообщить о проблеме» — только по кнопке, без автоматической
         // отправки (решение владельца 01.12.2026, договор п. 1.1). Кнопку
         // показывает features/bug-report.js, когда у человека есть право 🐞.
-        + '<button type="button" class="btn btn-secondary error-panel-send" hidden>Отправить разработчику</button>'
+        + '<button type="button" class="btn btn-secondary error-panel-send" hidden>Сообщить о проблеме</button>'
         + '<button type="button" class="btn btn-secondary error-panel-close">Понятно</button>'
         + '</div>';
       // Слушатели ставятся один раз на всю жизнь панели: она переиспользуется.
@@ -544,7 +548,7 @@
         panel.__wtOnRead = null;
         if (typeof callback === 'function') { try { callback(); } catch (_) { /* не критично */ } }
       };
-      // «Отправить разработчику» — тоже действие по ошибке: строка в шапке
+      // «Сообщить о проблеме» — тоже действие по ошибке: строка в шапке
       // должна погаснуть, как после «Понятно».
       panel.__wtReadOnce = readOnce;
       panel.querySelector('.error-panel-close').addEventListener('click', () => {
@@ -558,7 +562,7 @@
         const box = panel.querySelector('.error-panel-details');
         if (box) box.hidden = !box.hidden;
       });
-      // Кнопка «Отправить разработчику» (договор docs/bug-report-20261201.md,
+      // Кнопка «Сообщить о проблеме» (договор docs/bug-report-20261201.md,
       // п. 1.1). Отправка только по нажатию: сама жалоба уходит модулем
       // features/bug-report.js тем же путём, что и кнопка 🐞. Слушатель —
       // свойством onclick, чтобы у панели осталось ровно два слушателя.
@@ -584,7 +588,7 @@
     const sendBtn = panel.querySelector('.error-panel-send');
     if (sendBtn) {
       sendBtn.disabled = false;
-      sendBtn.textContent = 'Отправить разработчику';
+      sendBtn.textContent = 'Сообщить о проблеме';
       let allowed = false;
       try { allowed = typeof canBugReport === 'function' && canBugReport(); } catch (_) { allowed = false; }
       const previousStatus = opts.autoReport === true ? (opts.autoStatus || panel.dataset.autoStatus) : '';
@@ -592,7 +596,7 @@
       const pending = previousStatus === 'pending';
       sendBtn.hidden = pending || (!alreadySent && !allowed);
       sendBtn.disabled = alreadySent || pending;
-      sendBtn.textContent = alreadySent ? 'Сведения об ошибке уже были отправлены администратору' : 'Отправить разработчику';
+      sendBtn.textContent = alreadySent ? 'Сведения об ошибке уже были отправлены администратору' : 'Сообщить о проблеме';
     }
     panel.dataset.read = '0';
     panel.__wtOnRead = typeof opts.onRead === 'function' ? opts.onRead : null;
@@ -601,7 +605,7 @@
     panel.dataset.autoStatus = 'not_sent';
     const plain = String(html || '').replace(/<[^>]*>/g, ' ').replace(/^⚠️\s*/, '').replace(/\s+/g, ' ').trim();
     const sendButton = panel.querySelector('.error-panel-send');
-    if (sendButton) { sendButton.hidden = true; sendButton.disabled = false; sendButton.textContent = 'Отправить разработчику'; }
+    if (sendButton) { sendButton.hidden = true; sendButton.disabled = false; sendButton.textContent = 'Сообщить о проблеме'; }
     // Автоотчёт — только явный opt-in конкретного технического обработчика
     // (`showError(msg, { autoReport: true })`). Обычное предупреждение,
     // validation, 403 и конфликт жалобы не создают: их показывает панель,
@@ -638,7 +642,7 @@
           try { permitted = typeof canBugReport === 'function' && canBugReport(); } catch (_) {}
           send.hidden = !permitted;
           send.disabled = false;
-          send.textContent = 'Отправить разработчику';
+          send.textContent = 'Сообщить о проблеме';
         }
       };
       waitTimer = setTimeout(() => finish('not_sent'), AUTO_WAIT_MS);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pushPayload, queueBugPush, deliverBugPush, resolvePush, BUG_PUSH_LIMITS} from '../src/bug-push.mjs';
+import {pushPayload, pushReportId, queueBugPush, deliverBugPush, resolvePush, BUG_PUSH_LIMITS} from '../src/bug-push.mjs';
 
 // Уведомление «нужно выпустить обновление» (задача 2026-12-02, часть 3).
 // Сети и настоящего push нет: доставка подменяется функцией, а пул отвечает
@@ -206,4 +206,34 @@ test('модуль недоступен и функция не передана 
   const merged = resolvePush({}, null);
   assert.equal(merged.pushConfigured, undefined);
   assert.equal(merged.deliver, undefined);
+});
+
+// Жалоба №76 (05.12.2026): «Хочу получать пуш-уведомления, когда авторазбор
+// жалобы закончен». Ключ события разбора — analysis:<id>, метка своя, чтобы
+// «Разбор готов» не затирал «Нужно обновление» по той же жалобе.
+test('push о готовом разборе: свой ключ и своя метка', () => {
+  assert.equal(pushReportId('analysis:bug_x'), 'bug_x');
+  assert.equal(pushReportId('report:bug_x'), 'bug_x');
+  assert.equal(pushReportId('batch:b_1'), '');
+  const payload = pushPayload({
+    title: 'Разбор готов: №76', body: 'причина найдена', reportId: 'bug_x', kind: 'analysis'
+  });
+  assert.equal(payload.tag, 'bug-analysis-bug_x');
+  assert.equal(payload.url, './index-working-test.html#bugs=bug_x', 'нажатие ведёт к карточке');
+  assert.equal(pushPayload({title: 't', body: 'b', reportId: 'bug_x'}).tag, 'bug-report-bug_x',
+    'старое поведение не изменилось');
+});
+
+test('доставка разбора ставит метку bug-analysis, а не bug-report', async () => {
+  const queue = [{event_key: 'analysis:bug_1', title: 'Разбор готов: №1', body: 'причина', attempts: 0}];
+  const pool = fakePool({queue, subs: [adminSub]});
+  const sent = [];
+  await deliverBugPush(pool, {
+    pushConfigured: enabled,
+    deliver: async (poolArg, subs, payload, options) => { sent.push(payload); return delivered(); },
+    send: async () => {}
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].tag, 'bug-analysis-bug_1');
+  assert.equal(sent[0].url, './index-working-test.html#bugs=bug_1');
 });

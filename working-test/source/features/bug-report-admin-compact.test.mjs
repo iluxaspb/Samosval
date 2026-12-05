@@ -5,8 +5,9 @@
 // №36 — категория и статус пишутся сверху карточки, а не цветными блоками
 //       посреди текста.
 // №37 — чекбокс выбора стоит внутри карточки рядом с номером и не сужает её.
-// №38 — «Ход работы сейчас» стоит в верхнем блоке и прокручивается, если
-//       не помещается.
+// №38 — «Ход работы сейчас» есть в сводке, когда блока запуска нет.
+// №77 — «Ход работы» в блоке запуска — таймлайн 5–8 событий, а не бегущая
+//       строка; кнопка «Ход работы» из блока убрана.
 // №39 — в раскрытой карточке сначала вердикт, потом оригинальный текст;
 //       кнопки компактные, техника — под спойлером «Подробнее».
 // №40 — плитки сводки прокручиваются влево-вправо одной строкой.
@@ -71,19 +72,56 @@ test('№35: «Все жалобы обработаны» стоит внутр�
   assert.doesNotMatch(dash, /bug-dash-clear/, 'второго блока «всё обработано» нет');
 });
 
-test('№38: «Ход работы сейчас» стоит в верхнем блоке и умеет прокручиваться', () => {
+// Жалоба №77 (05.12.2026): «Ход работы» бегущей строкой читать неудобно —
+// одно событие и то уезжает. Теперь в верхнем блоке таймлайн из 5–8 последних
+// событий: время, что случилось и этап. Кнопка «Ход работы» из блока убрана —
+// её место занял таймлайн.
+test('№77: «Ход работы» — таймлайн последних событий, а не бегущая строка', () => {
   const at = Date.parse('2026-12-04T09:41:00+03:00');
-  const html = admin.packHtml(PACK, true, {
-    service: SERVICE,
-    live: [{ at, title: 'Жалоба №40: правка', detail: 'шаг тесты' }]
-  });
-  assert.match(html, /data-bug-live/, 'строка хода работы в блоке запуска');
-  assert.match(html, /Жалоба №40: правка/);
-  assert.match(css, /\.bug-pack__live/, 'у строки свой компактный стиль');
-  assert.match(css, /bug-pack-shift/, 'длинный текст уезжает бегущей строкой');
-  // В сводке её больше нет, когда она уже в верхнем блоке.
-  const dash = admin.dashboardHtml([], {}, { total: 0, archived: 0 }, { liveInPack: true });
-  assert.doesNotMatch(dash, /bug-dash-live/);
+  const events = [
+    { at: at + 60000, title: 'Шаг: тесты', stage: 'tests', kind: 'stage' },
+    { at, title: 'Разбор готов: №40', detail: 'причина найдена', kind: 'analysis' },
+  ];
+  const html = admin.packHtml(PACK, true, { service: SERVICE, live: events });
+  assert.match(html, /bug-pack__timeline/, 'таймлайн в верхнем блоке');
+  assert.doesNotMatch(html, /bug-pack__live|is-scrolling|bug-pack-shift/,
+    'бегущей строки больше нет');
+  assert.match(html, /data-bug-live/, 'контейнер живой ленты сохранён');
+  assert.match(html, /bug-pack__tl-time/, 'у события есть время');
+  assert.match(html, /Шаг: тесты/, 'событие видно текстом');
+  assert.match(html, /bug-pack__tl-stage[^>]*>тесты/, 'у события есть этап');
+  assert.ok(html.indexOf('Шаг: тесты') < html.indexOf('Разбор готов'),
+    'свежие события сверху');
+  // Отдельной кнопки-действия «Ход работы» в ряду больше нет; вся история
+  // открывается тонкой ссылкой в шапке таймлайна.
+  assert.doesNotMatch(html, /bug-pack__events"|bug-pack__events /, 'старой кнопки-действия нет');
+  assert.match(html, /bug-pack__timeline-more[^>]*data-bug-events-open="1"/, 'вся история открывается из таймлайна');
+});
+
+test('№77: таймлайн показывает 5–8 последних событий, а не все', () => {
+  const base = Date.parse('2026-12-04T09:00:00+03:00');
+  const events = Array.from({ length: 15 }, (_, i) => ({
+    at: base + i * 60000, title: 'Событие ' + i
+  }));
+  const html = admin.packHtml(PACK, true, { service: SERVICE, live: events });
+  const count = (html.match(/bug-pack__tl-item/g) || []).length;
+  assert.ok(count >= 5 && count <= 8, 'в таймлайне 5–8 событий: ' + count);
+  assert.match(html, /Событие 14/, 'самое свежее событие на месте');
+  assert.doesNotMatch(html, /Событие 0</, 'самые старые события не тянутся');
+});
+
+test('№77: пустой таймлайн честно говорит, что событий нет', () => {
+  const html = admin.packHtml(PACK, true, { service: SERVICE, live: [] });
+  assert.match(html, /Пока событий нет/);
+  assert.doesNotMatch(html, /bug-pack__tl-item/, 'пустых строк не рисуем');
+});
+
+test('№38: строка «Ход работы сейчас» есть в сводке, когда блока запуска нет', () => {
+  const at = Date.parse('2026-12-04T09:41:00+03:00');
+  const dash = admin.dashboardHtml([], {}, { total: 0, archived: 0 },
+    { events: [{ at, title: 'Жалоба №40: правка' }], liveInPack: false });
+  assert.match(dash, /bug-dash-live/, 'в сводке своя строка, когда блока нет');
+  assert.match(dash, /Жалоба №40: правка/);
 });
 
 test('№36: категория и статус стоят сверху карточки, а не в тексте', () => {

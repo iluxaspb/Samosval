@@ -271,8 +271,9 @@ body.tabel-open .bug-report-fab {
    переноситься на узком экране — окно 340 px минус отступы. */
 .bug-report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .bug-report-actions .btn { flex: 0 0 auto; min-width: 88px; min-height: 44px; padding: 0 14px; }
-/* Третья кнопка окна ошибки — «Отправить разработчику» (договор п. 1.1). */
-.error-panel .error-panel-send { flex-shrink: 0; }
+/* Третья кнопка окна ошибки — «Сообщить о проблеме» (договор п. 1.1).
+   Жалоба №79: кнопки делят ширину поровну в один ряд (правило в style-04.css). */
+.error-panel .error-panel-send { flex: 1 1 0; min-width: 0; }
 
 /* Галочка права в строке пользователя (раздел «Юзеры»). */
 .user-bug-report {
@@ -1381,31 +1382,57 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 .bug-pack__service { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
 .bug-pack__service-text { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .bug-pack__hint { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
-/* Жалобы №35 и №38 (04.12.2026): «Все жалобы обработаны» и «Ход работы
-   сейчас» — внутри верхнего блока запуска, одной компактной строкой. Длинный
-   текст хода работы уезжает бегущей строкой, а не растягивает блок. */
-.bug-pack__live {
+/* Жалоба №77 (05.12.2026): «Ход работы» в верхнем блоке — таймлайн из 5–8
+   последних событий. Раньше это была бегущая строка с одним событием: историю
+   прочитать было нельзя. Строки переносятся по словам и не вылезают за экран
+   393 px. */
+.bug-pack__timeline {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
   font-size: 11px;
   line-height: 1.35;
   color: var(--muted);
 }
-.bug-pack__live-label { flex: 0 0 auto; font-weight: 700; color: var(--text); }
-.bug-pack__live-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
-.bug-pack__live-inner { display: inline-block; }
-.bug-pack__live-text.is-scrolling .bug-pack__live-inner {
-  animation: bug-pack-shift 9s linear infinite alternate;
+.bug-pack__timeline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--text);
 }
-@keyframes bug-pack-shift {
-  from { transform: translateX(0); }
-  to { transform: translateX(calc(-1 * var(--shift, 0px))); }
+.bug-pack__timeline-more {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 400;
+  font-size: 10px;
+  color: var(--primary);
+  cursor: pointer;
 }
-@media (prefers-reduced-motion: reduce) {
-  .bug-pack__live-text.is-scrolling .bug-pack__live-inner { animation: none; }
+.bug-pack__timeline-more:hover { text-decoration: underline; }
+.bug-pack__timeline-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bug-pack__tl-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.bug-pack__tl-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+.bug-pack__tl-title { flex: 1 1 auto; min-width: 0; color: var(--text); }
+.bug-pack__tl-stage {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--card-2, rgba(148, 163, 184, 0.16));
+  color: var(--muted);
+  font-size: 10px;
+}
+.bug-pack__tl-empty { color: var(--muted); }
 .bug-pack__run:focus-visible,
 .bug-pack__events:focus-visible,
 .bug-pack__pause:focus-visible,

@@ -619,13 +619,20 @@ function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, activ
   return {pool, calls, inserted};
 }
 
-test('автозапуск: накопилось 5 — создаёт заявку с выпуском', async () => {
-  const {pool, inserted} = autoPool({ready: 5});
+// Жалоба №75 (05.12.2026): автозапуск больше не выпускает тестовую версию —
+// иначе одна постоянная настройка навсегда включала публикацию. Выпуск
+// остаётся отдельным решением по жалобе.
+test('автозапуск: накопилось 5 — создаёт заявку без выпуска', async () => {
+  const {pool, inserted, calls} = autoPool({ready: 5});
   const result = await maybeAutoStart(pool, 'ws');
   assert.equal(result.state, 'started');
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0][2], 'service', 'заявка от имени службы');
   assert.deepEqual(JSON.parse(inserted[0][3]), ['r0', 'r1', 'r2', 'r3', 'r4']);
+  const insert = calls.find(call => call.sql.includes('INSERT INTO bug_runs'));
+  assert.ok(insert, 'заявка вставлена');
+  assert.match(insert.sql, /release_after[\s\S]*?\bfalse\b/, 'автозаявка без выпуска');
+  assert.doesNotMatch(insert.sql, /release_after[\s\S]*?\btrue\b/, 'автозаявка не выпускает сразу');
 });
 
 test('автозапуск: порог не достигнут — ждёт', async () => {
@@ -851,9 +858,9 @@ test('readFileHashes: отпечаток файла и пустая строка
 // она ещё годится как подсказка «проверь место». Проверяем на подставной базе:
 // сессия OpenCode недоступна (порт 9), поэтому обновление падает.
 // 05.12.2026: обновление устаревшего разбора больше не создаёт новый чат —
-// оно ставит жалобу в очередь бригадира (постоянный чат «Разбор номер один»).
-// Старая причина остаётся в analysis подсказкой «проверь место».
-test('refreshStaleAnalyses: устаревший разбор встаёт в очередь бригадира', async () => {
+// оно ставит жалобу в очередь чата plan (жалоба №78). Старая причина остаётся
+// в analysis подсказкой «проверь место».
+test('refreshStaleAnalyses: устаревший разбор встаёт в очередь чата plan', async () => {
   const file = 'working-test/source/features/bug-report.js';
   const row = {
     report_id: 'bug_test', number: 68, message: 'Миниатюра не открывается', screen: 'line',
@@ -875,7 +882,7 @@ test('refreshStaleAnalyses: устаревший разбор встаёт в о
   assert.ok(claim, 'жалоба переведена в работу');
   const payload = JSON.parse(claim.args[2]);
   assert.equal(payload.cause, 'старая причина', 'старая причина сохранена подсказкой');
-  assert.equal(payload.stage, 'chief', 'работать будет бригадир');
+  assert.equal(payload.stage, 'plan', 'работать будет чат plan');
   assert.equal(payload.since, null, 'задание уйдёт на ближайшем проходе');
   assert.equal(payload.refresh_count, 1, 'счётчик обновлений вырос');
   assert.ok(payload.refresh_at, 'видно, что это попытка обновления');
@@ -918,4 +925,145 @@ test('packTask2: без постоянных чатов пачка ищет пр
   const text = packTask2([report(7, 'Карточка съезжает')], {release: true, cap: 2, helpers: []});
   assert.match(text, /Новых чатов не создавай/);
   assert.doesNotMatch(text, /sessionID:/);
+});
+
+// ─────────── push «Разбор готов» (жалоба №76, 05.12.2026) ───────────
+// Владелец: «Хочу получать пуш-уведомления, когда авторазбор жалобы закончен.
+// Сейчас не приходит… А вот когда авторазбор, тогда нужно пуш-уведомление».
+// Раньше готовность разбора только писалась в ленту: finishAnalysis не ставил
+// push. Теперь первый готовый разбор ставит одно уведомление с ключом
+// analysis:<id>; провал и обновление устаревшего разбора молчат.
+function pushPool() {
+  const queries = [];
+  const pool = {
+    query: async (sql, args = []) => {
+      queries.push({sql: String(sql), args});
+      return {rows: [], rowCount: 1};
+    },
+  };
+  return {pool, queries};
+}
+
+test('разбор готов: ставится одно push-уведомление с ключом analysis:<id>', async () => {
+  const {pool, queries} = pushPool();
+  const row = {report_id: 'bug_test', number: 76, message: 'Нет пуша о разборе', analysis: null};
+  await finishAnalysis(pool, 'ws', row, {
+    state: 'ready', analysis: {cause: 'Завершение разбора не ставит push'}, sha: 'abc',
+  });
+  const push = queries.find(item => /INSERT INTO bug_push_outbox/.test(item.sql));
+  assert.ok(push, 'уведомление о готовом разборе поставлено');
+  assert.equal(push.args[1], 'analysis:bug_test', 'ключ события — разбор этой жалобы');
+  assert.match(push.args[2], /Разбор готов/, 'заголовок говорит, что разбор готов');
+  assert.match(push.args[2], /76/, 'в заголовке номер жалобы');
+  assert.match(push.args[3], /Завершение разбора не ставит push/, 'в тексте причина разбора');
+});
+
+test('разбор не удался: push не ставится', async () => {
+  const {pool, queries} = pushPool();
+  const row = {report_id: 'bug_test', number: 76, message: 'x', analysis: null};
+  await finishAnalysis(pool, 'ws', row, {state: 'failed', reason: 'бригадир не ответил'});
+  assert.equal(queries.some(item => /INSERT INTO bug_push_outbox/.test(item.sql)), false,
+    'провал разбора не уведомляет');
+});
+
+test('обновление устаревшего разбора: push не ставится', async () => {
+  const {pool, queries} = pushPool();
+  const row = {
+    report_id: 'bug_test', number: 76, message: 'x',
+    analysis: {cause: 'старая причина', refresh_at: '2026-12-05T10:00:00Z'},
+  };
+  await finishAnalysis(pool, 'ws', row, {state: 'ready', analysis: {cause: 'новая причина'}, sha: 'abc'});
+  assert.equal(queries.some(item => /INSERT INTO bug_push_outbox/.test(item.sql)), false,
+    'обновление не шлёт второй пуш');
+});
+
+// ─────────── лента «Ход работы»: шаги и провал (жалоба №77, 05.12.2026) ───────────
+// Владелец: «Хочу видеть, что происходит, а не бегущую строку». Служба пачек
+// теперь пишет шаг работы в ленту по фактическим вызовам агента, а провал
+// работы — существующим видом failed, а не выдуманным work_failed (его не было
+// в закрытом списке видов, и событие молча терялось).
+import {trackPackStage, resultEventKind} from './bug-pack.mjs';
+
+function stagePool() {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params = []) { calls.push({sql: String(sql), params}); return {rows: [], rowCount: 1}; },
+  };
+}
+
+test('№77: шаг работы пишется событием stage только при смене шага', async () => {
+  const pool = stagePool();
+  const messages = [{ type: 'assistant', content: [{ type: 'tool', name: 'edit', state: { input: {} } }] }];
+  const reports = [{ report_id: 'bug_77', number: 77, message: 'нет шага', work_stage: null }];
+  await trackPackStage(pool, 'ws', reports, messages);
+  const update = pool.calls.find(call => /UPDATE bug_reports SET work_stage/.test(call.sql));
+  assert.ok(update, 'шаг записан в жалобу');
+  assert.equal(update.params[2], 'edit', 'шаг определён по вызову инструмента');
+  const event = pool.calls.find(call => /INSERT INTO bug_events/.test(call.sql));
+  assert.ok(event, 'событие шага записано в ленту');
+  assert.equal(event.params[4], 'stage', 'вид события — stage');
+  assert.equal(event.params[5], 'edit', 'этап сохранён в событии');
+  assert.match(event.params[6], /Шаг: правка/, 'заголовок по-русски');
+  // Повторный проход с тем же шагом ничего не пишет: лента не забивается.
+  const before = pool.calls.length;
+  reports[0].work_stage = 'edit';
+  await trackPackStage(pool, 'ws', reports, messages);
+  assert.equal(pool.calls.length, before, 'без смены шага события нет');
+});
+
+test('№77: провал работы пишется видом failed, а не work_failed', () => {
+  assert.equal(resultEventKind({ published: false, workState: 'failed' }), 'failed');
+  assert.equal(resultEventKind({ published: true, workState: 'done' }), 'released');
+  assert.equal(resultEventKind({ published: false, workState: 'done' }), 'ready');
+});
+
+// ─────────── пять постоянных чатов разбора (жалоба №78, 05.12.2026) ───────────
+// Владелец: «Пять чатов, каждый делает разбор целиком». Проверяем ёмкость
+// (min(настройка, свободные чаты), по умолчанию пять) и что новые разборы
+// раздаются по слотам plan, а не через помощника.
+import {analysisCapacity} from './bug-pack.mjs';
+import {ANALYSIS_SLOTS} from './bug-chats.mjs';
+
+function analysisPool({ready = [], service = {}, active = null} = {}) {
+  return {
+    async query(sql, params = []) {
+      const text = String(sql);
+      if (text.includes('FROM bug_service_state')) {
+        return {rows: [Object.assign({
+          paused: false, paused_at: null, paused_by: null, note: null,
+          bug_mode: '2.0', agent_cap: 5, auto_start: 0, auto_analysis: true,
+        }, service)]};
+      }
+      if (text.includes('FROM bug_runs')) return {rows: active ? [active] : []};
+      // Очередь разбора содержит «analysis_state IS NULL», готовые — «='ready'».
+      if (text.includes('analysis_state IS NULL')) return {rows: ready};
+      if (text.includes("analysis_state='ready'")) return {rows: []};
+      return {rows: [], rowCount: 0};
+    },
+  };
+}
+
+test('№78: по умолчанию пять слотов разбора, настройка уменьшает', () => {
+  assert.equal(analysisCapacity({agentCap: 5}), 5);
+  assert.equal(analysisCapacity({agentCap: 2}), 2, 'настройка службы уменьшает число слотов');
+  assert.equal(analysisCapacity(null), ANALYSIS_SLOTS, 'без настройки — пять');
+  assert.equal(ANALYSIS_SLOTS, 5);
+});
+
+test('№78: новые разборы раздаются по пяти слотам plan', async () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    report_id: 'bug_' + i, number: i + 1, message: 'x',
+    analysis_state: null, analysis: null, analysis_tries: 0, analysis_session_id: null,
+  }));
+  const result = await runAnalysisPass(analysisPool({ ready: rows }), 'ws', { dry: true });
+  assert.equal(result.started, 5, 'ёмкость — пять слотов, не больше');
+  assert.equal(result.state, 'worked');
+});
+
+test('№78: активная заявка пачки останавливает новые разборы', async () => {
+  const rows = [{ report_id: 'bug_1', number: 1, message: 'x', analysis_state: null, analysis: null, analysis_tries: 0, analysis_session_id: null }];
+  const result = await runAnalysisPass(
+    analysisPool({ ready: rows, active: { run_id: 'run_1' } }), 'ws', { dry: true });
+  assert.equal(result.state, 'busy', 'пока идёт пачка, новые разборы не начинаем');
 });

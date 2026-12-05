@@ -63,6 +63,9 @@ class FakeNode {
     if (this._html.includes('error-panel-text')) {
       const text = new FakeNode('div');
       text.className = 'error-panel-text';
+      const hint = new FakeNode('div');
+      hint.className = 'error-panel-hint';
+      hint.textContent = 'Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему';
       const details = new FakeNode('div');
       details.className = 'error-panel-details';
       details.hidden = true;
@@ -73,7 +76,7 @@ class FakeNode {
       more.hidden = true;
       const send = new FakeNode('button');
       send.className = 'btn btn-secondary error-panel-send';
-      send.textContent = 'Отправить разработчику';
+      send.textContent = 'Сообщить о проблеме';
       send.disabled = false;
       send.hidden = true;
       const close = new FakeNode('button');
@@ -82,8 +85,9 @@ class FakeNode {
       more.parentNode = actions;
       send.parentNode = actions;
       close.parentNode = actions;
-      this.children = [text, details, actions];
+      this.children = [text, hint, details, actions];
       text.parentNode = this;
+      hint.parentNode = this;
       details.parentNode = this;
       actions.parentNode = this;
     }
@@ -309,7 +313,7 @@ test('результат автоотчёта локально управляе�
   showErrorPanel('⚠️ Другая ошибка', { noAutoReport: true });
   assert.equal(send.hidden, false, 'без автоотчёта ручная отправка доступна при праве 🐞');
   assert.equal(send.disabled, false);
-  assert.match(send.textContent, /Отправить разработчику/);
+  assert.match(send.textContent, /Сообщить о проблеме/);
 });
 
 test('незавершённая автоотправка не прячет CTA навсегда: по таймауту кнопка возвращается', () => {
@@ -328,7 +332,7 @@ test('незавершённая автоотправка не прячет CTA 
   assert.equal(panel.dataset.autoStatus, 'not_sent', 'по таймауту результат считается неотправленным');
   assert.equal(send.hidden, false, 'кнопка не остаётся скрытой навсегда при праве 🐞');
   assert.equal(send.disabled, false);
-  assert.match(send.textContent, /Отправить разработчику/);
+  assert.match(send.textContent, /Сообщить о проблеме/);
 });
 
 test('not_sent оставляет ручную отправку доступной только при праве 🐞', () => {
@@ -433,4 +437,30 @@ test('панель стилизована в style-04.css на переменн�
   assert.match(css, /\.error-panel-actions/, 'есть строка кнопок');
   const panelBody = lineUi.slice(lineUi.indexOf('function showErrorPanel'), lineUi.indexOf('function showError(msg, options)'));
   assert.doesNotMatch(panelBody, /\.style\./, 'инлайн-стили в JS не ставятся');
+});
+
+// ─────────── жалоба №79 (05.12.2026): подсказка и один ряд кнопок ───────────
+// Владелец: «В окне ошибки кнопка называется «Отправить разработчику», и
+// непонятно, что будет. Кнопки разъезжаются по строкам». Теперь в окне есть
+// подсказка «Нажмите кнопку «Сообщить о проблеме»…», кнопка называется так же,
+// а три кнопки стоят в один ряд и делят ширину поровну.
+test('№79: в окне ошибки есть подсказка и кнопка «Сообщить о проблеме»', () => {
+  assert.match(lineUi, /error-panel-hint/, 'в окне есть узел подсказки');
+  assert.match(lineUi, /Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему/,
+    'текст подсказки дословно');
+  assert.doesNotMatch(lineUi, /Отправить разработчику/, 'старой подписи кнопки нет');
+  const { panel } = openPanel({});
+  const hint = panel.querySelector('.error-panel-hint');
+  assert.ok(hint, 'подсказка стоит в окне');
+  assert.match(hint.textContent, /Сообщить о проблеме/, 'в подсказке названа та же кнопка');
+  assert.equal(panel.querySelector('.error-panel-send').textContent, 'Сообщить о проблеме',
+    'кнопка называется «Сообщить о проблеме»');
+});
+
+test('№79: кнопки окна стоят в один ряд и делят ширину поровну', () => {
+  assert.match(css, /\.error-panel-actions\s*\{[^}]*flex-wrap:\s*nowrap/,
+    'кнопки не разъезжаются по строкам');
+  assert.match(css, /\.error-panel-actions\s+\.btn\s*\{[^}]*flex:\s*1 1 0/,
+    'кнопки делят ширину поровну');
+  assert.match(css, /\.error-panel-hint\s*\{/, 'у подсказки свой стиль');
 });

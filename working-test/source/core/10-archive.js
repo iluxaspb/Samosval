@@ -52,7 +52,28 @@
       if (shift) openArchiveModal(viewingArchiveId); else closeArchiveModal();
     }
   }
-  function renderTrash() { let c = document.getElementById('trashContainer'); if(!state.trash.length) { c.innerHTML=''; return; } let e = hasPermission('archive_edit'); c.innerHTML = `<div class="trash-group"><div class="trash-header">Корзина</div><div class="trash-list">${state.trash.map(i=>`<div class="trash-item"><div class="info"><b>${escapeHtml(objectTitle(i.shift.objectId,i.shift.objectName))}</b> · ${escapeHtml(i.shift.date)}</div>${e?`<button class="btn-del" onclick="purgeFromTrash('${i.id}')">X</button>`:''}</div>`).join('')}</div></div>`; }
+  // Жалоба №74 (05.12.2026): «Удалить навсегда нельзя: у этой смены есть
+  // история ревизий». Сервер отклоняет purge записи с живой цепочкой ревизий
+  // (archive-purge-blocked), а ревизия создаётся при каждом закрытии смены —
+  // поэтому кнопка «X» была мёртвой у всех записей. Показываем её только там,
+  // где удаление действительно возможно: legacy-запись без archiveId и при
+  // праве archive_delete (а не archive_edit). У остальных — замок с причиной.
+  function trashLock(reason) {
+    return `<span class="trash-lock" title="${escapeHtml(reason)}" aria-label="${escapeHtml(reason)}">🔒</span>`;
+  }
+  function renderTrash() {
+    const c = document.getElementById('trashContainer');
+    if (!state.trash.length) { c.innerHTML=''; return; }
+    const canDelete = hasPermission('archive_delete');
+    c.innerHTML = `<div class="trash-group"><div class="trash-header">Корзина</div><div class="trash-list">${state.trash.map(i=>{
+      const series = i.archiveId != null && i.archiveId !== '';
+      let action;
+      if (series) action = trashLock('Удалить навсегда нельзя: у этой смены есть история ревизий. Запись остаётся в архиве — так сохраняются аудит и возможность восстановления.');
+      else if (!canDelete) action = trashLock('Удалить навсегда может только тот, у кого есть право удаления архива.');
+      else action = `<button class="btn-del" onclick="purgeFromTrash('${i.id}')">X</button>`;
+      return `<div class="trash-item"><div class="info"><b>${escapeHtml(objectTitle(i.shift.objectId,i.shift.objectName))}</b> · ${escapeHtml(i.shift.date)}</div>${action}</div>`;
+    }).join('')}</div></div>`;
+  }
   async function purgeFromTrash(id) {
     if(!requireEdit('archive_delete') || !(await appConfirm('Удалить навсегда?'))) return;
     try{
