@@ -66,6 +66,17 @@ test('packTitle: число жалоб и время в подписи', () => {
   assert.match(title, /^Пачка жалоб: 3 — \d{2}:\d{2}$/);
 });
 
+test('finishPlan: без разбивки по жалобам в карточке видно, что статус общий', () => {
+  // Пачка №56-61: агент не прислал блок reports, и все шесть жалоб получили
+  // общий «выпущено». Теперь в карточке честная пометка, что разбивки не было.
+  const plan = finishPlan({published: true}, {release: true, noBreakdown: true});
+  assert.equal(plan.status, 'released');
+  assert.match(plan.note, /статус по жалобе агент не указал/);
+  // Одиночная жалоба — разбивка не нужна, пометки нет.
+  const single = finishPlan({published: true}, {release: true, noBreakdown: false});
+  assert.doesNotMatch(single.note, /не указал/);
+});
+
 test('finishPlan: без выпуска — готово и ждёт решения владельца', () => {
   assert.deepEqual(finishPlan({summary: 'готово'}, {release: false}), {
     status: 'ready', workState: 'done', note: 'исправление готово, ждёт решения владельца', published: false,
@@ -270,7 +281,7 @@ test('чужая работа по-прежнему держит очередь 
 // работы — приняла мой же текст «Теперь тесты на сводку…» за итог, потому что
 // у переиспользуемого чата `outcome` остаётся от прошлого запуска. Итогом
 // считается только ответ, который заканчивается итоговым JSON-блоком.
-import {isFinalAnswer, runStale} from './bug-pack.mjs';
+import {isFinalAnswer, runStale, newestMessageAt, finalGraceOver, FINAL_GRACE_MS, sessionGone} from './bug-pack.mjs';
 
 test('isFinalAnswer: текст середины работы — не итог', () => {
   assert.equal(isFinalAnswer('Теперь тесты на сводку и категорию плана:'), false);
@@ -441,6 +452,26 @@ test('снятая заявка: сессия прерывается, слот �
   assert.ok(pool.calls.some(call => call.sql.includes('UPDATE bug_runs') && call.params.includes('cancelled')), 'заявка снимается');
   assert.ok(pool.calls.some(call => call.sql.includes("work_state='idle'")), 'снятая жалоба не остаётся stopping');
   assert.ok(pool.calls.some(call => call.sql.includes('UPDATE bug_task_lease')), 'слот освобождается');
+});
+
+test('замолчавшая сессия без итогового блока: закрываем заявку через 3 минуты, а не 6 часов', () => {
+  // 05.12.2026: пачка №56-61 отработала в 11:02, а заявка закрылась в 11:17 —
+  // служба не видела итог. Даже когда итога нет вовсе, ждать шесть часов
+  // нельзя: заявка держит очередь, и следующие пачки не запускаются.
+  const now = Date.parse('2026-12-05T08:20:00Z');
+  const fresh = [{type: 'assistant', time: {created: now - 30 * 1000}, content: []}];
+  const stale = [{type: 'assistant', time: {created: now - 4 * 60 * 1000}, content: []}];
+  assert.equal(finalGraceOver(fresh, now), false, 'агент только что ответил — ждём');
+  assert.equal(finalGraceOver(stale, now), true, 'сессия замолчала — пора закрывать');
+  assert.equal(finalGraceOver([], now), false, 'без сообщений время неизвестно — ждём');
+  assert.equal(FINAL_GRACE_MS, 3 * 60 * 1000);
+  assert.equal(newestMessageAt(fresh), now - 30 * 1000);
+});
+
+test('сессия удалена: заявка закрывается, а не висит до утра', () => {
+  assert.equal(sessionGone(new Error('OpenCode GET /api/session/ses_1: HTTP 404 — NotFound')), true);
+  assert.equal(sessionGone(new Error('OpenCode GET /api/session/ses_1: HTTP 500 — boom')), false);
+  assert.equal(sessionGone(new Error('fetch failed')), false);
 });
 
 test('parseReportStatuses: номера и статусы из итогового блока', () => {

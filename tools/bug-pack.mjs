@@ -97,6 +97,34 @@ export function hasFresh(messages, sinceMs) {
     .some(message => Number(message?.time?.created) > Number(sinceMs || 0));
 }
 
+// Время самого свежего сообщения сессии. По нему видно, что чат замолчал:
+// ход закончен, а новых строк нет. Нужно, чтобы отличить «агент ещё пишет»
+// от «агент закончил и итогового блока не будет».
+export function newestMessageAt(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .reduce((max, message) => Math.max(max, Number(message?.time?.created) || 0), 0);
+}
+
+// Сколько ждать итоговый блок после того, как сессия закончила ход и замолчала.
+// Обычно итог приходит в том же сообщении, и заявка закрывается на первом же
+// проходе таймера (до минуты). Пауза нужна только для случая, когда агент
+// закончил ход без блока: ждать шесть часов нельзя — заявка держит очередь,
+// и следующие пачки не запускаются (05.12.2026, владелец: «недопустимо»).
+export const FINAL_GRACE_MS = 3 * 60 * 1000;
+
+// Итогового блока нет, а сессия уже замолчала: пора закрывать заявку, а не
+// ждать шесть часов. Нет времени сообщений — считаем, что ждать рано.
+export function finalGraceOver(messages, now = Date.now()) {
+  const newest = newestMessageAt(messages);
+  return newest > 0 && Number(now) - newest >= FINAL_GRACE_MS;
+}
+
+// Сессию удалили или она недоступна: итога не будет никогда. Ждать её шесть
+// часов — значит держать очередь без работы.
+export function sessionGone(error) {
+  return /HTTP 404/.test(String(error?.message || error || ''));
+}
+
 // Уведомление о готовности/выпуске (жалоба №14): в тексте обязана быть версия,
 // иначе владелец не понимает, что именно вышло и что ждёт его решения.
 export async function notifyPackResult(pool, workspace, {eventKey, published, version, count}) {
@@ -418,10 +446,13 @@ export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
 // Без row (схема 1.0) итог общий, как раньше. Не исправленная жалоба не
 // получает «готово»: она честно остаётся в работе с причиной, иначе владелец
 // решил бы, что исправлено всё.
-export function finishPlan(candidate, {release = false, row = null} = {}) {
+export function finishPlan(candidate, {release = false, row = null, noBreakdown = false} = {}) {
   const published = Boolean(candidate && candidate.published === true);
   const status = row && typeof row.status === 'string' ? row.status : 'fixed';
   const reason = row && typeof row.note === 'string' ? row.note.trim() : '';
+  // Агент не перечислил жалобы по отдельности: итог общий, и это должно быть
+  // видно в карточке, а не выглядеть как проверенный статус каждой жалобы.
+  const suffix = noBreakdown ? '; статус по жалобе агент не указал' : '';
   if (status === 'failed') {
     return {
       status: 'checked', workState: 'failed', published: false,
@@ -434,9 +465,9 @@ export function finishPlan(candidate, {release = false, row = null} = {}) {
       note: ('в этот раз не бралась' + (reason ? ': ' + reason : '')).slice(0, 300),
     };
   }
-  if (release && published) return {status: 'released', workState: 'done', note: 'выпущено в тестовую версию', published: true};
-  if (release && !published) return {status: 'ready', workState: 'done', note: 'работа готова, выпуск не подтверждён', published: false};
-  return {status: 'ready', workState: 'done', note: 'исправление готово, ждёт решения владельца', published: false};
+  if (release && published) return {status: 'released', workState: 'done', note: ('выпущено в тестовую версию' + suffix).slice(0, 300), published: true};
+  if (release && !published) return {status: 'ready', workState: 'done', note: ('работа готова, выпуск не подтверждён' + suffix).slice(0, 300), published: false};
+  return {status: 'ready', workState: 'done', note: ('исправление готово, ждёт решения владельца' + suffix).slice(0, 300), published: false};
 }
 
 // ───────────────────────── база ─────────────────────────
@@ -505,7 +536,7 @@ async function writePackResult(pool, workspace, reports, candidate, {release}) {
   // по каждой, и «исправлено» не должно достаться той, которую не брали.
   const plans = reports.map(report => {
     const row = statuses.get(Number(report.number)) || null;
-    let plan = finishPlan(candidate, {release, row});
+    let plan = finishPlan(candidate, {release, row, noBreakdown: statuses.size === 0 && reports.length > 1});
     if (plan.published && !liveOk) {
       plan = finishPlan({...(candidate || {}), published: false}, {release, row});
       plan.note = `выпуск не подтверждён живой сверкой: ${live?.reason || 'нет данных'}`.slice(0, 300);
@@ -693,6 +724,15 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
   try {
     state = await sessionState(report.work_session_id);
   } catch (error) {
+    if (sessionGone(error)) {
+      const reason = 'сессия не найдена — выпуск не состоялся';
+      if (!dry) {
+        await failReport(pool, workspace, report, reason, 'publish');
+        await releasePublishLease(pool, workspace);
+      }
+      log(`выпуск по жалобе №${report.number}: ${reason}`);
+      return {state: dry ? 'would-fail-publish' : 'failed', reportId: report.report_id, reason};
+    }
     log(`выпуск по жалобе №${report.number}: состояние сессии недоступно — ${firstLine(error)}`);
     return {state: 'unreachable', reportId: report.report_id};
   }
@@ -706,9 +746,10 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
     return {state: 'waiting', reportId: report.report_id};
   }
   let text;
+  let messages = [];
   const mark = Number(report && report.decision && report.decision.publish && report.decision.publish.mark) || 0;
   try {
-    const messages = await sessionMessages(report.work_session_id);
+    messages = await sessionMessages(report.work_session_id);
     // В общем чате прошлый ответ остаётся в истории: без свежего сообщения
     // исход нового задания ещё не наступил, даже если сессия уже завершалась.
     if (mark && !hasFresh(messages, mark)) {
@@ -730,10 +771,22 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
     return {state: 'failed', reportId: report.report_id, reason};
   }
   // Жалоба №30–31: без итогового блока выпуск не подтверждён — ждём, а не
-  // объявляем провал по тексту середины работы.
+  // объявляем провал по тексту середины работы. Но если сессия уже закончила
+  // ход и замолчала, ждать нельзя: запрос выпуска держит слот.
   if (!isFinalAnswer(text)) {
-    log(`выпуск по жалобе №${report.number}: итогового ответа пока нет, жду`);
-    return {state: 'waiting', reportId: report.report_id};
+    if (!finalGraceOver(messages)) {
+      log(`выпуск по жалобе №${report.number}: итогового ответа пока нет, жду`);
+      return {state: 'waiting', reportId: report.report_id};
+    }
+    const reason = 'сессия закончила выпуск без итогового блока — проверьте канал вручную';
+    if (dry) {
+      log(`[dry] выпуск по жалобе №${report.number}: закрыл бы провалом — ${reason}`);
+      return {state: 'would-fail-publish', reportId: report.report_id};
+    }
+    await failReport(pool, workspace, report, reason, 'publish');
+    await releasePublishLease(pool, workspace);
+    log(`выпуск по жалобе №${report.number}: ${reason}`);
+    return {state: 'failed', reportId: report.report_id, reason};
   }
   if (dry) {
     log(`[dry] записал бы итог выпуска по жалобе №${report.number}`);
@@ -969,6 +1022,21 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   try {
     state = await sessionState(run.session_id);
   } catch (error) {
+    // Сессию удалили: итога не будет, а заявка держала бы очередь до утра.
+    if (sessionGone(error)) {
+      const reason = 'сессия не найдена — работа не состоялась';
+      if (!dry) {
+        await pool.query(
+          `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+            WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+          [workspace, reports.map(report => report.report_id), reason],
+        ).catch(() => {});
+        await closeRun(pool, workspace, run, 'failed', reason);
+        await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
+      }
+      log(`заявка ${run.run_id}: ${reason} — заявка снята, очередь свободна`);
+      return {state: dry ? 'would-fail' : 'failed', runId: run.run_id, reason};
+    }
     log(`заявка ${run.run_id}: состояние сессии недоступно — ${firstLine(error)}`);
     return {state: 'unreachable', runId: run.run_id};
   }
@@ -1030,10 +1098,28 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     return {state: 'waiting', runId: run.run_id};
   }
   // Жалоба №30–31: текст середины работы — не итог. Без итогового блока заявка
-  // ждёт, иначе жалоба получала «ждёт выпуска», пока её ещё правили.
+  // ждёт, иначе жалоба получала «ждёт выпуска», пока её ещё правили. Но ждать
+  // вечно нельзя: если сессия закончила ход и замолчала, заявка закрывается
+  // видимым провалом, иначе она держит очередь и следующие пачки не стартуют.
   if (!isFinalAnswer(text)) {
-    log(`заявка ${run.run_id}: итогового ответа в чате пока нет, жду`);
-    return {state: 'waiting', runId: run.run_id};
+    if (!finalGraceOver(messages)) {
+      log(`заявка ${run.run_id}: итогового ответа в чате пока нет, жду`);
+      return {state: 'waiting', runId: run.run_id};
+    }
+    const reason = 'сессия закончила работу без итогового блока';
+    if (dry) {
+      log(`[dry] заявка ${run.run_id}: закрыл бы провалом — ${reason}`);
+      return {state: 'would-fail', runId: run.run_id};
+    }
+    await pool.query(
+      `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
+      [workspace, reports.map(report => report.report_id), reason],
+    ).catch(() => {});
+    await closeRun(pool, workspace, run, 'failed', reason);
+    await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
+    log(`заявка ${run.run_id}: ${reason} — заявка снята, очередь свободна`);
+    return {state: 'failed', runId: run.run_id, reason};
   }
   const candidate = parseCandidate(text);
   if (dry) {
