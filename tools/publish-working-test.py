@@ -53,6 +53,19 @@ def main():
     if not build_dir.is_dir():
         raise SystemExit('нет каталога сборки: %s' % build_dir)
 
+    # Канал — одноразовый клон: его содержимое целиком воспроизводится из
+    # сборки. Если клон отстал от origin (прошлый выпуск шёл из другого клона),
+    # push отклоняется как non-fast-forward, и выпуск падает уже после зелёных
+    # проверок (выпуск 1.17.76). Поэтому перед копированием подтягиваем
+    # свежий origin/main; отставший локальный коммит — это недопубликованный
+    # прошлый заход, его безопасно отбросить.
+    subprocess.run(['git', 'fetch', 'origin', 'main'], cwd=dst, check=True)
+    behind = subprocess.run(['git', 'rev-list', '--count', 'HEAD..origin/main'],
+                            cwd=dst, capture_output=True, text=True).stdout.strip()
+    if behind and behind != '0':
+        print('канал отстал от origin/main на %s коммит(ов) — подтягиваю origin/main' % behind)
+        subprocess.run(['git', 'reset', '--hard', 'origin/main'], cwd=dst, check=True)
+
     for name, targets in MAP.items():
         source = src / name
         if not source.exists():
