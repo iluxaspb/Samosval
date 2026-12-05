@@ -2236,20 +2236,13 @@
     return '<div class="bug-admin-stat">' + esc(label) + '<b>' + (Number(value) || 0) + '</b></div>';
   }
 
-  function ratingHtml(title, rows, kind) {
+  function ratingHtml(title, rows) {
     const list = Array.isArray(rows) ? rows : [];
     if (!list.length) return '<div class="bug-admin-note">' + esc(title) + ': пока пусто.</div>';
-    const head = kind === 'fixers'
-      ? '<tr><th>Кто довёл до выпуска</th><th>Выпущено</th><th>Часов</th></tr>'
-      : '<tr><th>Кто нашёл</th><th>Жалоб</th><th>Подтв.</th><th>Выпущено</th></tr>';
+    const head = '<tr><th>Кто нашёл</th><th>Жалоб</th><th>Подтв.</th><th>Выпущено</th></tr>';
     const body = list.map(row => {
       if (!row || typeof row !== 'object') return '';
       const name = esc(row.name || row.uid || '—');
-      if (kind === 'fixers') {
-        const hours = Number(row.avgHours);
-        return '<tr><td>' + name + '</td><td>' + (Number(row.released) || 0) + '</td><td>' +
-          (Number.isFinite(hours) ? Math.round(hours * 10) / 10 : '—') + '</td></tr>';
-      }
       return '<tr><td>' + name + '</td><td>' + (Number(row.reports) || 0) + '</td><td>' + (Number(row.confirmed) || 0) +
         '</td><td>' + (Number(row.released) || 0) + '</td></tr>';
     }).join('');
@@ -2275,12 +2268,13 @@
       ratingsHtml(stats);
   }
 
-  // Два рейтинга: кто нашёл и кто довёл до выпуска. Отдельно от плиток, потому
-  // что это не числа сводки, а таблицы (жалоба №29: плитки слились с числами).
+  // Рейтинг авторов. Отдельно от плиток, потому что это не числа сводки, а
+  // таблица (жалоба №29: плитки слились с числами). Второй рейтинг «Кто довёл
+  // до выпуска» убран: те же люди и те же числа повторялись дважды
+  // (жалоба №60, 05.12.2026).
   function ratingsHtml(stats) {
     if (!stats || typeof stats !== 'object') return '';
-    return ratingHtml('Кто нашёл', stats.authors, 'authors') +
-      ratingHtml('Кто довёл до выпуска', stats.fixers, 'fixers');
+    return ratingHtml('Кто нашёл', stats.authors);
   }
 
   // Шапка раздела: кнопка «Ход работы» (если её нет в блоке запуска) и тихая

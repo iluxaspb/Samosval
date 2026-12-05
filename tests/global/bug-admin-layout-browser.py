@@ -62,7 +62,11 @@ LIST = {
     'reports': REPORTS,
     'stats': {'total': 5, 'confirmed': 3, 'working': 1, 'waiting': 1, 'released': 0,
               'awaitingRelease': 1, 'archived': 0, 'published': 4,
-              'authors': [], 'fixers': []},
+              # Жалоба №60: сервер по-прежнему присылает оба списка, но
+              # показывать надо только авторов — «кто довёл до выпуска»
+              # повторял тех же людей и те же числа.
+              'authors': [{'name': 'Иван Петров', 'reports': 5, 'confirmed': 3, 'released': 4}],
+              'fixers': [{'name': 'Иван Петров', 'released': 4, 'avgHours': 1.2}]},
 }
 
 SETUP = """() => {
@@ -179,6 +183,21 @@ def main():
         page.wait_for_selector('[data-bug-pack]', timeout=8000)
         page.wait_for_timeout(400)
 
+        # 0. Жалобы №56 и №58 (05.12.2026): над списком жалоб нет заголовка
+        # «👑 Админ-панель» — раздел и так открыт, а строка с отступом съедала
+        # 26 px вверху экрана. Вкладки админки идут сразу под шапкой.
+        heading = page.get_by_text('Админ-панель', exact=False).count()
+        assert heading == 0, 'заголовок «Админ-панель» остался над списком жалоб'
+        gap = page.evaluate("""() => {
+          const header = document.getElementById('mainHeader').getBoundingClientRect();
+          const tabs = document.querySelector('#tab-admin .admin-tabs').getBoundingClientRect();
+          return {gap: Math.round(tabs.top - header.bottom), tabsTop: Math.round(tabs.top),
+                  visible: tabs.height > 0};
+        }""")
+        assert gap['visible'], f'вкладки админки не отрисованы: {gap}'
+        assert gap['gap'] <= 12, f'над вкладками админки пустая полоса {gap["gap"]} px'
+        print(f'OK   над списком жалоб нет заголовка-пустышки: вкладки через {gap["gap"]} px после шапки')
+
         # 1. Три управления — одна строка: одинаковый верх и высота, без переноса.
         geo = page.evaluate(GEOMETRY)
         (EVIDENCE / 'geometry.json').write_text(
@@ -216,6 +235,16 @@ def main():
         bars = page.locator('.bug-admin-bar [data-bug-plan-open]').count()
         assert bars == 0, 'отдельная кнопка-бар плана осталась'
         print('OK   «План на будущее» — категория в сводке, бара нет')
+
+        # 4.1. Жалоба №60 (05.12.2026): рейтинг в сводке один. Второй —
+        # «кто довёл до выпуска» — повторял тех же людей и те же числа.
+        ratings = page.locator('.bug-admin-rating').all_inner_texts()
+        assert len(ratings) == 1, f'рейтингов {len(ratings)}, а нужен один: {ratings}'
+        assert 'Кто нашёл' in ratings[0], 'рейтинг авторов пропал: ' + ratings[0]
+        assert 'Иван Петров' in ratings[0], 'в рейтинге нет автора: ' + ratings[0]
+        assert page.get_by_text('Кто довёл до выпуска', exact=False).count() == 0, \
+            'второй рейтинг-дубль остался'
+        print('OK   рейтинг один: «Кто нашёл», повтора «Кто довёл до выпуска» нет')
 
         # 5. Панели выбора нет, пока ничего не отмечено.
         assert page.locator('[data-bug-bulk]').count() == 0, 'пустая панель выбора висит'

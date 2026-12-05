@@ -148,7 +148,8 @@ test('окно жалобы компактное: одна строка, «За�
   assert.doesNotMatch(reportSource, /data-bug-expected/, 'поля «Что вы ожидали?» больше нет');
   assert.doesNotMatch(reportSource, /Как должно было быть/, 'подсказки второго поля больше нет');
   assert.doesNotMatch(reportSource, /data-bug-tech/, 'галочки техданных больше нет — они всегда с жалобой');
-  assert.match(reportSource, /data-bug-cancel>Закрыть</, 'кнопка «Закрыть» сверху');
+  // Жалоба №57: надпись заменил красный квадрат-крестик с именем «Закрыть».
+  assert.match(reportSource, /data-bug-cancel[^>]*aria-label="Закрыть"/, 'кнопка «Закрыть» сверху');
   assert.doesNotMatch(reportSource, /data-bug-cancel>Отмена</, 'второй кнопки «Отмена» внизу нет');
   assert.match(reportSource, /data-bug-shot=/, 'кнопка «Скриншот»');
   assert.match(reportSource, /data-bug-mark=/, 'кнопка «Указать на объект»');
@@ -504,14 +505,16 @@ test('повтор выпуска — та же операция bug.release', (
   assert.match(adminSource, /data-bug-action="release"/, 'повтор идёт общей кнопкой действия');
 });
 
-test('в разделе есть состояние службы, счётчики, шаги, вердикт и оба рейтинга', () => {
+test('в разделе есть состояние службы, счётчики, шаги, вердикт и рейтинг авторов', () => {
   assert.match(adminSource, /Проверка работает · последний запуск/, 'строка состояния службы');
   assert.match(adminSource, /Проверка остановлена/, 'красная строка, если служба стоит');
   assert.match(adminSource, /data-bug-filter-select/, 'фильтр по статусам');
   assert.match(adminSource, /bug-admin-steps/, 'шаги проверки');
   assert.match(adminSource, /Вердикт проверки/, 'вердикт проверки крупным блоком');
-  assert.match(adminSource, /Кто нашёл/, 'первый рейтинг');
-  assert.match(adminSource, /Кто довёл до выпуска/, 'второй рейтинг');
+  assert.match(adminSource, /Кто нашёл/, 'рейтинг авторов');
+  // Жалоба №60 (05.12.2026): второй рейтинг «Кто довёл до выпуска» повторял
+  // те же люди и те же числа — владелец попросил убрать дубль.
+  assert.doesNotMatch(adminSource, /Кто довёл до выпуска/, 'второго рейтинга-дубля нет');
   assert.match(adminSource, /Ждут решения/, 'блок статистики');
   assert.match(adminSource, /navAdminBadge/, 'красная точка на кнопке «Админ»');
   assert.match(adminSource, /kind === 'error'/, 'сбой приложения помечен отдельно');
@@ -1256,7 +1259,7 @@ test('№47: внизу окна нет второй кнопки «Отмена
   const actions = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource);
   assert.ok(actions, 'разметка окна найдена');
   assert.doesNotMatch(actions[1], /data-bug-cancel>Отмена/, 'кнопки «Отмена» в нижнем ряду нет');
-  assert.match(actions[1], /data-bug-cancel>Закрыть/, 'верхняя кнопка «Закрыть» осталась');
+  assert.match(actions[1], /data-bug-cancel[^>]*aria-label="Закрыть"/, 'верхняя кнопка «Закрыть» осталась');
 });
 
 test('№47: в окне есть «Скриншот» и «Указать на объект»', () => {
@@ -1338,4 +1341,65 @@ test('№52: штрих ложится под палец с учётом пол�
     'левое поле учтено');
   assert.match(reportSource, /const top = rect\.top \+ \(rect\.height - canvas\.height \* scale\) \/ 2/,
     'верхнее поле учтено');
+});
+
+// ---------- жалоба №57: окно жалобы в один ряд с иконками ----------
+
+// Владелец просил сделать окно «Сообщить об ошибке» компактнее: в верхнем ряду
+// заголовок, маленькая кнопка снимка, маленькая кнопка «указать на объект» и
+// красный квадрат-крестик вместо кнопки «Закрыть». Отдельного ряда кнопок
+// снизу быть не должно — он и съедал место (жалоба №57, 05.12.2026).
+test('№57: кнопки снимка и разметки стоят в шапке окна, а не отдельным рядом', () => {
+  const dialog = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource);
+  assert.ok(dialog, 'разметка окна найдена');
+  const head = /<div class="bug-report-head"[\s\S]*?<\/div>/.exec(dialog[1]);
+  assert.ok(head, 'шапка окна найдена');
+  assert.match(head[0], /data-bug-shot=/, 'кнопка снимка в шапке');
+  assert.match(head[0], /data-bug-mark=/, 'кнопка «указать на объект» в шапке');
+  assert.doesNotMatch(dialog[1], /bug-report-shotbar/, 'отдельного ряда кнопок больше нет');
+});
+
+test('№57: кнопки шапки — значки без подписи, но с понятным именем для чтения с экрана', () => {
+  const dialog = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource)[1];
+  const shot = /<button[^>]*data-bug-shot[^>]*>([^<]*)<\/button>/.exec(dialog);
+  const mark = /<button[^>]*data-bug-mark[^>]*>([^<]*)<\/button>/.exec(dialog);
+  assert.ok(shot && mark, 'обе кнопки найдены');
+  assert.ok(shot[1].trim().length <= 4, 'у кнопки снимка только значок, без слова: ' + shot[1]);
+  assert.ok(mark[1].trim().length <= 4, 'у кнопки разметки только значок: ' + mark[1]);
+  assert.match(shot[0], /aria-label="Скриншот"/, 'снимок назван для чтения с экрана');
+  assert.match(mark[0], /aria-label="Указать на объект"/, 'разметка названа для чтения с экрана');
+});
+
+test('№57: закрытие — красный квадрат-крестик, а не кнопка с надписью', () => {
+  const dialog = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource)[1];
+  const close = /<button[^>]*data-bug-cancel[^>]*>([^<]*)<\/button>/.exec(dialog);
+  assert.ok(close, 'кнопка закрытия найдена');
+  assert.equal(close[1].trim(), '✕', 'внутри только крестик: ' + close[1]);
+  assert.match(close[0], /aria-label="Закрыть"/, 'крестик назван «Закрыть» для чтения с экрана');
+  const rule = /\.bug-report-close\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'стиль крестика');
+  assert.match(rule[1], /background:\s*var\(--danger\)/, 'крестик красный');
+  assert.match(rule[1], /width:\s*28px/, 'крестик маленький');
+  const icon = /\.bug-report-icon\s*\{([^}]*)\}/.exec(css);
+  assert.ok(icon, 'стиль маленьких кнопок-значков');
+  assert.match(icon[1], /width:\s*28px/, 'значки маленькие');
+});
+
+// ---------- жалобы №56 и №58: лишняя надпись над списком жалоб ----------
+
+// Владелец обвёл пустое место над списком жалоб (№56) и отдельно попросил
+// «удалить надпись» (№58). Это одна и та же строка — заголовок «👑 Админ-панель»
+// с отступом сверху: раздел и так открыт, а место на телефоне он съедал.
+test('№56/№58: над списком жалоб нет лишнего заголовка «Админ-панель»', () => {
+  assert.doesNotMatch(shell, /class="section-title">👑 Админ-панель/, 'заголовок «Админ-панель» убран');
+  const admin = /<div id="tab-admin"[\s\S]*?<div class="admin-tabs">/.exec(shell);
+  assert.ok(admin, 'вкладка «Админ» на месте');
+  assert.doesNotMatch(admin[0], /section-title/, 'над вкладками админки нет заголовка-пустышки');
+});
+
+test('№60: в сводке жалоб один рейтинг, без повтора людей и чисел', () => {
+  const ratings = /function ratingsHtml\(stats\)[\s\S]*?\n  \}/.exec(adminSource);
+  assert.ok(ratings, 'сводка рейтингов найдена');
+  assert.match(ratings[0], /Кто нашёл/, 'рейтинг авторов остался');
+  assert.doesNotMatch(ratings[0], /fixers/, 'второй рейтинг убран');
 });

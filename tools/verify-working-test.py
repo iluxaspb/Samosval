@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.72'
+REQUIRED_VERSION = '1.17.73'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -627,6 +627,11 @@ ALLOWED_NEW_FILES = {
     # картинка совпадает с экраном (сверху и после прокрутки), штрих ложится
     # под палец, «тяжёлый» экран не теряет снимок.
     'tests/global/bug-report-shot-browser.py',
+    # 1.17.73 (жалоба №61, 05.12.2026): масштаб таблицы двумя пальцами.
+    # Браузерная проверка собранной страницы 393×852: щипок увеличивает и
+    # уменьшает саму таблицу, страница не масштабируется, один палец
+    # прокручивает, тап по ячейке после жеста работает.
+    'tests/global/tabel-pinch-zoom-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

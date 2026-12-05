@@ -101,16 +101,56 @@ body.tabel-open .bug-report-fab {
   user-select: none;
   -webkit-user-select: none;
 }
-.bug-report-title { font-size: 13px; font-weight: 700; }
-.bug-report-close {
+/* Жалоба №57 (05.12.2026): заголовок слева, три значка справа. Заголовок
+   сжимается и обрезается многоточием, чтобы значки всегда помещались. */
+.bug-report-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+}
+/* Маленькая кнопка-значок в шапке окна: 28×28, как крестик у предпросмотра
+   снимка. Размер и стиль — свои, потому что общий .btn даёт высоту 48 px. */
+.bug-report-icon {
   flex: 0 0 auto;
-  min-height: 32px;
-  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bug-report-icon:disabled { opacity: 0.55; cursor: default; }
+/* Закрытие — красный квадрат-крестик (жалоба №57): так окно не тратит место
+   на широкую кнопку с надписью, а действие остаётся очевидным. */
+.bug-report-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -127,10 +167,6 @@ body.tabel-open .bug-report-fab {
 }
 .bug-report-tech { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
 .bug-report-tech input { width: 18px; height: 18px; accent-color: var(--primary); }
-/* Жалоба №47 (04.12.2026): две быстрые кнопки вместо галочки техданных и
-   второй «Отмены». Кнопки маленькие: окно остаётся компактным. */
-.bug-report-shotbar { display: flex; flex-wrap: wrap; gap: 6px; }
-.bug-report-shotbar .btn { flex: 0 0 auto; min-height: 34px; padding: 0 10px; font-size: 12px; }
 .bug-report-shot-preview {
   position: relative;
   display: flex;

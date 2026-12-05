@@ -54,6 +54,81 @@ export async function mount(s, host) {
     symbols = host.querySelector(".tn-symbols"),
     dock = host.querySelector(".tn-input-dock"),
     suggestions = host.querySelector(".tn-formula-suggestions");
+  // Масштаб таблицы меняется и двумя пальцами (жалоба №61, 05.12.2026), и
+  // выбором в шапке. Меняется только сама таблица: жест перехватывается на её
+  // прокрутке, страница не зумится. Точка между пальцами остаётся на месте.
+  const MIN_SCALE = 0.5, MAX_SCALE = 2;
+  let pinching = false;
+  function syncZoomSelect() {
+    const sel = host.querySelector("[data-zoom]");
+    if (!sel) return;
+    const match = [...sel.options].find((o) => Math.abs(Number(o.value) - scale) < 0.001);
+    sel.value = match ? match.value : "";
+  }
+  function setScale(next, anchor) {
+    const value = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(next)));
+    if (!Number.isFinite(value)) return;
+    const cx = anchor ? anchor.x : scroll.clientWidth / 2,
+      cy = anchor ? anchor.y : scroll.clientHeight / 2,
+      contentX = (scroll.scrollLeft + cx) / scale,
+      contentY = (scroll.scrollTop + cy) / scale;
+    scale = value;
+    draw();
+    scroll.scrollLeft = contentX * scale - cx;
+    scroll.scrollTop = contentY * scale - cy;
+    syncZoomSelect();
+  }
+  // Жест считается по указателям: их Chrome отдаёт надёжно, а поток
+  // touchmove при прокрутке обрывается. Щипок меняет только масштаб таблицы.
+  const pointers = new Map();
+  let pinchStart = null, pinchFrame = 0, pinchNext = null;
+  const pinchDistance = () => {
+    const [a, b] = [...pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  scroll.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse") return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      pinching = true;
+      pinchStart = { distance: pinchDistance(), scale };
+    }
+  });
+  scroll.addEventListener("pointermove", (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!pinchStart || pointers.size !== 2 || !pinchStart.distance) return;
+    const rect = scroll.getBoundingClientRect(),
+      [a, b] = [...pointers.values()],
+      next = pinchStart.scale * (pinchDistance() / pinchStart.distance),
+      anchor = {
+        x: (a.x + b.x) / 2 - rect.left,
+        y: (a.y + b.y) / 2 - rect.top,
+      };
+    // Перерисовка таблицы тяжёлая — не чаще одного кадра. Запоминаем последний
+    // жест целиком: иначе быстрые движения терялись бы и масштаб «застревал».
+    pinchNext = { next, anchor };
+    if (pinchFrame) return;
+    pinchFrame = requestAnimationFrame(() => {
+      pinchFrame = 0;
+      const step = pinchNext;
+      pinchNext = null;
+      if (step) setScale(step.next, step.anchor);
+    });
+  });
+  const releasePointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size >= 2 || !pinchStart) return;
+    pinchStart = null;
+    // Короткая пауза: второй палец, поднятый чуть раньше, не должен стать тапом.
+    setTimeout(() => { pinching = false; }, 300);
+  };
+  scroll.addEventListener("pointerup", releasePointer);
+  scroll.addEventListener("pointercancel", releasePointer);
+  // Гасим зум страницы, если браузер всё же начнёт жест двумя пальцами.
+  scroll.addEventListener("touchmove", (e) => {
+    if (e.touches.length === 2) e.preventDefault();
+  }, { passive: false });
   const transferTools=document.createElement('div');
   transferTools.className='tn-transfer-tools';
   transferTools.innerHTML=btn('Импорт Excel','import-excel')+btn('Экспорт Excel','export-excel')+btn('Поделиться PDF','pdf')+btn('Вид: числа','table-mode','style="margin-left:auto" aria-pressed="true" title="Режим таблицы: только числа / полный вид"');
@@ -1267,7 +1342,8 @@ export async function mount(s, host) {
       return;
     }
     const td = e.target.closest("[data-cell]");
-    if (td && e.pointerType !== "mouse") {
+    // Во время жеста двумя пальцами касание не выбирает ячейку (жалоба №61).
+    if (td && e.pointerType !== "mouse" && !pinching) {
       const anchor = td.dataset.cell,
         x = e.clientX,
         y = e.clientY;
@@ -1987,10 +2063,7 @@ export async function mount(s, host) {
     selected = end = "A1";
     draw();
   };
-  host.querySelector("[data-zoom]").onchange = (e) => {
-    scale = Number(e.target.value);
-    draw();
-  };
+  host.querySelector("[data-zoom]").onchange = (e) => setScale(Number(e.target.value));
   let viewportHeight = globalThis.visualViewport?.height || innerHeight;
   const viewport = () => {
     if (disposed) return;
@@ -2034,9 +2107,12 @@ export async function mount(s, host) {
   if (position) {
     period = position.period;
     week = position.week;
-    scale = position.scale;
+    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(position.scale) || scale));
   }
   await load(position?.sheetId || "linked");
+  // В шапке должен быть виден настоящий масштаб, даже если он пришёл жестом
+  // двумя пальцами (жалоба №61).
+  syncZoomSelect();
   if (position && sheetId) {
     selected = position.selected;
     end = position.end;

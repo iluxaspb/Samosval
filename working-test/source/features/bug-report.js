@@ -79,14 +79,15 @@
     '<form class="bug-report-form" novalidate>',
     '<div class="bug-report-head" data-bug-drag>',
     '<span class="bug-report-title" data-bug-title>🐞 Сообщить об ошибке</span>',
-    '<button type="button" class="bug-report-close" data-bug-cancel>Закрыть</button></div>',
+    // Жалоба №57 (05.12.2026): окно компактнее — кнопки снимка и разметки
+    // переехали в шапку значками без подписи, «Закрыть» стала красным
+    // квадратом-крестиком. Отдельный ряд кнопок снизу убран.
+    '<button type="button" class="bug-report-icon" data-bug-shot="1" aria-label="Скриншот" title="Скриншот">📷</button>',
+    '<button type="button" class="bug-report-icon" data-bug-mark="1" aria-label="Указать на объект" title="Указать на объект">✏️</button>',
+    '<button type="button" class="bug-report-close" data-bug-cancel aria-label="Закрыть" title="Закрыть">✕</button></div>',
     '<textarea class="form-control bug-report-message" data-bug-message rows="1" maxlength="' + MESSAGE_MAX + '"',
     ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-plan> Это не жалоба, а план на будущее</label>',
-    '<div class="bug-report-shotbar">',
-    '<button type="button" class="btn btn-secondary btn-small" data-bug-shot="1">📷 Скриншот</button>',
-    '<button type="button" class="btn btn-secondary btn-small" data-bug-mark="1">✏️ Указать на объект</button>',
-    '</div>',
     '<div class="bug-report-shot-preview" data-bug-shot-preview hidden>',
     '<img data-bug-shot-img alt="Скриншот жалобы">',
     '<span class="bug-report-shot-note" data-bug-shot-note></span>',

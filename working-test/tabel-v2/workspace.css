@@ -1159,7 +1159,9 @@ dialog.tn .tn-numberpad button {border-radius:10px;}
 .tn .tn-equipment-card .tn-card-title small { flex: 0 0 auto; color: #4b6068; }
 .tn .tn-equipment-card .tn-card-hours label { color: #23343a; }
 
-.tn-grid-scroll { touch-action: manipulation; }
+/* Жалоба №61: внутри таблицы жест двумя пальцами меняет масштаб самой
+   таблицы, а не всей страницы. Однопальцевая прокрутка остаётся нативной. */
+.tn-grid-scroll { touch-action: pan-x pan-y; }
 .tn-grid { user-select: none; -webkit-user-select: none; }
 .tn-selection-total { display:block; padding:4px 8px; min-height:24px; font-size:12px; background:var(--tn-card);color:var(--tn-text);flex:0 0 auto; }
 .tn .tn-grid .tn-formula-ref { box-shadow: inset 0 0 0 2px #4b65d9 !important; background-image:linear-gradient(#4b65d922,#4b65d922); }

@@ -269,8 +269,24 @@ def main():
         assert page.locator('[data-bug-mark]').is_visible(), 'нет кнопки «Указать на объект»'
         assert page.locator('.bug-report-actions [data-bug-cancel]').count() == 0, \
             'внизу осталась вторая кнопка «Отмена»'
-        assert page.locator('.bug-report-head [data-bug-cancel]').inner_text().strip() == 'Закрыть', \
-            'сверху нет кнопки «Закрыть»'
+        # Жалоба №57 (05.12.2026): надпись «Закрыть» заменил красный квадрат-
+        # крестик. Имя для чтения с экрана осталось прежним.
+        close_btn = page.locator('.bug-report-head [data-bug-cancel]')
+        assert close_btn.get_attribute('aria-label') == 'Закрыть', 'сверху нет кнопки «Закрыть»'
+        assert close_btn.inner_text().strip() == '✕', 'закрытие не крестик: ' + close_btn.inner_text()
+        close_box = close_btn.bounding_box()
+        assert close_box['width'] <= 32 and close_box['height'] <= 32, \
+            f'крестик слишком большой: {close_box["width"]}×{close_box["height"]}'
+        # Кнопки снимка и разметки — маленькие значки в той же шапке.
+        for sel, name in (('[data-bug-shot]', 'Скриншот'), ('[data-bug-mark]', 'Указать на объект')):
+            icon = page.locator('.bug-report-head ' + sel)
+            assert icon.count() == 1, f'{name}: кнопка не в шапке окна'
+            assert icon.get_attribute('aria-label') == name, f'{name}: нет имени для чтения с экрана'
+            box = icon.bounding_box()
+            assert box['width'] <= 32 and box['height'] <= 32, \
+                f'{name}: значок слишком большой {box["width"]}×{box["height"]}'
+            assert len(icon.inner_text().strip()) <= 4, f'{name}: осталась надпись вместо значка'
+        assert page.locator('.bug-report-shotbar').count() == 0, 'отдельный ряд кнопок снизу остался'
         assert page.locator('.bug-report-actions [data-bug-send]').inner_text().strip() == 'Отправить', \
             'внизу нет кнопки «Отправить»'
         # Окно не модальное: экран за ним виден и живой, а не затемнён.
@@ -283,20 +299,22 @@ def main():
         print(f'OK   кнопка 🐞 открывает маленькое окно {round(dialog_box["width"])}×'
               f'{round(dialog_box["height"])}: одна строка, чекбокс, «Закрыть» сверху')
 
-        # 1.0. Скриншот жалобы (№54, 05.12.2026). На экране «Линия» есть
-        # современные цвета (color-mix: вкладки смены, список людей), а
-        # html2canvas внутри html2pdf их не разбирает и бросает весь снимок.
-        # Проверяем именно такой экран: элемент с color-mix добавлен нарочно,
-        # иначе проверка проходила бы на пустой странице и ничего не ловила.
-        page.evaluate("""() => {
-          const probe = document.createElement('div');
-          probe.id = 'shot-color-probe';
-          probe.textContent = 'вкладка смены';
-          probe.style.cssText = 'width:140px;height:40px;padding:4px;' +
-            'background:color-mix(in srgb, #123456 22%, #ffffff);' +
-            'box-shadow:0 0 0 2px color-mix(in srgb, #ff0000 20%, transparent)';
-          document.getElementById('tab-line').appendChild(probe);
+        # 1.0. Скриншот жалобы (жалобы №54 и №59, 05.12.2026). На экране
+        # «Линия» в смене видна активная вкладка смены (.shift-tab.is-active), а
+        # её фон — современный смешанный цвет (color-mix). html2canvas внутри
+        # html2pdf такие цвета не разбирает и бросает весь снимок. Поэтому
+        # «скриншот не снимается на всех экранах, кроме админки»: в админке
+        # вкладка смены скрыта, и снимок проходил. Здесь ставим НАСТОЯЩИЙ
+        # элемент с настоящим классом — иначе проверка ничего не ловит.
+        bg = page.evaluate("""() => {
+          const tabs = document.createElement('div');
+          tabs.className = 'shift-tabs';
+          tabs.style.cssText = 'display:flex;gap:6px;padding:6px;';
+          tabs.innerHTML = '<button class="shift-tab is-active" style="padding:6px 10px">Ночная смена</button>';
+          document.getElementById('tab-line').prepend(tabs);
+          return getComputedStyle(tabs.firstChild).backgroundColor;
         }""")
+        assert 'color(' in bg, 'вкладка смены перестала быть смешанным цветом: ' + bg
         page.click('[data-bug-shot]')
         page.wait_for_function("() => { const n = document.querySelector('[data-bug-shot-note]');"
                                " return n && n.textContent.trim() === 'снимок экрана'; }", timeout=30000)
@@ -311,10 +329,12 @@ def main():
         print(f'OK   скриншот жалобы на экране с color-mix: {len(shot_src)} символов, предпросмотр виден')
 
         # 1.1. Окно двигается за заголовок — чтобы, пока говоришь, видеть экран.
-        head = page.locator('.bug-report-head').bounding_box()
-        page.mouse.move(head['x'] + 40, head['y'] + head['height'] / 2)
+        # Тянем за заголовок: справа в шапке теперь значки, и нажатие на них
+        # не должно двигать окно (жалоба №57).
+        head = page.locator('.bug-report-title').bounding_box()
+        page.mouse.move(head['x'] + 20, head['y'] + head['height'] / 2)
         page.mouse.down()
-        page.mouse.move(head['x'] + 40, head['y'] + head['height'] / 2 + 120, steps=10)
+        page.mouse.move(head['x'] + 20, head['y'] + head['height'] / 2 + 120, steps=10)
         page.mouse.up()
         moved = page.locator('.bug-report-dialog').bounding_box()
         assert moved['y'] - dialog_box['y'] > 80, \
