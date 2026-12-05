@@ -66,6 +66,10 @@ const reportRow=row=>({report_id:row.report_id,uid:row.uid,author_name:row.autho
   fix_version:row.fix_version,duplicate_of:row.duplicate_of,diagnosis:row.diagnosis||null,
   // Путь работы (миграция 041): что готовит служба и что решил владелец.
   work_state:row.work_state||null,work_note:row.work_note||null,candidate:row.candidate||null,
+  // Предварительный разбор (миграция 061): состояние и сам разбор. Карточка
+  // показывает «разбор готов», а служба пачки берёт его как готовую подсказку.
+  analysis_state:row.analysis_state||null,analysis:row.analysis||null,
+  analysis_at:row.analysis_at?new Date(row.analysis_at).getTime():null,
   decision:row.decision||null,prev_status:row.prev_status||null,
   // Честный выпуск: «запрошен / ждёт / выпускается / выпущено / не удалось».
   publish:publishState(row.decision),
@@ -235,7 +239,7 @@ export async function readBugService(pool,uid){
     await client.query('COMMIT');
     // Договор: пауза и режим. Время — миллисекунды.
     return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
-      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart};
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
@@ -243,17 +247,17 @@ export async function readBugService(pool,uid){
 // Владелец может вернуться к прежней схеме одной настройкой — без выпуска.
 // Права те же, что у паузы: только владелец (role='admin'). Проверка админа и
 // запись идут в одной транзакции под exclusive-lock, как у паузы.
-export async function setBugServiceMode(pool,uid,{mode,agentCap,autoStart}={}){
+export async function setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis}={}){
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
     const actor=await profile(client,uid,'FOR SHARE');
     if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
     await lockBugServiceWrite(client,WS);
-    const state=await writeBugMode(client,WS,{mode,agentCap,autoStart});
+    const state=await writeBugMode(client,WS,{mode,agentCap,autoStart,autoAnalysis});
     await client.query('COMMIT');
     return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
-      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart};
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 

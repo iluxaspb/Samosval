@@ -182,10 +182,13 @@ export function skillAttachments(skills) {
 // работает по своей конфигурации — так же, как в обычном чате OpenCode.
 // Папка и клиент API — параметры: диспетчер пачек запускает сессию в своём
 // worktree и подменяет клиента в тестах.
-export async function createSession(title, directory = WORKTREE, api = oc) {
+// agent — необязательный: предварительный разбор жалоб (05.12.2026) идёт
+// агентом «plan», который по устройству OpenCode только читает и планирует.
+// Так запрет правок держит сам OpenCode, а не одна фраза в задании.
+export async function createSession(title, directory = WORKTREE, api = oc, agent = AGENT) {
   const data = await api('POST', '/api/session', {
     title,
-    agent: AGENT,
+    agent: agent || AGENT,
     location: {directory},
   });
   const id = data?.data?.id || data?.id;

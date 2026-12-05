@@ -30,6 +30,9 @@ const EMPTY_STATE = Object.freeze({
   // Нет таблицы (миграции нет) — работаем по-старому и автозапуск не включаем:
   // отставшая миграция не должна включать непроверенную схему.
   mode: BUG_MODE_V1, agentCap: 3, autoStart: 0,
+  // Предварительный разбор — тоже выключен, пока нет миграции 061: без
+  // колонок служба не должна запускать фоновые сессии.
+  autoAnalysis: false,
 });
 
 // Неизвестное/отсутствующее значение — '1.0': безопасный откат к прежней схеме.
@@ -50,6 +53,14 @@ export function normalizeAutoStart(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
   return Math.min(20, Math.max(0, Math.floor(n)));
+}
+
+// Предварительный разбор жалоб (05.12.2026, миграция 061). Включён по
+// умолчанию: пока колонки нет (миграция не применена) — выключен, иначе
+// отставшая миграция включала бы фоновые сессии. Явное false — выключен.
+export function normalizeAutoAnalysis(value) {
+  if (value === undefined || value === null) return false;
+  return value !== false && value !== 'false' && value !== 0 && value !== '0';
 }
 
 function explainMissingTable(error) {
@@ -83,6 +94,7 @@ export function normalizeBugServiceState(row) {
     mode: normalizeBugMode(row.bug_mode),
     agentCap: normalizeAgentCap(row.agent_cap),
     autoStart: normalizeAutoStart(row.auto_start),
+    autoAnalysis: normalizeAutoAnalysis(row.auto_analysis),
   };
 }
 
@@ -91,21 +103,33 @@ export function normalizeBugServiceState(row) {
 // могла быть включена.
 const STATE_FIELDS = 'paused, paused_at, paused_by, note';
 const MODE_FIELDS = ', bug_mode, agent_cap, auto_start';
+// Колонка auto_analysis появилась в 061. Отдельным запросом: если её ещё нет,
+// остальные настройки должны читаться и работать.
+const ANALYSIS_FIELDS = ', auto_analysis';
 const stateSelect = (fields) => `SELECT ${fields} FROM bug_service_state WHERE workspace_id=$1`;
 
-// Колонки режима появились в 060. Пока миграция не применена, запрос с ними
-// падает 42703 — в этом случае читаем только паузу, а режим остаётся '1.0'
-// (см. normalizeBugMode). Так служба не встаёт из-за отставшей миграции.
+// Колонки режима появились в 060, auto_analysis — в 061. Пока миграция не
+// применена, запрос падает 42703, и мы отступаем на шаг: сначала без
+// auto_analysis, потом только пауза. Так служба не встаёт из-за отставшей
+// миграции, а новая настройка не отнимает уже работающие.
+async function readStateRow(query) {
+  try {
+    return (await query(STATE_FIELDS + MODE_FIELDS + ANALYSIS_FIELDS)).rows[0];
+  } catch (error) {
+    if (error?.code !== '42703') throw error;
+  }
+  try {
+    return (await query(STATE_FIELDS + MODE_FIELDS)).rows[0];
+  } catch (error) {
+    if (error?.code !== '42703') throw error;
+  }
+  return (await query(STATE_FIELDS)).rows[0];
+}
+
 export async function readBugServiceState(pool, workspace) {
   try {
-    let rows;
-    try {
-      ({rows} = await pool.query(stateSelect(STATE_FIELDS + MODE_FIELDS), [workspace]));
-    } catch (error) {
-      if (error?.code !== '42703') throw error;
-      ({rows} = await pool.query(stateSelect(STATE_FIELDS), [workspace]));
-    }
-    return normalizeBugServiceState(rows[0]);
+    const row = await readStateRow(fields => pool.query(stateSelect(fields), [workspace]));
+    return normalizeBugServiceState(row);
   } catch (error) {
     if (error?.code === '42P01') return {...EMPTY_STATE};
     throw error;
@@ -119,17 +143,23 @@ export async function readBugServiceStateLocked(client, workspace) {
   await client.query('SELECT pg_advisory_xact_lock_shared(hashtext($1))', [lockKey(workspace)]);
   await client.query('SAVEPOINT bug_service_state');
   try {
-    let rows;
+    let row;
     try {
-      ({rows} = await client.query(stateSelect(STATE_FIELDS + MODE_FIELDS), [workspace]));
+      row = (await client.query(stateSelect(STATE_FIELDS + MODE_FIELDS + ANALYSIS_FIELDS), [workspace])).rows[0];
     } catch (error) {
       if (error?.code !== '42703') throw error;
       // Колонки режима ещё нет: откатываемся к точке сохранения и читаем паузу.
       await client.query('ROLLBACK TO SAVEPOINT bug_service_state');
-      ({rows} = await client.query(stateSelect(STATE_FIELDS), [workspace]));
+      try {
+        row = (await client.query(stateSelect(STATE_FIELDS + MODE_FIELDS), [workspace])).rows[0];
+      } catch (modeError) {
+        if (modeError?.code !== '42703') throw modeError;
+        await client.query('ROLLBACK TO SAVEPOINT bug_service_state');
+        row = (await client.query(stateSelect(STATE_FIELDS), [workspace])).rows[0];
+      }
     }
     await client.query('RELEASE SAVEPOINT bug_service_state');
-    return normalizeBugServiceState(rows[0]);
+    return normalizeBugServiceState(row);
   } catch (error) {
     if (error?.code !== '42P01') throw error;
     await client.query('ROLLBACK TO SAVEPOINT bug_service_state');
@@ -220,7 +250,7 @@ export async function writeWorkSession(pool, workspace, sessionId) {
 // путём идёт работа, поэтому откат на прежнюю схему не требует выпуска.
 export async function readBugMode(pool, workspace) {
   const state = await readBugServiceState(pool, workspace);
-  return {mode: state.mode, agentCap: state.agentCap, autoStart: state.autoStart};
+  return {mode: state.mode, agentCap: state.agentCap, autoStart: state.autoStart, autoAnalysis: state.autoAnalysis};
 }
 
 // Переключение режима и его настроек. Не переданное поле сохраняет прежнее
@@ -229,43 +259,72 @@ export async function readBugMode(pool, workspace) {
 // Запись режима внутри уже открытой транзакции (под advisory-lock, как пауза):
 // upsert одной строки, пауза и прочие поля не меняются. Не переданное поле
 // сохраняет прежнее значение.
-export async function writeBugMode(client, workspace, {mode, agentCap, autoStart} = {}) {
+export async function writeBugMode(client, workspace, {mode, agentCap, autoStart, autoAnalysis} = {}) {
   let current = null;
+  // Колонка auto_analysis появилась в 061: читаем и пишем её отдельно, чтобы
+  // отставшая миграция не ломала уже работающие настройки.
+  let hasAnalysis = true;
   await client.query('SAVEPOINT bug_mode_read');
   try {
     const {rows} = await client.query(
-      'SELECT bug_mode, agent_cap, auto_start FROM bug_service_state WHERE workspace_id=$1',
+      'SELECT bug_mode, agent_cap, auto_start, auto_analysis FROM bug_service_state WHERE workspace_id=$1',
       [workspace]);
     current = rows[0] || null;
   } catch (error) {
-    // Колонок режима нет — значит и строки с ними нет: создаём с нуля.
     if (error?.code !== '42703') throw error;
+    hasAnalysis = false;
     await client.query('ROLLBACK TO SAVEPOINT bug_mode_read');
+    await client.query('SAVEPOINT bug_mode_read_legacy');
+    try {
+      const {rows} = await client.query(
+        'SELECT bug_mode, agent_cap, auto_start FROM bug_service_state WHERE workspace_id=$1',
+        [workspace]);
+      current = rows[0] || null;
+    } catch (legacyError) {
+      // Колонок режима нет — значит и строки с ними нет: создаём с нуля.
+      if (legacyError?.code !== '42703') throw legacyError;
+      await client.query('ROLLBACK TO SAVEPOINT bug_mode_read_legacy');
+    }
   }
   const nextMode = mode === undefined ? normalizeBugMode(current?.bug_mode ?? BUG_MODE_V2) : normalizeBugMode(mode);
   const nextCap = agentCap === undefined ? normalizeAgentCap(current?.agent_cap ?? 3) : normalizeAgentCap(agentCap);
   const nextAuto = autoStart === undefined ? normalizeAutoStart(current?.auto_start ?? 5) : normalizeAutoStart(autoStart);
-  const {rows} = await client.query(
-    `INSERT INTO bug_service_state(workspace_id, bug_mode, agent_cap, auto_start, updated_at)
-     VALUES ($1,$2,$3,$4,now())
-     ON CONFLICT (workspace_id) DO UPDATE
-        SET bug_mode=EXCLUDED.bug_mode,
-            agent_cap=EXCLUDED.agent_cap,
-            auto_start=EXCLUDED.auto_start,
-            updated_at=now()
-     RETURNING paused, paused_at, paused_by, note, bug_mode, agent_cap, auto_start`,
-    [workspace, nextMode, nextCap, nextAuto]);
+  const nextAnalysis = autoAnalysis === undefined
+    ? normalizeAutoAnalysis(current?.auto_analysis ?? true)
+    : normalizeAutoAnalysis(autoAnalysis);
+  const columns = hasAnalysis
+    ? `INSERT INTO bug_service_state(workspace_id, bug_mode, agent_cap, auto_start, auto_analysis, updated_at)
+       VALUES ($1,$2,$3,$4,$5,now())
+       ON CONFLICT (workspace_id) DO UPDATE
+          SET bug_mode=EXCLUDED.bug_mode,
+              agent_cap=EXCLUDED.agent_cap,
+              auto_start=EXCLUDED.auto_start,
+              auto_analysis=EXCLUDED.auto_analysis,
+              updated_at=now()
+       RETURNING paused, paused_at, paused_by, note, bug_mode, agent_cap, auto_start, auto_analysis`
+    : `INSERT INTO bug_service_state(workspace_id, bug_mode, agent_cap, auto_start, updated_at)
+       VALUES ($1,$2,$3,$4,now())
+       ON CONFLICT (workspace_id) DO UPDATE
+          SET bug_mode=EXCLUDED.bug_mode,
+              agent_cap=EXCLUDED.agent_cap,
+              auto_start=EXCLUDED.auto_start,
+              updated_at=now()
+       RETURNING paused, paused_at, paused_by, note, bug_mode, agent_cap, auto_start`;
+  const params = hasAnalysis
+    ? [workspace, nextMode, nextCap, nextAuto, nextAnalysis]
+    : [workspace, nextMode, nextCap, nextAuto];
+  const {rows} = await client.query(columns, params);
   return normalizeBugServiceState(rows[0]);
 }
 
 // Переключение режима с собственной транзакцией: exclusive-lock сериализует
 // два одновременных нажатия, как у паузы.
-export async function setBugMode(pool, workspace, {mode, agentCap, autoStart, by = null} = {}) {
+export async function setBugMode(pool, workspace, {mode, agentCap, autoStart, autoAnalysis, by = null} = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await lockBugServiceWrite(client, workspace);
-    const state = await writeBugMode(client, workspace, {mode, agentCap, autoStart});
+    const state = await writeBugMode(client, workspace, {mode, agentCap, autoStart, autoAnalysis});
     await client.query('COMMIT');
     return state;
   } catch (error) {

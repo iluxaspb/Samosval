@@ -497,7 +497,9 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       const mode=body&&typeof body.mode==='string'?body.mode:undefined;
       const agentCap=body&&body.agentCap!==undefined?body.agentCap:undefined;
       const autoStart=body&&body.autoStart!==undefined?body.autoStart:undefined;
-      return send(res,200,await setBugServiceMode(pool,uid,{mode,agentCap,autoStart}));
+      // Предварительный разбор (миграция 061): галочка «выключен» в настройках.
+      const autoAnalysis=body&&body.autoAnalysis!==undefined?body.autoAnalysis:undefined;
+      return send(res,200,await setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis}));
     }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] mode failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Ручной запуск пачки готовых жалоб одной сессией (решение владельца

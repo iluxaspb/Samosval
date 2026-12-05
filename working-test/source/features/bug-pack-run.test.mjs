@@ -182,3 +182,38 @@ test('normalizeServiceState: режим по умолчанию 1.0, числа 
   assert.equal(v2.agentCap, 5, 'кап не больше 5');
   assert.equal(v2.autoStart, 20, 'автозапуск не больше 20');
 });
+
+// ─────── настройки за шестерёнкой и фоновый разбор (05.12.2026) ───────
+
+test('шестерёнка стоит в блоке кнопок и раскрывает панель настроек', () => {
+  const withService = admin.packHtml(state(), true, {
+    service: { available: true, paused: false, mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: true },
+  });
+  assert.match(withService, /data-bug-settings-open="1"/, 'значок-шестерёнка есть');
+  assert.match(withService, /class="bug-pack__settings"/, 'панель настроек отрисована');
+  assert.ok(withService.indexOf('data-bug-settings-open') < withService.indexOf('class="bug-pack__settings"'),
+    'шестерёнка стоит в блоке кнопок, панель ниже');
+  // Пока не нажали — панель скрыта.
+  assert.match(withService, /class="bug-pack__settings" data-bug-settings hidden/);
+});
+
+test('в настройках есть галочка «Автоматический разбор выключен»', () => {
+  const on = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: true });
+  assert.match(on, /data-bug-autoanalysis-set="1"/);
+  assert.match(on, /Автоматический разбор выключен/);
+  assert.doesNotMatch(on, /data-bug-autoanalysis-set="1" checked/, 'разбор включён — галочка снята');
+  const off = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: false });
+  assert.match(off, /data-bug-autoanalysis-set="1" checked/, 'выключенный разбор отмечен');
+});
+
+test('галочка разбора есть и в режиме 1.0: настройка общая для схем', () => {
+  const html = admin.serviceSettingsHtml({ mode: '1.0', agentCap: 3, autoStart: 5, autoAnalysis: true });
+  assert.match(html, /data-bug-autoanalysis-set="1"/, 'галочка не зависит от режима');
+});
+
+test('normalizeServiceState: autoAnalysis по умолчанию выключен без поля сервера', () => {
+  assert.equal(admin.normalizeServiceState({ paused: false }).autoAnalysis, false,
+    'старый сервер не присылает поле — не показываем разбор включённым');
+  assert.equal(admin.normalizeServiceState({ paused: false, autoAnalysis: true }).autoAnalysis, true);
+  assert.equal(admin.normalizeServiceState({ paused: false, autoAnalysis: false }).autoAnalysis, false);
+});

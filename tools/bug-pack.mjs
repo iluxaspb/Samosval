@@ -21,6 +21,7 @@
 
 import path from 'node:path';
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 
 import {
   createSession, promptSession, sessionState, sessionMessages, answerFrom, oc,
@@ -39,6 +40,9 @@ import {
 import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {runRollbackPass} from './rollback-release.mjs';
+import {
+  preanalysisTask, parseAnalysis, analysisBrief, analysisStale, ANALYSIS_MAX_TRIES,
+} from './bug-analysis.mjs';
 
 const DRY = process.argv.includes('--dry');
 const SERVICE_UID = 'service';
@@ -304,10 +308,17 @@ export function reportAddress(report, map) {
 //    ускорение без риска: субагенты только читают и возвращают причину, файлы
 //    правит один агент по очереди, поэтому общие файлы не конфликтуют;
 // 3) итог — статус по каждой жалобе, а не один общий.
-export function packTask2(reports, {release = false, cap = 3, map = null} = {}) {
+export function packTask2(reports, {release = false, cap = 3, map = null, sha = ''} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
   const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
-  const briefs = list.map(reportBrief).join('\n\n');
+  // Заранее сделанный разбор (05.12.2026): если причина уже найдена, она идёт
+  // сразу под жалобой — пачка начинает с правки, а не с поиска. Разбор с
+  // изменившимся кодом честно помечен как «перепроверь».
+  const briefs = list.map(report => {
+    const brief = reportBrief(report);
+    const pre = analysisBrief(report, sha);
+    return pre ? `${brief}\n${pre}` : brief;
+  }).join('\n\n');
   const addresses = list.map(report => {
     const address = reportAddress(report, map);
     if (!address) return `Жалоба №${report.number}: адрес не найден в карте — искать по тексту жалобы.`;
@@ -439,6 +450,220 @@ export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
   return {state: 'started', runId, count: ids.length};
 }
 
+// ───────────────────── предварительный разбор жалоб ─────────────────────
+//
+// Владелец попросил (05.12.2026): как только жалоба проверена и ещё ждёт
+// запуска, причина ищется в фоне, чтобы пачка тратила время только на правку.
+// Разбор ничего не меняет в коде: агент читает и отвечает планом.
+//
+// Разбор идёт отдельными короткими сессиями (по одной на жалобу), поэтому
+// несколько жалоб разбираются параллельно. Пока пачка правит файлы, новые
+// разборы не начинаются: разбор должен видеть устойчивый код. Готовый разбор
+// сверяется с HEAD — если код с тех пор менялся, пачка перепроверяет место.
+
+export const ANALYSIS_CAP = 2;
+
+// Разбор идёт агентом «plan»: OpenCode не даёт ему править файлы, поэтому
+// «ничего не менять» — свойство агента, а не только просьба в задании.
+export const ANALYSIS_AGENT = 'plan';
+
+// HEAD рабочей копии: по нему видно, устарел ли готовый разбор.
+export function readHeadSha(cwd = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')) {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {cwd, encoding: 'utf8'}).trim().slice(0, 40);
+  } catch {
+    return '';
+  }
+}
+
+// Жалобы, которым нужен разбор: проверены, ещё не в пачке, без свежего разбора.
+// Провал повторяем, но не больше ANALYSIS_MAX_TRIES раз.
+const ANALYSIS_PENDING_SQL = `
+  SELECT b.report_id, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
+         b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis,
+         b.analysis_state, b.analysis, b.analysis_started_at, b.analysis_tries, b.analysis_session_id,
+         (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+            AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+    FROM bug_reports b
+   WHERE b.workspace_id=$1 AND b.status='checked' AND b.archived_at IS NULL
+     AND b.quarantined_at IS NULL AND b.kind<>'plan' AND b.batch_id IS NULL
+     AND b.work_state IS DISTINCT FROM 'stopping'
+     AND (b.analysis_state IS NULL
+          OR (b.analysis_state='failed' AND b.analysis_tries < $2)
+          OR b.analysis_state='running')
+   ORDER BY b.created_at, b.report_id
+   LIMIT 40`;
+
+async function finishAnalysis(pool, workspace, report, {state, analysis = null, sha = null, reason = ''}) {
+  await pool.query(
+    `UPDATE bug_reports SET analysis_state=$3, analysis=$4::jsonb, analysis_at=now(),
+            analysis_sha=$5, analysis_session_id=NULL, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, state, analysis ? JSON.stringify(analysis) : null, sha || null],
+  );
+  const title = state === 'ready' ? 'Разбор готов' : 'Разбор не удался';
+  const detail = state === 'ready' ? (analysis?.cause || '') : String(reason || '').slice(0, 300);
+  await recordBugEvent(pool, {
+    workspaceId: workspace,
+    reportId: report.report_id,
+    reportNumber: Number(report.number) || null,
+    reportTitle: String(report.message || '').slice(0, 120) || null,
+    kind: 'analysis',
+    title,
+    detail,
+  }).catch(error => log(`разбор №${report.number}: событие не записано — ${firstLine(error)}`));
+}
+
+// Пачка важнее разбора: когда начинается правка, все идущие разборы
+// прерываются, а их жалобы возвращаются в очередь разбора (analysis_state=NULL,
+// попытки не тратятся — это не провал). Готовые разборы не трогаем: их свежесть
+// проверит analysisBrief по новому HEAD.
+export async function interruptAnalyses(pool, workspace, {api = null} = {}) {
+  let rows;
+  try {
+    ({rows} = await pool.query(
+      `SELECT report_id, analysis_session_id FROM bug_reports
+        WHERE workspace_id=$1 AND analysis_state='running'`,
+      [workspace],
+    ));
+  } catch (error) {
+    if (error?.code === '42P01' || error?.code === '42703') return {interrupted: 0};
+    throw error;
+  }
+  for (const row of rows) {
+    if (row.analysis_session_id) await apiInterrupt(api, row.analysis_session_id);
+  }
+  if (rows.length) {
+    await pool.query(
+      `UPDATE bug_reports SET analysis_state=NULL, analysis_started_at=NULL,
+              analysis_session_id=NULL, analysis_tries=0, updated_at=now()
+        WHERE workspace_id=$1 AND analysis_state='running'`,
+      [workspace],
+    );
+  }
+  return {interrupted: rows.length};
+}
+
+export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} = {}) {  const service = await readBugServiceState(pool, workspace).catch(() => null);
+  if (!service || service.paused) return {state: 'paused'};
+  if (service.autoAnalysis !== true) return {state: 'off'};
+  // Пока пачка правит файлы, новые разборы не начинаем (см. шапку раздела).
+  const active = await readRun(pool, workspace);
+  if (active && active.status === 'running') return {state: 'busy', runId: active.run_id};
+  let rows;
+  try {
+    ({rows} = await pool.query(ANALYSIS_PENDING_SQL, [workspace, ANALYSIS_MAX_TRIES]));
+  } catch (error) {
+    // Миграции ещё нет — разбор просто выключен, таймер не падает.
+    if (error?.code === '42P01' || error?.code === '42703') return {state: 'off'};
+    throw error;
+  }
+  if (!rows.length) return {state: 'idle'};
+  const sha = readHeadSha();
+  const now = Date.now();
+  let running = 0;
+  let finished = 0;
+  // 1) Доводим уже запущенные разборы.
+  for (const report of rows.filter(row => row.analysis_state === 'running')) {
+    running += 1;
+    const sessionId = report.analysis_session_id;
+    const startedAt = report.analysis_started_at ? new Date(report.analysis_started_at).getTime() : 0;
+    if (!sessionId) {
+      // Заявка на разбор без сессии: сбой между забором и созданием.
+      if (!dry && analysisStale(startedAt, now)) {
+        await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'разбор не начался'});
+        finished += 1;
+      }
+      continue;
+    }
+    let state;
+    try {
+      state = await sessionState(sessionId);
+    } catch (error) {
+      if (sessionGone(error)) {
+        if (!dry) {
+          await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'сессия разбора не найдена'});
+          finished += 1;
+        }
+        continue;
+      }
+      log(`разбор №${report.number}: состояние сессии недоступно — ${firstLine(error)}`);
+      continue;
+    }
+    if (state.busy) {
+      if (!dry && analysisStale(startedAt, now)) {
+        await apiInterrupt(api, sessionId);
+        await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'разбор завис больше 20 минут'});
+        finished += 1;
+      }
+      continue;
+    }
+    let messages;
+    try {
+      messages = await sessionMessages(sessionId);
+    } catch (error) {
+      log(`разбор №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
+      continue;
+    }
+    const parsed = parseAnalysis(answerFrom(messages));
+    if (dry) {
+      log(`[dry] разбор №${report.number}: ${parsed ? 'готов' : 'без блока'}`);
+      continue;
+    }
+    if (parsed) {
+      await finishAnalysis(pool, workspace, report, {state: 'ready', analysis: {...parsed, sha}, sha});
+      finished += 1;
+      log(`разбор №${report.number}: готов`);
+    } else if (analysisStale(startedAt, now)) {
+      await apiInterrupt(api, sessionId);
+      await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'ответ без блока разбора'});
+      finished += 1;
+    }
+    // Иначе ждём: сессия закончила ход, но блок ещё не пришёл.
+  }
+  // 2) Запускаем новые разборы до предела.
+  const stillRunning = Math.max(0, running - finished);
+  const capacity = Math.max(0, ANALYSIS_CAP - stillRunning);
+  const waiting = rows.filter(row => row.analysis_state === null || row.analysis_state === 'failed');
+  const map = readAppMap();
+  let started = 0;
+  for (const report of waiting.slice(0, capacity)) {
+    // Атомарный забор: второй тик не должен сделать тот же разбор дважды.
+    const claim = await pool.query(
+      `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
+              analysis_tries=analysis_tries+1, analysis_session_id=NULL, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2
+          AND (analysis_state IS NULL OR (analysis_state='failed' AND analysis_tries < $3))
+        RETURNING report_id`,
+      [workspace, report.report_id, ANALYSIS_MAX_TRIES],
+    );
+    if (!claim.rowCount) continue;
+    if (dry) {
+      log(`[dry] разбор №${report.number}: запустил бы сессию`);
+      started += 1;
+      continue;
+    }
+    let sessionId = null;
+    try {
+      sessionId = await createSession(`Разбор жалобы №${report.number}`, undefined, undefined, ANALYSIS_AGENT);
+      await pool.query(
+        'UPDATE bug_reports SET analysis_session_id=$3 WHERE workspace_id=$1 AND report_id=$2',
+        [workspace, report.report_id, sessionId],
+      );
+      const address = reportAddress(report, map) || '';
+      await promptSession(sessionId, preanalysisTask(report, {address, sha}), ['systematic-debugging']);
+      started += 1;
+      log(`разбор №${report.number}: сессия ${sessionId}`);
+    } catch (error) {
+      const reason = firstLine(error);
+      if (sessionId) await apiInterrupt(api, sessionId);
+      await finishAnalysis(pool, workspace, report, {state: 'failed', reason: `запуск разбора не удался: ${reason}`});
+      log(`разбор №${report.number}: запуск не удался — ${reason}`);
+    }
+  }
+  return {state: started || finished ? 'worked' : 'waiting', started, finished, running: stillRunning + started};
+}
+
 // Что записать жалобам по итогу сессии. Выпуск подтверждён — released,
 // иначе ready («ждёт решения владельца»). Сбой сессии сюда не попадает:
 // у него отдельная ветка с причиной.
@@ -494,8 +719,8 @@ async function readPackReports(pool, workspace, ids) {
   if (!Array.isArray(ids) || !ids.length) return [];
   const {rows} = await pool.query(
     `SELECT b.report_id, b.status, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
-            b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.candidate,
-            b.work_state, b.work_stage,
+            b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis, b.analysis,
+            b.candidate, b.work_state, b.work_stage,
             (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
                AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
        FROM bug_reports b
@@ -920,7 +1145,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     const serviceMode = await readBugMode(pool, workspace).catch(() => ({mode: '1.0', agentCap: 3, autoStart: 0}));
     const release = run.release_after === true;
     const taskText = serviceMode.mode === BUG_MODE_V2
-      ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap()})
+      ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap(), sha: readHeadSha()})
       : packTask(reports, {release});
     if (dry) {
       log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб `
@@ -945,6 +1170,13 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
       log(`заявка ${run.run_id}: пауза включена, запуск ждёт Play`);
       return {state: 'paused', runId: run.run_id};
     }
+    // Пачка правит код — идущие разборы останавливаем: они читали бы файлы,
+    // которые меняются под ними. Прерванные вернутся в очередь после пачки.
+    const stopped = await interruptAnalyses(pool, workspace, {api}).catch(error => {
+      log(`заявка ${run.run_id}: разборы не остановлены — ${firstLine(error)}`);
+      return {interrupted: 0};
+    });
+    if (stopped.interrupted) log(`заявка ${run.run_id}: остановлено разборов ${stopped.interrupted}`);
     let sessionId = null;
     let prompted = false;
     // Время начала задания в общем чате: прошлый ответ не должен стать итогом.
@@ -1162,6 +1394,15 @@ async function main() {
     const rolled = await runRollbackPass(pool, conn.workspace, {dry: DRY});
     if (rolled.state !== 'idle') {
       log(`откат: ${rolled.state}${rolled.requestId ? ' — ' + rolled.requestId : ''}${rolled.reason ? ' · ' + rolled.reason : ''}`);
+    }
+    // Предварительный разбор (05.12.2026): пока жалобы ждут запуска, причины
+    // ищутся в фоне. Идёт до автозапуска, чтобы успеть разобрать накопленное.
+    const analysis = await runAnalysisPass(pool, conn.workspace, {dry: DRY}).catch(error => {
+      log(`предварительный разбор не сработал: ${firstLine(error)}`);
+      return {state: 'error'};
+    });
+    if (analysis.state === 'worked') {
+      log(`разбор: запущено ${analysis.started || 0}, готово ${analysis.finished || 0}, в работе ${analysis.running || 0}`);
     }
     // Автозапуск (Жалобы 2.0): если готовых жалоб накопилось не меньше порога
     // и заявки ещё нет — создаём её от имени службы. Проверка идёт до разбора

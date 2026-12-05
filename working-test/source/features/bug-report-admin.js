@@ -135,6 +135,11 @@
   // Откат тестовой версии (жалоба №50, 04.12.2026). Кнопка «Прошлые версии»
   // стоит внизу сводки; `active` — идущий откат, `last` — прошлый.
   let rollback = { available: false, active: null, last: null, pending: false, error: '' };
+  // Настройки службы жалоб (05.12.2026): режим 1.0/2.0, число задач, автозапуск
+  // и галочка «Автоматический разбор выключен» убраны за значок-шестерёнку,
+  // чтобы не занимать строку над кнопками. Это только видимая часть — сами
+  // значения живут в `service`.
+  let settingsOpen = false;
 
   // ===================== помощники =====================
 
@@ -603,7 +608,11 @@
       note: typeof source.note === 'string' ? source.note : null,
       mode: mode,
       agentCap: Number.isFinite(cap) ? Math.min(5, Math.max(1, Math.floor(cap))) : 3,
-      autoStart: Number.isFinite(auto) ? Math.min(20, Math.max(0, Math.floor(auto))) : 0
+      autoStart: Number.isFinite(auto) ? Math.min(20, Math.max(0, Math.floor(auto))) : 0,
+      // Предварительный разбор (05.12.2026): поле появилось в миграции 061.
+      // Сервер старой версии его не присылает — тогда считаем разбор
+      // выключенным и не показываем включённым то, чего нет.
+      autoAnalysis: source.autoAnalysis === true
     };
   }
 
@@ -661,11 +670,12 @@
       : 'Служба жалоб работает';
   }
 
-  // Переключатель режима «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
-  // Режим — настройка сервера, поэтому откат на прежнюю схему не требует
-  // выпуска. В режиме 2.0 рядом появляются число одновременных задач и порог
-  // автозапуска; в 1.0 они не нужны и не показываются.
-  function serviceModeHtml(state) {
+  // Настройки службы жалоб за значком-шестерёнкой (05.12.2026). Внутри —
+  // всё, что раньше стояло отдельной строкой над кнопками: режим «2.0 / 1.0»,
+  // число одновременных задач, порог автозапуска и галочка «Автоматический
+  // разбор выключен». Значения по-прежнему живут на сервере и меняются сразу,
+  // без кнопки «сохранить».
+  function serviceSettingsHtml(state) {
     const s = state && typeof state === 'object' ? state : {};
     if (typeof s.mode !== 'string') return '';
     const isV2 = s.mode === '2.0';
@@ -677,22 +687,30 @@
       ' data-bug-mode-set="1.0" aria-pressed="' + (!isV2 ? 'true' : 'false') + '"' +
       (s.pending ? ' disabled' : '') + '>1.0</button>' +
       '</span>';
-    if (!isV2) {
-      return '<span class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
-        '<span class="bug-pack__hint">Режим:</span>' + seg + '</span>';
-    }
     const capOptions = [1, 2, 3, 4, 5].map(n =>
       '<option value="' + n + '"' + (n === s.agentCap ? ' selected' : '') + '>' + n + '</option>').join('');
     const autoOptions = [0, 3, 5, 10].map(n =>
       '<option value="' + n + '"' + (n === s.autoStart ? ' selected' : '') + '>' +
       (n === 0 ? 'выкл' : n) + '</option>').join('');
-    return '<span class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
-      '<span class="bug-pack__hint">Режим:</span>' + seg +
-      '<label class="bug-pack__opt">задач одновременно <select data-bug-cap-set' +
-      (s.pending ? ' disabled' : '') + '>' + capOptions + '</select></label>' +
-      '<label class="bug-pack__opt">автозапуск и выпуск от <select data-bug-autostart-set' +
-      (s.pending ? ' disabled' : '') + '>' + autoOptions + '</select></label>' +
-      '</span>';
+    const analysisOff = s.autoAnalysis === false;
+    return '<div class="bug-pack__settings" data-bug-settings' + (settingsOpen ? '' : ' hidden') + '>' +
+      '<div class="bug-pack__settings-head">' +
+      '<b>Настройки службы жалоб</b>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-pack__settings-close"' +
+      ' data-bug-settings-close="1" aria-label="Закрыть настройки" title="Закрыть">✕</button>' +
+      '</div>' +
+      '<div class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
+      '<span class="bug-pack__hint">Режим:</span>' + seg + '</div>' +
+      (isV2
+        ? '<label class="bug-pack__opt">задач одновременно <select data-bug-cap-set' +
+          (s.pending ? ' disabled' : '') + '>' + capOptions + '</select></label>' +
+          '<label class="bug-pack__opt">автозапуск и выпуск от <select data-bug-autostart-set' +
+          (s.pending ? ' disabled' : '') + '>' + autoOptions + '</select></label>'
+        : '') +
+      '<label class="bug-pack__analysis"><input type="checkbox" data-bug-autoanalysis-set="1"' +
+      (analysisOff ? ' checked' : '') + (s.pending ? ' disabled' : '') + '>' +
+      ' Автоматический разбор выключен</label>' +
+      '</div>';
   }
 
   // Квадратик Play/Пауза (жалоба №29, 04.12.2026): одно нажатие, подпись — в
@@ -732,7 +750,6 @@
         '<span class="bug-pack__service-text">' + esc(serviceStateText(svc)) + '</span>' +
         (svc.pending ? '<span class="bug-pack__hint">переключаю…</span>' : '') +
         (svc.stale ? '<span class="bug-pack__hint">статус не обновлён</span>' : '') +
-        serviceModeHtml(svc) +
         '</div>'
       : '';
     return '<div class="bug-pack" data-bug-pack>' +
@@ -764,11 +781,17 @@
       (opts.events === false ? ''
         : '<button type="button" class="btn btn-secondary btn-small bug-pack__events" data-bug-events-open="1">Ход работы</button>') +
       (svc ? serviceIconButton(svc) : '') +
+      (svc
+        ? '<button type="button" class="btn btn-secondary btn-small bug-pack__gear" data-bug-settings-open="1"' +
+          ' aria-label="Настройки службы жалоб" title="Настройки"' +
+          ' aria-expanded="' + (settingsOpen ? 'true' : 'false') + '">⚙</button>'
+        : '') +
       (next || (active && active.status === 'queued')
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
           (s.pending ? ' disabled' : '') + '>Отменить' + (next ? ' очередь' : '') + '</button>'
         : '') +
       '</div>' +
+      (svc ? serviceSettingsHtml(svc) : '') +
       (s.pending ? '<div class="bug-admin-note">отправляю…</div>' : '') +
       '</div>';
   }
@@ -1392,6 +1415,7 @@
       if (next.mode) body.mode = next.mode;
       if (next.agentCap !== undefined) body.agentCap = Number(next.agentCap);
       if (next.autoStart !== undefined) body.autoStart = Number(next.autoStart);
+      if (next.autoAnalysis !== undefined) body.autoAnalysis = next.autoAnalysis === true;
     } else if (typeof next === 'string') {
       body.mode = next;
     }
@@ -1843,6 +1867,13 @@
   function decisionHtml(report) {
     const decision = report.decision && typeof report.decision === 'object' ? report.decision : null;
     const rows = [];
+    // Предварительный разбор (05.12.2026): пока жалоба ждёт запуска, причина
+    // ищется в фоне. Владелец видит, что разбор идёт или уже найден, — не
+    // приходится гадать, почему жалоба ещё не в работе.
+    const analysis = report.analysis && typeof report.analysis === 'object' ? report.analysis : null;
+    if (report.analysis_state === 'running') rows.push('Разбор причины: идёт в фоне');
+    else if (report.analysis_state === 'ready' && analysis && analysis.cause) rows.push('Разбор причины: ' + analysis.cause);
+    else if (report.analysis_state === 'failed') rows.push('Разбор причины: не удался, ждёт запуска как обычно');
     if (report.work_state === 'running') rows.push('Идёт работа в OpenCode' + (report.work_note ? ' · ' + report.work_note : ''));
     else if (report.work_state === 'failed') rows.push('Работа остановилась: ' + (report.work_note || 'причина неизвестна'));
     if (decision && decision.type) {
@@ -3129,6 +3160,21 @@
       // Режим «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
       const modeBtn = target.closest('[data-bug-mode-set]');
       if (modeBtn) { void setMode(modeBtn.dataset.bugModeSet); return; }
+      // Значок-шестерёнка: настройки службы жалоб (05.12.2026).
+      if (target.closest('[data-bug-settings-open]')) {
+        settingsOpen = !settingsOpen;
+        paint();
+        return;
+      }
+      if (target.closest('[data-bug-settings-close]')) {
+        settingsOpen = false;
+        paint();
+        return;
+      }
+      // Галочка «Автоматический разбор выключен»: по умолчанию разбор включён,
+      // отметка выключает его до снятия.
+      const analysisToggle = target.closest('[data-bug-autoanalysis-set]');
+      if (analysisToggle) { void setMode({ autoAnalysis: analysisToggle.checked !== true }); return; }
       // Ручной запуск пачки: одна кнопка и одна отмена до старта сессии.
       if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
       if (target.closest('[data-bug-rollback-open]')) { openRollbackDialog(); return; }
@@ -3383,8 +3429,11 @@
     serviceHtml: serviceHtml,
     normalizeServiceState: normalizeServiceState,
     // Режим службы «Жалобы 2.0 / 1.0» (05.12.2026): юнит-тест проверяет, что
-    // переключатель и настройки рисуются только по данным сервера.
-    serviceModeHtml: serviceModeHtml,
+    // переключатель и настройки рисуются только по данным сервера. С
+    // 05.12.2026 настройки живут в панели за шестерёнкой (serviceSettingsHtml);
+    // старое имя оставлено для прежних тестов.
+    serviceModeHtml: serviceSettingsHtml,
+    serviceSettingsHtml: serviceSettingsHtml,
     // Повторы и карантин (Task 5): читаются только при наличии полей в ответе.
     repeatInfo: repeatInfo,
     quarantineInfo: quarantineInfo,

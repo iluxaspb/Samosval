@@ -48,7 +48,7 @@ test('normalizeBugServiceState: строка 2.0 читается целиком
   assert.equal(state.autoStart, 5);
 });
 
-test('readBugServiceState: колонка 060 отсутствует — пауза читается, режим 1.0', async () => {
+test('readBugServiceState: колонок 060/061 нет — пауза читается, режим 1.0', async () => {
   const queries = [];
   const pool = {
     async query(sql) {
@@ -60,9 +60,10 @@ test('readBugServiceState: колонка 060 отсутствует — пау�
     },
   };
   const state = await readBugServiceState(pool, 'ws');
-  assert.equal(queries.length, 2, 'после 42703 был повторный запрос без колонок режима');
+  assert.equal(queries.length, 3, 'после двух 42703 читается только пауза');
   assert.equal(state.paused, true);
   assert.equal(state.mode, BUG_MODE_V1);
+  assert.equal(state.autoAnalysis, false, 'без миграции 061 разбор выключен');
 });
 
 function fakeClient(current = null) {
@@ -92,7 +93,14 @@ test('writeBugMode: переданный кап сохраняется, режи
   assert.equal(state.agentCap, 4);
   assert.equal(state.autoStart, 5, 'автозапуск не передан — прежнее значение');
   const insert = client.calls.find(call => /INSERT INTO bug_service_state/.test(call.sql));
-  assert.deepEqual(insert.params, ['ws', '2.0', 4, 5]);
+  assert.deepEqual(insert.params, ['ws', '2.0', 4, 5, true]);
+});
+
+test('writeBugMode: галочка разбора сохраняется отдельно от режима', async () => {
+  const client = fakeClient({bug_mode: '2.0', agent_cap: 3, auto_start: 5, auto_analysis: true});
+  await writeBugMode(client, 'ws', {autoAnalysis: false});
+  const insert = client.calls.find(call => /INSERT INTO bug_service_state/.test(call.sql));
+  assert.deepEqual(insert.params, ['ws', '2.0', 3, 5, false]);
 });
 
 test('writeBugMode: откат на 1.0 одной настройкой', async () => {

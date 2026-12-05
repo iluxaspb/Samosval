@@ -3,11 +3,14 @@
 
 Проверяем собранную страницу канала в настоящем Chromium 393×852:
 
-  1. Режим приходит с сервера: 2.0 активен, рядом число задач и порог автозапуска.
-  2. Переключение на 1.0 уходит одним запросом {"mode":"1.0"}, настройки 2.0
+  1. Настройки спрятаны за значком-шестерёнкой: до нажатия панели нет,
+     после нажатия видны режим, число задач, автозапуск и галочка разбора.
+  2. Режим приходит с сервера: 2.0 активен, рядом число задач и порог автозапуска.
+  3. Переключение на 1.0 уходит одним запросом {"mode":"1.0"}, настройки 2.0
      прячутся, активной становится кнопка 1.0.
-  3. Смена числа задач уходит запросом {"agentCap": N}.
-  4. На 320 px нет горизонтальной прокрутки, ошибок страницы и неудачных
+  4. Смена числа задач уходит запросом {"agentCap": N}.
+  5. Галочка «Автоматический разбор выключен» уходит запросом {"autoAnalysis":false}.
+  6. На 320 px нет горизонтальной прокрутки, ошибок страницы и неудачных
      запросов нет.
 
 Сеть подменена: настоящий сервер и база не нужны. Откат на 1.0 — настройка
@@ -76,7 +79,7 @@ OVERFLOW = """() => {
 def main():
     state = {
         'service': {'paused': False, 'pausedAt': None, 'pausedBy': None, 'note': None,
-                    'mode': '2.0', 'agentCap': 3, 'autoStart': 5},
+                    'mode': '2.0', 'agentCap': 3, 'autoStart': 5, 'autoAnalysis': True},
         'posts': [],
     }
     logs = {'pageErrors': [], 'failed': [], 'badStatus': []}
@@ -124,6 +127,8 @@ def main():
                     state['service']['agentCap'] = body['agentCap']
                 if 'autoStart' in body:
                     state['service']['autoStart'] = body['autoStart']
+                if 'autoAnalysis' in body:
+                    state['service']['autoAnalysis'] = body['autoAnalysis']
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(state['service']))
             if '/api/v1/bugs/service' in request.url and request.method == 'POST':
@@ -156,11 +161,21 @@ def main():
             page.goto(origin + '/', wait_until='load')
             page.evaluate(SETUP)
             page.evaluate(OPEN)
-            page.wait_for_selector('[data-bug-mode]', timeout=8000)
+            page.wait_for_selector('[data-bug-settings-open]', timeout=8000)
             page.wait_for_timeout(250)
 
-        # 1. Режим с сервера: 2.0 активен, рядом число задач и автозапуск.
+        # 1. Настройки за шестерёнкой: до нажатия скрыты, после — видны.
         reload()
+        assert page.locator('[data-bug-settings]').is_hidden(), 'панель настроек видна без нажатия'
+        assert page.locator('[data-bug-mode]').is_hidden(), 'режим виден без нажатия шестерёнки'
+        page.click('[data-bug-settings-open]')
+        page.wait_for_selector('[data-bug-mode]', state='visible', timeout=8000)
+        assert page.locator('[data-bug-settings]').is_visible(), 'шестерёнка не раскрыла настройки'
+        assert page.locator('[data-bug-autoanalysis-set]').is_visible(), 'галочки разбора нет в настройках'
+        page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'settings-open.png'))
+        print('OK   шестерёнка: до нажатия панели нет, после — настройки видны')
+
+        # 2. Режим с сервера: 2.0 активен, рядом число задач и автозапуск.
         assert page.locator('[data-bug-mode]').get_attribute('data-bug-mode') == '2.0', \
             'режим 2.0 не пришёл с сервера'
         active = page.locator('.bug-pack__mode-btn.is-active')
@@ -170,7 +185,7 @@ def main():
         page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'mode-v2.png'))
         print('OK   режим 2.0: активна кнопка 2.0, задач 3, автозапуск 5')
 
-        # 2. Переключение на 1.0: один запрос, настройки прячутся.
+        # 3. Переключение на 1.0: один запрос, настройки прячутся.
         before = len(state['posts'])
         page.click('[data-bug-mode-set="1.0"]')
         page.wait_for_function("() => document.querySelector('[data-bug-mode]')"
@@ -185,7 +200,7 @@ def main():
         page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'mode-v1.png'))
         print('OK   откат на 1.0: тело {"mode":"1.0"}, настройки 2.0 спрятаны')
 
-        # 3. Возврат на 2.0 и смена числа задач: один запрос {"agentCap": 4}.
+        # 4. Возврат на 2.0 и смена числа задач: один запрос {"agentCap": 4}.
         page.click('[data-bug-mode-set="2.0"]')
         page.wait_for_selector('[data-bug-cap-set]', timeout=8000)
         before = len(state['posts'])
@@ -197,14 +212,24 @@ def main():
             'смена капа отправила не то тело: ' + json.dumps(state['posts'][before:], ensure_ascii=False)
         print('OK   смена задач: тело {"agentCap": 4}')
 
-        # 4. Мобильная ширина 320 px: нет горизонтальной прокрутки.
+        # 5. Галочка разбора: включён → выключен, один запрос.
+        before = len(state['posts'])
+        page.click('[data-bug-autoanalysis-set]')
+        page.wait_for_function("() => { const c = document.querySelector('[data-bug-autoanalysis-set]');"
+                               "return c && c.checked === true; }", timeout=8000)
+        page.wait_for_timeout(300)
+        assert state['posts'][before:] == [{'autoAnalysis': False}], \
+            'галочка разбора отправила не то тело: ' + json.dumps(state['posts'][before:], ensure_ascii=False)
+        print('OK   разбор: тело {"autoAnalysis":false}')
+
+        # 6. Мобильная ширина 320 px: нет горизонтальной прокрутки.
         page.set_viewport_size({'width': 320, 'height': 852})
         page.wait_for_timeout(200)
         overflow = page.evaluate(OVERFLOW)
         assert overflow is None, 'layout-long-content-safety: горизонтальная прокрутка ' + json.dumps(overflow)
         print('OK   layout-long-content-safety: на 320 px прокрутки нет')
 
-        # 5. Ошибок страницы и неудачных запросов нет. Запросы к живому
+        # 7. Ошибок страницы и неудачных запросов нет. Запросы к живому
         #    чат-API идут мимо перехвата (другой домен) и в этот тест не входят.
         real_failed = [r for r in logs['failed']
                        if r['url'].startswith(origin) or '/api/v1/bugs' in r['url']]
@@ -220,7 +245,7 @@ def main():
         browser.close()
 
     server.shutdown()
-    print('ИТОГ: OK — переключатель «Жалобы 2.0 / 1.0» проверен в браузере 393×852')
+    print('ИТОГ: OK — настройки за шестерёнкой и разбор проверены в браузере 393×852')
 
 
 if __name__ == '__main__':
