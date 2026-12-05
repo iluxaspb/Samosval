@@ -9,8 +9,10 @@
   const TAB_KEY = 'wt-last-tab';
   const ADMIN_KEY = 'wt-last-admin-tab';
   // Восстанавливаем только обычные вкладки. Табель открывается своей
-  // функцией, плагины — своими, их сюда не подставляем.
-  const TABS = ['line', 'report', 'archive', 'trucks', 'analytics', 'chat', 'admin', 'backup'];
+  // функцией, плагины — своими, их сюда не подставляем. Чата здесь нет
+  // (жалоба №72, 05.12.2026): он открывается только действием человека —
+  // иконкой, меню или push, — иначе перезагрузка открывала закрытый чат.
+  const TABS = ['line', 'report', 'archive', 'trucks', 'analytics', 'admin', 'backup'];
   const ADMIN_TABS = ['bugs', 'requests', 'users', 'permissions', 'server',
     'lobby', 'share', 'plugins', 'console', 'appsettings'];
 

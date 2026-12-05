@@ -843,8 +843,21 @@
     show();
   }
 
+  // Якорь #chat ставит push-уведомление, когда приложение было закрыто. Он
+  // ОДНОРАЗОВЫЙ (жалоба №72, 05.12.2026): «при обновлении страницы открывается
+  // чат, хотя он был закрыт». Пока якорь остаётся в адресе, каждое обновление
+  // снова открывает окно — поэтому гасим его сразу, как только он сработал.
+  // Состояние «чат закрыт» в localStorage не вводим: это второй источник лжи.
+  function clearChatHash() {
+    if (!root.location || root.location.hash !== '#chat') return;
+    try {
+      root.history.replaceState(null, '', root.location.pathname + root.location.search);
+    } catch (error) { /* старый браузер: якорь останется, но откроется один раз */ }
+  }
+
   // Закрыть чат тем же способом, каким его открыли.
   function close() {
+    clearChatHash();
     const api = windowApi();
     if (api) api.close();
     else leave();
@@ -970,6 +983,8 @@
     paintStaged();
     prime();
     if (root.location && root.location.hash === '#chat') {
+      // Сначала снимаем якорь, потом открываем: иначе reload снова его увидит.
+      clearChatHash();
       try { open(); } catch (error) { /* откроется иконкой */ }
     }
   });

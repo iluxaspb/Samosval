@@ -50,7 +50,7 @@ function el(id) {
 function stand(options = {}) {
   const { permsReady = true, hash = '', withWindow = false } = options;
   const nodes = new Map();
-  const calls = { switchTab: [], opened: 0, closed: 0, errors: [], intervals: [], cleared: [] };
+  const calls = { switchTab: [], opened: 0, closed: 0, errors: [], intervals: [], cleared: [], replaced: [] };
   const docListeners = {};
 
   const body = el('body');
@@ -81,7 +81,15 @@ function stand(options = {}) {
   };
 
   globalThis.document = document;
-  globalThis.location = { hash: hash };
+  // Жалоба №72 (05.12.2026): якорь #chat одноразовый. Модуль гасит его через
+  // history.replaceState, поэтому стенд запоминает такие вызовы.
+  globalThis.location = { hash: hash, pathname: '/index-working-test.html', search: '' };
+  globalThis.history = {
+    replaceState(_state, _title, url) {
+      calls.replaced.push(url);
+      globalThis.location.hash = '';
+    },
+  };
   globalThis.addEventListener = () => {};
   globalThis.removeEventListener = () => {};
   globalThis.setInterval = (fn, ms) => { calls.intervals.push({ fn, ms }); return calls.intervals.length; };
@@ -109,7 +117,7 @@ function stand(options = {}) {
     calls, tabChat, chatClose, body, fireWindow,
     poll() { return calls.intervals.filter(item => item.ms === 3000).length; },
     restore() {
-      delete globalThis.document; delete globalThis.location;
+      delete globalThis.document; delete globalThis.location; delete globalThis.history;
       delete globalThis.addEventListener; delete globalThis.removeEventListener;
       delete globalThis.setInterval; delete globalThis.clearInterval; delete globalThis.setTimeout;
       delete globalThis.hasTabAccess; delete globalThis.hasPermission;
@@ -198,5 +206,56 @@ test('кнопка «Выход» закрывает окно чата', async (
     assert.equal(bench.calls.opened, 1, 'окно открыто');
     bench.chatClose.fire('click');
     assert.equal(bench.calls.closed, 1, 'кнопка «Выход» закрыла окно');
+  } finally { await flush(); bench.restore(); }
+});
+
+// Жалоба №72 (05.12.2026): «При обновлении страницы открывается чат. Такого
+// быть не должно, потому что он был закрыт перед началом обновления».
+//
+// Якорь #chat ставит push-уведомление, когда приложение было закрыто. Он
+// ОДНОРАЗОВЫЙ: после первого открытия его надо снять, иначе каждое обновление
+// снова открывает чат.
+test('#chat открывает окно один раз и сразу снимает якорь', async () => {
+  const bench = stand({ hash: '#chat', withWindow: true });
+  try {
+    load();
+    assert.equal(bench.calls.opened, 1, 'окно открыто по якорю');
+    assert.equal(bench.calls.replaced.length, 1, 'якорь снят через history.replaceState');
+    assert.equal(bench.calls.replaced[0], '/index-working-test.html', 'адрес без якоря');
+    assert.equal(globalThis.location.hash, '', 'в адресе больше нет #chat');
+  } finally { await flush(); bench.restore(); }
+});
+
+test('после закрытия окна якоря в адресе нет — reload не откроет чат', async () => {
+  const bench = stand({ hash: '#chat', withWindow: true });
+  try {
+    load();
+    bench.fireWindow(false);
+    assert.equal(globalThis.location.hash, '', 'закрытие не оставляет #chat');
+    // Повторная загрузка того же адреса: якоря нет — окно не открывается.
+    const again = stand({ hash: globalThis.location.hash, withWindow: true });
+    try {
+      load();
+      assert.equal(again.calls.opened, 0, 'без якоря окно не открывается само');
+    } finally { await flush(); again.restore(); }
+  } finally { await flush(); bench.restore(); }
+});
+
+test('закрытие чата снимает якорь, даже если его поставили до открытия', async () => {
+  const bench = stand({ hash: '#chat', withWindow: true });
+  try {
+    const chat = load();
+    // Якорь вернулся (например, из истории браузера) — close() обязан его снять.
+    globalThis.location.hash = '#chat';
+    chat.close();
+    assert.equal(globalThis.location.hash, '', 'close() снял якорь');
+  } finally { await flush(); bench.restore(); }
+});
+
+test('без якоря #chat при загрузке окно не открывается', async () => {
+  const bench = stand({ withWindow: true });
+  try {
+    load();
+    assert.equal(bench.calls.opened, 0, 'обычная загрузка чат не открывает');
   } finally { await flush(); bench.restore(); }
 });

@@ -112,6 +112,14 @@ GEOMETRY = """() => {
     events: rect('[data-bug-events-open]'),
     pause: rect('[data-bug-service-pause]'),
     summary: rect('[data-bug-summary]'),
+    list: rect('[data-bug-dash-list]'),
+    lastCard: (() => {
+      const cards = document.querySelectorAll('[data-bug-dash-list] .bug-admin-item');
+      const el = cards[cards.length - 1];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {x: Math.round(r.x), y: Math.round(r.y), bottom: Math.round(r.bottom)};
+    })(),
   };
 }"""
 
@@ -214,10 +222,18 @@ def main():
         print('OK   три управления в одну строку: запуск → ход работы → квадратик %d×%d'
               % (geo['pause']['w'], geo['pause']['h']))
 
-        # 2. Сводка стоит вплотную к блоку запуска: не больше 12 px зазора.
-        gap = geo['summary']['y'] - geo['pack']['bottom']
-        assert 0 <= gap <= 16, f'сводка далеко от блока запуска: {gap} px'
-        print('OK   сводка вплотную к блоку запуска: зазор %d px' % gap)
+        # 2. Жалоба №73 (05.12.2026): «Этот блок надо переместить вниз списка
+        # жалоб, где последняя жалоба, ниже неё вот этот блок должен быть».
+        # Сводка чисел стоит ПОД последней карточкой списка, а не над ним.
+        assert geo['list'] and geo['lastCard'], 'список жалоб не отрисован'
+        assert geo['list']['y'] > geo['pack']['bottom'], \
+            f'список жалоб не под блоком запуска: {geo["list"]}'
+        gap = geo['summary']['y'] - geo['lastCard']['bottom']
+        assert 0 <= gap <= 24, \
+            f'сводка не сразу под последней карточкой: зазор {gap} px'
+        assert geo['summary']['y'] > geo['list']['y'], \
+            f'сводка осталась выше списка: {geo["summary"]} / {geo["list"]}'
+        print('OK   сводка под последней карточкой списка: зазор %d px' % gap)
 
         # 3. Числа — один блок, без второго блока плиток и без повторов.
         chips = page.locator('[data-bug-summary] .bug-dash-chip').all_inner_texts()

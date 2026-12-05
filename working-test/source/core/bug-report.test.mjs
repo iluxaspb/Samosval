@@ -1237,13 +1237,30 @@ test('сводка: заголовок и «всего» внутри одног
   assert.doesNotMatch(html, /bug-dashboard__overview/, 'отдельной шапки-дубля нет');
 });
 
-// Жалоба №29: плашка «Ждут выпуска» — напоминание, а не часть сводки чисел,
-// поэтому она идёт после блока чисел, а не между кнопками и сводкой.
-test('сводка: числа идут первыми, напоминание о выпуске — после них', () => {
-  const html = admin.SamosvalBugAdmin.dashboardHtml([], { ready: 1, released: 1 },
+// Жалоба №73 (05.12.2026): «Этот блок надо переместить вниз списка жалоб, где
+// последняя жалоба, ниже неё вот этот блок должен быть». Речь о блоке «Сводка
+// жалоб»: раньше он стоял первым и занимал верх экрана.
+test('№73: сводка жалоб стоит ниже последней карточки списка', () => {
+  const reports = [
+    { report_id: 'bug_a', number: 5, status: 'ready', message: 'Кнопка' },
+    { report_id: 'bug_b', number: 6, status: 'working', message: 'Поле' },
+  ];
+  const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { ready: 1 },
+    { total: 2, archived: 0, working: 1 });
+  const summary = html.indexOf('data-bug-summary');
+  const lastCard = html.lastIndexOf('class="bug-admin-item"');
+  assert.ok(summary > 0, 'сводка на месте');
+  assert.ok(lastCard > 0, 'карточки списка на месте');
+  assert.ok(summary > lastCard, 'сводка идёт после последней карточки, а не до списка');
+});
+
+test('№73: плашка «Ждут выпуска» остаётся выше списка жалоб', () => {
+  const reports = [{ report_id: 'bug_a', number: 5, status: 'ready', message: 'Кнопка' }];
+  const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { ready: 1, released: 1 },
     { total: 2, archived: 0, waiting: 1, awaitingRelease: 1 });
-  assert.ok(html.indexOf('data-bug-summary') < html.indexOf('bug-release-alert'),
-    'сводка чисел стоит вплотную к кнопкам запуска');
+  assert.ok(html.indexOf('bug-release-alert') > 0, 'плашка есть');
+  assert.ok(html.indexOf('bug-release-alert') < html.indexOf('class="bug-admin-item"'),
+    'плашка напоминает о выпуске до списка');
 });
 
 // ---------- жалоба №47: окно без лишних галочек, со скриншотом ----------

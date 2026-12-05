@@ -291,6 +291,39 @@ def main():
         assert not page.evaluate(WINDOW_STATE)['window'], 'повторный «Выход» не закрыл окно'
         print('OK   цикл «открыл — закрыл — открыл» без залипаний')
 
+        # 4в. Жалоба №72 (05.12.2026): «При обновлении страницы открывается чат.
+        # Такого быть не должно, потому что он был закрыт перед началом
+        # обновления». Якорь #chat ставит push-уведомление — он одноразовый:
+        # окно открывается один раз, якорь снимается, и reload чат не открывает.
+        # Переход на тот же адрес с якорем — это переход внутри страницы, код
+        # заново не загружается. Поэтому сначала ставим якорь, затем по-настоящему
+        # перезагружаем страницу: именно так push открывает приложение, когда оно
+        # было закрыто.
+        page.goto(origin + '/#chat', wait_until='load')
+        page.reload(wait_until='load')
+        page.evaluate(SETUP)
+        page.wait_for_timeout(1400)
+        by_hash = page.evaluate(WINDOW_STATE)
+        hash_after_open = page.evaluate("() => location.hash")
+        assert by_hash['window'], 'якорь #chat не открыл окно: ' + json.dumps(by_hash)
+        assert hash_after_open == '', 'якорь #chat остался в адресе: %r' % hash_after_open
+        print('OK   #chat открыл окно один раз и снял якорь')
+
+        page.click('#chatClose')
+        page.wait_for_timeout(500)
+        assert not page.evaluate(WINDOW_STATE)['window'], '«Выход» не закрыл окно после #chat'
+
+        page.reload(wait_until='load')
+        page.evaluate(SETUP)
+        page.wait_for_timeout(1400)
+        after_reload = page.evaluate(WINDOW_STATE)
+        assert not after_reload['window'], \
+            'после обновления страницы чат открылся сам: ' + json.dumps(after_reload)
+        assert after_reload['bubble'], 'после обновления пропала плавающая иконка'
+        assert page.evaluate("() => location.hash") == '', 'якорь #chat вернулся после reload'
+        page.screenshot(path=str(EVIDENCE / 'chat-reload-closed.png'))
+        print('OK   после reload закрытый чат остаётся закрытым, иконка на месте')
+
         # 5. Главная кнопка залита цветом действия.
         primary = page.evaluate(BTN_PRIMARY)
         assert primary['background'] not in ('rgba(0, 0, 0, 0)', 'transparent'), \

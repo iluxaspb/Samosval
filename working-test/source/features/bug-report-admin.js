@@ -2729,10 +2729,6 @@
     const activeKnown = Boolean(stats && Number.isFinite(Number(stats.total))) ||
       Boolean(counts && Object.keys(counts).length);
     return '<section class="bug-dashboard" aria-label="Сводка жалоб">' +
-      // Жалоба №29 (04.12.2026): заголовок, число «всего» и все счётчики — один
-      // компактный блок. Раньше это были три блока (шапка с большим числом,
-      // плитки статистики, ссылки) с повторяющимися числами.
-      summaryHtml(counters, stats, counts, opts.plan || plan, total) +
       releaseAlertHtml(stats, counts, groups, opts.admin) +
       // Жалобы №35 и №38 (04.12.2026): когда верхний блок запуска уже
       // показывает «Ход работы сейчас» и «Все жалобы обработаны», сводка их
@@ -2744,6 +2740,14 @@
           '<span>0 текущих · выполненные заявки в архиве</span></div>') +
       (opts.admin === true ? bulkBarHtml(opts.selected) : '') +
       listBar + listBlock +
+      // Жалоба №73 (05.12.2026): «Этот блок надо переместить вниз списка
+      // жалоб, где последняя жалоба, ниже неё вот этот блок должен быть».
+      // Сводка чисел и ссылок стоит сразу под последней карточкой, а не
+      // занимает верх экрана перед списком.
+      //
+      // Жалоба №29 (04.12.2026): заголовок, число «всего» и все счётчики —
+      // один компактный блок (summaryHtml).
+      summaryHtml(counters, stats, counts, opts.plan || plan, total) +
       // Итерации и статистика жили только в старом списке: владелец видел две
       // разные картины. Теперь это часть единой сводки (жалоба №18).
       (opts.batches ? batchesHtml(opts.batches, opts.pending) : '') +

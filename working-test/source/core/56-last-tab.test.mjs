@@ -78,3 +78,25 @@ test('админка запоминает свой подраздел', () => {
   assert.match(auth, /WorkingTestLastTab[\s\S]{0,80}saveAdmin\(/,
     'switchAdminTab сохраняет подраздел');
 });
+
+// Жалоба №72 (05.12.2026): «При обновлении страницы открывается чат». Вторая
+// причина — 'chat' был в списке запоминаемых вкладок: перезагрузка возвращала
+// человека в чат и открывала окно, хотя он его закрыл. Чат открывается только
+// действием человека (иконка, меню, push), поэтому в запоминание не входит.
+test('чат не запоминается как последняя вкладка', () => {
+  const store = memory();
+  assert.equal(lastTab.saveTab(store, 'chat'), '', 'chat не сохраняется');
+  assert.equal(store.getItem('wt-last-tab'), null, 'в хранилище ничего не записано');
+  assert.equal(lastTab.pickTab('chat'), '', 'chat не считается вкладкой');
+  assert.equal(lastTab.TABS.includes('chat'), false, 'chat убран из списка вкладок');
+});
+
+test('старое сохранённое значение chat игнорируется', () => {
+  const store = memory();
+  store.setItem('wt-last-tab', 'chat');
+  assert.equal(lastTab.readTab(store), '', 'старое значение не открывает чат');
+  let opened = '';
+  const tab = lastTab.restore({ storage: store, open: name => { opened = name; } });
+  assert.equal(tab, '', 'restore ничего не открыл');
+  assert.equal(opened, '', 'switchTab не вызывался');
+});
