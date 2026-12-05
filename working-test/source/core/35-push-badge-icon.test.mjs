@@ -89,8 +89,8 @@ test('(а) push-обработчик: badge — монохромная икон�
   assert.match(block, /icon: PUSH_ICON/, 'icon должен браться из PUSH_ICON');
   assert.match(sw, /const PUSH_BADGE = '\.\/working-test\/icons\/icon-monochrome-\d+\.png';/,
     'PUSH_BADGE обязан указывать на icon-monochrome-*.png');
-  assert.match(sw, /const PUSH_ICON = '\.\/working-test\/icons\/icon-192\.png';/,
-    'PUSH_ICON — прежняя цветная иконка приложения');
+  assert.match(sw, /const PUSH_ICON = '\.\/working-test\/icons\/icon-working-red-192\.png';/,
+    'PUSH_ICON — красная иконка канала working-test, не зелёная');
   assert.doesNotMatch(block, /badge: '\.\/working-test\/icons\/icon-192\.png'/,
     'нельзя возвращать цветной icon-192.png в badge: Android сделает белый квадрат');
 });
@@ -127,4 +127,31 @@ test('(в) манифест: монохромная иконка объявле�
   assert.match(svg, /fill="#ffffff"/, 'SVG значка должен быть белым силуэтом');
   assert.doesNotMatch(svg, /<rect[^>]*width="100%"[^>]*fill="#(?!ffffff)/,
     'в SVG не должно быть непрозрачной цветной подложки');
+});
+
+test('(г) жалоба №65: в канале working-test нет ни одного зелёного значка', () => {
+  // Владелец 05.12.2026: в пуш-уведомлении справа появлялся зелёный самосвал,
+  // а приложение ставилось с зелёным значком. Красный — единственный цвет
+  // тестовой линии, поэтому зелёных иконок в канале быть не должно вовсе.
+  const icons = manifest.icons.filter(icon => icon.purpose !== 'monochrome');
+  assert.ok(icons.length > 0, 'в манифесте нет цветных иконок приложения');
+  for (const icon of icons) {
+    assert.doesNotMatch(icon.src, /green/i, `зелёная иконка в манифесте: ${icon.src}`);
+    assert.match(icon.src, /red/i, `иконка приложения должна быть красной: ${icon.src}`);
+  }
+  for (const size of [192, 512]) {
+    const file = `working-test/icons/icon-working-red-${size}.svg`;
+    assert.ok(existsSync(path.join(root, file)), `нет красной иконки ${file}`);
+    assert.doesNotMatch(read(file), /#22c55e|#15803d/i, `${file} всё ещё зелёный`);
+  }
+  assert.doesNotMatch(read('working-test/source/shell.html'), /icon-working-green/,
+    'favicon страницы снова ведёт на зелёный значок');
+  assert.match(sw, /const PUSH_ICON = '\.\/working-test\/icons\/icon-working-red-\d+\.png';/,
+    'крупная картинка пуша должна быть красной');
+  for (const old of ['working-test/icons/icon-working-green-192.svg',
+                     'working-test/icons/icon-working-green-512.svg',
+                     'working-test/icons/icon-192.png',
+                     'working-test/icons/icon-512.png']) {
+    assert.ok(!existsSync(path.join(root, old)), `зелёный значок не удалён: ${old}`);
+  }
 });

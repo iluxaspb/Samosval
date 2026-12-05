@@ -671,25 +671,14 @@
     }
 
     // Возврат в лобби живёт в меню аккаунта: отдельной кнопки в шапке нет.
-    // Функция остаётся ради высоты шапки, по которой табель начинает рисоваться
-    // под ней (style-05.css, body.lobby-back-open).
+    // Жалоба №62 (05.12.2026): табель больше не сдвигается под шапку — она
+    // закрыта его слоем, поэтому высоту шапки никуда не сообщаем. Функция
+    // осталась только чтобы скрывать узел старой разметки.
     function renderReturnButton() {
       // Кнопки возврата в шапке больше нет (решение владельца 01.12.2026):
       // возврат в лобби — пункт меню аккаунта. Узел всегда скрыт, чтобы старая
       // разметка не всплыла.
       if (returnMount) returnMount.hidden = true;
-      const visible = state.visible !== true && !isNonEmptyString(activeShiftIdOf());
-      if (doc.body && doc.body.classList) {
-        doc.body.classList.toggle('lobby-back-open', visible);
-        if (visible && typeof doc.getElementById === 'function') {
-          const header = doc.getElementById('mainHeader');
-          const height = header && typeof header.offsetHeight === 'number'
-            ? header.offsetHeight : 0;
-          if (height > 0 && doc.documentElement && doc.documentElement.style) {
-            doc.documentElement.style.setProperty('--lobby-back-top', height + 'px');
-          }
-        }
-      }
       return returnMount;
     }
 

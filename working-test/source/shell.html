@@ -15,7 +15,7 @@
        localStorage['samsval.changeFeed']='off'; полный откат — false здесь. -->
   <script>if (typeof window.WORKING_TEST_CHANGE_FEED === 'undefined') window.WORKING_TEST_CHANGE_FEED = true;</script>
   <link rel="manifest" href="./manifest-working-test.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="./working-test/icons/icon-working-green-192.svg">
+  <link rel="icon" type="image/svg+xml" href="./working-test/icons/icon-working-red-192.svg">
   <meta name="theme-color" content="#0f172a">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
@@ -30,7 +30,7 @@
   <!-- Кнопка 🐞, окно жалобы и админский раздел «Жалобы». -->
   <!-- TEST-MODULE:bug-report-style -->
   <meta name="test-data-provider" content="firebase">
-  <meta name="working-test-version" content="1.17.73">
+  <meta name="working-test-version" content="1.17.74">
   <meta name="working-test-build" content="0000000000000000">
   <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
        Страница приходит по сети (network-first), поэтому этот кусок всегда
@@ -96,7 +96,7 @@
 <div id="authOverlay" style="display:none;">
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
-    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.73</div>
+    <div class="version-text auth-version" id="authVersionText">Версия: 1.17.74</div>
     <div id="authError" class="auth-error"></div>
     <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
     <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
@@ -183,7 +183,7 @@
          нажимается: диагностика открывается из листа «Кто онлайн» кнопкой
          «Диагностика» (решение владельца 01.12.2026). -->
     <div class="hdr-status-row" id="hdrStatusRow" aria-live="polite">
-      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.73</span>
+      <span class="version-text" id="hdrVersionLabel" title="История изменений">1.17.74</span>
       <!-- Бегущая строка: текст живёт внутри обрезки, чтобы не наезжать на
            номер версии. Вторую копию для непрерывности ставит updateSyncUI(). -->
       <span class="hdr-status-track"><span class="hdr-status-move" id="hdrStatusMove"><span class="hdr-status-text" id="hdrStatusText"></span></span></span>

@@ -595,7 +595,7 @@ def main():
             #     смотрит наблюдатель: своё сообщение автору счётчик не растит,
             #     сервер считает только чужие (chat-store.mjs: author_uid<>uid).
             #     Окно наблюдателя сворачиваем — иначе иконки на экране нет.
-            viewer_page.click('#chatCollapse')
+            viewer_page.click('#chatClose')
             viewer_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
             assert wait_until(lambda: not badge.is_visible()), 'цифра не погасла после прочтения'
             if viewer_page.evaluate("() => document.visibilityState") != 'visible':
@@ -654,7 +654,7 @@ def main():
             # 8. Плавающая иконка чата: видна на «Линии», перетаскивается,
             #    позиция запоминается в браузере и восстанавливается (бывшая 9).
             #    Окно чата перед этим сворачиваем: оно перекрывает нижнее меню.
-            admin_page.click('#chatCollapse')
+            admin_page.click('#chatClose')
             admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
             assert wait_until(lambda: admin_page.locator('#chatBubble').is_visible(), timeout=5), \
                 'после сворачивания чата иконка не вернулась'
@@ -749,8 +749,22 @@ def main():
                 f'окно растёт не из центра иконки: {geometry} / {opened_from}'
             assert admin_page.locator('#tab-chat').evaluate(
                 "node => node.classList.contains('active')"), 'вкладка чата не активна'
-            assert not admin_page.locator('#chatBubble').is_visible(), \
-                'иконка осталась поверх окна чата'
+            # Жалоба №64: иконка остаётся видимой поверх окна и служит кнопкой
+            # «свернуть». Окно встаёт с той стороны от неё, где больше места.
+            assert admin_page.locator('#chatBubble').is_visible(), \
+                'иконка пропала в открытом окне'
+            layout = admin_page.evaluate("""() => {
+              const bubble = document.getElementById('chatBubble').getBoundingClientRect();
+              const panel = document.getElementById('chatWindow').getBoundingClientRect();
+              const cx = bubble.left + bubble.width / 2, cy = bubble.top + bubble.height / 2;
+              const hit = document.elementFromPoint(cx, cy);
+              return {hit: hit ? (hit.id || hit.className || hit.tagName) : null,
+                      overlap: !(panel.right <= bubble.left || panel.left >= bubble.right ||
+                                 panel.bottom <= bubble.top || panel.top >= bubble.bottom)};
+            }""")
+            assert layout['hit'] == 'chatBubble', \
+                'иконку в открытом окне перекрывает другой элемент: ' + str(layout['hit'])
+            assert not layout['overlap'], 'окно накрыло иконку: ' + str(layout)
             assert admin_page.evaluate(
                 "() => document.body.classList.contains('chat-window-open')"), \
                 'страница под окном не заблокирована'
@@ -758,9 +772,19 @@ def main():
             print(f'OK 10: иконка открыла окно из своего центра '
                   f"(масштаб {round(min(scales), 2)} → 1, origin {origin_x:.0f},{origin_y:.0f})")
 
-            # 11. «Свернуть» возвращает прежний экран: «Линия» остаётся
+            # 10б. Жалоба №64: второй тап по самой иконке закрывает чат.
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
+            assert admin_page.locator('#chatBubble').is_visible(), \
+                'после второго тапа иконка пропала'
+            admin_page.locator('#chatBubble').click()
+            admin_page.wait_for_selector('#chatWindow', state='visible', timeout=15000)
+            admin_page.wait_for_timeout(400)
+            print('OK 10б: второй тап по иконке свернул чат обратно в неё')
+
+            # 11. «Выход» возвращает прежний экран: «Линия» остаётся
             #     активной, чат снимается, иконка встаёт на своё место.
-            admin_page.click('#chatCollapse')
+            admin_page.click('#chatClose')
             admin_page.wait_for_selector('#chatWindow', state='hidden', timeout=10000)
             assert admin_page.locator('#tab-line').evaluate(
                 "node => node.classList.contains('active')"), \

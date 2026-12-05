@@ -72,7 +72,10 @@ test('окно задаёт место на экране: под шапкой и
   const panel = rule('.chat-window');
   assert.match(panel, /position:\s*fixed/, 'окно лежит поверх текущего экрана');
   assert.match(panel, /top:\s*var\(--chat-window-top/, 'верх считает chat-window.js по фактической шапке');
-  assert.match(panel, /bottom:\s*calc\(8px \+ env\(safe-area-inset-bottom/, 'низ — с отступом от края экрана');
+  // Жалоба №64: низ окна по умолчанию — с отступом от края, но если иконка
+  // стоит снизу, окно встаёт над ней, и chat-window.js пишет свой низ.
+  assert.match(panel, /bottom:\s*var\(--chat-window-bottom, calc\(8px \+ env\(safe-area-inset-bottom/,
+    'низ — с отступом от края, с поправкой на иконку');
   assert.match(panel, /display:\s*flex/, 'панель — колонка');
   assert.match(panel, /flex-direction:\s*column/);
 });

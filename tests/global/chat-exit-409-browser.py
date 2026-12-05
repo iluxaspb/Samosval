@@ -220,6 +220,29 @@ def main():
         page.screenshot(path=str(EVIDENCE / 'chat-open.png'))
         print('OK   тап по иконке: окно открыто и остаётся открытым')
 
+        # 2а. Жалоба №64: иконка остаётся на виду и не накрыта окном. Окно
+        # встаёт с той стороны от иконки, где больше места.
+        layout = page.evaluate("""() => {
+          const bubble = document.getElementById('chatBubble').getBoundingClientRect();
+          const panel = document.getElementById('chatWindow').getBoundingClientRect();
+          const cx = bubble.left + bubble.width / 2, cy = bubble.top + bubble.height / 2;
+          const hit = document.elementFromPoint(cx, cy);
+          const overlap = !(panel.right <= bubble.left || panel.left >= bubble.right ||
+                            panel.bottom <= bubble.top || panel.top >= bubble.bottom);
+          return {bubbleVisible: document.getElementById('chatBubble')
+                    .checkVisibility({checkOpacity: true, checkVisibilityCSS: true}),
+                  hit: hit ? (hit.id || hit.className || hit.tagName) : null,
+                  overlap: overlap,
+                  panel: {left: Math.round(panel.left), top: Math.round(panel.top),
+                          right: Math.round(panel.right), bottom: Math.round(panel.bottom)},
+                  bubble: {left: Math.round(bubble.left), top: Math.round(bubble.top)}};
+        }""")
+        assert layout['bubbleVisible'], 'иконка пропала в открытом окне'
+        assert layout['hit'] == 'chatBubble', \
+            'иконку перекрывает окно: в её центре ' + str(layout['hit'])
+        assert not layout['overlap'], 'окно накрыло иконку: ' + json.dumps(layout)
+        print('OK   иконка видна поверх окна и не накрыта: ' + json.dumps(layout['panel']))
+
         # 2б. Пока окно открыто, «Выход» виден, не перекрыт и не меньше 38 px.
         close_box = page.evaluate("""() => {
           const btn = document.getElementById('chatClose');
@@ -250,6 +273,19 @@ def main():
         page.wait_for_timeout(500)
         again = page.evaluate(WINDOW_STATE)
         assert again['window'], 'повторный тап не открыл окно (hit=%s)' % tap['hit']
+
+        # 4б. Жалоба №64: второй тап по самой иконке закрывает чат и «убирает»
+        # его обратно в иконку.
+        tap = page.evaluate(TAP_BUBBLE)
+        page.wait_for_timeout(500)
+        tucked = page.evaluate(WINDOW_STATE)
+        assert not tucked['window'], 'второй тап по иконке не закрыл окно: ' + json.dumps(tucked)
+        assert tucked['bubble'], 'после второго тапа иконка пропала'
+        print('OK   второй тап по иконке свернул чат обратно в неё')
+
+        tap = page.evaluate(TAP_BUBBLE)
+        page.wait_for_timeout(500)
+        assert page.evaluate(WINDOW_STATE)['window'], 'третий тап не открыл окно'
         page.click('#chatClose')
         page.wait_for_timeout(500)
         assert not page.evaluate(WINDOW_STATE)['window'], 'повторный «Выход» не закрыл окно'

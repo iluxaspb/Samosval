@@ -164,7 +164,7 @@ self.addEventListener('fetch', event => {
 //           туда годится ИСКЛЮЧИТЕЛЬНО белый силуэт на прозрачном фоне. Если
 //           подсунуть цветной PNG (раньше здесь стоял icon-192.png), Android
 //           превращает его в сплошной белый квадрат.
-const PUSH_ICON = './working-test/icons/icon-192.png';
+const PUSH_ICON = './working-test/icons/icon-working-red-192.png';
 const PUSH_BADGE = './working-test/icons/icon-monochrome-192.png';
 self.addEventListener('push', event => {
   let data = {};

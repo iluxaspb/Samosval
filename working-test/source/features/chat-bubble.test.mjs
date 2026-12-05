@@ -5,7 +5,8 @@
 //   2. иконка не уходит за границы экрана, в том числе после поворота;
 //   3. короткое нажатие открывает чат, перетаскивание — нет;
 //   4. на иконке число непрочитанных: 1…99, дальше «99+», при нуле цифры нет;
-//   5. в открытом окне чата, на экране входа и у человека без права на чат иконки нет;
+//   5. в открытом окне чата иконка остаётся (кнопка «свернуть»), а на экране
+//      входа и без права на чат её нет; второй тап закрывает окно;
 //   6. счётчик спрашивает сервер раз в 20 секунд и только когда страница видима;
 //   7. событие окна wt-chat-window возвращает иконку сразу, без секундной сверки.
 //
@@ -263,17 +264,60 @@ test('цифра на иконке: 1…99, дальше 99+, при нуле ц
   } finally { bench.restore(); }
 });
 
-test('в открытом окне чата иконки нет, на остальных экранах есть', () => {
+// Жалоба №64 (05.12.2026): иконка остаётся на виду и в открытом окне чата —
+// она же кнопка «свернуть обратно в иконку». Раньше модуль её прятал.
+test('иконка остаётся видимой в открытом окне чата и на остальных экранах', () => {
   const bench = stand({ tab: 'chat' });
   try {
     const bubble = load();
     const node = globalThis.document.getElementById('chatBubble');
-    assert.equal(node.style.display, 'none', 'чат открыт — иконка не мешает ленте');
+    assert.equal(node.style.display, 'flex', 'чат открыт — иконка всё равно видна');
+    assert.equal(node.attributes['aria-label'], 'Свернуть чат',
+      'в открытом окне иконка подписана как «Свернуть чат»');
     globalThis.switchTab('line');
-    assert.equal(node.style.display, 'flex', 'вернулись на «Линию» — иконка снова видна');
-    globalThis.switchTab('chat');
-    assert.equal(node.style.display, 'none');
+    assert.equal(node.style.display, 'flex', 'вернулись на «Линию» — иконка видна');
+    assert.equal(node.attributes['aria-label'], 'Чат');
     assert.ok(bubble);
+  } finally { bench.restore(); }
+});
+
+// Жалоба №64: второй тап по иконке при открытом окне закрывает чат.
+test('второй тап по иконке закрывает открытое окно чата', () => {
+  const bench = stand();
+  try {
+    const bubble = load();
+    const calls = { open: 0, close: 0 };
+    globalThis.wtChatWindow = {
+      isOpen: () => true,
+      close: () => { calls.close += 1; },
+      open: () => { calls.open += 1; },
+    };
+    const node = globalThis.document.getElementById('chatBubble');
+    node.fire('pointerdown', pointer(20, 20));
+    node.fire('pointerup', pointer(20, 20));
+    assert.equal(calls.close, 1, 'окно закрылось повторным нажатием на иконку');
+    assert.deepEqual(bench.calls.switchTab, [], 'вкладку чата повторно не открывали');
+    assert.ok(bubble);
+  } finally { delete globalThis.wtChatWindow; bench.restore(); }
+});
+
+// Жалоба №64: перетаскивание иконки сообщает окну новые координаты.
+test('перенос иконки шлёт wt-chat-bubble-move с новыми координатами', () => {
+  const bench = stand();
+  try {
+    const bubble = load();
+    const seen = [];
+    bench.document.dispatchEvent = (event) => { seen.push(event); return true; };
+    const node = globalThis.document.getElementById('chatBubble');
+    node.fire('pointerdown', pointer(30, 400));
+    node.fire('pointermove', pointer(90, 360));
+    node.fire('pointerup', pointer(90, 360));
+    const move = seen.filter(item => item.type === 'wt-chat-bubble-move').pop();
+    assert.ok(move, 'событие переноса отправлено');
+    const pos = bubble.position();
+    assert.equal(move.detail.x, pos.x);
+    assert.equal(move.detail.y, pos.y);
+    assert.deepEqual(bubble.rect(), { left: pos.x, top: pos.y, right: pos.x + 48, bottom: pos.y + 48, size: 48 });
   } finally { bench.restore(); }
 });
 
@@ -329,27 +373,28 @@ test('на вкладке чата тихий опрос останавлива�
 // Окно чата закрывается анимацией 220 мс и только потом снимает active с
 // #tab-chat и шлёт wt-chat-window. Раньше иконка ждала секундной сверки и
 // появлялась с заметной задержкой — теперь перерисовывается по событию.
-test('событие wt-chat-window сразу возвращает иконку, без секундного таймера', () => {
+// Жалоба №64: при открытии окна иконка не прячется, но её тихий опрос
+// останавливается — ленту опрашивает chat.js. После закрытия опрос вернулся.
+test('событие wt-chat-window оставляет иконку, но останавливает тихий опрос', () => {
   const bench = stand();
   try {
     load();
     const node = globalThis.document.getElementById('chatBubble');
     assert.equal(node.style.display, 'flex', 'до открытия окна иконка видна');
+    const before = bench.calls.cleared.length;
 
     // Окно открылось: модуль окна ставит active и шлёт событие.
     bench.tabChat.classList.add('active');
     bench.fireDocument('wt-chat-window', { detail: { open: true } });
-    assert.equal(node.style.display, 'none', 'окно открыто — иконка скрыта сразу');
+    assert.equal(node.style.display, 'flex', 'окно открыто — иконка осталась видимой');
+    assert.ok(bench.calls.cleared.length > before, 'тихий опрос счётчика остановлен');
 
     // Окно свернулось: класс active снят, пришло open:false.
     bench.tabChat.classList.remove('active');
     bench.fireDocument('wt-chat-window', { detail: { open: false } });
-    assert.equal(node.style.display, 'flex', 'иконка вернулась в тот же кадр');
-
-    // Секундную сверку не запускали: стенд только записывает таймеры и не
-    // выполняет их, поэтому вид выше выставлен именно событием.
-    const watch = bench.interval(1000);
-    assert.equal(watch.length, 1, 'секундная сверка осталась страховкой');
+    assert.equal(node.style.display, 'flex', 'иконка на месте');
+    const polls = bench.interval(20000);
+    assert.ok(polls.length >= 2, 'опрос счётчика снова запущен после закрытия');
   } finally { bench.restore(); }
 });
 

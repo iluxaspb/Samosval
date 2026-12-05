@@ -7,11 +7,16 @@
 //
 // Сеть живёт в features/chat.js (одна точка правды про адрес сервера, токен и
 // разбор ответа): здесь только вызов root.wtChat.unread(). Сама лента при
-// открытой вкладке опрашивается там же раз в 3 секунды, поэтому на вкладке
-// чата иконка прячется и её опрос останавливается.
+// открытом окне опрашивается там же раз в 3 секунды, поэтому тихий опрос
+// счётчика на это время останавливается.
 //
-// Слой: выше контента и нижнего меню, ниже окон подтверждения (10080/10090) —
-// критическое действие всегда перекрывает иконку, а не наоборот.
+// Решение владельца 05.12.2026 (жалоба №64): окно чата раскрывается из иконки,
+// а сама иконка остаётся на виду и поверх окна. Повторное нажатие на неё
+// закрывает чат и «убирает» окно обратно в иконку. Куда бы иконку ни
+// перетащили, она остаётся видимой, а окно подстраивается под остаток экрана.
+//
+// Слой: выше контента, нижнего меню и самого окна чата (10070), но ниже окон
+// подтверждения (10080/10090) — критическое действие перекрывает иконку.
 (function (root) {
   'use strict';
 
@@ -97,7 +102,24 @@
       node.style.left = pos.x + 'px';
       node.style.top = pos.y + 'px';
     }
+    // Окно чата переезжает вслед за иконкой: сообщаем ему новые координаты.
+    // Событие на document — его же слушает chat-window.js, пока окно открыто.
+    try {
+      let event = null;
+      try {
+        event = new root.CustomEvent('wt-chat-bubble-move', { detail: { x: pos.x, y: pos.y } });
+      } catch (error) {
+        event = { type: 'wt-chat-bubble-move', detail: { x: pos.x, y: pos.y } };
+      }
+      document.dispatchEvent(event);
+    } catch (error) { /* окно ещё не загружено — не страшно */ }
     return { x: pos.x, y: pos.y };
+  }
+
+  // Прямоугольник иконки на экране: окно считает по нему, с какой стороны
+  // остаётся место и насколько ему можно растянуться.
+  function rect() {
+    return { left: pos.x, top: pos.y, right: pos.x + SIZE, bottom: pos.y + SIZE, size: SIZE };
   }
 
   function defaultPosition() {
@@ -138,13 +160,16 @@
     if (typeof root.hasTabAccess === 'function' && !root.hasTabAccess('chat')) return false;
     if (!signedIn()) return false;
     if (screenShown('pendingScreen') || screenShown('disabledScreen')) return false;
-    if (chatOpen()) return false;
+    // Жалоба №64: в открытом окне чата иконка ОСТАЁТСЯ. Она — кнопка «свернуть
+    // обратно в иконку», поэтому прятать её нельзя.
     return true;
   }
 
   // ===================== вид кнопки =====================
 
   function label() {
+    // Подпись для экранного диктора: в открытом окне иконка — кнопка закрытия.
+    if (chatOpen()) return unread > 0 ? 'Свернуть чат, новых сообщений: ' + unread : 'Свернуть чат';
     return unread > 0 ? 'Чат, новых сообщений: ' + unread : 'Чат';
   }
 
@@ -189,7 +214,9 @@
       node.setAttribute('aria-hidden', show ? 'false' : 'true');
     }
     paintLabel();
-    if (show) startPolling();
+    // Ленту при открытом окне опрашивает chat.js раз в 3 секунды, поэтому
+    // тихий счётчик на это время останавливаем, хотя иконка и видна.
+    if (show && !chatOpen()) startPolling();
     else stopPolling();
   }
 
@@ -262,6 +289,12 @@
   }
 
   function openChat() {
+    const win = root.wtChatWindow;
+    // Жалоба №64: второй раз нажали на иконку при открытом окне — чат
+    // закрывается и уезжает обратно в иконку.
+    if (win && typeof win.isOpen === 'function' && win.isOpen()) {
+      try { if (typeof win.close === 'function') win.close(); return; } catch (error) { /* ниже обычный путь */ }
+    }
     if (typeof root.switchTab !== 'function') return;
     try { root.switchTab('chat'); } catch (error) { /* откроется иконкой позже */ }
   }
@@ -345,6 +378,7 @@
     show: function () { paint(); },
     hide: function () { if (node) { shownNow = false; node.style.display = 'none'; } },
     position: function () { return { x: pos.x, y: pos.y }; },
+    rect: rect,
     place: function (x, y) {
       const next = apply({ x: x, y: y });
       writePosition(next);

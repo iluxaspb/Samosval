@@ -5,6 +5,10 @@
 // вылетает из неё и в неё же сворачивается. Разметка ленты не меняется: модуль
 // только переносит #tab-chat в свою панель и показывает или прячет её.
 //
+// Решение владельца 05.12.2026 (жалоба №64): иконка видна и в открытом окне,
+// окно встаёт с той стороны от неё, где осталось больше места, и не накрывает
+// иконку. При перетаскивании иконки окно переезжает и пересчитывает размер.
+//
 // Слой окна — 10070 (как у иконки): выше нижнего меню, ниже окон подтверждения
 // (10080/10090). Критическое действие всегда перекрывает чат, а не наоборот.
 //
@@ -20,7 +24,8 @@
   const COLLAPSE_ID = 'chatCollapse';     // кнопка «Свернуть» в шапке окна
   const OUT_MS = 220;                     // длительность сворачивания
   const BUBBLE_SIZE = 48;                 // диаметр иконки, как в chat-bubble
-  const GAP = 8;                          // зазор от низа шапки до верха окна
+  const GAP = 8;                          // зазор от низа шапки и от иконки до окна
+  const EDGE = 8;                         // зазор окна от краёв экрана
 
   // Три состояния: закрыто, открыто и «сворачивается» (панель ещё на экране,
   // идёт анимация 220 мс). Пока панель видна, окно для всех считается открытым.
@@ -117,8 +122,72 @@
 
   // ===================== анимация «из иконки» =====================
 
+  // Прямоугольник плавающей иконки. Модуль иконки отдаёт rect() с координатами
+  // на экране; старые сборки — только position(), тогда достраиваем размер.
+  function bubbleRect() {
+    const bubble = root.wtChatBubble;
+    if (!bubble) return null;
+    try {
+      if (typeof bubble.rect === 'function') {
+        const box = bubble.rect();
+        if (box) return box;
+      }
+      if (typeof bubble.position === 'function') {
+        const point = bubble.position();
+        if (!point) return null;
+        return { left: num(point.x), top: num(point.y),
+                 right: num(point.x) + BUBBLE_SIZE, bottom: num(point.y) + BUBBLE_SIZE,
+                 size: BUBBLE_SIZE };
+      }
+    } catch (error) { return null; }
+    return null;
+  }
+
+  // Окно занимает остаток экрана с той стороны от иконки, где места больше:
+  // над иконкой, под ней, слева или справа. Так иконка всегда остаётся на виду,
+  // а окно получает максимально возможную площадь, не накрывая её.
   function placePanel() {
-    setVar(panel, '--chat-window-top', (headerBottom() + GAP) + 'px');
+    if (!panel) return;
+    const baseTop = headerBottom() + GAP;
+    const width = num(root.innerWidth);
+    const height = num(root.innerHeight);
+    const box = bubbleRect();
+
+    // По умолчанию — под шапкой во всю ширину до низа экрана.
+    let left = EDGE;
+    let right = EDGE;
+    let top = baseTop;
+    let bottom = null; // null — низ по CSS (calc с safe-area)
+
+    if (box && width > 0 && height > 0) {
+      const above = Math.max(0, box.top - baseTop - GAP);
+      const below = Math.max(0, height - box.bottom - GAP - EDGE);
+      const toLeft = Math.max(0, box.left - GAP - EDGE);
+      const toRight = Math.max(0, width - box.right - GAP - EDGE);
+      const vertical = Math.max(above, below);
+      const horizontal = Math.max(toLeft, toRight);
+      // Режем по той оси, где свободного места больше; внутри оси берём
+      // большую сторону. Второй размер окно занимает почти целиком.
+      if (vertical >= horizontal) {
+        if (above >= below) bottom = height - box.top + GAP; // окно над иконкой
+        else top = box.bottom + GAP;                          // окно под иконкой
+      } else if (toRight >= toLeft) {
+        left = box.right + GAP;                               // окно справа от иконки
+      } else {
+        right = width - box.left + GAP;                       // окно слева от иконки
+      }
+    }
+
+    setVar(panel, '--chat-window-top', top + 'px');
+    setVar(panel, '--chat-window-left', left + 'px');
+    setVar(panel, '--chat-window-right', right + 'px');
+    if (bottom === null) {
+      if (panel.style && typeof panel.style.removeProperty === 'function') {
+        panel.style.removeProperty('--chat-window-bottom');
+      }
+    } else {
+      setVar(panel, '--chat-window-bottom', bottom + 'px');
+    }
   }
 
   // ===================== шапка выросла, пока окно открыто =====================
@@ -149,25 +218,34 @@
         // должно уехать вниз в любом случае (по умолчанию ResizeObserver
         // следит за content-box и такой рост пропустил бы).
         headerWatch.observe(header, { box: 'border-box' });
-        watching = true;
-        return;
       } catch (error) {
         headerWatch = null; // не смогли — уходим на запасной путь
       }
     }
-    // Браузер без ResizeObserver: остаётся поворот и изменение размера окна.
-    // Отдельного события о появлении строки «Последнее действие» в проекте
-    // нет (её показывает renderStatusTicker, ничего не сообщая наружу), своё
-    // событие здесь не выдумываем — ограничиваемся resize.
+    // Поворот и изменение размера окна: окно пересчитывает сторону и размер.
+    // Отдельного события о появлении строки «Последнее действие» в проекте нет
+    // (её показывает renderStatusTicker, ничего не сообщая наружу), поэтому
+    // при отсутствии ResizeObserver рост шапки ловит только resize.
     if (typeof root.addEventListener === 'function') {
       root.addEventListener('resize', onHeaderResize);
-      watching = true;
     }
+    // Иконку перетащили при открытом окне — оно переезжает за ней.
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('wt-chat-bubble-move', onBubbleMove);
+    }
+    watching = true;
   }
 
   function onHeaderResize() {
     if (state !== OPEN) return;
     placePanel();
+  }
+
+  // Иконку перетащили — окно переезжает и точка роста снова в её центре.
+  function onBubbleMove() {
+    if (state !== OPEN) return;
+    placePanel();
+    aimOrigin();
   }
 
   function unwatchHeader() {
@@ -176,10 +254,12 @@
     if (headerWatch) {
       try { headerWatch.disconnect(); } catch (error) { /* уже отключён */ }
       headerWatch = null;
-      return;
     }
     if (typeof root.removeEventListener === 'function') {
       root.removeEventListener('resize', onHeaderResize);
+    }
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('wt-chat-bubble-move', onBubbleMove);
     }
   }
 
@@ -320,9 +400,16 @@
 
   document.addEventListener('keydown', onKeydown, true);
 
+  // Переключатель для иконки: открыт — закрыть, закрыт — открыть. Жалоба №64.
+  function toggle() {
+    if (state === OPEN || state === CLOSING) { close(); return false; }
+    return open();
+  }
+
   root.wtChatWindow = {
     open: open,
     close: close,
+    toggle: toggle,
     isOpen: function () { return state !== CLOSED; }
   };
 })(typeof window !== 'undefined' ? window : globalThis);

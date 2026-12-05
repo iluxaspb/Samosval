@@ -330,3 +330,18 @@ test('лобби сообщает приложению о своей видим�
   assert.deepEqual(seen, [true, false], 'переход в раздел сообщён приложению');
   assert.equal(lobby.blocksTab('line'), true, 'Линия ждёт смену');
 });
+
+// Жалоба №63 (05.12.2026): нажатие на «Линию» без смены открывает саму
+// «Линию» с заглушкой «Смена ещё не начата», а не оставляет человека в лобби
+// с ошибкой «Сначала войдите в смену». blocksTab('line') остаётся true (это
+// проверяют тесты выше), поэтому исключение живёт в самом switchTab.
+test('«Линия» не блокируется лобби: switchTab пускает её без смены', () => {
+  const nav = readFileSync(here + '19-navigation.js', 'utf8');
+  const guard = /if \(name !== 'line' && screen && typeof screen\.blocksTab === 'function'[\s\S]*?\n    \}/.exec(nav);
+  assert.ok(guard, 'в switchTab есть страж лобби с исключением для «Линии»');
+  assert.match(guard[0], /showError\('Сначала войдите в смену'\)/,
+    'остальные разделы по-прежнему получают понятное сообщение');
+  assert.doesNotMatch(nav,
+    /if \(screen && typeof screen\.blocksTab === 'function' && screen\.blocksTab\(name\)\) \{/,
+    'старого безусловного стража лобби не осталось');
+});

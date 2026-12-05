@@ -202,6 +202,8 @@ function stand(options = {}) {
   }
 
   globalThis.document = document;
+  globalThis.innerWidth = options.width === undefined ? 393 : options.width;
+  globalThis.innerHeight = options.height === undefined ? 852 : options.height;
   globalThis.setTimeout = (fn, ms) => { seq += 1; timers.push({ id: seq, fn, ms, done: false, ran: false }); return seq; };
   globalThis.clearTimeout = (id) => {
     const timer = timers.find(item => item.id === id);
@@ -210,7 +212,7 @@ function stand(options = {}) {
 
   if (options.bubble === false) delete globalThis.wtChatBubble;
   else {
-    const point = options.bubble || { x: 100, y: 200 };
+    const point = options.bubble || { x: 330, y: 730 };
     globalThis.wtChatBubble = { position: () => ({ x: point.x, y: point.y }) };
   }
 
@@ -271,6 +273,8 @@ function stand(options = {}) {
       delete globalThis.document;
       delete globalThis.wtChatBubble;
       delete globalThis.wtChatWindow;
+      delete globalThis.innerWidth;
+      delete globalThis.innerHeight;
       delete globalThis.matchMedia;
       delete globalThis.__closeActiveConfirmation;
     },
@@ -713,4 +717,113 @@ test('сообщения чата видны поверх окна, но ниж�
   assert.ok(Number(toast[1]) > Number(backdrop[1]), 'тост выше затемнения чата');
   assert.ok(Number(toast[1]) > Number(panel[1]), 'тост выше панели чата');
   assert.ok(Number(toast[1]) < Number(confirm[1]), 'тост ниже окон подтверждения');
+});
+
+
+// ===================== жалоба №64 (05.12.2026) =====================
+// Окно раскрывается из иконки, но не накрывает её: встаёт с той стороны, где
+// осталось больше места, и подстраивается под остаток экрана.
+
+test('иконка снизу — окно встаёт над ней во всю ширину', () => {
+  const bench = stand({ bubble: { x: 330, y: 730 } });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '98px', 'верх — под шапкой');
+    assert.equal(panel.style.getPropertyValue('--chat-window-left'), '8px');
+    assert.equal(panel.style.getPropertyValue('--chat-window-right'), '8px');
+    assert.equal(panel.style.getPropertyValue('--chat-window-bottom'), '130px',
+      'низ окна — над иконкой (852 − 730 + 8)');
+  } finally { bench.restore(); }
+});
+
+test('иконка сверху — окно встаёт под ней и не накрывает её', () => {
+  const bench = stand({ bubble: { x: 330, y: 120 } });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '176px',
+      'верх окна — под иконкой (120 + 48 + 8)');
+    assert.equal(panel.style.getPropertyValue('--chat-window-bottom'), '',
+      'низ окна остаётся у края экрана');
+    const bubble = { top: 120, bottom: 168 };
+    const top = 176;
+    assert.ok(top >= bubble['bottom'], 'окно не накрывает иконку сверху');
+  } finally { bench.restore(); }
+});
+
+// В горизонтальной ориентации свободнее справа от иконки — окно режется по
+// горизонтали, иконка остаётся видимой у левого края.
+test('иконка у левого края — окно встаёт справа от неё', () => {
+  const bench = stand({ bubble: { x: 4, y: 150 }, width: 852, height: 393 });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-left'), '60px',
+      'левый край окна — правее иконки (4 + 48 + 8)');
+    assert.equal(panel.style.getPropertyValue('--chat-window-right'), '8px');
+  } finally { bench.restore(); }
+});
+
+test('перенос иконки при открытом окне пересчитывает края и точку роста', () => {
+  const bench = stand({ bubble: { x: 330, y: 730 } });
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    assert.equal(panel.style.getPropertyValue('--chat-window-bottom'), '130px');
+
+    // Иконку перетащили наверх: окно должно уехать под неё.
+    globalThis.wtChatBubble = { position: () => ({ x: 330, y: 120 }) };
+    bench.document.fire('wt-chat-bubble-move', { detail: { x: 330, y: 120 } });
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), '176px');
+    assert.equal(panel.style.getPropertyValue('--chat-window-bottom'), '',
+      'прежний низ окна снят');
+    // Поддельная панель сообщает top = высоту шапки (90), поэтому origin по Y
+    // = 144 − 90 = 54. Главное — он пересчитан, а не остался прежним.
+    assert.equal(panel.style.transformOrigin, '354px 54px',
+      'точка роста снова в центре иконки');
+  } finally { bench.restore(); }
+});
+
+test('закрытое окно не пересчитывается при переносе иконки', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    chat.open();
+    const panel = bench.document.getElementById('chatWindow');
+    chat.close();
+    bench.flush();
+    const before = panel.style.getPropertyValue('--chat-window-top');
+    bench.document.fire('wt-chat-bubble-move', { detail: { x: 10, y: 10 } });
+    assert.equal(panel.style.getPropertyValue('--chat-window-top'), before,
+      'закрытое окно на перенос иконки не реагирует');
+  } finally { bench.restore(); }
+});
+
+test('toggle() закрывает открытое окно и открывает закрытое', () => {
+  const bench = stand();
+  try {
+    const chat = load();
+    assert.equal(chat.toggle(), true, 'закрытое окно открылось');
+    assert.equal(chat.isOpen(), true);
+    assert.equal(chat.toggle(), false, 'открытое окно свернулось');
+    bench.flush();
+    assert.equal(chat.isOpen(), false);
+    assert.deepEqual(bench.opens(), [true, false]);
+  } finally { bench.restore(); }
+});
+
+test('иконка выше окна чата, но ниже окон подтверждения', () => {
+  const styles = join(here, '..', 'styles');
+  const chatCss = readFileSync(join(styles, 'chat.css'), 'utf8');
+  const bubble = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '#chatBubble'));
+  const panel = /z-index:\s*(\d+)/.exec(ruleBody(chatCss, '.chat-window'));
+  assert.ok(bubble && panel, 'у иконки и окна есть z-index');
+  assert.ok(Number(bubble[1]) > Number(panel[1]),
+    'иконка обязана быть выше окна — иначе её не нажать');
+  assert.ok(Number(bubble[1]) < 10080, 'но ниже окон подтверждения');
 });
