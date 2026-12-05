@@ -942,6 +942,29 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     await closeRun(pool, workspace, run, 'failed', 'у заявки нет сессии');
     return {state: 'failed', runId: run.run_id, reason: 'нет session_id'};
   }
+  // Жалобы заявки закрыты владельцем: удалены (архив) или сняты кнопкой
+  // «Остановить». Доводить нечего, а держать заявку running нельзя — она
+  // блокирует очередь, и новые запуски из админки уходят «в очередь» при
+  // пустой работе (05.12.2026, жалоба №54: удалили единственную жалобу
+  // идущей заявки, и шесть готовых не запускались).
+  const stopping = reports.filter(report => report.work_state === 'stopping');
+  if (!reports.length || stopping.length === reports.length) {
+    const reason = 'жалобы закрыты владельцем';
+    if (!dry) {
+      await apiInterrupt(api, run.session_id).catch(error => log(`заявка ${run.run_id}: не остановить сессию — ${firstLine(error)}`));
+      if (stopping.length) {
+        await pool.query(
+          `UPDATE bug_reports SET work_state='idle', work_note='остановлено: жалоба снята владельцем', updated_at=now()
+            WHERE workspace_id=$1 AND report_id=ANY($2::text[]) AND work_state='stopping'`,
+          [workspace, stopping.map(report => report.report_id)],
+        ).catch(() => {});
+      }
+      await closeRun(pool, workspace, run, 'cancelled', reason);
+      await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
+    }
+    log(`заявка ${run.run_id}: ${reason} — заявка снята, очередь свободна`);
+    return {state: dry ? 'would-cancel' : 'cancelled', runId: run.run_id};
+  }
   let state;
   try {
     state = await sessionState(run.session_id);

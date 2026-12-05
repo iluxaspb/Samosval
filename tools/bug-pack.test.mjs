@@ -379,6 +379,70 @@ test('reportAddress: два равных места показываются к�
   assert.match(address, /Статус очереди/);
 });
 
+test('идущая заявка без живых жалоб снимается, а не блокирует очередь', async () => {
+  // 05.12.2026: удалили единственную жалобу идущей заявки, и она осталась
+  // running до 6-часового предела. Все новые запуски из админки уходили
+  // «в очередь» при пустой работе.
+  const run = {
+    run_id: 'run_ghost', status: 'running', session_id: 'ses_ghost', lease_token: 19,
+    report_ids: ['bug_gone'], created_at: '2026-12-05T07:04:51Z', session_mark: 1,
+  };
+  const pool = packPool({run, reports: []});
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-cancel');
+});
+
+test('идущая заявка, все жалобы которой сняты владельцем, тоже снимается', async () => {
+  const run = {
+    run_id: 'run_stopped', status: 'running', session_id: 'ses_stopped', lease_token: 20,
+    report_ids: ['bug_stop'], created_at: '2026-12-05T07:04:51Z', session_mark: 1,
+  };
+  const pool = packPool({
+    run,
+    reports: [{report_id: 'bug_stop', number: 54, work_state: 'stopping', message: 'x'}],
+  });
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-cancel');
+});
+
+test('идущая заявка с живой жалобой не снимается, даже если часть снята', async () => {
+  const run = {
+    run_id: 'run_mixed', status: 'running', session_id: 'ses_mixed', lease_token: 21,
+    report_ids: ['bug_stop', 'bug_live'], created_at: '2026-12-05T07:04:51Z', session_mark: 1,
+  };
+  const pool = packPool({
+    run,
+    reports: [
+      {report_id: 'bug_stop', number: 54, work_state: 'stopping', message: 'x'},
+      {report_id: 'bug_live', number: 55, work_state: 'running', message: 'y'},
+    ],
+  });
+  // До сессии дело дойдёт только если заявка не снята: в dry это не сетевое
+  // состояние, а проверка ветки — sessionState в dry всё равно вызывается,
+  // поэтому здесь достаточно убедиться, что ветка снятия не сработала.
+  const result = await runPass(pool, 'ws', {dry: true}).catch(error => ({state: 'error', error}));
+  assert.notEqual(result.state, 'would-cancel');
+});
+
+test('снятая заявка: сессия прерывается, слот закрывается, жалобы становятся idle', async () => {
+  const run = {
+    run_id: 'run_ghost2', status: 'running', session_id: 'ses_ghost2', lease_token: 22,
+    report_ids: ['bug_stop'], created_at: '2026-12-05T07:04:51Z', session_mark: 1,
+  };
+  const pool = packPool({
+    run,
+    reports: [{report_id: 'bug_stop', number: 54, work_state: 'stopping', message: 'x'}],
+  });
+  const apiCalls = [];
+  const api = async (method, path) => { apiCalls.push(method + ' ' + path); return {}; };
+  const result = await runPass(pool, 'ws', {api});
+  assert.equal(result.state, 'cancelled');
+  assert.ok(apiCalls.some(call => call.includes('/interrupt')), 'сессия должна быть прервана');
+  assert.ok(pool.calls.some(call => call.sql.includes('UPDATE bug_runs') && call.params.includes('cancelled')), 'заявка снимается');
+  assert.ok(pool.calls.some(call => call.sql.includes("work_state='idle'")), 'снятая жалоба не остаётся stopping');
+  assert.ok(pool.calls.some(call => call.sql.includes('UPDATE bug_task_lease')), 'слот освобождается');
+});
+
 test('parseReportStatuses: номера и статусы из итогового блока', () => {
   const map = parseReportStatuses({reports: [
     {number: 4, status: 'fixed'}, {number: 5, status: 'failed', note: 'тест красный'},
