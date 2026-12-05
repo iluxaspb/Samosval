@@ -15,7 +15,7 @@ import {setBugServicePaused} from '../src/bug-service-state.mjs';
 // клонируется из шаблона, и таблицы bug_runs в нём ещё нет. Без
 // TEST_DATABASE_URL файл не запускался — это отдельный DB-прогон.
 let schemaReady = null;
-const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(58) : Promise.resolve([]));
+const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(63) : Promise.resolve([]));
 
 const workspace = process.env.WORKSPACE_ID || 'main_workspace';
 const uid = prefix => `${prefix}_${randomUUID().replaceAll('-', '')}`;
@@ -41,6 +41,12 @@ async function withRun(run) {
     await pool.query('DELETE FROM app_users WHERE uid=ANY($1::text[])', [[adminUid, workerUid]]).catch(() => {});
     await pool.end();
   }
+}
+
+// Жалоба №75 (06.12.2026): выпуск — постоянная настройка службы. Тесты
+// включают её перед заявкой, как это делает галочка в настройках.
+async function setRelease(pool, on) {
+  await pool.query('UPDATE bug_service_state SET auto_release=$2 WHERE workspace_id=$1', [workspace, on]);
 }
 
 // Готовая к работе жалоба: разобрана (checked), не в пачке, не в карантине.
@@ -74,7 +80,7 @@ test('bug.run: готовыми считаются только проверен
     assert.equal(state.ready, 1, 'в пачку идёт одна готовая жалоба');
     assert.equal(state.active, null);
     assert.equal(state.paused, false);
-    const created = await requestBugRun(pool, adminUid, {release: false});
+    const created = await requestBugRun(pool, adminUid);
     assert.equal(created.already, false);
     assert.equal(created.ready, 1);
     assert.deepEqual(created.run.count, 1);
@@ -89,8 +95,9 @@ test('bug.run: готовыми считаются только проверен
 test('bug.run: второе нажатие не создаёт вторую заявку', {skip: !process.env.TEST_DATABASE_URL}, async () => {
   await withRun(async ({pool, adminUid, reports}) => {
     await addReady(pool, reports);
-    const first = await requestBugRun(pool, adminUid, {release: true});
-    const second = await requestBugRun(pool, adminUid, {release: true});
+    await setRelease(pool, true);
+    const first = await requestBugRun(pool, adminUid);
+    const second = await requestBugRun(pool, adminUid);
     assert.equal(first.already, false);
     assert.equal(second.already, true);
     assert.equal(second.run.runId, first.run.runId);
@@ -105,7 +112,7 @@ test('bug.run: второе нажатие не создаёт вторую за
 
 test('bug.run: без готовых жалоб заявка не создаётся', {skip: !process.env.TEST_DATABASE_URL}, async () => {
   await withRun(async ({pool, adminUid}) => {
-    await assert.rejects(() => requestBugRun(pool, adminUid, {}), error => error.code === 'no-ready-reports');
+    await assert.rejects(() => requestBugRun(pool, adminUid), error => error.code === 'no-ready-reports');
   });
 });
 
@@ -113,7 +120,7 @@ test('bug.run: при паузе службы заявка отклоняетс�
   await withRun(async ({pool, adminUid, reports}) => {
     await addReady(pool, reports);
     await setBugServicePaused(pool, workspace, {paused: true, by: adminUid});
-    await assert.rejects(() => requestBugRun(pool, adminUid, {}), error => error.code === 'bug-service-paused');
+    await assert.rejects(() => requestBugRun(pool, adminUid), error => error.code === 'bug-service-paused');
     const state = await readBugRun(pool, adminUid);
     assert.equal(state.paused, true);
     assert.equal(state.active, null);
@@ -124,10 +131,10 @@ test('bug.run: работник не может ни читать, ни созд
   await withRun(async ({pool, adminUid, workerUid, reports}) => {
     await addReady(pool, reports);
     await assert.rejects(() => readBugRun(pool, workerUid), error => error.code === 'forbidden');
-    await assert.rejects(() => requestBugRun(pool, workerUid, {}), error => error.code === 'forbidden');
+    await assert.rejects(() => requestBugRun(pool, workerUid), error => error.code === 'forbidden');
     await assert.rejects(() => cancelBugRun(pool, workerUid), error => error.code === 'forbidden');
     // Заявку, созданную админом, работник не отменит.
-    await requestBugRun(pool, adminUid, {});
+    await requestBugRun(pool, adminUid);
     await assert.rejects(() => cancelBugRun(pool, workerUid), error => error.code === 'forbidden');
   });
 });
@@ -135,12 +142,13 @@ test('bug.run: работник не может ни читать, ни созд
 test('bug.run: отмена возможна до старта и освобождает место для новой заявки', {skip: !process.env.TEST_DATABASE_URL}, async () => {
   await withRun(async ({pool, adminUid, reports}) => {
     await addReady(pool, reports);
-    const first = await requestBugRun(pool, adminUid, {});
+    const first = await requestBugRun(pool, adminUid);
     const cancelled = await cancelBugRun(pool, adminUid);
     assert.equal(cancelled.cancelled, true);
     assert.equal(cancelled.run.status, 'cancelled');
     // После отмены можно поставить новую заявку — уникальный индекс свободен.
-    const second = await requestBugRun(pool, adminUid, {release: true});
+    await setRelease(pool, true);
+    const second = await requestBugRun(pool, adminUid);
     assert.equal(second.already, false);
     assert.notEqual(second.run.runId, first.run.runId);
     // Идущую сессию отменить нельзя: её останавливает пауза, а не удаление.
@@ -153,13 +161,15 @@ test('bug.run: отмена возможна до старта и освобож
 test('bug.run: пока пачка работает, следующая встаёт в очередь и не мешает идущей', {skip: !process.env.TEST_DATABASE_URL}, async () => {
   await withRun(async ({pool, adminUid, reports}) => {
     const firstReady = await addReady(pool, reports);
-    const first = await requestBugRun(pool, adminUid, {release: true});
+    await setRelease(pool, true);
+    const first = await requestBugRun(pool, adminUid);
     // Сессия начала работу: заявка running, её жалоба уже «в работе».
     await pool.query("UPDATE bug_runs SET status='running', started_at=now() WHERE run_id=$1", [first.run.runId]);
     await pool.query("UPDATE bug_reports SET status='working' WHERE workspace_id=$1 AND report_id=$2", [workspace, firstReady]);
     // Вторая готовая жалоба ждёт своей очереди.
     const secondReady = await addReady(pool, reports);
-    const second = await requestBugRun(pool, adminUid, {release: false});
+    await setRelease(pool, false);
+    const second = await requestBugRun(pool, adminUid);
     assert.equal(second.already, false);
     assert.equal(second.queued, true, 'заявка встала в очередь, а не запустилась второй сессией');
     assert.equal(second.run.status, 'queued');
@@ -173,7 +183,8 @@ test('bug.run: пока пачка работает, следующая вста
       [secondReady],
     );
     // Третья заявка не нужна: очередь уже занята.
-    const third = await requestBugRun(pool, adminUid, {release: true});
+    await setRelease(pool, true);
+    const third = await requestBugRun(pool, adminUid);
     assert.equal(third.already, true);
     assert.equal(third.run.runId, second.run.runId);
     // Отмена снимает именно очередь, а идущая работа продолжается.
@@ -188,7 +199,7 @@ test('bug.run: пока пачка работает, следующая вста
 test('bug.run: последняя закрытая заявка видна в состоянии', {skip: !process.env.TEST_DATABASE_URL}, async () => {
   await withRun(async ({pool, adminUid, reports}) => {
     await addReady(pool, reports);
-    const created = await requestBugRun(pool, adminUid, {});
+    const created = await requestBugRun(pool, adminUid);
     await pool.query(
       "UPDATE bug_runs SET status='done', note='готово', finished_at=now() WHERE run_id=$1",
       [created.run.runId],

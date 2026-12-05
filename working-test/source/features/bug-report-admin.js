@@ -616,7 +616,11 @@
       // Предварительный разбор (05.12.2026): поле появилось в миграции 061.
       // Сервер старой версии его не присылает — тогда считаем разбор
       // выключенным и не показываем включённым то, чего нет.
-      autoAnalysis: source.autoAnalysis === true
+      autoAnalysis: source.autoAnalysis === true,
+      // Постоянная настройка «выпускать тестовую версию сразу» (жалоба №75,
+      // 06.12.2026): включена — каждая следующая пачка выпускает сама.
+      // Сервер старой версии поле не присылает — считаем выключенным.
+      autoRelease: source.autoRelease === true
     };
   }
 
@@ -656,9 +660,9 @@
     return '';
   }
 
-  // Блок ручного запуска: сколько жалоб готово, галочка «сразу выпустить» и
-  // одна кнопка. Пока идёт работа, кнопка и галочка недоступны: вторая сессия
-  // в той же копии проекта только помешала бы.
+  // Блок ручного запуска: сколько жалоб готово и одна кнопка. Пока идёт
+  // работа, кнопка недоступна: вторая сессия в той же копии проекта только
+  // помешала бы. Выпуск — постоянная настройка в шестерёнке (жалоба №75).
   // Текст состояния службы жалоб. Отдельной строкой, потому что он нужен и
   // блоку запуска, и запасной строке без управления.
   function serviceStateText(state) {
@@ -707,7 +711,14 @@
         : '') +
       '<label class="bug-pack__analysis"><input type="checkbox" data-bug-autoanalysis-set="1"' +
       (analysisOff ? ' checked' : '') + (s.pending ? ' disabled' : '') + '>' +
-      ' Автоматический разбор выключен</label>';
+      ' Автоматический разбор выключен</label>' +
+      // Жалоба №75 (06.12.2026): выпуск — постоянная настройка, а не выбор
+      // одной сессии. Включена — все следующие запуски после зелёных проверок
+      // выпускают тестовую версию сами; выключена — ждём подтверждения.
+      '<label class="bug-pack__release" title="Включено — тестовая версия выпускается сразу после зелёных проверок. Выключено — выпуск ждёт вашего подтверждения">' +
+      '<input type="checkbox" data-bug-autorelease-set="1"' +
+      (s.autoRelease === true ? ' checked' : '') + (s.pending ? ' disabled' : '') + '>' +
+      ' Выпускать тестовую версию сразу</label>';
   }
 
   // Готовая панель настроек с заголовком и крестиком. Используется как
@@ -770,6 +781,8 @@
       if (modeBtn) { void setMode(modeBtn.dataset.bugModeSet); return; }
       const analysis = target.closest('[data-bug-autoanalysis-set]');
       if (analysis) { void setMode({ autoAnalysis: analysis.checked !== true }); return; }
+      const autoRelease = target.closest('[data-bug-autorelease-set]');
+      if (autoRelease) { void setMode({ autoRelease: autoRelease.checked === true }); return; }
       if (target.closest('[data-bug-settings-close]')) { dialog.close(); return; }
     });
     dialog.addEventListener('change', event => {
@@ -818,6 +831,13 @@
     const busy = s.pending === true || Boolean(active && active.status === 'queued');
     const canStart = ready > 0 && !busy && !running && s.paused !== true;
     const canQueue = running && !next && ready > 0 && s.pending !== true && s.paused !== true;
+    // Жалоба №75 (06.12.2026): включённая настройка «выпускать тестовую версию
+    // сразу» видна прямо на кнопке — не нужно открывать шестерёнку, чтобы
+    // вспомнить, выпустится ли версия. Подпись в две строки ряд не ломает.
+    const releaseOn = Boolean(svc && svc.autoRelease === true);
+    const runText = canQueue
+      ? (releaseOn ? '⏳ В очередь и выпустить' : '⏳ В очередь')
+      : (releaseOn ? '▶ Запустить и выпустить' : '▶ Запустить работу');
     const status = packStatusText(s);
     // Разбор в фоне (05.12.2026): пока жалобы ждут запуска, их причины уже
     // ищутся. Без этой строки владелец видит только «Готовы к работе» и не
@@ -871,14 +891,15 @@
       (Array.isArray(opts.live) ? packLiveHtml(opts.live) : '') +
       (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
       (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
-      // Жалоба №75 (05.12.2026): галочки «сразу выпустить» больше нет. Она
-      // жила в памяти на весь сеанс и не снималась, пока идёт работа, — одно
-      // нажатие включало публикацию навсегда. Выпуск остаётся отдельным
-      // действием «Выпустить» по конкретной жалобе.
+      // Жалоба №75 (06.12.2026): выпуск — постоянная настройка в шестерёнке.
+      // Когда она включена, подпись кнопки честно говорит, что версия
+      // выпустится сама; выключена — прежнее «Запустить работу».
       '<div class="bug-pack__actions">' +
-      '<button type="button" class="btn btn-primary btn-small bug-pack__run" data-bug-pack-start="1"' +
+      '<button type="button" class="btn btn-primary btn-small bug-pack__run' +
+      (releaseOn ? ' is-release' : '') + '" data-bug-pack-start="1"' +
       (canStart || canQueue ? '' : ' disabled') + '>' +
-      (canQueue ? '⏳ В очередь' : '▶ Запустить работу') + (ready ? ' · ' + ready : '') + '</button>' +
+      '<span class="bug-pack__run-label">' + runText + '</span>' +
+      (ready ? '<span class="bug-pack__run-count"> · ' + ready + '</span>' : '') + '</button>' +
       (svc ? serviceIconButton(svc) : '') +
       (next || (active && active.status === 'queued')
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
@@ -906,14 +927,21 @@
     // не нужно — очередь уже занята.
     if (!count || (pack.active && !running) || (running && next)) return;
     const word = reportsWord(count);
+    // Жалоба №75 (06.12.2026): выпуск решает постоянная настройка службы.
+    // Подтверждение говорит об этом прямо, чтобы нажатие не было сюрпризом.
+    const releaseOn = service && service.autoRelease === true;
+    const releaseNote = releaseOn
+      ? ' После зелёных проверок тестовая версия выпустится сама.'
+      : ' Выпуск останется за вами.';
     const ok = await ask(running
-      ? 'Поставить в очередь ' + count + ' ' + word + '? Они начнутся сами, когда текущая пачка закончится.'
-      : 'Запустить ' + count + ' ' + word + ' в работу? Выпуск останется за вами.');
+      ? 'Поставить в очередь ' + count + ' ' + word + '? Они начнутся сами, когда текущая пачка закончится.' + releaseNote
+      : 'Запустить ' + count + ' ' + word + ' в работу?' + releaseNote);
     if (!ok) return;
     pack.pending = true;
     paint();
     try {
-      const payload = await api('POST', '/api/v1/bugs/run', { release: false });
+      // Тело пустое: выпуск берётся из настройки службы на сервере.
+      const payload = await api('POST', '/api/v1/bugs/run', {});
       if (payload && payload.run) {
         pack = payload.queued
           ? Object.assign({}, pack, { next: payload.run, error: '' })
@@ -1508,6 +1536,7 @@
       if (next.agentCap !== undefined) body.agentCap = Number(next.agentCap);
       if (next.autoStart !== undefined) body.autoStart = Number(next.autoStart);
       if (next.autoAnalysis !== undefined) body.autoAnalysis = next.autoAnalysis === true;
+      if (next.autoRelease !== undefined) body.autoRelease = next.autoRelease === true;
     } else if (typeof next === 'string') {
       body.mode = next;
     }
@@ -3431,6 +3460,8 @@
       // отметка выключает его до снятия.
       const analysisToggle = target.closest('[data-bug-autoanalysis-set]');
       if (analysisToggle) { void setMode({ autoAnalysis: analysisToggle.checked !== true }); return; }
+      const releaseToggle = target.closest('[data-bug-autorelease-set]');
+      if (releaseToggle) { void setMode({ autoRelease: releaseToggle.checked === true }); return; }
       // Ручной запуск пачки: одна кнопка и одна отмена до старта сессии.
       if (target.closest('[data-bug-pack-start]')) { void startPack(); return; }
       if (target.closest('[data-bug-rollback-open]')) { openRollbackDialog(); return; }

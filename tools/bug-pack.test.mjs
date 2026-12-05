@@ -599,7 +599,7 @@ test('finishPlan: не исправленная жалоба не получае
 // ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
 import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses, finishAnalysis, ANALYSIS_REFRESH_MAX} from './bug-pack.mjs';
 
-function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true} = {}) {
+function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true, release = false} = {}) {
   const calls = [];
   const pool = {
     async query(sql, params = []) {
@@ -607,7 +607,8 @@ function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, activ
       calls.push({sql: text, params});
       if (text.includes('FROM bug_service_state')) {
         return {rows: [{paused, paused_at: null, paused_by: null, note: null,
-          bug_mode: mode, agent_cap: 3, auto_start: autoStart, auto_analysis: analysis}]};
+          bug_mode: mode, agent_cap: 3, auto_start: autoStart, auto_analysis: analysis,
+          auto_release: release}]};
       }
       if (text.includes('FROM bug_runs')) return {rows: active ? [active] : []};
       if (text.includes('count(*)::int AS n')) return {rows: [{n: ready}]};
@@ -619,20 +620,24 @@ function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, activ
   return {pool, calls, inserted};
 }
 
-// Жалоба №75 (05.12.2026): автозапуск больше не выпускает тестовую версию —
-// иначе одна постоянная настройка навсегда включала публикацию. Выпуск
-// остаётся отдельным решением по жалобе.
-test('автозапуск: накопилось 5 — создаёт заявку без выпуска', async () => {
-  const {pool, inserted, calls} = autoPool({ready: 5});
+// Жалоба №75 (06.12.2026): выпуск берётся из постоянной настройки службы.
+// Выключена — автозаявка ждёт подтверждения владельца; включена — выпускает
+// после зелёных проверок, как и ручной запуск.
+test('автозапуск: настройка выпуска выключена — создаёт заявку без выпуска', async () => {
+  const {pool, inserted} = autoPool({ready: 5, release: false});
   const result = await maybeAutoStart(pool, 'ws');
   assert.equal(result.state, 'started');
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0][2], 'service', 'заявка от имени службы');
-  assert.deepEqual(JSON.parse(inserted[0][3]), ['r0', 'r1', 'r2', 'r3', 'r4']);
-  const insert = calls.find(call => call.sql.includes('INSERT INTO bug_runs'));
-  assert.ok(insert, 'заявка вставлена');
-  assert.match(insert.sql, /release_after[\s\S]*?\bfalse\b/, 'автозаявка без выпуска');
-  assert.doesNotMatch(insert.sql, /release_after[\s\S]*?\btrue\b/, 'автозаявка не выпускает сразу');
+  assert.equal(inserted[0][3], false, 'автозаявка без выпуска');
+  assert.deepEqual(JSON.parse(inserted[0][4]), ['r0', 'r1', 'r2', 'r3', 'r4']);
+});
+
+test('автозапуск: настройка выпуска включена — автозаявка выпускает', async () => {
+  const {pool, inserted} = autoPool({ready: 5, release: true});
+  const result = await maybeAutoStart(pool, 'ws');
+  assert.equal(result.state, 'started');
+  assert.equal(inserted[0][3], true, 'автозаявка наследует постоянную настройку');
 });
 
 test('автозапуск: порог не достигнут — ждёт', async () => {

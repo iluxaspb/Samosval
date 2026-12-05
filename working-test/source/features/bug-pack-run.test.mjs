@@ -1,9 +1,10 @@
 // Ручной запуск пачки готовых жалоб (решение владельца 04.12.2026).
 //
 // Проверяем без DOM: блок скрыт не админу и без ответа сервера, число готовых
-// берётся из ответа, галочка «сразу выпустить» по умолчанию снята, кнопка
-// выключена без готовых жалоб, на паузе и во время работы. Нажатия и стили в
-// настоящем браузере проверяет отдельный Chromium-прогон.
+// берётся из ответа, кнопка выключена без готовых жалоб, на паузе и во время
+// работы. Постоянная настройка выпуска (жалоба №75) живёт в шестерёнке и
+// меняет подпись кнопки. Нажатия и стили в настоящем браузере проверяет
+// отдельный Chromium-прогон.
 //
 // Запуск: node --test working-test/source/features/bug-pack-run.test.mjs
 import { test } from 'node:test';
@@ -41,20 +42,57 @@ test('блок запуска скрыт не админу и без ответ�
 test('блок показывает число готовых и кнопку с этим числом', () => {
   const html = admin.packHtml(state({ ready: 4 }), true);
   assert.match(html, /Готовы к работе: 4/);
-  assert.match(html, /Запустить работу · 4/);
+  assert.match(html, /Запустить работу/);
+  assert.match(html, /· 4/);
   assert.match(html, /data-bug-pack-start="1"/);
 });
 
-// Жалоба №75 (05.12.2026): «Хочу убрать из настроек чекбокс, который сразу
-// выпускает тестовую версию… Нажата — значит, всегда выпускается». Галочка
-// жила в памяти на весь сеанс и не снималась, пока идёт работа. Теперь её нет:
-// запуск работы всегда без выпуска, выпуск — отдельное действие по жалобе.
-test('№75: галочки «сразу выпустить» больше нет', () => {
+// Жалоба №75 (06.12.2026): «Я хотел не убрать галочку, а переместить её в
+// настройки за шестерёнку. Нажал — значит, выпускаем сразу все следующие
+// сессии, отжал — ждём подтверждения». В блоке запуска галочки нет, она в
+// настройках, а включённое состояние видно на подписи кнопки.
+test('№75: галочки выпуска в блоке запуска нет, настройка — в шестерёнке', () => {
   const html = admin.packHtml(state(), true);
-  assert.doesNotMatch(html, /data-bug-pack-release/, 'галочки выпуска нет');
-  assert.doesNotMatch(html, /Сразу выпустить/, 'подписи галочки нет');
-  assert.doesNotMatch(admin.packHtml(state({ release: true }), true), /data-bug-pack-release/,
-    'даже из старого состояния галочка не возвращается');
+  assert.doesNotMatch(html, /data-bug-pack-release/, 'галочки выпуска в блоке нет');
+  assert.doesNotMatch(html, /data-bug-autorelease-set/, 'настройка не дублируется в блоке запуска');
+  const settings = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5 });
+  assert.match(settings, /data-bug-autorelease-set="1"/, 'настройка живёт в окне настроек');
+  assert.match(settings, /Выпускать тестовую версию сразу/);
+  assert.doesNotMatch(settings, /data-bug-autorelease-set="1" checked/, 'по умолчанию выключено');
+  const on = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5, autoRelease: true });
+  assert.match(on, /data-bug-autorelease-set="1" checked/, 'включённая настройка отмечена');
+});
+
+test('№75: включённая настройка меняет подпись кнопки запуска', () => {
+  const off = admin.packHtml(state(), true, { service: { available: true, paused: false, autoRelease: false } });
+  assert.match(off, /▶ Запустить работу/, 'выключено — прежняя подпись');
+  assert.doesNotMatch(off, /и выпустить/);
+  const on = admin.packHtml(state(), true, { service: { available: true, paused: false, autoRelease: true } });
+  assert.match(on, /▶ Запустить и выпустить/, 'включено — подпись говорит о выпуске');
+  assert.match(on, /is-release/, 'у кнопки есть класс для двухстрочной подписи');
+  const queue = admin.packHtml(state({ active: { runId: 'run_1', status: 'running', count: 2 } }), true,
+    { service: { available: true, paused: false, autoRelease: true } });
+  assert.match(queue, /В очередь и выпустить/, 'очередь тоже обещает выпуск');
+});
+
+test('№75: настройка выпуска есть и в режиме 1.0', () => {
+  const html = admin.serviceSettingsHtml({ mode: '1.0', agentCap: 3, autoStart: 5, autoRelease: true });
+  assert.match(html, /data-bug-autorelease-set="1" checked/, 'настройка не зависит от режима');
+});
+
+test('№75: подпись в две строки не ломает ряд кнопок', () => {
+  assert.match(css, /\.bug-pack__run\.is-release\s*\{[^}]*white-space:\s*normal/, 'подпись может переноситься');
+  assert.match(css, /\.bug-pack__run\.is-release \.bug-pack__run-label\s*\{[^}]*white-space:\s*normal/,
+    'длинная подпись переносится на две строки');
+  assert.match(css, /\.bug-pack__run\.is-release\s*\{[^}]*padding-block:\s*6px/, 'высота кнопки почти не растёт');
+});
+
+test('№75: normalizeServiceState читает настройку выпуска', () => {
+  assert.equal(admin.normalizeServiceState({ paused: false }).autoRelease, false,
+    'старый сервер не присылает поле — считаем выключенным');
+  assert.equal(admin.normalizeServiceState({ paused: false, autoRelease: true }).autoRelease, true);
+  assert.equal(admin.normalizeServiceState({ paused: false, autoRelease: 'true' }).autoRelease, false,
+    'только явное true включает выпуск');
 });
 
 test('кнопка выключена без готовых жалоб, на паузе и во время работы', () => {

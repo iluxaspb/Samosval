@@ -499,7 +499,9 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       const autoStart=body&&body.autoStart!==undefined?body.autoStart:undefined;
       // Предварительный разбор (миграция 061): галочка «выключен» в настройках.
       const autoAnalysis=body&&body.autoAnalysis!==undefined?body.autoAnalysis:undefined;
-      return send(res,200,await setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis}));
+      // Постоянная настройка «выпускать тестовую версию сразу» (жалоба №75).
+      const autoRelease=body&&body.autoRelease!==undefined?body.autoRelease:undefined;
+      return send(res,200,await setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis,autoRelease}));
     }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] mode failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Ручной запуск пачки готовых жалоб одной сессией (решение владельца
@@ -513,9 +515,8 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
   if(path==='/api/v1/bugs/run'&&req.method==='POST'){
     const uid=await verifyRequestUser(req);if(!uid)return send(res,401,{error:'unauthorized'});
     try{
-      // Тело необязательно: без него «сразу выпускать» = нет.
-      const body=await readJson(req).catch(()=>null);
-      return send(res,200,await requestBugRun(pool,uid,body));
+      // Тело не читаем: выпуск берётся из настройки службы (жалоба №75).
+      return send(res,200,await requestBugRun(pool,uid));
     }catch(e){const status=[400,403,409,413,429,503].includes(e.status)?e.status:500;if(status===500){console.error('[bug-api] run request failed',e?.code||e?.name||'unknown');void serverError(pool,'bug-api',e,{route:path});}return send(res,status,{error:status===500?'server-error':e.code||e.message});}
   }
   // Снять заявку можно только до старта сессии: идущую работу останавливает

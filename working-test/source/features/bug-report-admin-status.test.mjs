@@ -270,7 +270,8 @@ test('№48: пока пачка работает, кнопка ставит с�
   };
   const html = admin.packHtml(state, true, {});
   assert.match(html, /data-bug-pack-start="1"(?![^>]*disabled)/, 'кнопка запуска доступна');
-  assert.match(html, /В очередь · 3/, 'подпись честно говорит про очередь');
+  assert.match(html, /В очередь/, 'подпись честно говорит про очередь');
+  assert.match(html, /· 3/, 'на кнопке число жалоб');
   assert.doesNotMatch(html, /data-bug-pack-release/, 'галочки выпуска нет (жалоба №75)');
   assert.doesNotMatch(html, /data-bug-pack-start="1"[^>]*disabled/, 'кнопка не выключена');
 });

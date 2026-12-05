@@ -26,13 +26,6 @@ const profile = async (client, uid, lock = '') =>
   (await client.query('SELECT uid,role,status,profile FROM app_users WHERE uid=$1 ' + lock, [uid])).rows[0];
 const active = row => row?.status === 'active' && !row?.profile?.deleted;
 
-// Тело запроса: единственное поле — «сразу выпускать». Всё остальное
-// отбрасываем: кнопка не должна уметь менять что-то ещё.
-export function normalizeRunRequest(body) {
-  const source = body && typeof body === 'object' ? body : {};
-  return {release: source.release === true};
-}
-
 // Строка базы → договор для админки. Время — миллисекундами, как у жалоб.
 export function runPayload(row) {
   if (!row) return null;
@@ -146,8 +139,11 @@ export async function readBugRun(pool, uid) {
 // очереди (жалоба №48, 04.12.2026): она начнётся сама, как только текущая
 // закончится. Повторное нажатие, пока заявка уже стоит, не плодит третью:
 // возвращаем существующую с already=true.
-export async function requestBugRun(pool, uid, input = {}) {
-  const {release} = normalizeRunRequest(input);
+//
+// Выпуск берётся из постоянной настройки службы (жалоба №75, 06.12.2026), а не
+// из тела запроса: галочка в блоке запуска жила в памяти браузера и включалась
+// навсегда. Тело запроса кнопка больше не присылает.
+export async function requestBugRun(pool, uid) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -156,6 +152,9 @@ export async function requestBugRun(pool, uid, input = {}) {
     // нажал Stop, значит новая сессия не поднимается.
     const service = await readBugServiceState(client, WS);
     if (service.paused) throw fail(BUG_SERVICE_PAUSED, 409);
+    // Настройка читается в той же транзакции, что и создание заявки: включили
+    // галочку — эта и все следующие заявки выпускают сами.
+    const release = service.autoRelease === true;
     const running = await readRunningRun(client, WS);
     const queued = await readQueuedRun(client, WS);
     if (queued) {

@@ -11,7 +11,10 @@
      прячутся, активной становится кнопка 1.0.
   4. Смена числа задач уходит запросом {"agentCap": N}.
   5. Галочка «Автоматический разбор выключен» уходит запросом {"autoAnalysis":false}.
-  6. На 320 px нет горизонтальной прокрутки, ошибок страницы и неудачных
+  6. Постоянная настройка «выпускать тестовую версию сразу» (жалоба №75):
+     включение уходит запросом {"autoRelease":true}, а кнопка запуска сразу
+     говорит «Запустить и выпустить».
+  7. На 320 px нет горизонтальной прокрутки, ошибок страницы и неудачных
      запросов нет.
 
 Сеть подменена: настоящий сервер и база не нужны. Откат на 1.0 — настройка
@@ -40,7 +43,7 @@ LIST = {
               'archived': 0, 'authors': [], 'fixers': []},
 }
 
-RUN = {'ready': 0, 'paused': False, 'active': None, 'last': None}
+RUN = {'ready': 3, 'paused': False, 'active': None, 'last': None}
 
 SETUP = """() => {
   hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
@@ -80,7 +83,8 @@ OVERFLOW = """() => {
 def main():
     state = {
         'service': {'paused': False, 'pausedAt': None, 'pausedBy': None, 'note': None,
-                    'mode': '2.0', 'agentCap': 3, 'autoStart': 5, 'autoAnalysis': True},
+                    'mode': '2.0', 'agentCap': 3, 'autoStart': 5, 'autoAnalysis': True,
+                    'autoRelease': False},
         'posts': [],
     }
     logs = {'pageErrors': [], 'failed': [], 'badStatus': []}
@@ -130,6 +134,8 @@ def main():
                     state['service']['autoStart'] = body['autoStart']
                 if 'autoAnalysis' in body:
                     state['service']['autoAnalysis'] = body['autoAnalysis']
+                if 'autoRelease' in body:
+                    state['service']['autoRelease'] = body['autoRelease']
                 return route.fulfill(status=200, content_type='application/json',
                                      body=json.dumps(state['service']))
             if '/api/v1/bugs/service' in request.url and request.method == 'POST':
@@ -245,11 +251,31 @@ def main():
             'галочка разбора отправила не то тело: ' + json.dumps(state['posts'][before:], ensure_ascii=False)
         print('OK   разбор: тело {"autoAnalysis":false}')
 
+        # 5b. Постоянная настройка выпуска (жалоба №75): включение — один
+        #     запрос, и подпись кнопки запуска сразу говорит о выпуске.
+        assert page.locator('[data-bug-autorelease-set]').is_visible(), 'настройки выпуска нет'
+        assert page.locator('[data-bug-autorelease-set]').is_checked() is False, 'выпуск включён по умолчанию'
+        before = len(state['posts'])
+        page.click('[data-bug-autorelease-set]')
+        page.wait_for_function("() => { const c = document.querySelector('[data-bug-autorelease-set]');"
+                               "return c && c.checked === true; }", timeout=8000)
+        page.wait_for_timeout(300)
+        assert state['posts'][before:] == [{'autoRelease': True}], \
+            'настройка выпуска отправила не то тело: ' + json.dumps(state['posts'][before:], ensure_ascii=False)
+        print('OK   выпуск: тело {"autoRelease":true}')
+
         # 6. Мобильная ширина 320 px: нет горизонтальной прокрутки.
         #    Сначала закрываем окно настроек — проверяем саму страницу.
         page.click('#bugSettingsDialog .release-heading button')
         page.wait_for_selector('#bugSettingsDialog', state='detached', timeout=8000)
+        # Включённая настройка видна на самой кнопке запуска (жалоба №75).
+        run_text = page.locator('.bug-pack__run').inner_text()
+        assert 'Запустить и выпустить' in run_text, 'кнопка не говорит о выпуске: ' + run_text
+        page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'run-release-393.png'))
+        print('OK   кнопка запуска: «' + ' '.join(run_text.split()) + '»')
         page.set_viewport_size({'width': 320, 'height': 852})
+        page.wait_for_timeout(200)
+        page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'run-release-320.png'))
         page.wait_for_timeout(200)
         overflow = page.evaluate(OVERFLOW)
         assert overflow is None, 'layout-long-content-safety: горизонтальная прокрутка ' + json.dumps(overflow)

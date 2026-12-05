@@ -1366,6 +1366,13 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
    свободное место и не переносится, «Ход работы» и квадратик Play/Пауза
    сохраняют свою ширину. */
 .bug-pack__run { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Жалоба №75 (06.12.2026): включённая настройка «выпускать сразу» меняет
+   подпись кнопки на «Запустить и выпустить». Две строки допустимы, но слова
+   не рвутся посередине: подпись и число — отдельные неразрывные куски, а
+   высота кнопки остаётся прежней за счёт меньшего межстрочного интервала. */
+.bug-pack__run.is-release { white-space: normal; line-height: 1.15; padding-block: 6px; flex-wrap: wrap; }
+.bug-pack__run.is-release .bug-pack__run-label { white-space: normal; min-width: 0; }
+.bug-pack__run-count { white-space: nowrap; }
 .bug-pack__events { flex: 0 0 auto; min-height: 44px; padding-inline: 10px; }
 .bug-pack__pause {
   flex: 0 0 44px;

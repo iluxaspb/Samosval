@@ -487,7 +487,8 @@ export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
     return {state: 'waiting', ready, need: mode.autoStart};
   }
   if (dry) {
-    log(`[dry] автозапуск: готово ${ready}, порог ${mode.autoStart} — создал бы заявку с выпуском`);
+    log(`[dry] автозапуск: готово ${ready}, порог ${mode.autoStart} — создал бы заявку `
+      + `(${mode.autoRelease ? 'с выпуском' : 'без выпуска'})`);
     return {state: 'would-start', ready};
   }
   const ids = (await pool.query(READY_IDS_SQL, [workspace])).rows.map(row => row.report_id);
@@ -495,12 +496,14 @@ export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
   const runId = 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   try {
     await pool.query(
-      // Жалоба №75 (05.12.2026): автозаявка не выпускает тестовую версию.
-      // Иначе постоянная настройка «автозапуск от N» навсегда включала
-      // публикацию. Выпуск — отдельное решение по жалобе.
+      // Жалоба №75 (06.12.2026): выпуск берётся из постоянной настройки
+      // службы «выпускать тестовую версию сразу», а не из памяти браузера.
+      // Включена — автозаявка тоже выпускает после зелёных проверок;
+      // выключена — ждёт подтверждения владельца.
       `INSERT INTO bug_runs(run_id, workspace_id, requested_by, release_after, status, report_ids, note)
-       VALUES ($1,$2,$3,false,'queued',$4::jsonb,$5)`,
-      [runId, workspace, SERVICE_UID, JSON.stringify(ids), 'автозапуск: накопилось готовых'],
+       VALUES ($1,$2,$3,$4,'queued',$5::jsonb,$6)`,
+      [runId, workspace, SERVICE_UID, mode.autoRelease === true, JSON.stringify(ids),
+        'автозапуск: накопилось готовых'],
     );
   } catch (error) {
     // Уникальный индекс не дал вставить вторую заявку — её уже создал кто-то.

@@ -81,6 +81,15 @@ const definitions = {
   // 060 — режим службы жалоб «2.0 / 1.0» (колонки bug_mode, agent_cap,
   // auto_start). Guard тот же, что у 051–059.
   '060_bug_mode.sql': ['1639acf4aa69e82e577a9e9fcbd31922d9b2082e821355ea9c0b013ba6444bde', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 061 — предварительный разбор жалоб (analysis_* в bug_reports, auto_analysis
+  // в bug_service_state). Guard тот же, что у 051–060.
+  '061_bug_preanalysis.sql': ['73451c4eb8b37fff956cc8e35e7431302ffc44ddccaaea6855a41312a873dbe5', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 062 — постоянные чаты разбора жалоб (таблица bug_chat_sessions). Guard тот
+  // же, что у 051–061.
+  '062_bug_chat_sessions.sql': ['056df931e62d4e4f7008e9d4de4de5a1648cffd9f098b37f9a07306bb276c553', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
+  // 063 — постоянная настройка «выпускать тестовую версию сразу»
+  // (bug_service_state.auto_release, жалоба №75). Guard тот же, что у 051–062.
+  '063_bug_auto_release.sql': ['4a7bc44f1a0bd00553f41a6c950e3402c5885459cd3269d764db422834c1137e', "current_database()<>'samosval_test' AND current_database()<>'samosval_test_clean'"],
 };
 
 export const LEGACY_GUARDS = Object.freeze(Object.fromEntries(Object.entries(definitions).map(([filename, [checksum, source]]) => [filename, Object.freeze({

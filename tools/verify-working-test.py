@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.82'
+REQUIRED_VERSION = '1.17.83'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -650,6 +650,10 @@ ALLOWED_NEW_FILES = {
     # (миграция 062), модуль постоянных чатов и его тест; заодно убран второй
     # значок в push-уведомлении (работа в тех же файлах пачки и разбора).
     'server/sql/062_bug_chat_sessions.sql',
+    # 1.17.83 (жалоба №75, 06.12.2026): «выпускать тестовую версию сразу» —
+    # постоянная настройка в настройках службы, а не галочка одной сессии.
+    'server/sql/063_bug_auto_release.sql',
+    'server/scripts/isolated-db/legacy-guards.mjs',
     'tools/bug-chats.mjs',
     'tools/bug-chats.test.mjs',
 }

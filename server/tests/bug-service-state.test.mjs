@@ -123,16 +123,16 @@ test('миграция 054: повторный запуск безопасен, 
 test('состояние: строки нет — служба работает, время в миллисекундах', async () => {
   const {pool} = fakeBugPool();
   assert.deepEqual(await readBugServiceState(pool, 'ws'),
-    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false});
+    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false, autoRelease: false});
   const at = new Date('2026-12-04T10:00:00.000Z');
   assert.deepEqual(normalizeBugServiceState({paused: true, paused_at: at, paused_by: 'u1', note: 'обед'}),
-    {paused: true, pausedAt: at.getTime(), pausedBy: 'u1', note: 'обед', mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false});
+    {paused: true, pausedAt: at.getTime(), pausedBy: 'u1', note: 'обед', mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false, autoRelease: false});
 });
 
 test('состояние: нет таблицы — приём не блокируется (миграция могла отстать)', async () => {
   const {pool} = fakeBugPool({missingTable: true});
   assert.deepEqual(await readBugServiceState(pool, 'ws'),
-    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false});
+    {paused: false, pausedAt: null, pausedBy: null, note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false, autoRelease: false});
 });
 
 test('переключение: upsert одной строки, при снятии паузы причина и время очищаются', async () => {
@@ -145,7 +145,7 @@ test('переключение: upsert одной строки, при снят�
   const upsert = store.calls.find(call => call.sql.startsWith('INSERT INTO bug_service_state'));
   assert.match(upsert.sql, /ON CONFLICT \(workspace_id\) DO UPDATE/);
   const played = await setBugServicePaused(pool, 'ws', {paused: false, by: 'u_admin'});
-  assert.deepEqual(played, {paused: false, pausedAt: null, pausedBy: 'u_admin', note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false});
+  assert.deepEqual(played, {paused: false, pausedAt: null, pausedBy: 'u_admin', note: null, mode: '1.0', agentCap: 3, autoStart: 0, autoAnalysis: false, autoRelease: false});
 });
 
 test('админский GET: не-администратору 403, администратору все поля службы', async () => {
@@ -154,7 +154,7 @@ test('админский GET: не-администратору 403, админ�
   const admin = fakeBugPool({paused: true, pausedAt: new Date(), pausedBy: 'u_admin', note: 'ночь'});
   const state = await readBugService(admin.pool, 'u_author');
   assert.deepEqual(Object.keys(state).sort(),
-    ['agentCap', 'autoAnalysis', 'autoStart', 'mode', 'note', 'paused', 'pausedAt', 'pausedBy']);
+    ['agentCap', 'autoAnalysis', 'autoRelease', 'autoStart', 'mode', 'note', 'paused', 'pausedAt', 'pausedBy']);
   assert.equal(state.paused, true);
 });
 

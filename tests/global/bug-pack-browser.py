@@ -12,10 +12,10 @@
   runtime:*                     — нет ошибок страницы и неудачных запросов
 
 Сеть подменена: настоящий сервер и база не нужны. Запросы запуска и отмены
-перехватываются, тело проверяется — админка обязана отправить ровно
-`{"release": false}`: галочки выпуска в блоке больше нет (жалоба №75,
-05.12.2026), выпуск — отдельным решением владельца. Ход работы показывается
-таймлайном последних событий (жалоба №77).
+перехватываются, тело проверяется — админка отправляет пустое `{}`: выпуск
+решает постоянная настройка службы за шестерёнкой (жалоба №75, 06.12.2026),
+а не кнопка и не память браузера. Ход работы показывается таймлайном
+последних событий (жалоба №77).
 """
 import http.server
 import json
@@ -246,7 +246,7 @@ def main():
         block = page.locator('[data-bug-pack]').first
         text = block.inner_text()
         assert 'Готовы к работе: 3' in text, 'нет числа готовых: ' + text
-        # Жалоба №75: галочки выпуска в блоке нет.
+        # Жалоба №75: галочки выпуска в блоке нет — она в настройках.
         assert 'Сразу выпустить' not in text, 'галочка выпуска вернулась: ' + text
         assert page.locator('[data-bug-pack-release]').count() == 0, 'галочки выпуска нет в разметке'
         # Жалоба №77: вместо бегущей строки — таймлайн событий.
@@ -270,17 +270,17 @@ def main():
               % sorted({t['h'] for t in targets}))
 
         # 3-4. interaction-keyboard-operable и запуск: Enter на кнопке ставит
-        # заявку, тело запроса ровно {"release": false}, кнопка гаснет.
+        # заявку, тело запроса пустое — выпуск решает настройка службы.
         page.locator('[data-bug-pack-start]').focus()
         page.keyboard.press('Enter')
         page.wait_for_function("() => document.querySelector('[data-bug-pack]')"
                                ".innerText.includes('Ждёт запуска: 3')", timeout=8000)
-        assert state['posts'] == [{'release': False}], \
+        assert state['posts'] == [{}], \
             'админка отправила не то тело: ' + json.dumps(state['posts'], ensure_ascii=False)
         assert not page.locator('[data-bug-pack-start]').is_enabled(), \
             'после заявки кнопка запуска должна быть выключена'
         page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'pack-queued.png'))
-        print('OK   запуск с клавиатуры: тело {"release": false}, «Ждёт запуска: 3», повтор выключен')
+        print('OK   запуск с клавиатуры: тело {}, «Ждёт запуска: 3», повтор выключен')
 
         # 5. Отмена заявки до старта: кнопка «Отменить» и понятный итог.
         page.click('[data-bug-pack-cancel]')
@@ -319,21 +319,22 @@ def main():
         assert 'Работает: 3' in text, 'нет статуса работы: ' + text
         start = page.locator('[data-bug-pack-start]')
         assert start.is_enabled(), 'пока есть готовые жалобы, кнопка должна ставить очередь'
-        assert 'В очередь · 4' in start.inner_text(), 'кнопка не предлагает очередь: ' + start.inner_text()
+        queue_text = ' '.join(start.inner_text().split())
+        assert 'В очередь · 4' in queue_text, 'кнопка не предлагает очередь: ' + queue_text
         # Жалоба №75: очередь тоже ставится только в работу, без выпуска.
         assert page.locator('[data-bug-pack-release]').count() == 0, 'галочки выпуска нет'
         posts_before = len(state['posts'])
         start.click()
         page.wait_for_function("() => document.querySelector('[data-bug-pack]')"
                                ".innerText.includes('далее в очереди: 4')", timeout=8000)
-        assert state['posts'][posts_before:] == [{'release': False}], \
+        assert state['posts'][posts_before:] == [{}], \
             'очередь отправила не то тело: ' + json.dumps(state['posts'][posts_before:], ensure_ascii=False)
         assert not page.locator('[data-bug-pack-start]').is_enabled(), \
             'очередь уже занята — второй быть не должно'
         assert page.locator('[data-bug-pack-cancel]').inner_text().strip() == 'Отменить очередь', \
             'кнопка отмены не называет очередь'
         page.locator('[data-bug-pack]').first.screenshot(path=str(EVIDENCE / 'pack-next-queued.png'))
-        print('OK   states-queue: «Работает: 3 · далее в очереди: 4», тело {"release": false}')
+        print('OK   states-queue: «Работает: 3 · далее в очереди: 4», тело {}')
         state['queue'] = False
 
         # 8. layout-long-content-safety: на 320 px нет горизонтальной прокрутки.

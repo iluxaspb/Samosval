@@ -239,7 +239,8 @@ export async function readBugService(pool,uid){
     await client.query('COMMIT');
     // Договор: пауза и режим. Время — миллисекунды.
     return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
-      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis};
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis,
+      autoRelease:state.autoRelease};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
@@ -247,17 +248,18 @@ export async function readBugService(pool,uid){
 // Владелец может вернуться к прежней схеме одной настройкой — без выпуска.
 // Права те же, что у паузы: только владелец (role='admin'). Проверка админа и
 // запись идут в одной транзакции под exclusive-lock, как у паузы.
-export async function setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis}={}){
+export async function setBugServiceMode(pool,uid,{mode,agentCap,autoStart,autoAnalysis,autoRelease}={}){
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
     const actor=await profile(client,uid,'FOR SHARE');
     if(!active(actor)||actor.role!=='admin')throw fail('forbidden',403);
     await lockBugServiceWrite(client,WS);
-    const state=await writeBugMode(client,WS,{mode,agentCap,autoStart,autoAnalysis});
+    const state=await writeBugMode(client,WS,{mode,agentCap,autoStart,autoAnalysis,autoRelease});
     await client.query('COMMIT');
     return {paused:state.paused,pausedAt:state.pausedAt,pausedBy:state.pausedBy,note:state.note,
-      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis};
+      mode:state.mode,agentCap:state.agentCap,autoStart:state.autoStart,autoAnalysis:state.autoAnalysis,
+      autoRelease:state.autoRelease};
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
 }
 
