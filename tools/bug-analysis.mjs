@@ -72,10 +72,8 @@ export function preanalysisTask(report, {address = '', sha = '', agents = 1, ref
       'Это обновление уже сделанного разбора: причина была найдена раньше, но файлы её кода с тех пор менялись.',
       `Старая причина: ${refresh.cause || '—'}`,
       refresh.plan ? `Старый план: ${refresh.plan}` : '',
-      Array.isArray(refresh.files) && refresh.files.length ? 'Файлы: ' + refresh.files.join(', ') : '');
-  }
-  if (refresh) {
-    lines.push('',
+      Array.isArray(refresh.files) && refresh.files.length ? 'Файлы: ' + refresh.files.join(', ') : '',
+      '',
       'Разбор делай так:',
       '1) Сначала проверь место сам: прочитай файлы из старой причины и реши, жива ли она в текущем коде.',
       '2) Если причина подтверждается — обнови план правки под текущий код.',
