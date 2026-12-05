@@ -526,6 +526,10 @@ export function analysisCapacity(service) {
 // Субагентов explore он запускать умеет — проверено 05.12.2026.
 export const ANALYSIS_AGENT = 'plan';
 
+// Сколько раз одному разбору разрешено обновляться вслед за коммитами. Без
+// предела активная разработка обновляла бы один и тот же разбор каждый коммит.
+export const ANALYSIS_REFRESH_MAX = 3;
+
 // Корень рабочей копии: git-команды службы выполняются здесь.
 const REPO_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
@@ -591,6 +595,7 @@ const ANALYSIS_READY_SQL = `
      AND b.quarantined_at IS NULL AND b.kind<>'plan' AND b.batch_id IS NULL
      AND b.analysis_state='ready' AND b.analysis IS NOT NULL
      AND NOT (b.analysis ? 'refresh_failed')
+     AND coalesce((b.analysis->>'refresh_count')::int, 0) < $2
    ORDER BY b.analysis_at NULLS FIRST
    LIMIT 20`;
 
@@ -864,7 +869,7 @@ export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, map,
   if (capacity <= 0) return 0;
   let rows;
   try {
-    ({rows} = await pool.query(ANALYSIS_READY_SQL, [workspace]));
+    ({rows} = await pool.query(ANALYSIS_READY_SQL, [workspace, ANALYSIS_REFRESH_MAX]));
   } catch (error) {
     if (error?.code === '42P01' || error?.code === '42703') return 0;
     throw error;
@@ -885,7 +890,9 @@ export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, map,
     const claim = await pool.query(
       `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
               analysis_tries=analysis_tries+1, analysis_session_id=NULL,
-              analysis=jsonb_set(coalesce(analysis,'{}'::jsonb), '{refresh_at}', to_jsonb(now()::text)),
+              analysis=jsonb_set(jsonb_set(coalesce(analysis,'{}'::jsonb), '{refresh_at}', to_jsonb(now()::text)),
+                                 '{refresh_count}',
+                                 to_jsonb(coalesce((analysis->>'refresh_count')::int, 0) + 1)),
               updated_at=now()
         WHERE workspace_id=$1 AND report_id=$2 AND analysis_state='ready'
         RETURNING report_id`,

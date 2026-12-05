@@ -596,7 +596,7 @@ test('finishPlan: не исправленная жалоба не получае
 });
 
 // ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
-import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses} from './bug-pack.mjs';
+import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses, ANALYSIS_REFRESH_MAX} from './bug-pack.mjs';
 
 function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true} = {}) {
   const calls = [];
@@ -875,4 +875,10 @@ test('refreshStaleAnalyses: неудача обновления сохраняе
   assert.equal(payload.cause, 'старая причина');
   assert.ok(payload.refresh_failed, 'причина неудачи сохранена');
   assert.ok(payload.refresh_at, 'видно, что это была попытка обновления');
+});
+
+// Активная разработка не должна обновлять один и тот же разбор на каждый
+// коммит: число обновлений ограничено.
+test('обновление разбора ограничено, чтобы коммиты не гоняли его бесконечно', () => {
+  assert.equal(ANALYSIS_REFRESH_MAX, 3);
 });
