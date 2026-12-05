@@ -526,6 +526,11 @@ body.tabel-open .bug-report-fab {
 .bug-admin-analysis.is-running { color: var(--primary); }
 .bug-admin-analysis.is-ready { color: var(--success); }
 .bug-admin-analysis.is-failed { color: var(--danger); }
+/* Жалоба №71: метка разбора — не последняя стадия (работа уже идёт или жалоба
+   закрыта), поэтому она не двигается: анимация ровно одна на карточку.
+   Класс повторён дважды, чтобы правило перебивало .is-ready/.is-running ниже. */
+.bug-admin-analysis.is-settled.is-settled::before,
+.bug-admin-analysis.is-settled.is-settled::after { animation: none; opacity: 0; }
 /* Жалоба №71 (05.12.2026): анимация показывает последнюю стадию. Пока идёт
    разбор — метка разбора крутится (та же обводка прогресса, что у «в работе»),
    статус «проверена» молчит. Разбор готов — метка дышит, статус молчит.

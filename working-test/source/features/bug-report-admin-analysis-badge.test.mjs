@@ -143,6 +143,17 @@ test('анимация стадий: при разборе «проверена�
   assert.doesNotMatch(plain, /is-settled/, 'без разбора гасить нечего');
 });
 
+// Жалоба №71, продолжение (найдено на живом канале): у карточки «в работе»
+// метка «разбор готов» продолжала дышать — две анимации сразу. Анимируется
+// только последняя стадия, поэтому у работающей жалобы метка разбора молчит.
+test('анимация стадий: у жалобы в работе метка разбора не дышит', () => {
+  const working = admin.itemHtml(report(68, { status: 'working', analysis_state: 'ready', analysis }), false);
+  assert.match(working, /bug-admin-analysis is-ready is-settled/, 'метка разбора помечена как не последняя');
+  assert.match(working, /bug-admin-status is-working"/, 'дышит сама стадия «в работе»');
+  const checked = admin.itemHtml(report(68, { analysis_state: 'ready', analysis }), false);
+  assert.doesNotMatch(checked, /bug-admin-analysis is-ready is-settled/, 'у проверенной жалобы метка разбора — последняя');
+});
+
 test('анимация стадий: стили вращения и дыхания у метки разбора', () => {
   assert.match(css, /\.bug-admin-status\.is-settled::before\s*\{[^}]*animation:\s*none/,
     'погашенная стадия не пульсирует');

@@ -2177,20 +2177,23 @@
   // рядом со статусом отвечает на вопрос «разбор был или нет» без раскрытия.
   function analysisBadgeHtml(report) {
     const state = String(report && report.analysis_state || '');
+    // Жалоба №71: метка разбора — последняя стадия только у проверенной
+    // жалобы. Если работа уже идёт, дышит статус «в работе», а метка молчит.
+    const settled = String(report && report.status || '') !== 'checked' ? ' is-settled' : '';
     if (state === 'running') {
       // Сколько уже идёт: полный разбор субагентом занимает минуты, и без
       // времени непонятно, работает он или повис.
       const since = timeOf(report.analysis_started_at);
       const minutes = since ? Math.max(0, Math.floor((Date.now() - since) / 60000)) : 0;
-      return '<span class="bug-admin-analysis is-running">разбор идёт' +
+      return '<span class="bug-admin-analysis is-running' + settled + '">разбор идёт' +
         (minutes >= 1 ? ' · ' + minutes + ' мин' : '') + '</span>';
     }
     if (state === 'ready') {
       const at = timeOf(report.analysis_at);
-      return '<span class="bug-admin-analysis is-ready">разбор готов' +
+      return '<span class="bug-admin-analysis is-ready' + settled + '">разбор готов' +
         (at ? ' · ' + hhmm(at) : '') + '</span>';
     }
-    if (state === 'failed') return '<span class="bug-admin-analysis is-failed">разбор не удался</span>';
+    if (state === 'failed') return '<span class="bug-admin-analysis is-failed' + settled + '">разбор не удался</span>';
     return '';
   }
 

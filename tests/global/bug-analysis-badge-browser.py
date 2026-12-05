@@ -65,16 +65,30 @@ REPORTS = [
         'created_at': 1796472000000,
         'analysis_state': None, 'analysis': None,
     },
+    {
+        # Жалоба №71: работа уже идёт, а метка «разбор готов» осталась — она
+        # не последняя стадия и не должна дышать.
+        'report_id': 'bug_00000000000000000000000000000071', 'number': 71,
+        'status': 'working', 'category': 'bug',
+        'author_name': 'Илья Игоревич', 'author_role': 'admin',
+        'screen': 'admin', 'screen_title': 'Админ',
+        'message': 'Анимация статусов на карточке работает неправильно',
+        'version': '1.17.77', 'build': '9ed3f03a4f32793d',
+        'created_at': 1796472600000,
+        'analysis_state': 'ready', 'analysis_at': 1796473000000,
+        'analysis': {'cause': 'Анимация привязана только к статусу', 'plan': 'Считать последнюю стадию',
+                     'files': ['working-test/source/features/bug-report-admin.js'], 'confidence': 'high'},
+    },
 ]
 
 LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796472000000, 'note': None},
-    'counts': {'new': 0, 'checking': 0, 'checked': 3, 'analysis': 0, 'working': 0,
+    'counts': {'new': 0, 'checking': 0, 'checked': 3, 'analysis': 0, 'working': 1,
                'ready': 0, 'released': 0, 'archived': 0},
-    'categories': {'bug': 3, 'suggestion': 0, 'critical': 0, 'none': 0},
+    'categories': {'bug': 4, 'suggestion': 0, 'critical': 0, 'none': 0},
     'reports': REPORTS,
-    'stats': {'total': 3, 'confirmed': 3, 'working': 0, 'waiting': 0, 'released': 0,
+    'stats': {'total': 4, 'confirmed': 4, 'working': 1, 'waiting': 0, 'released': 0,
               'archived': 0, 'authors': [], 'fixers': []},
 }
 
@@ -218,7 +232,8 @@ def main():
             return {
               ready: pick(cards.find(el => el.textContent.includes('миниатюра скриншота'))),
               running: pick(cards.find(el => el.textContent.includes('теряет фокус'))),
-              plain: pick(cards.find(el => el.textContent.includes('ещё не разбирали')))
+              plain: pick(cards.find(el => el.textContent.includes('ещё не разбирали'))),
+              working: pick(cards.find(el => el.textContent.includes('Анимация статусов')))
             };
         }""")
         assert 'bug-status-spin' in anim['running']['badgeAfter'], \
@@ -235,6 +250,11 @@ def main():
             'у жалобы без разбора статус погашен: ' + json.dumps(anim['plain'], ensure_ascii=False)
         assert 'bug-status-pulse' in anim['plain']['statusBefore'], \
             'у жалобы без разбора статус не дышит: ' + json.dumps(anim['plain'], ensure_ascii=False)
+        # У жалобы в работе последняя стадия — сама работа, метка разбора молчит.
+        assert 'is-settled' in anim['working']['badge'], \
+            'у жалобы в работе метка разбора продолжает двигаться: ' + json.dumps(anim['working'], ensure_ascii=False)
+        assert anim['working']['badgeBefore'] == 'none' and anim['working']['badgeAfter'] == 'none', \
+            'у жалобы в работе две анимации сразу: ' + json.dumps(anim['working'], ensure_ascii=False)
         print('OK   №71: идёт разбор — крутится метка, готов — дышит метка, «проверена» молчит')
 
         # 1б. Строка «Разбор в фоне» в блоке запуска: видно, что причины уже
