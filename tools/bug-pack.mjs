@@ -41,7 +41,8 @@ import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {runRollbackPass} from './rollback-release.mjs';
 import {
-  preanalysisTask, parseAnalysis, analysisBrief, analysisReady, analysisStale, ANALYSIS_MAX_TRIES,
+  preanalysisTask, parseAnalysis, analysisBrief, analysisReady, analysisFresh, analysisFiles,
+  analysisStale, ANALYSIS_MAX_TRIES,
 } from './bug-analysis.mjs';
 
 const DRY = process.argv.includes('--dry');
@@ -308,26 +309,41 @@ export function reportAddress(report, map) {
 //    ускорение без риска: субагенты только читают и возвращают причину, файлы
 //    правит один агент по очереди, поэтому общие файлы не конфликтуют;
 // 3) итог — статус по каждой жалобе, а не один общий.
-// Шаги задания пачки. Жалобы, у которых разбор уже готов и код с тех пор не
-// менялся, идут сразу в правку: полный разбор кода сделан заранее, второй раз
-// его делать незачем (вопрос владельца 05.12.2026 — «запускаю задачу, и сразу
-// идут правки»).
-function workSteps(list, {limit, sha}) {
-  const ready = list.filter(report => analysisReady(report, sha));
-  const unknown = list.filter(report => !analysisReady(report, sha));
+// Шаги задания пачки. Жалобы делятся на три группы (05.12.2026, жалобы №68–69):
+//   • «ПРАВКИ СРАЗУ» — разбор готов и файлы его кода не менялись;
+//   • «ПРОВЕРЬ МЕСТО» — причина найдена, но файлы менялись: прочитать строки
+//     самому и поднять explore только если причина не подтвердилась;
+//   • «ПОИСК ПРИЧИН» — разбора нет, искать заново.
+// Раньше любые изменения кода отправляли жалобу в полный поиск, и пачка платила
+// за разбор второй раз.
+function analysisHint(report) {
+  return Boolean(report && report.analysis && report.analysis.cause);
+}
+
+function workSteps(list, {limit, sha, hashes}) {
+  const ready = list.filter(report => analysisReady(report, sha, hashes));
+  const verify = list.filter(report => !analysisReady(report, sha, hashes) && analysisHint(report));
+  const unknown = list.filter(report => !analysisHint(report));
   const numbers = reports => reports.map(report => '№' + report.number).join(', ');
   const steps = [];
   if (ready.length) {
     steps.push([
-      `ПРАВКИ СРАЗУ — ${numbers(ready)}: причина уже найдена заранее, код с тех пор не менялся.`,
+      `ПРАВКИ СРАЗУ — ${numbers(ready)}: причина уже найдена заранее, файлы её кода с тех пор не менялись.`,
       'Полный разбор кода уже сделан в фоне: заново причину не ищи и субагентов-разборщиков не запускай —',
       'начинай с правки по плану из разбора выше. Если по коду видно, что разбор ошибся, правь по настоящей',
       'причине и напиши об этом в итоге.',
     ]);
   }
+  if (verify.length) {
+    steps.push([
+      `ПРОВЕРЬ МЕСТО — ${numbers(verify)}: причина уже найдена заранее, но файлы её кода с тех пор менялись.`,
+      'Прочитай указанные строки сам, без субагента: если причина на месте — правь сразу по плану разбора;',
+      'если причина не подтвердилась — запусти explore только на эту жалобу и найди настоящую причину.',
+    ]);
+  }
   if (unknown.length) {
     steps.push([
-      `ПОИСК ПРИЧИН — параллельно${ready.length ? ', только по ' + numbers(unknown) : ''}. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,`,
+      `ПОИСК ПРИЧИН — параллельно${ready.length || verify.length ? ', только по ' + numbers(unknown) : ''}. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,`,
       `но не больше ${limit} сразу; следующая — как только освободилось место. Каждому субагенту дай текст жалобы,`,
       'её адрес из карты и требование: найти КОРНЕВУЮ причину, точное место в коде (файл и строки), чем подтверждено,',
       'какие тесты закрывают случай. Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
@@ -345,7 +361,7 @@ function workSteps(list, {limit, sha}) {
     .flat();
 }
 
-export function packTask2(reports, {release = false, cap = 3, map = null, sha = ''} = {}) {
+export function packTask2(reports, {release = false, cap = 3, map = null, sha = '', hashes = null} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
   const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
   // Заранее сделанный разбор (05.12.2026): если причина уже найдена, она идёт
@@ -353,7 +369,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
   // изменившимся кодом честно помечен как «перепроверь».
   const briefs = list.map(report => {
     const brief = reportBrief(report);
-    const pre = analysisBrief(report, sha);
+    const pre = analysisBrief(report, sha, hashes);
     return pre ? `${brief}\n${pre}` : brief;
   }).join('\n\n');
   const addresses = list.map(report => {
@@ -372,7 +388,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
     'Адрес — подсказка, а не приговор: если по тексту жалобы видно, что элемент другой, ищи по коду сам и в итоге назови настоящий файл.',
     '',
     `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
-    ...workSteps(list, {limit, sha}),
+    ...workSteps(list, {limit, sha, hashes}),
   ];
   if (release) {
     lines.push(
@@ -510,13 +526,38 @@ export function analysisCapacity(service) {
 // Субагентов explore он запускать умеет — проверено 05.12.2026.
 export const ANALYSIS_AGENT = 'plan';
 
-// HEAD рабочей копии: по нему видно, устарел ли готовый разбор.
-export function readHeadSha(cwd = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')) {
+// Корень рабочей копии: git-команды службы выполняются здесь.
+const REPO_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+
+// HEAD рабочей копии: по нему видно, устарел ли готовый разбор без отпечатков.
+export function readHeadSha(cwd = REPO_DIR) {
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], {cwd, encoding: 'utf8'}).trim().slice(0, 40);
   } catch {
     return '';
   }
+}
+
+// Отпечатки файлов разбора (жалобы №68–69, 05.12.2026). git rev-parse HEAD:<файл>
+// даёт отпечаток версии из коммита: он не зависит от момента чтения и честно
+// сравнивается с таким же отпечатком при проверке свежести. Файла нет — пустая
+// строка, то есть «изменился».
+export function readFileHashes(paths, cwd = REPO_DIR) {
+  const map = {};
+  const unique = [...new Set((paths || []).map(String).map(file => file.trim()).filter(Boolean))];
+  for (const file of unique) {
+    map[file] = '';
+    try {
+      map[file] = execFileSync('git', ['rev-parse', `HEAD:${file}`],
+        {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+      continue;
+    } catch {}
+    try {
+      map[file] = execFileSync('git', ['hash-object', '--', file],
+        {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+    } catch {}
+  }
+  return map;
 }
 
 // Жалобы, которым нужен разбор: проверены, ещё не в пачке, без свежего разбора.
@@ -537,15 +578,25 @@ const ANALYSIS_PENDING_SQL = `
    ORDER BY b.created_at, b.report_id
    LIMIT 40`;
 
-async function finishAnalysis(pool, workspace, report, {state, analysis = null, sha = null, reason = ''}) {
-  await pool.query(
-    `UPDATE bug_reports SET analysis_state=$3, analysis=$4::jsonb, analysis_at=now(),
-            analysis_sha=$5, analysis_session_id=NULL, updated_at=now()
-      WHERE workspace_id=$1 AND report_id=$2`,
-    [workspace, report.report_id, state, analysis ? JSON.stringify(analysis) : null, sha || null],
-  );
-  const title = state === 'ready' ? 'Разбор готов' : 'Разбор не удался';
-  const detail = state === 'ready' ? (analysis?.cause || '') : String(reason || '').slice(0, 300);
+// Готовые разборы: их файлы могли измениться, и тогда причину надо обновить.
+// Пометку refresh_failed не трогаем — одна неудачная попытка не повторяется.
+const ANALYSIS_READY_SQL = `
+  SELECT b.report_id, b.category, b.author_name, b.author_role, b.screen, b.screen_title,
+         b.message, b.expected, b.notes, b.tech, b.version, b.build, b.diagnosis,
+         b.analysis_state, b.analysis, b.analysis_started_at, b.analysis_tries, b.analysis_session_id,
+         (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+            AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+    FROM bug_reports b
+   WHERE b.workspace_id=$1 AND b.status='checked' AND b.archived_at IS NULL
+     AND b.quarantined_at IS NULL AND b.kind<>'plan' AND b.batch_id IS NULL
+     AND b.analysis_state='ready' AND b.analysis IS NOT NULL
+     AND NOT (b.analysis ? 'refresh_failed')
+   ORDER BY b.analysis_at NULLS FIRST
+   LIMIT 20`;
+
+// Событие в ленте жалобы по разбору. Причина запуска видна владельцу: раньше
+// журнал молчал, и повторный разбор выглядел немотивированным (05.12.2026).
+async function analysisEvent(pool, workspace, report, title, detail = null) {
   await recordBugEvent(pool, {
     workspaceId: workspace,
     reportId: report.report_id,
@@ -555,6 +606,39 @@ async function finishAnalysis(pool, workspace, report, {state, analysis = null, 
     title,
     detail,
   }).catch(error => log(`разбор №${report.number}: событие не записано — ${firstLine(error)}`));
+}
+
+async function finishAnalysis(pool, workspace, report, {state, analysis = null, sha = null, reason = ''}) {
+  const previous = report && report.analysis && typeof report.analysis === 'object' ? report.analysis : null;
+  const wasRefresh = Boolean(previous && previous.refresh_at);
+  if (state === 'failed' && wasRefresh) {
+    // Обновление устаревшего разбора не удалось. Старую причину не выбрасываем:
+    // она ещё годится как подсказка «проверь место». Пометка refresh_failed не
+    // даёт обновлять её бесконечно — повтор будет только после нового разбора.
+    const kept = {
+      ...previous,
+      refresh_failed: String(reason || '').slice(0, 300),
+      refresh_failed_at: new Date().toISOString(),
+    };
+    await pool.query(
+      `UPDATE bug_reports SET analysis_state='ready', analysis=$3::jsonb, analysis_at=now(),
+              analysis_sha=$4, analysis_session_id=NULL, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, JSON.stringify(kept), sha || null],
+    );
+    await analysisEvent(pool, workspace, report, 'Разбор устарел, обновить не удалось',
+      String(reason || '').slice(0, 300));
+    return;
+  }
+  await pool.query(
+    `UPDATE bug_reports SET analysis_state=$3, analysis=$4::jsonb, analysis_at=now(),
+            analysis_sha=$5, analysis_session_id=NULL, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, report.report_id, state, analysis ? JSON.stringify(analysis) : null, sha || null],
+  );
+  const title = state === 'ready' ? 'Разбор готов' : 'Разбор не удался';
+  const detail = state === 'ready' ? (analysis?.cause || '') : String(reason || '').slice(0, 300);
+  await analysisEvent(pool, workspace, report, title, detail);
 }
 
 // Пачка важнее разбора: когда начинается правка, все идущие разборы
@@ -587,9 +671,43 @@ export async function interruptAnalyses(pool, workspace, {api = null} = {}) {
   return {interrupted: rows.length};
 }
 
-export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} = {}) {  const service = await readBugServiceState(pool, workspace).catch(() => null);
+// Осиротевшие сессии разбора: заявку сбросили (например, комментарий владельца
+// вернул жалобу в очередь), а сессия осталась работать. Гасим её на ближайшем
+// проходе, чтобы модель не тратилась впустую (05.12.2026).
+export async function stopOrphanAnalyses(pool, workspace, {api = null} = {}) {
+  let rows;
+  try {
+    ({rows} = await pool.query(
+      `SELECT report_id, analysis_session_id FROM bug_reports
+        WHERE workspace_id=$1 AND analysis_session_id IS NOT NULL
+          AND analysis_state IS DISTINCT FROM 'running'`,
+      [workspace],
+    ));
+  } catch (error) {
+    if (error?.code === '42P01' || error?.code === '42703') return {interrupted: 0};
+    throw error;
+  }
+  for (const row of rows) await apiInterrupt(api, row.analysis_session_id);
+  if (rows.length) {
+    await pool.query(
+      `UPDATE bug_reports SET analysis_session_id=NULL, updated_at=now()
+        WHERE workspace_id=$1 AND analysis_session_id IS NOT NULL
+          AND analysis_state IS DISTINCT FROM 'running'`,
+      [workspace],
+    );
+  }
+  return {interrupted: rows.length};
+}
+
+export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} = {}) {
+  const service = await readBugServiceState(pool, workspace).catch(() => null);
   if (!service || service.paused) return {state: 'paused'};
   if (service.autoAnalysis !== true) return {state: 'off'};
+  // Сухой прогон ничего не меняет: осиротевшие сессии гасим только в работе.
+  if (!dry) {
+    await stopOrphanAnalyses(pool, workspace, {api})
+      .catch(error => log(`осиротевшие разборы: ${firstLine(error)}`));
+  }
   // Пока есть любая заявка (в очереди или в работе), новые разборы не
   // начинаем: пачка вот-вот займёт копию и всё равно их прервёт. Иначе
   // каждый тик запускал бы разбор и тут же его останавливал.
@@ -603,8 +721,16 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
     if (error?.code === '42P01' || error?.code === '42703') return {state: 'off'};
     throw error;
   }
-  if (!rows.length) return {state: 'idle'};
   const sha = readHeadSha();
+  if (!rows.length) {
+    // Новых разборов нет, но готовые могли устареть — их обновляем в фоне,
+    // иначе за них заплатит пачка полным поиском.
+    const refreshed = await refreshStaleAnalyses(pool, workspace, {
+      sha, capacity: analysisCapacity(service), map: readAppMap(),
+      agents: analysisCapacity(service), dry, api,
+    });
+    return refreshed ? {state: 'worked', started: 0, finished: 0, running: 0, refreshed} : {state: 'idle'};
+  }
   const now = Date.now();
   let running = 0;
   let finished = 0;
@@ -656,7 +782,15 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       continue;
     }
     if (parsed) {
-      await finishAnalysis(pool, workspace, report, {state: 'ready', analysis: {...parsed, sha}, sha});
+      // Отпечатки файлов разбора: по ним потом решается, устарел ли разбор,
+      // не завися от посторонних коммитов (жалобы №68–69, 05.12.2026).
+      const files = analysisFiles(parsed);
+      const fileSha = files.length ? readFileHashes(files) : null;
+      await finishAnalysis(pool, workspace, report, {
+        state: 'ready',
+        analysis: {...parsed, ...(fileSha ? {file_sha: fileSha} : {}), sha},
+        sha,
+      });
       finished += 1;
       log(`разбор №${report.number}: готов`);
     } else if (analysisStale(startedAt, now)) {
@@ -701,6 +835,8 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       );
       const address = reportAddress(report, map) || '';
       await promptSession(sessionId, preanalysisTask(report, {address, sha, agents}), ['systematic-debugging']);
+      await analysisEvent(pool, workspace, report, 'Разбор начат',
+        report.analysis_state === 'failed' ? 'прошлый разбор не удался' : 'разбора ещё не было');
       started += 1;
       log(`разбор №${report.number}: сессия ${sessionId}`);
     } catch (error) {
@@ -710,7 +846,73 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       log(`разбор №${report.number}: запуск не удался — ${reason}`);
     }
   }
-  return {state: started || finished ? 'worked' : 'waiting', started, finished, running: stillRunning + started};
+  // 3) Свободные места отдаём устаревшим готовым разборам: их файлы менялись,
+  // причина может быть уже неверной.
+  const refreshed = await refreshStaleAnalyses(pool, workspace, {
+    sha, capacity: Math.max(0, capacity - started), map, agents, dry, api,
+  });
+  return {
+    state: started || finished || refreshed ? 'worked' : 'waiting',
+    started, finished, running: stillRunning + started, refreshed,
+  };
+}
+
+// Обновление готовых разборов, чьи файлы менялись (жалобы №68–69, 05.12.2026).
+// Одна попытка на разбор: неудача оставляет старую причину подсказкой и
+// помечается refresh_failed, чтобы проход не повторял её каждую минуту.
+export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, map, agents, dry, api}) {
+  if (capacity <= 0) return 0;
+  let rows;
+  try {
+    ({rows} = await pool.query(ANALYSIS_READY_SQL, [workspace]));
+  } catch (error) {
+    if (error?.code === '42P01' || error?.code === '42703') return 0;
+    throw error;
+  }
+  if (!rows.length) return 0;
+  const hashes = readFileHashes(rows.flatMap(row => analysisFiles(row.analysis)));
+  const stale = rows.filter(row => !analysisFresh(row.analysis, sha, hashes));
+  let refreshed = 0;
+  for (const report of stale.slice(0, capacity)) {
+    if (dry) {
+      log(`[dry] разбор №${report.number}: обновил бы устаревший разбор`);
+      refreshed += 1;
+      continue;
+    }
+    // Пометку refresh_at ставим и в памяти, и в базе: по ней finishAnalysis
+    // понимает, что неудача относится к обновлению, и не выбрасывает причину.
+    report.analysis = {...report.analysis, refresh_at: new Date().toISOString()};
+    const claim = await pool.query(
+      `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
+              analysis_tries=analysis_tries+1, analysis_session_id=NULL,
+              analysis=jsonb_set(coalesce(analysis,'{}'::jsonb), '{refresh_at}', to_jsonb(now()::text)),
+              updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2 AND analysis_state='ready'
+        RETURNING report_id`,
+      [workspace, report.report_id],
+    );
+    if (!claim.rowCount) continue;
+    let sessionId = null;
+    try {
+      sessionId = await createSession(`Разбор жалобы №${report.number}`, undefined, undefined, ANALYSIS_AGENT);
+      await pool.query(
+        'UPDATE bug_reports SET analysis_session_id=$3 WHERE workspace_id=$1 AND report_id=$2',
+        [workspace, report.report_id, sessionId],
+      );
+      await promptSession(sessionId, preanalysisTask(report, {
+        address: reportAddress(report, map) || '', sha, agents, refresh: report.analysis,
+      }), ['systematic-debugging']);
+      await analysisEvent(pool, workspace, report, 'Разбор начат', 'файлы разбора менялись — обновляю причину');
+      refreshed += 1;
+      log(`разбор №${report.number}: обновляю устаревший разбор, сессия ${sessionId}`);
+    } catch (error) {
+      const reason = firstLine(error);
+      if (sessionId) await apiInterrupt(api, sessionId);
+      await finishAnalysis(pool, workspace, report, {state: 'failed', reason: `обновление разбора не удалось: ${reason}`});
+      log(`разбор №${report.number}: обновление не удалось — ${reason}`);
+    }
+  }
+  return refreshed;
 }
 
 // Что записать жалобам по итогу сессии. Выпуск подтверждён — released,
@@ -1194,7 +1396,8 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     const serviceMode = await readBugMode(pool, workspace).catch(() => ({mode: '1.0', agentCap: 3, autoStart: 0}));
     const release = run.release_after === true;
     const taskText = serviceMode.mode === BUG_MODE_V2
-      ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap(), sha: readHeadSha()})
+      ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap(), sha: readHeadSha(),
+          hashes: readFileHashes(reports.flatMap(report => analysisFiles(report.analysis)))})
       : packTask(reports, {release});
     if (dry) {
       log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб `

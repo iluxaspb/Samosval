@@ -541,14 +541,18 @@ test('packTask2: готовый разбор — сразу правки, без
   assert.doesNotMatch(text, /ПОИСК ПРИЧИН — параллельно/, 'готовый разбор не ищем заново');
 });
 
-test('packTask2: разбор устарел — поиск причин остаётся', () => {
+// 05.12.2026: разбор без отпечатков файлов и другой HEAD — это не «искать
+// заново», а «проверь место»: причина уже есть, полный поиск только если она
+// не подтвердилась.
+test('packTask2: разбор устарел — сначала проверь место, полный поиск не нужен', () => {
   const text = packTask2([
     report(7, 'Карточка съезжает', {
       screen: 'admin',
       analysis: {cause: 'нет обработчика', plan: 'добавить', sha: 'old111'},
     }),
   ], {release: true, cap: 3, map: appMap, sha: 'new222'});
-  assert.match(text, /ПОИСК ПРИЧИН — параллельно/);
+  assert.match(text, /ПРОВЕРЬ МЕСТО — №7/);
+  assert.doesNotMatch(text, /ПОИСК ПРИЧИН — параллельно/);
   assert.doesNotMatch(text, /ПРАВКИ СРАЗУ/);
 });
 
@@ -592,7 +596,7 @@ test('finishPlan: не исправленная жалоба не получае
 });
 
 // ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
-import {maybeAutoStart, runAnalysisPass} from './bug-pack.mjs';
+import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses} from './bug-pack.mjs';
 
 function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true} = {}) {
   const calls = [];
@@ -792,4 +796,83 @@ test('№55: проход службы забирает такую жалобу 
   assert.equal(result.state, 'would-start', 'проход не говорит «простой», когда жалоба ждёт работы');
   assert.equal(result.count, 1);
   assert.ok(!calls.some(call => call.sql.includes('INSERT INTO bug_runs')), 'пробный проход ничего не пишет');
+});
+
+// Жалобы №68–69 (05.12.2026): готовый разбор выбрасывался из-за постороннего
+// коммита, и пачка заново поднимала разборщиков. Теперь свежесть — по файлам
+// разбора, а причина без свежих отпечатков идёт в «проверь место», а не в
+// полный поиск.
+test('packTask2: разбор свежий по файлам — сразу правки, хотя HEAD другой', () => {
+  const file = 'working-test/source/features/bug-report.js';
+  const text = packTask2([
+    report(7, 'Миниатюра не открывается', {
+      analysis: {cause: 'нет обработчика', plan: 'добавить', sha: 'old111', file_sha: {[file]: 'blob1'}},
+    }),
+  ], {sha: 'new222', hashes: {[file]: 'blob1'}});
+  assert.match(text, /ПРАВКИ СРАЗУ — №7/);
+  assert.doesNotMatch(text, /ПОИСК ПРИЧИН — параллельно/);
+  assert.doesNotMatch(text, /ПРОВЕРЬ МЕСТО/);
+});
+
+test('packTask2: причина есть, файлы менялись — проверь место, а не ищи заново', () => {
+  const file = 'working-test/source/features/bug-report.js';
+  const text = packTask2([
+    report(7, 'Миниатюра не открывается', {
+      analysis: {cause: 'нет обработчика', plan: 'добавить', sha: 'old111', file_sha: {[file]: 'blob1'}},
+    }),
+  ], {sha: 'new222', hashes: {[file]: 'blob2'}});
+  assert.match(text, /ПРОВЕРЬ МЕСТО — №7/);
+  assert.match(text, /сам/i);
+  assert.doesNotMatch(text, /ПОИСК ПРИЧИН — параллельно/);
+  assert.doesNotMatch(text, /ПРАВКИ СРАЗУ/);
+});
+
+test('packTask2: три группы жалоб не смешиваются', () => {
+  const file = 'features/a.js';
+  const text = packTask2([
+    report(7, 'свежая', {analysis: {cause: 'c1', sha: 'old', file_sha: {[file]: 'b1'}}}),
+    report(8, 'устаревшая', {analysis: {cause: 'c2', sha: 'old', file_sha: {[file]: 'b2'}}}),
+    report(9, 'без разбора'),
+  ], {sha: 'new', hashes: {[file]: 'b1'}});
+  assert.match(text, /ПРАВКИ СРАЗУ — №7/);
+  assert.match(text, /ПРОВЕРЬ МЕСТО — №8/);
+  assert.match(text, /ПОИСК ПРИЧИН — параллельно, только по №9/);
+});
+
+test('readFileHashes: отпечаток файла и пустая строка для пропавшего', () => {
+  const map = readFileHashes(['tools/bug-analysis.mjs', 'нет-такого-файла-12345.js']);
+  assert.match(map['tools/bug-analysis.mjs'], /^[0-9a-f]{40}$/);
+  assert.equal(map['нет-такого-файла-12345.js'], '');
+});
+
+
+// Неудача обновления устаревшего разбора не должна выбрасывать старую причину:
+// она ещё годится как подсказка «проверь место». Проверяем на подставной базе:
+// сессия OpenCode недоступна (порт 9), поэтому обновление падает.
+test('refreshStaleAnalyses: неудача обновления сохраняет старую причину', async () => {
+  const file = 'working-test/source/features/bug-report.js';
+  const row = {
+    report_id: 'bug_test', number: 68, message: 'Миниатюра не открывается', screen: 'line',
+    analysis_state: 'ready', analysis_tries: 1, analysis_session_id: null,
+    analysis: {cause: 'старая причина', plan: 'старый план', sha: 'old', file_sha: {[file]: 'blob1'}},
+  };
+  const queries = [];
+  const pool = {
+    query: async (sql, args) => {
+      queries.push({sql: String(sql), args});
+      if (/FROM bug_reports b/.test(sql)) return {rows: [row]};
+      if (/UPDATE bug_reports SET analysis_state='running'/.test(sql)) return {rowCount: 1, rows: [{report_id: 'bug_test'}]};
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const refreshed = await refreshStaleAnalyses(pool, 'ws', {
+    sha: 'new', capacity: 1, map: null, agents: 1, dry: false, api: null,
+  });
+  assert.equal(refreshed, 0, 'обновление не удалось — счётчик успехов нулевой');
+  const keep = queries.find(item => /SET analysis_state='ready', analysis=\$3/.test(item.sql));
+  assert.ok(keep, 'старая причина записана обратно');
+  const payload = JSON.parse(keep.args[2]);
+  assert.equal(payload.cause, 'старая причина');
+  assert.ok(payload.refresh_failed, 'причина неудачи сохранена');
+  assert.ok(payload.refresh_at, 'видно, что это была попытка обновления');
 });

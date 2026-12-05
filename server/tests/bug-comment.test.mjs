@@ -33,6 +33,13 @@ test('bug.comment: комментарий сохраняется, пониман
     await insertReport(pool,ws,{id:live,uid:adminUid,status:'ready',at:0,
       diagnosis:{verdict:'confirmed',understanding:{element:'presence-online-counter',essence:'два вместо одного'}}});
     await insertReport(pool,ws,{id:archived,uid:adminUid,status:'archived',at:1,archivedAt:true});
+    // Готовый предварительный разбор (05.12.2026): комментарий меняет
+    // требование, поэтому старая причина должна быть сброшена.
+    await pool.query(
+      `UPDATE bug_reports SET analysis_state='ready',analysis=$3::jsonb,analysis_started_at=now(),
+              analysis_at=now(),analysis_sha='abc',analysis_tries=1,analysis_session_id='ses_test'
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [ws,live,JSON.stringify({cause:'старая причина',plan:'старый план',sha:'abc'})]);
 
     const receipt=await bugOperation(pool,adminUid,{id:opId(),type:'bug.comment',reportId:live,
       note:'Снизу строку убрать совсем, сверху — 14 px бегущей строкой'});
@@ -52,6 +59,18 @@ test('bug.comment: комментарий сохраняется, пониман
     assert.equal(row.diagnosis.understanding,null,
       'понимание сброшено: иначе служба не перечитает жалобу');
     assert.equal(row.diagnosis.verdict,'confirmed','остальной разбор не потерян');
+
+    // Предварительный разбор сброшен: иначе служба сочла бы старую причину
+    // свежей и не перечитала жалобу с учётом комментария.
+    const analysisRow=(await pool.query(
+      `SELECT analysis_state,analysis,analysis_started_at,analysis_tries,analysis_session_id
+         FROM bug_reports WHERE workspace_id=$1 AND report_id=$2`,[ws,live])).rows[0];
+    assert.equal(analysisRow.analysis_state,null,'готовый разбор сброшен');
+    assert.equal(analysisRow.analysis,null,'старая причина не остаётся');
+    assert.equal(analysisRow.analysis_started_at,null,'время старого разбора стёрто');
+    assert.equal(analysisRow.analysis_tries,0,'попытки разбора начинаются заново');
+    assert.equal(analysisRow.analysis_session_id,'ses_test',
+      'сессию разбора оставляем службе: она прервёт её на ближайшем проходе');
 
     // Второй комментарий дописывается, а не заменяет первый.
     await bugOperation(pool,adminUid,{id:opId(),type:'bug.comment',reportId:live,note:'И ещё: кнопки в шапку'});

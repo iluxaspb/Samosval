@@ -1004,9 +1004,14 @@ export async function bugOperation(pool,uid,input){
       // (`diagnosis->'understanding' IS NULL`) снова сработает, и служба
       // перечитает жалобу с учётом комментария. Статус «проверена» возвращает
       // её в обычную очередь разбора.
+      // Готовый предварительный разбор сбрасывается: требование изменилось, и
+      // старая причина могла перестать быть верной (решение владельца
+      // 05.12.2026). Сессию разбора не трогаем здесь — служба прервёт её на
+      // ближайшем проходе (stopOrphanAnalyses) и разберёт жалобу заново.
       await client.query(
         `UPDATE bug_reports SET status='checked',updated_at=now(),
                 work_state=CASE WHEN work_state='running' THEN 'stopping' ELSE 'idle' END,
+                analysis_state=NULL,analysis=NULL,analysis_started_at=NULL,analysis_tries=0,
                 notes=coalesce(notes,'[]'::jsonb)||jsonb_build_array(
                   jsonb_build_object('at',$3::text,'by',$4::text,'text',$5::text)),
                 diagnosis=jsonb_set(coalesce(diagnosis,'{}'::jsonb),'{understanding}','null'::jsonb)

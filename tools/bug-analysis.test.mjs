@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  preanalysisTask, parseAnalysis, analysisFresh, analysisBrief, analysisReady,
+  preanalysisTask, parseAnalysis, analysisFresh, analysisBrief, analysisReady, analysisFiles,
   analysisStale, ANALYSIS_MAX_TRIES, ANALYSIS_STALE_MS,
 } from './bug-analysis.mjs';
 
@@ -125,4 +125,64 @@ test('зависший разбор закрывается по времени, 
   assert.equal(analysisStale(started, started + 1000), false);
   assert.equal(analysisStale(started, started + ANALYSIS_STALE_MS + 1), true);
   assert.equal(analysisStale(0, Date.now()), false, 'нет времени старта — не зависание');
+});
+
+// Жалобы №68–69 (05.12.2026): разбор выбрасывался из-за постороннего коммита.
+// Владелец: «система предварительного разбора плохо сработала». Свежесть
+// считаем по файлам разбора, а не по HEAD всего репозитория.
+test('analysisFiles: путь из разбора без номеров строк, без повторов', () => {
+  assert.deepEqual(analysisFiles({files: ['a.js:91-95', 'a.js:10', 'b/c.mjs', '']}), ['a.js', 'b/c.mjs']);
+  assert.deepEqual(analysisFiles({}), []);
+  assert.deepEqual(analysisFiles(null), []);
+});
+
+test('analysisFresh: свежесть по файлам разбора, а не по HEAD репозитория', () => {
+  const file = 'working-test/source/features/bug-report.js';
+  const analysis = {cause: 'нет обработчика', sha: 'old111', file_sha: {[file]: 'blob1'}};
+  assert.equal(analysisFresh(analysis, 'new222', {[file]: 'blob1'}), true,
+    'HEAD другой, но файл разбора не менялся — разбор свежий');
+  assert.equal(analysisFresh(analysis, 'old111', {[file]: 'blob2'}), false,
+    'файл разбора менялся — разбор устарел');
+  assert.equal(analysisFresh(analysis, 'old111', {}), false,
+    'файла больше нет — считаем изменённым');
+  assert.equal(analysisFresh(analysis, 'old111', null), false,
+    'без отпечатков текущего кода не доверяем файловому разбору');
+  assert.equal(analysisFresh({cause: 'x', sha: 'old111'}, 'old111', {}), true,
+    'старый разбор без отпечатков — прежнее сравнение по sha');
+  const missing = {cause: 'x', sha: 'old', file_sha: {'нет-такого.js': ''}};
+  assert.equal(analysisFresh(missing, 'old', {'нет-такого.js': ''}), false,
+    'два пустых отпечатка — неизвестность, а не совпадение');
+});
+
+test('analysisFresh: разбор, помеченный устаревшим, не идёт в правку', () => {
+  assert.equal(analysisFresh({cause: 'x', sha: 'abc', stale: true}, 'abc'), false,
+    'пометка stale сильнее совпадения sha');
+});
+
+test('analysisReady: файлы разбора не менялись — правки сразу', () => {
+  const file = 'features/a.js';
+  const analysis = {cause: 'x', sha: 'old', file_sha: {[file]: 'blob1'}};
+  assert.equal(analysisReady({analysis}, 'new', {[file]: 'blob1'}), true);
+  assert.equal(analysisReady({analysis}, 'new', {[file]: 'blob2'}), false);
+  assert.equal(analysisReady({analysis_state: 'failed', analysis}, 'new', {[file]: 'blob1'}), false,
+    'провалившийся разбор не считается готовым');
+});
+
+test('analysisBrief: пометка свежести считается по файлам', () => {
+  const file = 'features/a.js';
+  const report = {analysis: {cause: 'обработчик', files: [file + ':10-20'], plan: 'привязать', sha: 'old', file_sha: {[file]: 'blob1'}}};
+  assert.match(analysisBrief(report, 'new', {[file]: 'blob1'}), /Код с тех пор не менялся/,
+    'посторонний коммит не делает разбор устаревшим');
+  assert.match(analysisBrief(report, 'new', {[file]: 'blob2'}), /Код с момента разбора изменился/);
+});
+
+test('задание на обновление разбора: сначала проверь место, explore — только если не подтвердилось', () => {
+  const text = preanalysisTask(report(), {
+    refresh: {cause: 'нет обработчика на миниатюре', plan: 'добавить обработчик', files: ['features/a.js:10-20']},
+  });
+  assert.match(text, /обновление уже сделанного разбора/i, 'задание говорит, что это обновление разбора');
+  assert.match(text, /нет обработчика на миниатюре/, 'старая причина показана');
+  assert.match(text, /добавить обработчик/, 'старый план показан');
+  assert.match(text, /сам/i, 'сначала проверяет место сам');
+  assert.match(text, /только если/i, 'explore — только когда причина не подтвердилась');
 });
