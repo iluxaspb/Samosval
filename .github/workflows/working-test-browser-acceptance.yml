@@ -9,6 +9,7 @@ on:
     paths:
       - 'working-test/**'
       - 'tests/tabel-v2/**'
+      - 'tests/global/**'
       - 'tests/pwa/**'
       - 'tests/backend-mode/**'
       - 'index-working-test.html'
@@ -75,6 +76,7 @@ jobs:
           python3 -u tests/tabel-v2/weekend-browser.py --chromium "$BROWSER_PATH"
           python3 -u tests/tabel-v2/formula-guide-browser.py --chromium "$BROWSER_PATH"
           python3 -u tests/backend-mode/browser.py --chromium "$BROWSER_PATH"
+          python3 -u tests/global/bug-admin-transparency-browser.py
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
