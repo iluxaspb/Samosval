@@ -82,15 +82,19 @@ function decodeRgba(file) {
   return { width, height, data: out };
 }
 
-test('(а) push-обработчик: badge — монохромная иконка, icon остаётся цветной', () => {
+// 05.12.2026 (решение владельца): в уведомлении был ВТОРОЙ красный значок —
+// поле icon дублировало значок приложения, который Android и так рисует слева.
+// Остаётся один значок (приложение) и монохромный badge для строки состояния.
+test('(а) push-обработчик: один значок — без icon, badge монохромный', () => {
   const block = sw.slice(sw.indexOf("addEventListener('push'"), sw.indexOf("addEventListener('pushnotificationsubscribe'"));
   assert.ok(block, 'не найден обработчик push');
   assert.match(block, /badge: PUSH_BADGE/, 'badge должен браться из PUSH_BADGE');
-  assert.match(block, /icon: PUSH_ICON/, 'icon должен браться из PUSH_ICON');
+  assert.doesNotMatch(block, /icon: /,
+    'в уведомлении не должно быть второго значка: Android рисует значок приложения сам');
   assert.match(sw, /const PUSH_BADGE = '\.\/working-test\/icons\/icon-monochrome-\d+\.png';/,
     'PUSH_BADGE обязан указывать на icon-monochrome-*.png');
-  assert.match(sw, /const PUSH_ICON = '\.\/working-test\/icons\/icon-working-red-192\.png';/,
-    'PUSH_ICON — красная иконка канала working-test, не зелёная');
+  assert.doesNotMatch(sw, /const PUSH_ICON/,
+    'отдельная картинка уведомления больше не нужна');
   assert.doesNotMatch(block, /badge: '\.\/working-test\/icons\/icon-192\.png'/,
     'нельзя возвращать цветной icon-192.png в badge: Android сделает белый квадрат');
 });
@@ -146,8 +150,8 @@ test('(г) жалоба №65: в канале working-test нет ни одно
   }
   assert.doesNotMatch(read('working-test/source/shell.html'), /icon-working-green/,
     'favicon страницы снова ведёт на зелёный значок');
-  assert.match(sw, /const PUSH_ICON = '\.\/working-test\/icons\/icon-working-red-\d+\.png';/,
-    'крупная картинка пуша должна быть красной');
+  assert.doesNotMatch(sw, /const PUSH_ICON/,
+    'отдельной картинки пуша нет: второй значок убран (05.12.2026)');
   for (const old of ['working-test/icons/icon-working-green-192.svg',
                      'working-test/icons/icon-working-green-512.svg',
                      'working-test/icons/icon-192.png',

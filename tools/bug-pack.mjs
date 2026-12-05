@@ -41,9 +41,12 @@ import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {runRollbackPass} from './rollback-release.mjs';
 import {
-  preanalysisTask, parseAnalysis, analysisBrief, analysisReady, analysisFresh, analysisFiles,
-  analysisStale, ANALYSIS_MAX_TRIES,
+  preanalysisTask, helperTask, parseAnalysis, analysisBrief, analysisReady, analysisFresh,
+  analysisFiles, analysisStale, ANALYSIS_MAX_TRIES,
 } from './bug-analysis.mjs';
+import {
+  ANALYSIS_CHATS, CHIEF_KEY, HELPER_KEYS, PACK_HELPER_KEYS, chatByKey, ensureAllChats, ensureChat,
+} from './bug-chats.mjs';
 
 const DRY = process.argv.includes('--dry');
 const SERVICE_UID = 'service';
@@ -320,7 +323,7 @@ function analysisHint(report) {
   return Boolean(report && report.analysis && report.analysis.cause);
 }
 
-function workSteps(list, {limit, sha, hashes}) {
+function workSteps(list, {limit, sha, hashes, helpers = null}) {
   const ready = list.filter(report => analysisReady(report, sha, hashes));
   const verify = list.filter(report => !analysisReady(report, sha, hashes) && analysisHint(report));
   const unknown = list.filter(report => !analysisHint(report));
@@ -342,11 +345,20 @@ function workSteps(list, {limit, sha, hashes}) {
     ]);
   }
   if (unknown.length) {
+    const chatList = Array.isArray(helpers) ? helpers.filter(Boolean) : [];
+    const helperLine = chatList.length
+      ? 'Помощники по разбору уже существуют — это постоянные чаты, новых не создавай: '
+        + chatList.map((id, index) => {
+          const title = chatByKey(PACK_HELPER_KEYS[index])?.title || `помощник №${index + 1}`;
+          return `«${title}» (sessionID: ${id})`;
+        }).join(', ')
+        + '. Запуская subagent (agent: "explore"), передавай sessionID этого чата. Если оба заняты — ищи причину сам.'
+      : 'Новых чатов не создавай: причину ищи сам в этом чате.';
     steps.push([
-      `ПОИСК ПРИЧИН — параллельно${ready.length || verify.length ? ', только по ' + numbers(unknown) : ''}. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,`,
-      `но не больше ${limit} сразу; следующая — как только освободилось место. Каждому субагенту дай текст жалобы,`,
-      'её адрес из карты и требование: найти КОРНЕВУЮ причину, точное место в коде (файл и строки), чем подтверждено,',
-      'какие тесты закрывают случай. Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
+      `ПОИСК ПРИЧИН — параллельно${ready.length || verify.length ? ', только по ' + numbers(unknown) : ''}. На каждую жалобу нужно найти КОРНЕВУЮ причину,`,
+      'точное место в коде (файл и строки), чем подтверждено и какие тесты закрывают случай.',
+      helperLine,
+      'Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
     ]);
   }
   steps.push([
@@ -361,7 +373,7 @@ function workSteps(list, {limit, sha, hashes}) {
     .flat();
 }
 
-export function packTask2(reports, {release = false, cap = 3, map = null, sha = '', hashes = null} = {}) {
+export function packTask2(reports, {release = false, cap = 3, map = null, sha = '', hashes = null, helpers = null} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
   const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
   // Заранее сделанный разбор (05.12.2026): если причина уже найдена, она идёт
@@ -388,7 +400,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
     'Адрес — подсказка, а не приговор: если по тексту жалобы видно, что элемент другой, ищи по коду сам и в итоге назови настоящий файл.',
     '',
     `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
-    ...workSteps(list, {limit, sha, hashes}),
+    ...workSteps(list, {limit, sha, hashes, helpers}),
   ];
   if (release) {
     lines.push(
@@ -613,7 +625,7 @@ async function analysisEvent(pool, workspace, report, title, detail = null) {
   }).catch(error => log(`разбор №${report.number}: событие не записано — ${firstLine(error)}`));
 }
 
-async function finishAnalysis(pool, workspace, report, {state, analysis = null, sha = null, reason = ''}) {
+export async function finishAnalysis(pool, workspace, report, {state, analysis = null, sha = null, reason = ''}) {
   const previous = report && report.analysis && typeof report.analysis === 'object' ? report.analysis : null;
   const wasRefresh = Boolean(previous && previous.refresh_at);
   if (state === 'failed' && wasRefresh) {
@@ -704,6 +716,53 @@ export async function stopOrphanAnalyses(pool, workspace, {api = null} = {}) {
   return {interrupted: rows.length};
 }
 
+// ───────── разбор в пяти постоянных чатах (05.12.2026) ─────────
+//
+// Владелец: «агенты по разбору каждый раз начинают новый разбор в новом чате…
+// хочу, чтобы было 5 чатов». Пять постоянных чатов и их роли — в
+// tools/bug-chats.mjs. Служба больше НЕ создаёт чат на каждую жалобу: она
+// продолжает готовый чат новым заданием.
+//
+// Разбор одной жалобы идёт в два шага:
+//   1) помощник (explore) ищет причину и присылает краткий отчёт;
+//   2) бригадир (plan) проверяет отчёт по коду и выдаёт json-блок.
+// Стадия хранится в bug_reports.analysis: {stage:'explore'|'chief', since,
+// findings, refresh_at…}. По ней проход понимает, что делать дальше, и
+// переживает перезапуск службы.
+function analysisInfo(row) {
+  const analysis = row && row.analysis && typeof row.analysis === 'object' ? row.analysis : {};
+  return {
+    stage: typeof analysis.stage === 'string' ? analysis.stage : null,
+    since: typeof analysis.since === 'string' ? analysis.since : null,
+    findings: typeof analysis.findings === 'string' ? analysis.findings : '',
+    raw: analysis,
+  };
+}
+
+async function saveAnalysisJson(pool, workspace, reportId, analysis) {
+  await pool.query(
+    `UPDATE bug_reports SET analysis=$3::jsonb, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=$2`,
+    [workspace, reportId, JSON.stringify(analysis)],
+  );
+}
+
+function chatKeyBySession(chats) {
+  const out = new Map();
+  for (const [key, id] of Object.entries(chats || {})) if (id) out.set(id, key);
+  return out;
+}
+
+async function chatBusy(sessionId) {
+  try {
+    const state = await sessionState(sessionId);
+    return Boolean(state.busy);
+  } catch (error) {
+    if (sessionGone(error)) return false;
+    throw error;
+  }
+}
+
 export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} = {}) {
   const service = await readBugServiceState(pool, workspace).catch(() => null);
   if (!service || service.paused) return {state: 'paused'};
@@ -714,8 +773,7 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       .catch(error => log(`осиротевшие разборы: ${firstLine(error)}`));
   }
   // Пока есть любая заявка (в очереди или в работе), новые разборы не
-  // начинаем: пачка вот-вот займёт копию и всё равно их прервёт. Иначе
-  // каждый тик запускал бы разбор и тут же его останавливал.
+  // начинаем: пачка вот-вот займёт копию и всё равно их прервёт.
   const active = await readRun(pool, workspace);
   if (active) return {state: 'busy', runId: active.run_id};
   let rows;
@@ -727,46 +785,53 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
     throw error;
   }
   const sha = readHeadSha();
-  if (!rows.length) {
-    // Новых разборов нет, но готовые могли устареть — их обновляем в фоне,
-    // иначе за них заплатит пачка полным поиском.
-    const refreshed = await refreshStaleAnalyses(pool, workspace, {
-      sha, capacity: analysisCapacity(service), map: readAppMap(),
-      agents: analysisCapacity(service), dry, api,
-    });
-    return refreshed ? {state: 'worked', started: 0, finished: 0, running: 0, refreshed} : {state: 'idle'};
+  const map = readAppMap();
+  const cap = analysisCapacity(service);
+  let chats = {};
+  if (dry) {
+    // Сухой прогон: чаты не создаём, но показываем, что было бы сделано.
+    chats = Object.fromEntries(ANALYSIS_CHATS.map(chat => [chat.key, `dry:${chat.key}`]));
+  } else {
+    try {
+      chats = await ensureAllChats(pool, workspace, {api: api || oc, create: createSession});
+    } catch (error) {
+      // Без постоянных чатов разбор не начинаем: иначе снова появятся
+      // «Разбор жалобы №N». Причина видна в журнале службы.
+      log(`постоянные чаты разбора недоступны: ${firstLine(error)}`);
+      return {state: 'off'};
+    }
   }
+  const byId = chatKeyBySession(chats);
   const now = Date.now();
-  let running = 0;
+  let started = 0;
   let finished = 0;
-  // 1) Доводим уже запущенные разборы.
+
+  // 1) Помощники: забираем готовые отчёты и передаём их бригадиру.
   for (const report of rows.filter(row => row.analysis_state === 'running')) {
-    running += 1;
-    const sessionId = report.analysis_session_id;
+    const info = analysisInfo(report);
     const startedAt = report.analysis_started_at ? new Date(report.analysis_started_at).getTime() : 0;
+    const sessionId = report.analysis_session_id;
+    // Разбор, начатый до перехода на постоянные чаты: у него своя сессия.
+    // Дочитываем её как бригадира, чтобы не выбрасывать уже сделанную работу.
+    const legacy = !info.stage && sessionId && !byId.has(sessionId);
+    if (!legacy && info.stage !== 'explore') continue;
     if (!sessionId) {
-      // Заявка на разбор без сессии: сбой между забором и созданием.
       if (!dry && analysisStale(startedAt, now)) {
         await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'разбор не начался'});
         finished += 1;
       }
       continue;
     }
-    let state;
-    try {
-      state = await sessionState(sessionId);
-    } catch (error) {
-      if (sessionGone(error)) {
-        if (!dry) {
-          await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'сессия разбора не найдена'});
-          finished += 1;
-        }
+    let busy = false;
+    if (!dry) {
+      try {
+        busy = await chatBusy(sessionId);
+      } catch (error) {
+        log(`разбор №${report.number}: состояние чата недоступно — ${firstLine(error)}`);
         continue;
       }
-      log(`разбор №${report.number}: состояние сессии недоступно — ${firstLine(error)}`);
-      continue;
     }
-    if (state.busy) {
+    if (busy) {
       if (!dry && analysisStale(startedAt, now)) {
         await apiInterrupt(api, sessionId);
         await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'разбор завис больше 20 минут'});
@@ -781,91 +846,213 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       log(`разбор №${report.number}: сообщения не прочитаны — ${firstLine(error)}`);
       continue;
     }
-    const parsed = parseAnalysis(answerFrom(messages));
-    if (dry) {
-      log(`[dry] разбор №${report.number}: ${parsed ? 'готов' : 'без блока'}`);
+    if (legacy) {
+      // Старая сессия отвечает сразу итогом: разбираем как бригадира.
+      const parsed = parseAnalysis(answerFrom(messages));
+      if (dry) {
+        log(`[dry] разбор №${report.number}: ${parsed ? 'готов' : 'без блока'}`);
+        continue;
+      }
+      if (parsed) {
+        await saveReadyAnalysis(pool, workspace, report, parsed, sha);
+        finished += 1;
+      } else if (analysisStale(startedAt, now)) {
+        await apiInterrupt(api, sessionId);
+        await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'ответ без блока разбора'});
+        finished += 1;
+      }
       continue;
     }
-    if (parsed) {
-      // Отпечатки файлов разбора: по ним потом решается, устарел ли разбор,
-      // не завися от посторонних коммитов (жалобы №68–69, 05.12.2026).
-      const files = analysisFiles(parsed);
-      const fileSha = files.length ? readFileHashes(files) : null;
-      await finishAnalysis(pool, workspace, report, {
-        state: 'ready',
-        analysis: {...parsed, ...(fileSha ? {file_sha: fileSha} : {}), sha},
-        sha,
-      });
-      finished += 1;
-      log(`разбор №${report.number}: готов`);
-    } else if (analysisStale(startedAt, now)) {
-      await apiInterrupt(api, sessionId);
-      await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'ответ без блока разбора'});
-      finished += 1;
+    const answer = answerFromSince(messages, info.since).trim();
+    if (!answer) {
+      if (!dry && analysisStale(startedAt, now)) {
+        await finishAnalysis(pool, workspace, report, {state: 'failed', reason: 'помощник не дал отчёт'});
+        finished += 1;
+      }
+      continue;
     }
-    // Иначе ждём: сессия закончила ход, но блок ещё не пришёл.
-  }
-  // 2) Запускаем новые разборы до предела.
-  const stillRunning = Math.max(0, running - finished);
-  const capacity = Math.max(0, analysisCapacity(service) - stillRunning);
-  const waiting = rows.filter(row => row.analysis_state === null || row.analysis_state === 'failed');
-  const map = readAppMap();
-  const agents = analysisCapacity(service);
-  let started = 0;
-  for (const report of waiting.slice(0, capacity)) {
-    // Сухой прогон ничего не меняет в базе: иначе проверка «что было бы»
-    // оставляла жалобу в состоянии «разбор идёт» без сессии, и она висела
-    // так до 20-минутного срока (05.12.2026, жалобы №68–69).
     if (dry) {
-      log(`[dry] разбор №${report.number}: запустил бы сессию`);
+      log(`[dry] разбор №${report.number}: помощник ответил, передал бы бригадиру`);
+      continue;
+    }
+    // Отчёт помощника уходит бригадиру. Сессию помощника освобождаем: она
+    // нужна следующей жалобе.
+    await saveAnalysisJson(pool, workspace, report.report_id, {
+      ...info.raw,
+      stage: 'chief',
+      since: null,
+      findings: answer.slice(0, 8000),
+    });
+    await pool.query(
+      `UPDATE bug_reports SET analysis_session_id=$3, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=$2`,
+      [workspace, report.report_id, chats[CHIEF_KEY] || null],
+    );
+    log(`разбор №${report.number}: отчёт помощника готов, ждёт бригадира`);
+  }
+
+  // 2) Устаревшие готовые разборы: ставим в очередь бригадира. Причина
+  // остаётся подсказкой, пока обновление не закончится.
+  const refreshed = await refreshStaleAnalyses(pool, workspace, {sha, capacity: cap, dry});
+
+  // 3) Бригадир: один разбор за раз — чат один.
+  let current = [];
+  try {
+    ({rows: current} = await pool.query(ANALYSIS_PENDING_SQL, [workspace, ANALYSIS_MAX_TRIES]));
+  } catch (error) {
+    if (!(error?.code === '42P01' || error?.code === '42703')) throw error;
+    current = rows;
+  }
+  const chiefId = chats[CHIEF_KEY];
+  if (chiefId) {
+    const chiefRows = current
+      .filter(row => row.analysis_state === 'running' && analysisInfo(row).stage === 'chief')
+      .sort((a, b) => new Date(a.analysis_started_at || 0) - new Date(b.analysis_started_at || 0));
+    let busy = false;
+    if (!dry) {
+      try {
+        busy = await chatBusy(chiefId);
+      } catch (error) {
+        log(`бригадир разбора: состояние чата недоступно — ${firstLine(error)}`);
+      }
+    }
+    if (!busy) {
+      // 3а) Готовый ответ бригадира.
+      const answering = chiefRows.find(row => analysisInfo(row).since);
+      // Чат свободен, но не значит, что можно давать новое задание: если
+      // бригадир ответил без блока и срок не вышел, ждём его (иначе ответ
+      // прошлой жалобы перепутается со следующей).
+      let chiefFree = true;
+      if (answering) {
+        chiefFree = false;
+        let messages = [];
+        try {
+          messages = await sessionMessages(chiefId);
+        } catch (error) {
+          log(`разбор №${answering.number}: ответ бригадира не прочитан — ${firstLine(error)}`);
+        }
+        const parsed = messages.length ? parseAnalysis(answerFromSince(messages, analysisInfo(answering).since)) : null;
+        if (dry) {
+          log(`[dry] разбор №${answering.number}: бригадир ${parsed ? 'ответил' : 'ещё думает'}`);
+          chiefFree = Boolean(parsed);
+        } else if (parsed) {
+          await saveReadyAnalysis(pool, workspace, answering, parsed, sha);
+          finished += 1;
+          chiefFree = true;
+        } else if (analysisStale(answering.analysis_started_at ? new Date(answering.analysis_started_at).getTime() : 0, now)) {
+          await apiInterrupt(api, chiefId);
+          await finishAnalysis(pool, workspace, answering, {state: 'failed', reason: 'бригадир не дал итог за 20 минут'});
+          finished += 1;
+          chiefFree = true;
+        }
+      }
+      // 3б) Следующее задание бригадиру — если никто не ждёт ответа.
+      const pending = chiefRows.filter(row => !analysisInfo(row).since);
+      const next = pending[0];
+      if (!dry && next && chiefFree) {
+        const info = analysisInfo(next);
+        const address = reportAddress(next, map) || '';
+        try {
+          await promptSession(chiefId, preanalysisTask(next, {
+            address, sha, findings: info.findings, refresh: info.raw && info.raw.refresh_at ? info.raw : null,
+          }), ['systematic-debugging']);
+          await saveAnalysisJson(pool, workspace, next.report_id, {...info.raw, stage: 'chief', since: String(Date.now())});
+          await pool.query(
+            `UPDATE bug_reports SET analysis_started_at=now(), analysis_session_id=$3, updated_at=now()
+              WHERE workspace_id=$1 AND report_id=$2`,
+            [workspace, next.report_id, chiefId],
+          );
+          log(`разбор №${next.number}: задание бригадиру в чате «${chatByKey(CHIEF_KEY).title}»`);
+        } catch (error) {
+          const reason = firstLine(error);
+          await apiInterrupt(api, chiefId);
+          await finishAnalysis(pool, workspace, next, {state: 'failed', reason: `бригадир не принял задание: ${reason}`});
+          log(`разбор №${next.number}: задание бригадиру не ушло — ${reason}`);
+        }
+      }
+    }
+  }
+
+  // 4) Новые разборы: свободные помощники получают по жалобе.
+  const usedHelpers = new Set();
+  for (const row of current.filter(item => item.analysis_state === 'running')) {
+    const key = byId.get(row.analysis_session_id);
+    if (key && HELPER_KEYS.includes(key)) usedHelpers.add(key);
+  }
+  const freeHelpers = [];
+  for (const key of HELPER_KEYS) {
+    const id = chats[key];
+    if (!id || usedHelpers.has(key)) continue;
+    if (!dry) {
+      try {
+        if (await chatBusy(id)) continue;
+      } catch (error) {
+        log(`помощник «${chatByKey(key).title}»: состояние недоступно — ${firstLine(error)}`);
+        continue;
+      }
+    }
+    freeHelpers.push(key);
+  }
+  const waiting = current.filter(row => row.analysis_state === null || row.analysis_state === 'failed');
+  const slots = Math.min(cap, freeHelpers.length);
+  for (const report of waiting.slice(0, slots)) {
+    const key = freeHelpers.shift();
+    if (!key) break;
+    if (dry) {
+      log(`[dry] разбор №${report.number}: дал бы задание помощнику «${chatByKey(key).title}»`);
       started += 1;
       continue;
     }
     // Атомарный забор: второй тик не должен сделать тот же разбор дважды.
     const claim = await pool.query(
       `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
-              analysis_tries=analysis_tries+1, analysis_session_id=NULL, updated_at=now()
+              analysis_tries=analysis_tries+1, analysis_session_id=$4,
+              analysis=jsonb_build_object('stage','explore','since',$5::text,'findings',''),
+              updated_at=now()
         WHERE workspace_id=$1 AND report_id=$2
           AND (analysis_state IS NULL OR (analysis_state='failed' AND analysis_tries < $3))
         RETURNING report_id`,
-      [workspace, report.report_id, ANALYSIS_MAX_TRIES],
+      [workspace, report.report_id, ANALYSIS_MAX_TRIES, chats[key], String(Date.now())],
     );
     if (!claim.rowCount) continue;
-    let sessionId = null;
     try {
-      sessionId = await createSession(`Разбор жалобы №${report.number}`, undefined, undefined, ANALYSIS_AGENT);
-      await pool.query(
-        'UPDATE bug_reports SET analysis_session_id=$3 WHERE workspace_id=$1 AND report_id=$2',
-        [workspace, report.report_id, sessionId],
-      );
       const address = reportAddress(report, map) || '';
-      await promptSession(sessionId, preanalysisTask(report, {address, sha, agents}), ['systematic-debugging']);
+      await promptSession(chats[key], helperTask(report, {address, sha}), ['systematic-debugging']);
       await analysisEvent(pool, workspace, report, 'Разбор начат',
         report.analysis_state === 'failed' ? 'прошлый разбор не удался' : 'разбора ещё не было');
       started += 1;
-      log(`разбор №${report.number}: сессия ${sessionId}`);
+      log(`разбор №${report.number}: помощник «${chatByKey(key).title}»`);
     } catch (error) {
       const reason = firstLine(error);
-      if (sessionId) await apiInterrupt(api, sessionId);
       await finishAnalysis(pool, workspace, report, {state: 'failed', reason: `запуск разбора не удался: ${reason}`});
       log(`разбор №${report.number}: запуск не удался — ${reason}`);
     }
   }
-  // 3) Свободные места отдаём устаревшим готовым разборам: их файлы менялись,
-  // причина может быть уже неверной.
-  const refreshed = await refreshStaleAnalyses(pool, workspace, {
-    sha, capacity: Math.max(0, capacity - started), map, agents, dry, api,
-  });
+
   return {
     state: started || finished || refreshed ? 'worked' : 'waiting',
-    started, finished, running: stillRunning + started, refreshed,
+    started, finished, refreshed, running: current.filter(row => row.analysis_state === 'running').length,
   };
 }
 
+// Итог бригадира: сохраняем причину и отпечатки её файлов (по ним потом
+// решается, устарел ли разбор, не завися от посторонних коммитов).
+async function saveReadyAnalysis(pool, workspace, report, parsed, sha) {
+  const files = analysisFiles(parsed);
+  const fileSha = files.length ? readFileHashes(files) : null;
+  await finishAnalysis(pool, workspace, report, {
+    state: 'ready',
+    analysis: {...parsed, ...(fileSha ? {file_sha: fileSha} : {}), sha},
+    sha,
+  });
+  log(`разбор №${report.number}: готов`);
+}
+
 // Обновление готовых разборов, чьи файлы менялись (жалобы №68–69, 05.12.2026).
-// Одна попытка на разбор: неудача оставляет старую причину подсказкой и
-// помечается refresh_failed, чтобы проход не повторял её каждую минуту.
-export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, map, agents, dry, api}) {
+// Здесь только постановка в очередь бригадира: задание уйдёт в его постоянный
+// чат на этом или следующем проходе. Одна попытка на разбор: неудача оставляет
+// старую причину подсказкой и помечается refresh_failed.
+export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, dry = false}) {
   if (capacity <= 0) return 0;
   let rows;
   try {
@@ -884,40 +1071,27 @@ export async function refreshStaleAnalyses(pool, workspace, {sha, capacity, map,
       refreshed += 1;
       continue;
     }
-    // Пометку refresh_at ставим и в памяти, и в базе: по ней finishAnalysis
-    // понимает, что неудача относится к обновлению, и не выбрасывает причину.
-    report.analysis = {...report.analysis, refresh_at: new Date().toISOString()};
+    const previous = report.analysis && typeof report.analysis === 'object' ? report.analysis : {};
+    const next = {
+      ...previous,
+      stage: 'chief',
+      since: null,
+      findings: '',
+      refresh_at: new Date().toISOString(),
+      refresh_count: (Number(previous.refresh_count) || 0) + 1,
+    };
     const claim = await pool.query(
       `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
-              analysis_tries=analysis_tries+1, analysis_session_id=NULL,
-              analysis=jsonb_set(jsonb_set(coalesce(analysis,'{}'::jsonb), '{refresh_at}', to_jsonb(now()::text)),
-                                 '{refresh_count}',
-                                 to_jsonb(coalesce((analysis->>'refresh_count')::int, 0) + 1)),
+              analysis_tries=analysis_tries+1, analysis=$3::jsonb, analysis_session_id=NULL,
               updated_at=now()
         WHERE workspace_id=$1 AND report_id=$2 AND analysis_state='ready'
         RETURNING report_id`,
-      [workspace, report.report_id],
+      [workspace, report.report_id, JSON.stringify(next)],
     );
     if (!claim.rowCount) continue;
-    let sessionId = null;
-    try {
-      sessionId = await createSession(`Разбор жалобы №${report.number}`, undefined, undefined, ANALYSIS_AGENT);
-      await pool.query(
-        'UPDATE bug_reports SET analysis_session_id=$3 WHERE workspace_id=$1 AND report_id=$2',
-        [workspace, report.report_id, sessionId],
-      );
-      await promptSession(sessionId, preanalysisTask(report, {
-        address: reportAddress(report, map) || '', sha, agents, refresh: report.analysis,
-      }), ['systematic-debugging']);
-      await analysisEvent(pool, workspace, report, 'Разбор начат', 'файлы разбора менялись — обновляю причину');
-      refreshed += 1;
-      log(`разбор №${report.number}: обновляю устаревший разбор, сессия ${sessionId}`);
-    } catch (error) {
-      const reason = firstLine(error);
-      if (sessionId) await apiInterrupt(api, sessionId);
-      await finishAnalysis(pool, workspace, report, {state: 'failed', reason: `обновление разбора не удалось: ${reason}`});
-      log(`разбор №${report.number}: обновление не удалось — ${reason}`);
-    }
+    await analysisEvent(pool, workspace, report, 'Разбор начат', 'файлы разбора менялись — обновляю причину');
+    refreshed += 1;
+    log(`разбор №${report.number}: устаревший разбор в очереди бригадира`);
   }
   return refreshed;
 }
@@ -1402,9 +1576,20 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     // каждой жалобе. 1.0: прежнее задание одной строкой.
     const serviceMode = await readBugMode(pool, workspace).catch(() => ({mode: '1.0', agentCap: 3, autoStart: 0}));
     const release = run.release_after === true;
+    // Постоянные чаты помощников пачки: в них идёт поиск причин, новых чатов
+    // пачка не создаёт (решение владельца 05.12.2026).
+    let packHelpers = [];
+    if (serviceMode.mode === BUG_MODE_V2) {
+      packHelpers = await Promise.all(PACK_HELPER_KEYS.map(key =>
+        ensureChat(pool, workspace, key, {api: api || oc, create: createSession}).catch(error => {
+          log(`помощник пачки «${chatByKey(key).title}» недоступен: ${firstLine(error)}`);
+          return null;
+        })));
+    }
     const taskText = serviceMode.mode === BUG_MODE_V2
       ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap(), sha: readHeadSha(),
-          hashes: readFileHashes(reports.flatMap(report => analysisFiles(report.analysis)))})
+          hashes: readFileHashes(reports.flatMap(report => analysisFiles(report.analysis))),
+          helpers: packHelpers})
       : packTask(reports, {release});
     if (dry) {
       log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб `

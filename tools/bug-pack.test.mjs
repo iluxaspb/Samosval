@@ -329,12 +329,13 @@ test('packTask2: адреса из карты, параллельный поис
   const text = packTask2([
     report(4, 'Карточка жалобы съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}}),
     report(5, 'Фильтры не запоминаются', {screen: 'admin'}),
-  ], {release: true, cap: 2, map: appMap});
+  ], {release: true, cap: 2, map: appMap, helpers: ['ses_pack1', 'ses_pack2']});
   assert.match(text, /Жалобы 2\.0/);
   assert.match(text, /Жалоба №4 \(экран «Линия»\)/);
   assert.match(text, /bug-report-admin\.js/);
   assert.match(text, /одновременно не больше 2 субагентов/);
-  assert.match(text, /subagent/);
+  assert.match(text, /Агент по разбору жалоб номер один.*ses_pack1/, 'поиск идёт в постоянном чате');
+  assert.match(text, /новых не создавай/i, 'новые чаты запрещены');
   assert.match(text, /Субагент НИЧЕГО не меняет/);
   assert.match(text, /"reports"/);
   assert.match(text, /node tools\/bug-release\.mjs/);
@@ -512,13 +513,13 @@ test('packTask2: у каждой жалобы адрес из карты и па
     note: 'Карточка жалобы. Тест: tests/global/bug-admin-layout-browser.py',
   }]};
   const text = packTask2([report(7, 'Карточка съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}})],
-    {release: true, cap: 2, map});
+    {release: true, cap: 2, map, helpers: ['ses_pack1', 'ses_pack2']});
   assert.match(text, /Жалобы 2\.0/);
   assert.match(text, /Карточка жалобы/);
   assert.match(text, /bug-report-admin\.js/);
   assert.match(text, /bug-admin-layout-browser\.py/);
   assert.match(text, /одновременно не больше 2 субагентов/);
-  assert.match(text, /agent: "explore"/);
+  assert.match(text, /Агент по разбору жалоб номер один/);
   assert.match(text, /Файлы правит только ты/);
   assert.match(text, /"reports"/);
   assert.match(text, /node tools\/bug-release\.mjs/);
@@ -596,7 +597,7 @@ test('finishPlan: не исправленная жалоба не получае
 });
 
 // ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
-import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses, ANALYSIS_REFRESH_MAX} from './bug-pack.mjs';
+import {maybeAutoStart, runAnalysisPass, readFileHashes, refreshStaleAnalyses, finishAnalysis, ANALYSIS_REFRESH_MAX} from './bug-pack.mjs';
 
 function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true} = {}) {
   const calls = [];
@@ -849,7 +850,10 @@ test('readFileHashes: отпечаток файла и пустая строка
 // Неудача обновления устаревшего разбора не должна выбрасывать старую причину:
 // она ещё годится как подсказка «проверь место». Проверяем на подставной базе:
 // сессия OpenCode недоступна (порт 9), поэтому обновление падает.
-test('refreshStaleAnalyses: неудача обновления сохраняет старую причину', async () => {
+// 05.12.2026: обновление устаревшего разбора больше не создаёт новый чат —
+// оно ставит жалобу в очередь бригадира (постоянный чат «Разбор номер один»).
+// Старая причина остаётся в analysis подсказкой «проверь место».
+test('refreshStaleAnalyses: устаревший разбор встаёт в очередь бригадира', async () => {
   const file = 'working-test/source/features/bug-report.js';
   const row = {
     report_id: 'bug_test', number: 68, message: 'Миниатюра не открывается', screen: 'line',
@@ -865,20 +869,53 @@ test('refreshStaleAnalyses: неудача обновления сохраняе
       return {rows: [], rowCount: 0};
     },
   };
-  const refreshed = await refreshStaleAnalyses(pool, 'ws', {
-    sha: 'new', capacity: 1, map: null, agents: 1, dry: false, api: null,
-  });
-  assert.equal(refreshed, 0, 'обновление не удалось — счётчик успехов нулевой');
+  const refreshed = await refreshStaleAnalyses(pool, 'ws', {sha: 'new', capacity: 1, dry: false});
+  assert.equal(refreshed, 1, 'устаревший разбор поставлен в очередь');
+  const claim = queries.find(item => /UPDATE bug_reports SET analysis_state='running'/.test(item.sql));
+  assert.ok(claim, 'жалоба переведена в работу');
+  const payload = JSON.parse(claim.args[2]);
+  assert.equal(payload.cause, 'старая причина', 'старая причина сохранена подсказкой');
+  assert.equal(payload.stage, 'chief', 'работать будет бригадир');
+  assert.equal(payload.since, null, 'задание уйдёт на ближайшем проходе');
+  assert.equal(payload.refresh_count, 1, 'счётчик обновлений вырос');
+  assert.ok(payload.refresh_at, 'видно, что это попытка обновления');
+  assert.equal(queries.some(item => /INSERT INTO bug_chat_sessions/.test(item.sql)), false,
+    'новый чат не создаётся');
+});
+
+// Неудача обновления не выбрасывает старую причину: она остаётся подсказкой
+// с пометкой refresh_failed (иначе жалоба потеряла бы уже найденную причину).
+test('неудача обновления разбора сохраняет старую причину', async () => {
+  const row = {
+    report_id: 'bug_test', number: 68, message: 'x', screen: 'line',
+    analysis_state: 'running', analysis_tries: 2, analysis_session_id: 'ses_chief',
+    analysis: {cause: 'старая причина', plan: 'старый план', refresh_at: '2026-12-05T10:00:00Z'},
+  };
+  const queries = [];
+  const pool = {
+    query: async (sql, args) => {
+      queries.push({sql: String(sql), args});
+      return {rows: [], rowCount: 1};
+    },
+  };
+  await finishAnalysis(pool, 'ws', row, {state: 'failed', reason: 'бригадир не ответил'});
   const keep = queries.find(item => /SET analysis_state='ready', analysis=\$3/.test(item.sql));
   assert.ok(keep, 'старая причина записана обратно');
   const payload = JSON.parse(keep.args[2]);
   assert.equal(payload.cause, 'старая причина');
   assert.ok(payload.refresh_failed, 'причина неудачи сохранена');
-  assert.ok(payload.refresh_at, 'видно, что это была попытка обновления');
 });
 
 // Активная разработка не должна обновлять один и тот же разбор на каждый
 // коммит: число обновлений ограничено.
 test('обновление разбора ограничено, чтобы коммиты не гоняли его бесконечно', () => {
   assert.equal(ANALYSIS_REFRESH_MAX, 3);
+});
+
+// 05.12.2026: если постоянные чаты помощников недоступны, пачка не создаёт
+// новые, а ищет причину сама — иначе список сессий снова разрастётся.
+test('packTask2: без постоянных чатов пачка ищет причину сама', () => {
+  const text = packTask2([report(7, 'Карточка съезжает')], {release: true, cap: 2, helpers: []});
+  assert.match(text, /Новых чатов не создавай/);
+  assert.doesNotMatch(text, /sessionID:/);
 });

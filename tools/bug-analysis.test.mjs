@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  preanalysisTask, parseAnalysis, analysisFresh, analysisBrief, analysisReady, analysisFiles,
+  preanalysisTask, helperTask, parseAnalysis, analysisFresh, analysisBrief, analysisReady, analysisFiles,
   analysisStale, ANALYSIS_MAX_TRIES, ANALYSIS_STALE_MS,
 } from './bug-analysis.mjs';
 
@@ -40,24 +40,28 @@ test('задание на разбор: жалоба, адрес, запрет �
   assert.match(text, /```json/);
 });
 
-// Владелец 05.12.2026: фоновый разбор должен быть таким же, как при запуске
-// пачки — субагент explore находит причину по коду, а не «предварительный»
-// короткий разбор одной сессией.
-test('задание на разбор требует субагента explore, как в пачке', () => {
-  const text = preanalysisTask(report(), { address: '• Табель', sha: 'abc' });
-  assert.match(text, /subagent \(agent: "explore"\)/, 'разбор идёт субагентом explore');
+// Владелец 05.12.2026: разбор идёт в постоянных чатах, а не в новом чате на
+// каждую жалобу. Помощник ищет причину, бригадир проверяет её по коду.
+// Субагентов не запускает никто — иначе снова появятся лишние чаты.
+test('задание помощнику: найти корневую причину и не создавать чатов', () => {
+  const text = helperTask(report(), { address: '• Табель', sha: 'abc' });
+  assert.match(text, /помощник/i);
   assert.match(text, /КОРНЕВУЮ причину/);
   assert.match(text, /файл и строки/);
   assert.match(text, /какие тесты закрывают случай/);
-  assert.match(text, /Проверь вывод субагента сам/, 'бригадир проверяет субагента');
-  assert.doesNotMatch(text, /предварительный разбор/i, 'это полный разбор, а не предварительный');
+  assert.doesNotMatch(text, /Запусти инструмент subagent/i, 'помощник не запускает субагентов');
+  assert.match(text, /субагентов не запускай/i);
+  assert.match(text, /новых чатов не создавай/i);
 });
 
-test('задание на разбор говорит, сколько разборов идёт параллельно', () => {
-  const text = preanalysisTask(report(), { agents: 5 });
-  assert.match(text, /параллельно идут ещё 4/);
-  const single = preanalysisTask(report(), { agents: 1 });
-  assert.doesNotMatch(single, /параллельно идут ещё/);
+test('задание бригадиру: проверить отчёт помощника и выдать json', () => {
+  const text = preanalysisTask(report(), { findings: 'причина в обработчике кнопки' });
+  assert.match(text, /Отчёт помощника/);
+  assert.match(text, /причина в обработчике кнопки/);
+  assert.match(text, /```json/);
+  assert.doesNotMatch(text, /Запусти инструмент subagent/i, 'бригадир не запускает субагентов');
+  assert.match(text, /субагентов не запускай/i);
+  assert.match(text, /новых чатов не создавай/i);
 });
 
 // Ответ на вопрос владельца «при запуске сразу правки»: разбор годится, только
@@ -176,13 +180,13 @@ test('analysisBrief: пометка свежести считается по ф�
   assert.match(analysisBrief(report, 'new', {[file]: 'blob2'}), /Код с момента разбора изменился/);
 });
 
-test('задание на обновление разбора: сначала проверь место, explore — только если не подтвердилось', () => {
+test('задание на обновление разбора: бригадир проверяет место сам', () => {
   const text = preanalysisTask(report(), {
     refresh: {cause: 'нет обработчика на миниатюре', plan: 'добавить обработчик', files: ['features/a.js:10-20']},
   });
   assert.match(text, /обновление уже сделанного разбора/i, 'задание говорит, что это обновление разбора');
   assert.match(text, /нет обработчика на миниатюре/, 'старая причина показана');
   assert.match(text, /добавить обработчик/, 'старый план показан');
-  assert.match(text, /сам/i, 'сначала проверяет место сам');
-  assert.match(text, /только если/i, 'explore — только когда причина не подтвердилась');
+  assert.match(text, /Прочитай эти места в текущем коде/, 'проверяет место сам');
+  assert.match(text, /новых чатов не создавай/i);
 });
