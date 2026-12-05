@@ -52,7 +52,7 @@ const analysis = {
 };
 
 test('разбор идёт — метка видна в свёрнутой карточке и показывает время', () => {
-  const started = Date.now() - 3 * 60 * 1000;
+  const started = Date.now() - 3 * 60 * 1000 - 5000;
   const html = admin.itemHtml(report(68, { analysis_state: 'running', analysis_started_at: started }), false);
   assert.match(html, /bug-admin-analysis is-running[^>]*>разбор идёт/);
   assert.match(html, /разбор идёт · 3 мин/, 'видно, сколько разбор уже идёт');
@@ -60,8 +60,12 @@ test('разбор идёт — метка видна в свёрнутой ка
 
 test('разбор готов — метка со временем и подробности в раскрытой карточке', () => {
   const at = Date.parse('2026-12-05T15:40:00+03:00');
+  // Время метки показывается в часовом поясе устройства, поэтому ожидание
+  // считаем тем же способом: в CI часы UTC, и жёсткое «15:40» там неверно.
+  const hhmm = new Date(at);
+  const stamp = String(hhmm.getHours()).padStart(2, '0') + ':' + String(hhmm.getMinutes()).padStart(2, '0');
   const collapsed = admin.itemHtml(report(68, { analysis_state: 'ready', analysis_at: at, analysis }), false);
-  assert.match(collapsed, /bug-admin-analysis is-ready[^>]*>разбор готов · 15:40/,
+  assert.match(collapsed, new RegExp('bug-admin-analysis is-ready[^>]*>разбор готов · ' + stamp),
     'в свёрнутом виде видно, что разбор готов и когда');
   const opened = admin.itemHtml(report(68, { analysis_state: 'ready', analysis_at: at, analysis }), true);
   assert.match(opened, /Разбор причины: готов/);
