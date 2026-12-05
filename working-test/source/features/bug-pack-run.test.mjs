@@ -185,17 +185,31 @@ test('normalizeServiceState: режим по умолчанию 1.0, числа 
 
 // ─────── настройки за шестерёнкой и фоновый разбор (05.12.2026) ───────
 
-test('шестерёнка стоит в блоке кнопок и раскрывает панель настроек', () => {
+test('шестерёнка стоит в верхнем углу шапки, настройки — отдельным окном', () => {
   const withService = admin.packHtml(state(), true, {
     service: { available: true, paused: false, mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: true },
   });
   assert.match(withService, /data-bug-settings-open="1"/, 'значок-шестерёнка есть');
-  assert.match(withService, /class="bug-pack__settings"/, 'панель настроек отрисована');
-  assert.ok(withService.indexOf('data-bug-settings-open') < withService.indexOf('class="bug-pack__settings"'),
-    'шестерёнка стоит в блоке кнопок, панель ниже');
-  // Пока не нажали — панель скрыта.
-  assert.match(withService, /class="bug-pack__settings" data-bug-settings hidden/);
+  assert.match(withService, /aria-haspopup="dialog"/, 'шестерёнка открывает отдельное окно');
+  // Шестерёнка живёт в шапке блока: после заголовка и до ряда кнопок,
+  // то есть в правом верхнем углу, а не в нижнем ряду кнопок.
+  const head = withService.indexOf('class="bug-pack__head"');
+  const gear = withService.indexOf('data-bug-settings-open');
+  const actions = withService.indexOf('class="bug-pack__actions"');
+  assert.ok(head >= 0 && head < gear, 'шестерёнка внутри шапки блока');
+  assert.ok(gear < actions, 'шестерёнка выше ряда кнопок — в правом верхнем углу');
+  // Панель настроек больше не раскрывается внутри карточки — только окно.
+  assert.doesNotMatch(withService, /class="bug-pack__settings"/, 'настройки не панелью в карточке');
 });
+
+test('настройки в окне: режим, задачи, автозапуск и галочка разбора', () => {
+  const html = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: true });
+  assert.match(html, /data-bug-mode-set="2.0"/);
+  assert.match(html, /data-bug-cap-set/);
+  assert.match(html, /data-bug-autostart-set/);
+  assert.match(html, /data-bug-autoanalysis-set="1"/);
+});
+
 
 test('в настройках есть галочка «Автоматический разбор выключен»', () => {
   const on = admin.serviceSettingsHtml({ mode: '2.0', agentCap: 3, autoStart: 5, autoAnalysis: true });

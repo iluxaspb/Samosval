@@ -784,10 +784,15 @@ body.tabel-open .bug-report-fab {
 .bug-pack__opt { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
 .bug-pack__opt select { font: inherit; font-size: 11px; padding: 1px 4px; border-radius: 6px; }
 
-/* Настройки за значком-шестерёнкой (05.12.2026): панель раскрывается под
-   кнопками блока, просторная строками, а не в одну строку — так читается на
-   телефоне (393×852). Скрыта атрибутом hidden, пока шестерёнку не нажали. */
-.bug-pack__gear { flex: 0 0 auto; }
+/* Настройки за значком-шестерёнкой (05.12.2026). Жалоба №66: значок стоит в
+   правом верхнем углу блока, а сами настройки открываются в отдельном
+   модальном окне (dialog.release-dialog). */
+.bug-pack__gear { flex: 0 0 auto; margin-left: auto; align-self: flex-start; }
+.bug-settings-dialog .bug-settings-body { display: flex; flex-direction: column; gap: 10px; }
+.bug-settings-dialog .bug-pack__opt { font-size: 13px; }
+.bug-settings-dialog .bug-pack__opt select { font-size: 13px; padding: 3px 6px; }
+.bug-settings-dialog .bug-pack__mode-btn { font-size: 13px; padding: 3px 12px; }
+.bug-settings-dialog .bug-pack__analysis { font-size: 13px; }
 .bug-pack__settings {
   margin-top: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg);

@@ -3,8 +3,9 @@
 
 Проверяем собранную страницу канала в настоящем Chromium 393×852:
 
-  1. Настройки спрятаны за значком-шестерёнкой: до нажатия панели нет,
-     после нажатия видны режим, число задач, автозапуск и галочка разбора.
+  1. Настройки спрятаны за значком-шестерёнкой в верхнем углу блока: до
+     нажатия окна нет, после нажатия открывается отдельное модальное окно,
+     в нём видны режим, число задач, автозапуск и галочка разбора.
   2. Режим приходит с сервера: 2.0 активен, рядом число задач и порог автозапуска.
   3. Переключение на 1.0 уходит одним запросом {"mode":"1.0"}, настройки 2.0
      прячутся, активной становится кнопка 1.0.
@@ -164,16 +165,28 @@ def main():
             page.wait_for_selector('[data-bug-settings-open]', timeout=8000)
             page.wait_for_timeout(250)
 
-        # 1. Настройки за шестерёнкой: до нажатия скрыты, после — видны.
+        # 1. Настройки за шестерёнкой: до нажатия окна нет, после — отдельное
+        #    модальное окно с настройками (жалоба №66).
         reload()
-        assert page.locator('[data-bug-settings]').is_hidden(), 'панель настроек видна без нажатия'
-        assert page.locator('[data-bug-mode]').is_hidden(), 'режим виден без нажатия шестерёнки'
+        assert page.locator('#bugSettingsDialog').count() == 0, 'окно настроек есть без нажатия'
+        assert page.locator('[data-bug-mode]').count() == 0, 'режим виден без нажатия шестерёнки'
+        # Шестерёнка стоит в шапке блока (верхний угол), а не в ряду кнопок.
+        gear_in_head = page.evaluate("""() => {
+            const gear = document.querySelector('[data-bug-settings-open]');
+            const head = gear && gear.closest('.bug-pack__head');
+            const actions = gear && gear.closest('.bug-pack__actions');
+            return { inHead: Boolean(head), inActions: Boolean(actions) };
+        }""")
+        assert gear_in_head['inHead'] and not gear_in_head['inActions'], \
+            'шестерёнка не в верхнем углу блока: ' + json.dumps(gear_in_head, ensure_ascii=False)
         page.click('[data-bug-settings-open]')
+        page.wait_for_selector('#bugSettingsDialog[open]', timeout=8000)
         page.wait_for_selector('[data-bug-mode]', state='visible', timeout=8000)
-        assert page.locator('[data-bug-settings]').is_visible(), 'шестерёнка не раскрыла настройки'
+        assert page.locator('#bugSettingsDialog .bug-settings-body').is_visible(), \
+            'шестерёнка не открыла окно настроек'
         assert page.locator('[data-bug-autoanalysis-set]').is_visible(), 'галочки разбора нет в настройках'
-        page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'settings-open.png'))
-        print('OK   шестерёнка: до нажатия панели нет, после — настройки видны')
+        page.locator('#bugSettingsDialog').screenshot(path=str(EVIDENCE / 'settings-open.png'))
+        print('OK   шестерёнка в верхнем углу: настройки открываются отдельным окном')
 
         # 2. Режим с сервера: 2.0 активен, рядом число задач и автозапуск.
         assert page.locator('[data-bug-mode]').get_attribute('data-bug-mode') == '2.0', \
@@ -182,7 +195,7 @@ def main():
         assert active.get_attribute('data-bug-mode-set') == '2.0', 'активна не кнопка 2.0'
         assert page.locator('[data-bug-cap-set]').input_value() == '3', 'кап не из ответа сервера'
         assert page.locator('[data-bug-autostart-set]').input_value() == '5', 'автозапуск не из ответа'
-        page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'mode-v2.png'))
+        page.locator('#bugSettingsDialog').screenshot(path=str(EVIDENCE / 'mode-v2.png'))
         print('OK   режим 2.0: активна кнопка 2.0, задач 3, автозапуск 5')
 
         # 3. Переключение на 1.0: один запрос, настройки прячутся.
@@ -197,7 +210,7 @@ def main():
         assert page.locator('[data-bug-autostart-set]').count() == 0, 'в 1.0 нет автозапуска'
         active = page.locator('.bug-pack__mode-btn.is-active')
         assert active.get_attribute('data-bug-mode-set') == '1.0', 'активна не кнопка 1.0'
-        page.locator('[data-bug-service]').first.screenshot(path=str(EVIDENCE / 'mode-v1.png'))
+        page.locator('#bugSettingsDialog').screenshot(path=str(EVIDENCE / 'mode-v1.png'))
         print('OK   откат на 1.0: тело {"mode":"1.0"}, настройки 2.0 спрятаны')
 
         # 4. Возврат на 2.0 и смена числа задач: один запрос {"agentCap": 4}.
@@ -223,6 +236,9 @@ def main():
         print('OK   разбор: тело {"autoAnalysis":false}')
 
         # 6. Мобильная ширина 320 px: нет горизонтальной прокрутки.
+        #    Сначала закрываем окно настроек — проверяем саму страницу.
+        page.click('#bugSettingsDialog .release-heading button')
+        page.wait_for_selector('#bugSettingsDialog', state='detached', timeout=8000)
         page.set_viewport_size({'width': 320, 'height': 852})
         page.wait_for_timeout(200)
         overflow = page.evaluate(OVERFLOW)

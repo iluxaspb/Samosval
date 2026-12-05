@@ -670,12 +670,12 @@
       : 'Служба жалоб работает';
   }
 
-  // Настройки службы жалоб за значком-шестерёнкой (05.12.2026). Внутри —
-  // всё, что раньше стояло отдельной строкой над кнопками: режим «2.0 / 1.0»,
+  // Управление настройками службы жалоб (05.12.2026): режим «2.0 / 1.0»,
   // число одновременных задач, порог автозапуска и галочка «Автоматический
-  // разбор выключен». Значения по-прежнему живут на сервере и меняются сразу,
-  // без кнопки «сохранить».
-  function serviceSettingsHtml(state) {
+  // разбор выключен». Значения живут на сервере и меняются сразу, без кнопки
+  // «сохранить». Жалоба №66 (05.12.2026): это содержимое показывается в
+  // отдельном модальном окне за значком-шестерёнкой в верхнем углу блока.
+  function settingsControlsHtml(state) {
     const s = state && typeof state === 'object' ? state : {};
     if (typeof s.mode !== 'string') return '';
     const isV2 = s.mode === '2.0';
@@ -693,13 +693,7 @@
       '<option value="' + n + '"' + (n === s.autoStart ? ' selected' : '') + '>' +
       (n === 0 ? 'выкл' : n) + '</option>').join('');
     const analysisOff = s.autoAnalysis === false;
-    return '<div class="bug-pack__settings" data-bug-settings' + (settingsOpen ? '' : ' hidden') + '>' +
-      '<div class="bug-pack__settings-head">' +
-      '<b>Настройки службы жалоб</b>' +
-      '<button type="button" class="btn btn-secondary btn-small bug-pack__settings-close"' +
-      ' data-bug-settings-close="1" aria-label="Закрыть настройки" title="Закрыть">✕</button>' +
-      '</div>' +
-      '<div class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
+    return '<div class="bug-pack__mode-wrap" title="Жалобы 2.0 — параллельные задачи в одном чате; 1.0 — прежняя схема">' +
       '<span class="bug-pack__hint">Режим:</span>' + seg + '</div>' +
       (isV2
         ? '<label class="bug-pack__opt">задач одновременно <select data-bug-cap-set' +
@@ -709,8 +703,88 @@
         : '') +
       '<label class="bug-pack__analysis"><input type="checkbox" data-bug-autoanalysis-set="1"' +
       (analysisOff ? ' checked' : '') + (s.pending ? ' disabled' : '') + '>' +
-      ' Автоматический разбор выключен</label>' +
+      ' Автоматический разбор выключен</label>';
+  }
+
+  // Готовая панель настроек с заголовком и крестиком. Используется как
+  // содержимое модального окна (жалоба №66) и остаётся в экспорте для тестов.
+  function serviceSettingsHtml(state) {
+    const controls = settingsControlsHtml(state);
+    if (!controls) return '';
+    return '<div class="bug-pack__settings" data-bug-settings>' +
+      '<div class="bug-pack__settings-head">' +
+      '<b>Настройки службы жалоб</b>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-pack__settings-close"' +
+      ' data-bug-settings-close="1" aria-label="Закрыть настройки" title="Закрыть">✕</button>' +
+      '</div>' +
+      controls +
       '</div>';
+  }
+
+  // Отдельное модальное окно настроек (жалоба №66, 05.12.2026). Раньше панель
+  // раскрывалась прямо под кнопками блока; теперь это самостоятельное окно
+  // поверх страницы, как «Прошлые версии». Живёт вне #bugAdminRoot, поэтому
+  // перерисовка админки (опрос раз в 5 секунд) его не закрывает.
+  function renderSettingsBody(body) {
+    if (!body) return;
+    const html = settingsControlsHtml(service);
+    body.innerHTML = html || '<p class="release-note">Настройки службы жалоб недоступны.</p>';
+  }
+
+  function refreshSettingsDialog() {
+    const dialog = document.getElementById('bugSettingsDialog');
+    if (!dialog) return;
+    renderSettingsBody(dialog.querySelector('.bug-settings-body'));
+  }
+
+  function openSettingsDialog() {
+    if (document.getElementById('bugSettingsDialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'bugSettingsDialog';
+    dialog.className = 'release-dialog bug-settings-dialog';
+    dialog.setAttribute('aria-labelledby', 'bugSettingsTitle');
+    const header = document.createElement('div');
+    header.className = 'release-heading';
+    const title = document.createElement('h2');
+    title.id = 'bugSettingsTitle';
+    title.textContent = 'Настройки службы жалоб';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Закрыть настройки');
+    close.onclick = () => dialog.close();
+    header.append(title, close);
+    const body = document.createElement('div');
+    body.className = 'release-body bug-settings-body';
+    dialog.append(header, body);
+    // Управление внутри окна: те же данные-атрибуты, что и раньше, но
+    // обработчики свои — окно лежит вне #bugAdminRoot, где живёт делегирование.
+    dialog.addEventListener('click', event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const modeBtn = target.closest('[data-bug-mode-set]');
+      if (modeBtn) { void setMode(modeBtn.dataset.bugModeSet); return; }
+      const analysis = target.closest('[data-bug-autoanalysis-set]');
+      if (analysis) { void setMode({ autoAnalysis: analysis.checked !== true }); return; }
+      if (target.closest('[data-bug-settings-close]')) { dialog.close(); return; }
+    });
+    dialog.addEventListener('change', event => {
+      const target = event && event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const capSelect = target.closest('[data-bug-cap-set]');
+      if (capSelect) { void setMode({ agentCap: Number(capSelect.value) }); return; }
+      const autoSelect = target.closest('[data-bug-autostart-set]');
+      if (autoSelect) { void setMode({ autoStart: Number(autoSelect.value) }); return; }
+    });
+    dialog.addEventListener('close', () => {
+      settingsOpen = false;
+      dialog.remove();
+    }, { once: true });
+    document.body.append(dialog);
+    renderSettingsBody(body);
+    settingsOpen = true;
+    dialog.showModal();
+    close.focus();
   }
 
   // Квадратик Play/Пауза (жалоба №29, 04.12.2026): одно нажатие, подпись — в
@@ -762,6 +836,12 @@
           '<b>Все жалобы обработаны</b>' +
           '<span>0 текущих · выполненные заявки в архиве</span></span>'
         : '<span class="bug-pack__count" data-bug-pack-count>Готовы к работе: ' + ready + ' ' + reportsWord(ready) + '</span>') +
+      // Жалоба №66 (05.12.2026): значок-шестерёнка стоит в правом верхнем углу
+      // блока, а не в ряду кнопок. Настройки открываются в отдельном окне.
+      (svc
+        ? '<button type="button" class="btn btn-secondary btn-small bug-pack__gear" data-bug-settings-open="1"' +
+          ' aria-label="Настройки службы жалоб" title="Настройки" aria-haspopup="dialog">⚙</button>'
+        : '') +
       (status ? '<span class="bug-pack__state" data-bug-pack-state>' + esc(status) + '</span>' : '') +
       '</div>' +
       serviceRow +
@@ -781,17 +861,11 @@
       (opts.events === false ? ''
         : '<button type="button" class="btn btn-secondary btn-small bug-pack__events" data-bug-events-open="1">Ход работы</button>') +
       (svc ? serviceIconButton(svc) : '') +
-      (svc
-        ? '<button type="button" class="btn btn-secondary btn-small bug-pack__gear" data-bug-settings-open="1"' +
-          ' aria-label="Настройки службы жалоб" title="Настройки"' +
-          ' aria-expanded="' + (settingsOpen ? 'true' : 'false') + '">⚙</button>'
-        : '') +
       (next || (active && active.status === 'queued')
         ? '<button type="button" class="btn btn-secondary btn-small bug-pack__cancel" data-bug-pack-cancel="1"' +
           (s.pending ? ' disabled' : '') + '>Отменить' + (next ? ' очередь' : '') + '</button>'
         : '') +
       '</div>' +
-      (svc ? serviceSettingsHtml(svc) : '') +
       (s.pending ? '<div class="bug-admin-note">отправляю…</div>' : '') +
       '</div>';
   }
@@ -1421,6 +1495,7 @@
     }
     service = Object.assign({}, service, { pending: true });
     paint();
+    refreshSettingsDialog();
     try {
       const payload = await api('POST', '/api/v1/bugs/service/mode', body);
       service = Object.assign({}, service, normalizeServiceState(payload), {
@@ -1433,6 +1508,7 @@
     }
     await loadService();
     paint();
+    refreshSettingsDialog();
   }
 
   function markOffline() {
@@ -3160,15 +3236,9 @@
       // Режим «Жалобы 2.0 / 1.0» и его настройки (05.12.2026).
       const modeBtn = target.closest('[data-bug-mode-set]');
       if (modeBtn) { void setMode(modeBtn.dataset.bugModeSet); return; }
-      // Значок-шестерёнка: настройки службы жалоб (05.12.2026).
+      // Значок-шестерёнка: настройки службы жалоб в отдельном окне (№66).
       if (target.closest('[data-bug-settings-open]')) {
-        settingsOpen = !settingsOpen;
-        paint();
-        return;
-      }
-      if (target.closest('[data-bug-settings-close]')) {
-        settingsOpen = false;
-        paint();
+        openSettingsDialog();
         return;
       }
       // Галочка «Автоматический разбор выключен»: по умолчанию разбор включён,
@@ -3430,8 +3500,9 @@
     normalizeServiceState: normalizeServiceState,
     // Режим службы «Жалобы 2.0 / 1.0» (05.12.2026): юнит-тест проверяет, что
     // переключатель и настройки рисуются только по данным сервера. С
-    // 05.12.2026 настройки живут в панели за шестерёнкой (serviceSettingsHtml);
-    // старое имя оставлено для прежних тестов.
+    // 05.12.2026 настройки открываются отдельным окном за шестерёнкой (жалоба
+    // №66); serviceSettingsHtml отдаёт их содержимое, старое имя оставлено для
+    // прежних тестов.
     serviceModeHtml: serviceSettingsHtml,
     serviceSettingsHtml: serviceSettingsHtml,
     // Повторы и карантин (Task 5): читаются только при наличии полей в ответе.
