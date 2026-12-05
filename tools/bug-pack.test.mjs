@@ -96,7 +96,7 @@ test('finishPlan: published без галочки не делает жалобу
 // Жалоба №11 (04.12.2026): владелец нажимал «Выпустить», а публиковать было
 // некому — запросы выпуска исполняла служба с выключенным таймером. Теперь их
 // берёт работающая служба пачек: без заявки она смотрит запрос выпуска.
-import {publishRequestDue, publishTitle, runPass} from './bug-pack.mjs';
+import {publishRequestDue, publishTitle, runPass, adoptLaunched} from './bug-pack.mjs';
 
 function packPool({run = null, publish = null, paused = false, lease = null, reports = []} = {}) {
   const calls = [];
@@ -525,4 +525,101 @@ test('автозапуск: dry ничего не вставляет', async () 
   const result = await maybeAutoStart(pool, 'ws', {dry: true});
   assert.equal(result.state, 'would-start');
   assert.equal(inserted.length, 0);
+});
+
+// ---------- жалоба №55: задача, отправленная в работу по одной карточке ----------
+
+// Кнопки «На анализ» и «Запустить работу» по одной карточке только пишут
+// намерение в базу (status='working', work_state='idle'). Исполняла их
+// одиночная служба samosval-bug-work, у которой таймер выключен. Задача 54
+// простояла так 8 часов, и владелец написал «задача зависла» (жалоба №55,
+// 05.12.2026). Теперь такие жалобы забирает работающая служба пачек.
+test('№55: жалоба, отправленная в работу по одной карточке, берётся заявкой', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused: false, note: null}], rowCount: 1};
+      if (sql.includes("b.status IN ('working','analysis')")) {
+        return {rows: [{report_id: 'bug_launch54', number: 54}], rowCount: 1};
+      }
+      return {rows: [], rowCount: 1};
+    },
+  };
+  const result = await adoptLaunched(pool, 'ws');
+  assert.equal(result.adopted, 1, 'жалоба взята в работу');
+  const insert = calls.find(call => call.sql.includes('INSERT INTO bug_runs'));
+  assert.ok(insert, 'создана заявка bug_runs');
+  assert.deepEqual(JSON.parse(insert.params[3]), ['bug_launch54'], 'в заявке именно эта жалоба');
+  assert.match(insert.sql, /false,'queued'/, 'выпуск сам не запускается: его решает владелец');
+  assert.match(String(insert.params[4]), /Запустить работу/, 'в заявке видно, откуда она взялась');
+});
+
+test('№55: без отправленных в работу жалоб пустая заявка не создаётся', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused: false, note: null}], rowCount: 1};
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const result = await adoptLaunched(pool, 'ws');
+  assert.equal(result.adopted, 0);
+  assert.ok(!calls.some(sql => sql.includes('INSERT INTO bug_runs')), 'пустую заявку не пишем');
+});
+
+test('№55: служба на паузе — жалоба ждёт, заявка не создаётся', async () => {
+  const calls = [];
+  const pool = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused: true, note: 'Play'}], rowCount: 1};
+      return {rows: [{report_id: 'bug_launch54', number: 54}], rowCount: 1};
+    },
+  };
+  const result = await adoptLaunched(pool, 'ws');
+  assert.equal(result.adopted, 0);
+  assert.equal(result.paused, true, 'причина отказа названа: служба на паузе');
+  assert.ok(!calls.some(sql => sql.includes('INSERT INTO bug_runs')), 'на паузе заявку не создаём');
+});
+
+test('№55: заявку уже создал другой проход — второй нет и падения нет', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused: false, note: null}], rowCount: 1};
+      if (sql.includes("b.status IN ('working','analysis')")) {
+        return {rows: [{report_id: 'bug_launch54', number: 54}], rowCount: 1};
+      }
+      if (sql.includes('INSERT INTO bug_runs')) throw Object.assign(new Error('duplicate'), {code: '23505'});
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const result = await adoptLaunched(pool, 'ws');
+  assert.equal(result.adopted, 0, 'вторая заявка не создаётся и проход не падает');
+});
+
+test('№55: проход службы забирает такую жалобу сам, а не простаивает', async () => {
+  const calls = [];
+  let runs = [];
+  const pool = {
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      if (sql.includes('FROM bug_service_state')) return {rows: [{paused: false, note: null}], rowCount: 1};
+      if (sql.includes('FROM bug_runs')) return {rows: runs, rowCount: runs.length};
+      if (sql.includes("b.status IN ('working','analysis')")) {
+        return {rows: [{report_id: 'bug_launch54', number: 54}], rowCount: 1};
+      }
+      if (sql.includes('INSERT INTO bug_runs')) {
+        runs = [{run_id: params[0], status: 'queued', report_ids: params[3]}];
+        return {rows: [], rowCount: 1};
+      }
+      if (sql.includes('FROM bug_task_lease')) return {rows: [], rowCount: 0};
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const result = await runPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-start', 'проход не говорит «простой», когда жалоба ждёт работы');
+  assert.equal(result.count, 1);
+  assert.ok(!calls.some(call => call.sql.includes('INSERT INTO bug_runs')), 'пробный проход ничего не пишет');
 });

@@ -758,11 +758,75 @@ export async function runPublishPass(pool, workspace, {dry = DRY, api = null} = 
   return startPublish(pool, workspace, request, {dry, api});
 }
 
+// ───────────── жалоба, отправленная в работу по одной карточке ─────────────
+
+// Кнопки «На анализ» и «Запустить работу» по одной карточке только пишут
+// намерение в базу (status='working' или 'analysis', work_state='idle'):
+// исполняла их одиночная служба samosval-bug-work, у которой таймер выключен.
+// Владелец нажал «Запустить работу» по задаче 54 и она простояла 8 часов без
+// сессии, а карточка при этом показывала работу (жалоба №55, 05.12.2026).
+// Теперь такие жалобы забирает работающая служба пачек — обычной заявкой
+// bug_runs, чтобы дальше всё шло проверенным путём: слот, одна сессия, итог.
+const LAUNCHED_SQL = `SELECT b.report_id,
+         (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+            AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+    FROM bug_reports b
+   WHERE b.workspace_id=$1 AND b.archived_at IS NULL AND b.quarantined_at IS NULL
+     AND b.kind<>'plan' AND b.batch_id IS NULL
+     AND b.status IN ('working','analysis')
+     AND coalesce(b.work_state,'idle')='idle'
+   ORDER BY b.created_at, b.report_id`;
+
+export async function adoptLaunched(pool, workspace, {dry = DRY} = {}) {
+  const service = await readBugServiceState(pool, workspace);
+  if (service.paused) return {adopted: 0, paused: true};
+  let rows = [];
+  try {
+    ({rows} = await pool.query(LAUNCHED_SQL, [workspace]));
+  } catch (error) {
+    // Нет таблицы — нечего забирать: отставшая миграция не должна ронять таймер.
+    if (error?.code === '42P01') return {adopted: 0};
+    throw error;
+  }
+  if (!rows.length) return {adopted: 0};
+  const ids = rows.map(row => row.report_id);
+  const numbers = rows.map(row => '№' + row.number).join(', ');
+  if (dry) {
+    log(`[dry] взял бы в работу по кнопке: ${numbers}`);
+    return {adopted: 0, wouldAdopt: ids.length};
+  }
+  const runId = 'run_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  try {
+    await pool.query(
+      `INSERT INTO bug_runs(run_id, workspace_id, requested_by, release_after, status, report_ids, note)
+       VALUES ($1,$2,$3,false,'queued',$4::jsonb,$5)`,
+      [runId, workspace, SERVICE_UID, JSON.stringify(ids), 'взято по кнопке «Запустить работу»'],
+    );
+  } catch (error) {
+    // Уникальный индекс: заявку уже создал другой проход — это не ошибка.
+    if (error?.code === '23505') return {adopted: 0};
+    throw error;
+  }
+  log(`взял в работу по кнопке: ${numbers} — заявка ${runId}`);
+  return {adopted: ids.length, runId};
+}
+
 // ───────────────────────── один проход ─────────────────────────
 
 export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
-  const run = await readRun(pool, workspace);
-  if (!run) return runPublishPass(pool, workspace, {dry, api});
+  let run = await readRun(pool, workspace);
+  if (!run) {
+    // Сначала выпуск: он уже готов и ждёт только публикации. Только если
+    // публиковать нечего — забираем жалобы, отправленные по одной карточке.
+    const published = await runPublishPass(pool, workspace, {dry, api});
+    if (published.state !== 'idle') return published;
+    const adopted = await adoptLaunched(pool, workspace, {dry});
+    if (!adopted.adopted) {
+      return adopted.wouldAdopt ? {state: 'would-start', count: adopted.wouldAdopt} : {state: 'idle'};
+    }
+    run = await readRun(pool, workspace);
+    if (!run) return {state: 'idle'};
+  }
 
   // Выпуск, занявший слот, доводим первым (жалобы №20–22, 04.12.2026). Иначе
   // заявка пачки видит занятый слот и возвращает busy, результат выпуска никто

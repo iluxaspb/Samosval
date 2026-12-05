@@ -322,3 +322,43 @@ test('№50: список прошлых версий берётся из ист
   const historySource = readFileSync(join(here, 'release-history.js'), 'utf8');
   assert.match(historySource, /window\.WORKING_TEST_RELEASES\s*=/, 'история версий отдаёт список окну отката');
 });
+
+// ---------- жалоба №55: «в работе», а работы нет ----------
+
+// Владелец нажал «Запустить работу», карточка молчала: статус «в работе»,
+// шаги работы без подписи, ни слова о том, что задачу никто не взял. Задача 54
+// простояла так 8 часов (жалоба №55, 05.12.2026). Если работы ещё нет, карточка
+// обязана сказать это прямо.
+test('№55: жалоба в работе без запущенной сессии говорит, что ждёт службу', () => {
+  const waiting = {
+    report_id: 'bug_' + 'f'.repeat(32),
+    number: 54,
+    status: 'working',
+    work_state: 'idle',
+    category: 'bug',
+    message: 'Не даёт сделать скриншот',
+    created_at: Date.parse('2026-12-04T22:48:16Z'),
+    decision: {type: 'bug.launch', byName: 'Илья Игоревич', at: '2026-12-04T22:51:59.984Z'},
+    tech: {},
+  };
+  const html = admin.itemHtml(waiting, true);
+  assert.match(html, /Ждёт запуска работы/, 'карточка называет ожидание службы');
+  assert.doesNotMatch(html, /Идёт работа в OpenCode/, 'работы нет — «идёт работа» было бы неправдой');
+});
+
+test('№55: когда сессия действительно идёт, карточка говорит о работе, а не об ожидании', () => {
+  const running = {
+    report_id: 'bug_' + 'e'.repeat(32),
+    number: 54,
+    status: 'working',
+    work_state: 'running',
+    work_note: 'работает',
+    category: 'bug',
+    message: 'Не даёт сделать скриншот',
+    created_at: Date.parse('2026-12-04T22:48:16Z'),
+    tech: {},
+  };
+  const html = admin.itemHtml(running, true);
+  assert.match(html, /Идёт работа в OpenCode/, 'идёт работа — так и написано');
+  assert.doesNotMatch(html, /Ждёт запуска работы/, 'ожидания нет');
+});

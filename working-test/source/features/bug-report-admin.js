@@ -1768,6 +1768,11 @@
     if (report.work_state === 'running') {
       text = 'Сейчас: ' + (index >= 0 ? WORK_STAGES[index].label : 'работа') +
         (report.work_note && report.work_note !== 'работает' ? ' · ' + String(report.work_note) : '');
+    } else if (report.work_state === 'idle' && (status === 'working' || status === 'analysis')) {
+      // Владелец нажал «Запустить работу», но сессии ещё нет: задача ждёт
+      // службу. Раньше карточка молчала, и зависшая задача 54 выглядела как
+      // идущая работа (жалоба №55, 05.12.2026).
+      text = 'Ждёт запуска работы — служба ещё не взяла задачу';
     } else if (report.work_state === 'failed') {
       text = 'Работа остановилась: ' + (report.work_note || 'причина неизвестна');
     } else if (report.work_state === 'done') {
