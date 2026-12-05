@@ -564,9 +564,9 @@ test('finishPlan: не исправленная жалоба не получае
 });
 
 // ─────────────── автозапуск понятых жалоб (Жалобы 2.0) ───────────────
-import {maybeAutoStart} from './bug-pack.mjs';
+import {maybeAutoStart, runAnalysisPass} from './bug-pack.mjs';
 
-function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = []} = {}) {
+function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, active = null, inserted = [], analysis = true} = {}) {
   const calls = [];
   const pool = {
     async query(sql, params = []) {
@@ -574,7 +574,7 @@ function autoPool({paused = false, mode = '2.0', autoStart = 5, ready = 5, activ
       calls.push({sql: text, params});
       if (text.includes('FROM bug_service_state')) {
         return {rows: [{paused, paused_at: null, paused_by: null, note: null,
-          bug_mode: mode, agent_cap: 3, auto_start: autoStart}]};
+          bug_mode: mode, agent_cap: 3, auto_start: autoStart, auto_analysis: analysis}]};
       }
       if (text.includes('FROM bug_runs')) return {rows: active ? [active] : []};
       if (text.includes('count(*)::int AS n')) return {rows: [{n: ready}]};
@@ -620,6 +620,21 @@ test('автозапуск: dry ничего не вставляет', async () 
   const result = await maybeAutoStart(pool, 'ws', {dry: true});
   assert.equal(result.state, 'would-start');
   assert.equal(inserted.length, 0);
+});
+
+// ─────────────── фоновый разбор жалоб (05.12.2026) ───────────────
+
+test('разбор: нулевой порог и выключенная галочка останавливают разбор', async () => {
+  assert.equal((await runAnalysisPass(autoPool({analysis: false}).pool, 'ws')).state, 'off');
+  assert.equal((await runAnalysisPass(autoPool({paused: true}).pool, 'ws')).state, 'paused');
+});
+
+test('разбор: заявка в очереди — новые разборы не начинаются', async () => {
+  const {pool, calls} = autoPool({ready: 2, active: {run_id: 'run_q', status: 'queued'}});
+  const result = await runAnalysisPass(pool, 'ws');
+  assert.equal(result.state, 'busy');
+  assert.equal(calls.some(call => call.sql.includes('FROM bug_reports b')), false,
+    'пока заявка ждёт запуска, сессии разбора не поднимаются');
 });
 
 // ---------- жалоба №55: задача, отправленная в работу по одной карточке ----------

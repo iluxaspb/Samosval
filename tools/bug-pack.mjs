@@ -547,9 +547,11 @@ export async function interruptAnalyses(pool, workspace, {api = null} = {}) {
 export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} = {}) {  const service = await readBugServiceState(pool, workspace).catch(() => null);
   if (!service || service.paused) return {state: 'paused'};
   if (service.autoAnalysis !== true) return {state: 'off'};
-  // Пока пачка правит файлы, новые разборы не начинаем (см. шапку раздела).
+  // Пока есть любая заявка (в очереди или в работе), новые разборы не
+  // начинаем: пачка вот-вот займёт копию и всё равно их прервёт. Иначе
+  // каждый тик запускал бы разбор и тут же его останавливал.
   const active = await readRun(pool, workspace);
-  if (active && active.status === 'running') return {state: 'busy', runId: active.run_id};
+  if (active) return {state: 'busy', runId: active.run_id};
   let rows;
   try {
     ({rows} = await pool.query(ANALYSIS_PENDING_SQL, [workspace, ANALYSIS_MAX_TRIES]));
