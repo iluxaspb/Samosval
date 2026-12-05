@@ -108,6 +108,15 @@ PUBLISH_FAILED = dict(BASE, report_id='bug_' + 'e5' * 16, number=6, status='rele
                       decision={'type': 'bug.release', 'byName': 'Илья Игоревич',
                                 'at': '2026-12-02T02:00:00Z', 'note': ''})
 
+# Отправлена в работу по одной карточке, но сессия ещё не поднялась (жалоба №55).
+LAUNCH_WAITING = dict(BASE, report_id='bug_' + 'f6' * 16, number=1, status='working',
+                      message='Не даёт сделать скриншот',
+                      work_state='idle', work_note=None,
+                      publish={'state': 'none', 'version': None, 'build': None,
+                               'reason': None, 'at': None},
+                      decision={'type': 'bug.launch', 'byName': 'Илья Игоревич',
+                                'at': '2026-12-04T22:51:59Z', 'note': ''})
+
 # Лента «Ход работы»: три события, свежее — сверху.
 EVENTS = {
     'format': 'samosval-bug-events', 'version': 1,
@@ -129,11 +138,11 @@ EVENTS = {
 LIST = {
     'format': 'samosval-bugs', 'version': 1, 'source': 'ubuntu',
     'worker': {'alive': True, 'lastRunAt': 1796159000000, 'note': None},
-    'counts': {'new': 0, 'checking': 0, 'checked': 0, 'analysis': 0, 'working': 1, 'ready': 1,
+    'counts': {'new': 0, 'checking': 0, 'checked': 0, 'analysis': 0, 'working': 2, 'ready': 1,
                'released': 3, 'archived': 0},
     'categories': {'bug': 5, 'suggestion': 0, 'critical': 0, 'none': 0},
-    'reports': [WAITING, READY, DONE, FAILED, PUBLISH_FAILED],
-    'stats': {'total': 5, 'confirmed': 5, 'working': 1, 'waiting': 1, 'released': 3, 'archived': 0,
+    'reports': [LAUNCH_WAITING, WAITING, READY, DONE, FAILED, PUBLISH_FAILED],
+    'stats': {'total': 6, 'confirmed': 6, 'working': 2, 'waiting': 1, 'released': 3, 'archived': 0,
               'authors': [], 'fixers': []},
 }
 
@@ -207,7 +216,7 @@ def main():
         }""")
         page.wait_for_selector('[data-dash-list]')
         page.click('[data-dash-list]')
-        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 6")
         page.wait_for_timeout(400)
 
         # Каждая проверка начинается с чистой страницы: так в разделе открыта
@@ -223,7 +232,7 @@ def main():
             }""")
             page.wait_for_selector('[data-dash-list]')
             page.click('[data-dash-list]')
-            page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
+            page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 6")
             page.wait_for_timeout(300)
 
         def open_card(text):
@@ -315,7 +324,7 @@ def main():
         assert page.evaluate("() => document.querySelectorAll('.bug-event').length") == 1, \
             'фильтр «только выпуски» должен оставить одно событие'
         page.click('#bugAdminRoot [data-bug-events-back]')
-        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 5")
+        page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 6")
         print('OK   «Ход работы»: три события, время ЧЧ:ММ, фильтры и «Назад»')
 
         # 8. Автообновление раз в 5 секунд, а не раз в 15.
@@ -365,6 +374,13 @@ def main():
         assert sent.get('note') == 'Хочу, чтобы строка состояния была снизу', sent
         assert sent.get('reportId') == READY['report_id'], sent
         print('OK   «💬 Изменить»: комментарий показан и уходит операцией bug.comment')
+
+        # 11. Задача отправлена в работу, но сессии ещё нет: карточка обязана
+        # сказать об ожидании, а не молчать (жалоба №55, задача 54).
+        text = open_card('Не даёт сделать скриншот')
+        assert 'Ждёт запуска работы' in text, 'карточка молчит о том, что работы ещё нет: ' + text[:500]
+        assert 'Идёт работа в OpenCode' not in text, 'работы нет, а карточка пишет «идёт работа»: ' + text[:500]
+        print('OK   ждёт запуска: карточка прямо говорит, что служба ещё не взяла задачу')
 
         page.screenshot(path=str(SHOTS / 'bug-admin-transparency.png'), full_page=True)
 
