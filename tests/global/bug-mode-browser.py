@@ -182,6 +182,16 @@ def main():
         page.click('[data-bug-settings-open]')
         page.wait_for_selector('#bugSettingsDialog[open]', timeout=8000)
         page.wait_for_selector('[data-bug-mode]', state='visible', timeout=8000)
+        # Жалоба №70: окно открывается по центру экрана, а не в левом верхнем углу.
+        box = page.locator('#bugSettingsDialog').bounding_box()
+        vw = page.viewport_size['width']
+        vh = page.viewport_size['height']
+        assert box, 'окно настроек без размеров'
+        assert abs(box['x'] + box['width'] / 2 - vw / 2) <= 20, \
+            'окно не по центру по горизонтали: ' + json.dumps(box, ensure_ascii=False)
+        assert abs(box['y'] + box['height'] / 2 - vh / 2) <= 20, \
+            'окно не по центру по вертикали: ' + json.dumps(box, ensure_ascii=False)
+        print('OK   №70: окно настроек по центру экрана (%.0f×%.0f)' % (box['width'], box['height']))
         assert page.locator('#bugSettingsDialog .bug-settings-body').is_visible(), \
             'шестерёнка не открыла окно настроек'
         assert page.locator('[data-bug-autoanalysis-set]').is_visible(), 'галочки разбора нет в настройках'

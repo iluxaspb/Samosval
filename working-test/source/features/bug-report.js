@@ -89,7 +89,10 @@
     ' placeholder="Что вы делали и что пошло не так" aria-label="Что вы делали и что пошло не так"></textarea>',
     '<label class="bug-report-tech"><input type="checkbox" data-bug-plan> Это не жалоба, а план на будущее</label>',
     '<div class="bug-report-shot-preview" data-bug-shot-preview hidden>',
-    '<img data-bug-shot-img alt="Скриншот жалобы">',
+    // Жалоба №68 (05.12.2026): снимок — кнопка. По нажатию (и с клавиатуры)
+    // открывается полноэкранный просмотр, чтобы разглядеть мелкие детали.
+    '<img data-bug-shot-img data-bug-shot-open role="button" tabindex="0"',
+    ' aria-label="Открыть снимок на весь экран" alt="Скриншот жалобы">',
     '<span class="bug-report-shot-note" data-bug-shot-note></span>',
     '<button type="button" class="bug-report-shot-remove" data-bug-shot-remove="1" aria-label="Убрать скриншот">×</button>',
     '</div>',
@@ -122,6 +125,9 @@
   let shot = '';
   let shotNote = '';
   let capturing = false;
+  // Слой полноэкранного просмотра снимка (жалоба №68): узел в body, пока
+  // человек рассматривает картинку. Один на окно, закрывается вместе с ним.
+  let shotView = null;
 
   // ===================== мелкие помощники =====================
 
@@ -564,6 +570,50 @@
     }
   }
 
+  // Полноэкранный просмотр снимка (жалоба №68, 05.12.2026). Слой лежит в body:
+  // окно жалобы — маленькая карточка, а разглядеть обводку нужно целиком.
+  function closeShotView() {
+    if (shotView) { shotView.remove(); shotView = null; }
+    document.removeEventListener('keydown', onShotViewKey);
+  }
+
+  function onShotViewKey(event) {
+    if (event && event.key === 'Escape') {
+      event.preventDefault();
+      closeShotView();
+    }
+  }
+
+  function openShotView() {
+    if (!shot || !shotAllowed(shot)) return;
+    closeShotView();
+    const layer = document.createElement('div');
+    layer.className = 'bug-report-shot-view';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', 'Снимок жалобы');
+    const image = document.createElement('img');
+    image.className = 'bug-report-shot-view__image';
+    image.src = shot;
+    image.alt = shotNote || 'Снимок жалобы';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'bug-report-shot-view__close';
+    close.setAttribute('aria-label', 'Закрыть просмотр');
+    close.textContent = '✕';
+    // Клик по фону закрывает, по самой картинке — нет: иначе на телефоне
+    // просмотр закрывался бы случайным касанием при попытке приблизить.
+    layer.addEventListener('click', event => {
+      if (event && event.target === layer) closeShotView();
+    });
+    close.addEventListener('click', closeShotView);
+    layer.append(image, close);
+    document.body.append(layer);
+    shotView = layer;
+    document.addEventListener('keydown', onShotViewKey);
+    try { close.focus(); } catch (error) { /* фокус не критичен */ }
+  }
+
   function setShot(dataUrl, note) {
     shot = shotAllowed(dataUrl) ? dataUrl : '';
     shotNote = shot ? String(note || '') : '';
@@ -573,11 +623,14 @@
   function clearShot() {
     shot = '';
     shotNote = '';
+    closeShotView();
     paintShotPreview();
   }
 
   async function takeShot(mark) {
     if (capturing || !dialog) return;
+    // Новый снимок не должен открываться поверх старого просмотра.
+    closeShotView();
     capturing = true;
     const buttons = dialog.querySelectorAll('[data-bug-shot],[data-bug-mark]');
     buttons.forEach(node => { node.disabled = true; });
@@ -957,6 +1010,8 @@
       if (target.closest('[data-bug-shot]')) { void takeShot(false); return; }
       if (target.closest('[data-bug-mark]')) { void takeShot(true); return; }
       if (target.closest('[data-bug-shot-remove]')) { clearShot(); return; }
+      // Жалоба №68: нажатие на сам снимок открывает его на весь экран.
+      if (target.closest('[data-bug-shot-open]')) { openShotView(); return; }
       if (target.closest('[data-bug-admin]')) { openAdminBugs(); return; }
       if (target.closest('[data-bug-cancel]')) { dialog.close(); return; }
     });
@@ -975,10 +1030,18 @@
     dialog.addEventListener('pointercancel', endDrag);
     // Окно не модальное (show), поэтому Esc браузер сам не обрабатывает.
     dialog.addEventListener('keydown', event => {
-      if (event && event.key === 'Escape') { dialog.close(); }
+      if (!event) return;
+      if (event.key === 'Escape') { dialog.close(); return; }
+      // Жалоба №68: снимок открывается и с клавиатуры, как обычная кнопка.
+      const target = event.target;
+      if (target && typeof target.closest === 'function' && target.closest('[data-bug-shot-open]') &&
+          (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        openShotView();
+      }
     });
     // Esc закрывает окно, но следующий показ должен получить новый номер жалобы.
-    dialog.addEventListener('close', () => { reportId = ''; endDrag(); });
+    dialog.addEventListener('close', () => { reportId = ''; endDrag(); closeShotView(); });
     document.body.append(dialog);
     return dialog;
   }

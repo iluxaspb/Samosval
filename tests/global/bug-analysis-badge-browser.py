@@ -201,6 +201,42 @@ def main():
         assert 'разбор идёт' in running_badge.inner_text(), 'метка идущего разбора: ' + running_badge.inner_text()
         assert plain.locator('.bug-admin-analysis').count() == 0, 'метка появилась без разбора'
 
+        # 1а. Жалоба №71: анимация показывает последнюю стадию и только её.
+        anim = page.evaluate("""() => {
+            const pick = (card) => {
+              const badge = card.querySelector('.bug-admin-analysis');
+              const status = card.querySelector('.bug-admin-status');
+              return {
+                badge: badge ? badge.className : '',
+                status: status ? status.className : '',
+                badgeAfter: badge ? getComputedStyle(badge, '::after').animationName : '',
+                badgeBefore: badge ? getComputedStyle(badge, '::before').animationName : '',
+                statusBefore: status ? getComputedStyle(status, '::before').animationName : ''
+              };
+            };
+            const cards = [...document.querySelectorAll('.bug-admin-item')];
+            return {
+              ready: pick(cards.find(el => el.textContent.includes('миниатюра скриншота'))),
+              running: pick(cards.find(el => el.textContent.includes('теряет фокус'))),
+              plain: pick(cards.find(el => el.textContent.includes('ещё не разбирали')))
+            };
+        }""")
+        assert 'bug-status-spin' in anim['running']['badgeAfter'], \
+            'у идущего разбора метка не крутится: ' + json.dumps(anim['running'], ensure_ascii=False)
+        assert 'bug-status-pulse' in anim['ready']['badgeBefore'], \
+            'у готового разбора метка не дышит: ' + json.dumps(anim['ready'], ensure_ascii=False)
+        assert 'is-settled' in anim['running']['status'], \
+            '«проверена» дышит, пока идёт разбор: ' + json.dumps(anim['running'], ensure_ascii=False)
+        assert 'is-settled' in anim['ready']['status'], \
+            '«проверена» дышит, когда разбор готов: ' + json.dumps(anim['ready'], ensure_ascii=False)
+        assert anim['running']['statusBefore'] == 'none' and anim['ready']['statusBefore'] == 'none', \
+            'погашенный статус всё ещё пульсирует: ' + json.dumps(anim, ensure_ascii=False)
+        assert 'is-settled' not in anim['plain']['status'], \
+            'у жалобы без разбора статус погашен: ' + json.dumps(anim['plain'], ensure_ascii=False)
+        assert 'bug-status-pulse' in anim['plain']['statusBefore'], \
+            'у жалобы без разбора статус не дышит: ' + json.dumps(anim['plain'], ensure_ascii=False)
+        print('OK   №71: идёт разбор — крутится метка, готов — дышит метка, «проверена» молчит')
+
         # 1б. Строка «Разбор в фоне» в блоке запуска: видно, что причины уже
         #     ищутся, ещё до нажатия «Запустить работу».
         analysis_row = page.locator('.bug-pack__analysis')

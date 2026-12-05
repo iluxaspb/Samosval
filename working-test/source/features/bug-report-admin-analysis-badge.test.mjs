@@ -114,3 +114,42 @@ test('стили: метка, блок разбора и строка «Разб
   assert.match(css, /\.bug-admin-analysis-block\s*\{[^}]*border-left/);
   assert.match(css, /\.bug-pack__analysis\s*\{[^}]*font-size/);
 });
+
+// Жалоба №71 (05.12.2026): «когда статус "Проверено", он дышит, а когда
+// "Разбор готов" — ничего не происходит». Анимация должна показывать последнюю
+// стадию: пока идёт разбор — крутится метка разбора, статус молчит; когда
+// разбор готов — дышит метка разбора, статус молчит; разбора нет — дышит статус.
+test('анимация стадий: последняя стадия одна, остальные молчат', () => {
+  assert.equal(admin.displayStage(report(68, { analysis_state: 'running' })), 'analysis',
+    'идёт разбор — активна стадия разбора');
+  assert.equal(admin.displayStage(report(68, { analysis_state: 'ready' })), 'analysis-ready',
+    'разбор готов — активна стадия «разбор готов»');
+  assert.equal(admin.displayStage(report(68, { analysis_state: null })), 'checked',
+    'разбора нет — активен статус жалобы');
+  assert.equal(admin.displayStage(report(68, { analysis_state: 'failed' })), 'checked',
+    'разбор не удался — активен статус жалобы');
+  assert.equal(admin.displayStage(report(68, { status: 'working', analysis_state: 'running' })), 'working',
+    'в работе статус важнее разбора');
+  assert.equal(admin.displayStage(report(68, { status: 'released', analysis_state: 'ready' })), 'released');
+});
+
+test('анимация стадий: при разборе «проверена» не дышит', () => {
+  const running = admin.itemHtml(report(68, { analysis_state: 'running' }), false);
+  assert.match(running, /bug-admin-status is-checked is-settled/, 'статус помечен как не последний');
+  const ready = admin.itemHtml(report(68, { analysis_state: 'ready', analysis }), false);
+  assert.match(ready, /bug-admin-status is-checked is-settled/, 'готовый разбор тоже перекрывает статус');
+  const plain = admin.itemHtml(report(68, { analysis_state: null }), false);
+  assert.match(plain, /bug-admin-status is-checked"/, 'без разбора статус остаётся последним');
+  assert.doesNotMatch(plain, /is-settled/, 'без разбора гасить нечего');
+});
+
+test('анимация стадий: стили вращения и дыхания у метки разбора', () => {
+  assert.match(css, /\.bug-admin-status\.is-settled::before\s*\{[^}]*animation:\s*none/,
+    'погашенная стадия не пульсирует');
+  assert.match(css, /\.bug-admin-analysis\.is-running::after\s*\{[^}]*bug-status-spin/,
+    'идёт разбор — метка крутится');
+  assert.match(css, /\.bug-admin-analysis\.is-ready::before\s*\{[^}]*bug-status-pulse/,
+    'разбор готов — метка дышит');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.bug-admin-analysis\.is-running::after[\s\S]*animation:\s*none/,
+    '«уменьшить движение» выключает и анимацию метки разбора');
+});

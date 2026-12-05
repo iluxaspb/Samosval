@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.77'
+REQUIRED_VERSION = '1.17.78'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -641,6 +641,10 @@ ALLOWED_NEW_FILES = {
     # разбор шёл, но в свёрнутой карточке было видно только «проверена».
     # Браузерная проверка метки разбора в списке и причины в раскрытой карточке.
     'tests/global/bug-analysis-badge-browser.py',
+    # 1.17.78 (жалоба №69, 05.12.2026): «поле ввода постоянно теряет фокус» —
+    # список перерисовывается каждые 5 секунд. Браузерная проверка собранной
+    # страницы 393×852: текст, фокус и курсор переживают два тика опроса.
+    'tests/global/bug-admin-editor-focus-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

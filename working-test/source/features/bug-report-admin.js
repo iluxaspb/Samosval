@@ -116,7 +116,11 @@
   // иначе на телефоне откроется несколько списков сразу.
   let batchAddFor = '';
   // Открытая форма действия: зачесть / не баг / дубль / ценность.
-  let editor = { reportId: '', kind: '', value: 3 };
+  // Жалоба №69 (05.12.2026): «поле ввода постоянно теряет фокус» — список
+  // перерисовывается опросом раз в 5 секунд, и введённый текст пропадал.
+  // Теперь черновик полей живёт в состоянии и переживает перерисовку.
+  let editor = { reportId: '', kind: '', value: 3, note: '', duplicateOf: '' };
+  function emptyEditor() { return { reportId: '', kind: '', value: 3, note: '', duplicateOf: '' }; }
   // Массовые решения (Task 7). Выбор живёт только в текущем экране сводки и
   // очищается от успешных после ответа сервера. `gate` не даёт двойному
   // нажатию создать второй operationId и второй запрос.
@@ -1999,26 +2003,26 @@
       runLabel = 'Сохранить оценку';
     } else if (kind === 'rework') {
       runLabel = 'Вернуть в работу';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Что доработать (уйдёт в ту же сессию)" maxlength="1000">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" value="' + esc(editor.note) + '" placeholder="Что доработать (уйдёт в ту же сессию)" maxlength="1000">';
     } else if (kind === 'done') {
       runLabel = '✓ Сделано';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Комментарий (необязательно)" maxlength="1000">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" value="' + esc(editor.note) + '" placeholder="Комментарий (необязательно)" maxlength="1000">';
     } else if (kind === 'comment') {
       // Комментарий владельца (решение владельца 02.12.2026): служба заново
       // разбирает жалобу с его учётом, поэтому поле обязательное.
       runLabel = 'Сохранить';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Что изменить или добавить (служба перечитает жалобу)" maxlength="1000">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" value="' + esc(editor.note) + '" placeholder="Что изменить или добавить (служба перечитает жалобу)" maxlength="1000">';
     } else if (kind === 'reject') {
       runLabel = 'Отклонить';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему не будем делать (обязательно)" maxlength="1000">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" value="' + esc(editor.note) + '" placeholder="Почему не будем делать (обязательно)" maxlength="1000">';
     } else if (kind === 'cancel') {
       // Отмена жалобы (решение владельца 02.12.2026): причина необязательна —
       // жалоба просто уходит в архив, а работа по ней останавливается.
       runLabel = '✕ Отменить жалобу';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" placeholder="Почему отменяем (необязательно)" maxlength="1000">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="note" value="' + esc(editor.note) + '" placeholder="Почему отменяем (необязательно)" maxlength="1000">';
     } else if (kind === 'duplicate') {
       runLabel = 'Дубль';
-      fieldHtml = '<input type="text" class="form-control" data-bug-field="duplicateOf" placeholder="Номер жалобы-дубля, например 12" maxlength="80">';
+      fieldHtml = '<input type="text" class="form-control" data-bug-field="duplicateOf" value="' + esc(editor.duplicateOf) + '" placeholder="Номер жалобы-дубля, например 12" maxlength="80">';
     }
     // Что именно произойдёт — прямо над кнопкой: закрытие уводит жалобу из
     // списка в архив на 7 дней, и это должно быть понятно до нажатия.
@@ -2152,6 +2156,20 @@
 
   // Название статуса в шапке карточки. «Выпущена» — только когда публикация
   // действительно прошла: иначе шапка врала бы так же, как раньше кнопка.
+  // Последняя стадия карточки (жалоба №71, 05.12.2026). Владелец: «когда статус
+  // "Проверено" — он дышит, а когда "Разбор готов" — ничего не происходит».
+  // Анимация должна показывать именно последнюю стадию, и она должна быть одна:
+  // пока идёт разбор — крутится метка разбора, а статус молчит; разбор готов —
+  // дышит метка разбора; разбора нет или он не удался — дышит статус, как раньше.
+  function displayStage(report) {
+    const status = String(report && report.status || 'new');
+    if (status !== 'checked') return status;
+    const analysis = String(report && report.analysis_state || '');
+    if (analysis === 'running') return 'analysis';
+    if (analysis === 'ready') return 'analysis-ready';
+    return 'checked';
+  }
+
   // Предварительный разбор виден в свёрнутом списке (05.12.2026). Владелец
   // включил автоматический разбор, разбор прошёл, но карточка по-прежнему
   // показывала только «проверена»: состояние разбора читалось лишь внутри
@@ -2361,7 +2379,10 @@
     const badges =
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
+      // Жалоба №71: если разбор — последняя стадия, статус «проверена» уже не
+      // последний и не должен дышать (is-settled гасит пульсацию).
+      '<span class="bug-admin-status is-' + esc(status) +
+        (displayStage(report) !== status ? ' is-settled' : '') + '">' + esc(statusLabel(report)) + '</span>' +
       analysisBadgeHtml(report);
     const selectHtml = selectable === true && id
       ? '<label class="bug-dash-select" title="Выбрать жалобу">' +
@@ -2734,7 +2755,7 @@
 
   function openDashboard() {
     view = 'dashboard';
-    editor = { reportId: '', kind: '', value: 3 };
+    editor = emptyEditor();
     paint();
   }
 
@@ -2833,6 +2854,7 @@
     // сейчас» живут в этом же верхнем блоке.
     const info = activeInfo(data.stats, data.counts);
     const packBlock = packHtml({ live: data.events, allDone: info.allDone, analysis: analysisCounts(data.reports) });
+    const focus = captureEditorFocus();
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       (packBlock || serviceHtml(service, { admin: isAdmin() })) +
@@ -2850,6 +2872,7 @@
       }) + '</div>';
     markLiveMarquee(host);
     bind(host);
+    restoreEditorFocus(focus);
   }
 
   // Бегущая строка «Хода работы» (жалоба №38): включаем прокрутку только когда
@@ -2871,6 +2894,35 @@
     } catch (error) { /* прокрутка не критична */ }
   }
 
+  // Жалоба №69 (05.12.2026): «поле ввода постоянно теряет фокус». Список
+  // перерисовывается опросом раз в 5 секунд, поле создаётся заново и теряет
+  // курсор. Запоминаем, где стоял курсор, и после перерисовки возвращаем его.
+  function captureEditorFocus() {
+    const active = document.activeElement;
+    if (!active || typeof active.closest !== 'function') return null;
+    const field = active.closest('[data-bug-field]');
+    if (!field) return null;
+    return {
+      name: field.getAttribute('data-bug-field'),
+      start: typeof field.selectionStart === 'number' ? field.selectionStart : null,
+      end: typeof field.selectionEnd === 'number' ? field.selectionEnd : null
+    };
+  }
+
+  function restoreEditorFocus(saved) {
+    if (!saved) return;
+    const host = document.getElementById('bugAdminRoot');
+    const field = host && typeof host.querySelector === 'function'
+      ? host.querySelector('[data-bug-field="' + saved.name + '"]') : null;
+    if (!field) return;
+    try {
+      if (typeof field.focus === 'function') field.focus({ preventScroll: true });
+      if (saved.start !== null && typeof field.setSelectionRange === 'function') {
+        field.setSelectionRange(saved.start, saved.end === null ? saved.start : saved.end);
+      }
+    } catch (error) { /* фокус не критичен */ }
+  }
+
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
@@ -2883,6 +2935,7 @@
     const worker = workerLine(data.worker);
     const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
     const packBlock = packHtml();
+    const focus = captureEditorFocus();
     host.innerHTML = '<div class="bug-admin">' +
       '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
@@ -2895,6 +2948,7 @@
       statsHtml(data.stats) +
       '</div>';
     bind(host);
+    restoreEditorFocus(focus);
   }
 
   function paintFailure(error) {
@@ -3110,9 +3164,12 @@
 
   function fieldValue(name) {
     const host = document.getElementById('bugAdminRoot');
-    if (!host || typeof host.querySelector !== 'function') return '';
-    const node = host.querySelector('[data-bug-field="' + name + '"]');
-    return node && typeof node.value === 'string' ? node.value.trim() : '';
+    const node = host && typeof host.querySelector === 'function'
+      ? host.querySelector('[data-bug-field="' + name + '"]') : null;
+    // Жалоба №69: если поле перерисовалось прямо перед нажатием, берём
+    // сохранённый черновик — текст не должен пропадать.
+    if (node && typeof node.value === 'string') return node.value.trim();
+    return String(editor[name] || '').trim();
   }
 
   async function runEditor(kind, id) {
@@ -3167,7 +3224,7 @@
   async function operation(type, payload, okText) {
     try {
       await api('POST', '/api/v1/bugs/operations', Object.assign({ id: newOperationId(), type: type }, payload));
-      editor = { reportId: '', kind: '', value: 3 };
+      editor = emptyEditor();
       // Форма «срочной» закрывается: после действия лента перерисуется.
       batchAddFor = '';
       toast(okText || 'Жалоба обновлена');
@@ -3285,13 +3342,13 @@
     if (!id) return;
     if (['analyze', 'launch', 'release', 'restore', 'split', 'quarantineRestore'].includes(kind)) { void runAction(kind, id); return; }
     if (editor.reportId === id && editor.kind === kind) {
-      editor = { reportId: '', kind: '', value: 3 };
+      editor = emptyEditor();
       paint();
       return;
     }
     const report = reportById(id);
     const current = Number(report && report.value_score);
-    editor = { reportId: id, kind: kind, value: Number.isFinite(current) && current >= 0 ? current : 3 };
+    editor = Object.assign(emptyEditor(), { reportId: id, kind: kind, value: Number.isFinite(current) && current >= 0 ? current : 3 });
     paint();
   }
 
@@ -3406,7 +3463,7 @@
       if (valueButton) { editor.value = Number(valueButton.dataset.bugValue) || 0; paint(); return; }
       const run = target.closest('[data-bug-run]');
       if (run) { void runEditor(run.dataset.bugRun, run.dataset.bugId); return; }
-      if (target.closest('[data-bug-edit-cancel]')) { editor = { reportId: '', kind: '', value: 3 }; paint(); return; }
+      if (target.closest('[data-bug-edit-cancel]')) { editor = emptyEditor(); paint(); return; }
       const action = target.closest('[data-bug-action]');
       if (action) { onAction(action.dataset.bugAction, action.dataset.bugId); return; }
     };
@@ -3456,11 +3513,19 @@
     };
     // Причина отказа: держим введённый текст в состоянии, чтобы перерисовка
     // (опрос раз в 5 секунд) не стёрла его и не сбросила ошибку.
+    // Жалоба №69: то же самое для полей открытой формы действия — иначе
+    // человек не мог дописать комментарий, его выбрасывало из поля.
     host.oninput = event => {
       const target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
       const field = target.closest('[data-bug-bulk-reason]');
       if (field) { bulk.reason = field.value; if (bulk.reasonError) bulk.reasonError = ''; }
+      const editorField = target.closest('[data-bug-field]');
+      if (editorField) {
+        const name = editorField.getAttribute('data-bug-field');
+        if (name === 'note') editor.note = editorField.value;
+        else if (name === 'duplicateOf') editor.duplicateOf = editorField.value;
+      }
     };
   }
 
@@ -3632,6 +3697,9 @@
     // Метка предварительного разбора в свёрнутой карточке (05.12.2026):
     // владелец видит «разбор идёт / готов / не удался», не раскрывая карточку.
     analysisBadgeHtml: analysisBadgeHtml,
+    // Жалоба №71: какая стадия карточки последняя — по ней и только по ней
+    // работает анимация (разбор идёт → крутится метка, готов → дышит метка).
+    displayStage: displayStage,
     // Подробности разбора в раскрытой карточке и счётчики для верхнего блока.
     analysisHtml: analysisHtml,
     analysisCounts: analysisCounts,

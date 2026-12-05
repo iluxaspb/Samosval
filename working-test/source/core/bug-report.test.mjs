@@ -1403,3 +1403,47 @@ test('№60: в сводке жалоб один рейтинг, без повт
   assert.match(ratings[0], /Кто нашёл/, 'рейтинг авторов остался');
   assert.doesNotMatch(ratings[0], /fixers/, 'второй рейтинг убран');
 });
+
+// ---------- жалоба №68: снимок открывается на весь экран ----------
+
+// Владелец: «при нажатии на сделанный скриншот или выбор, обведённый с помощью
+// карандашика, должен открываться полноэкранный предпросмотр». Раньше миниатюра
+// была просто картинкой без обработчика: клик всплывал до окна и ничего не
+// находил. Проверяем разметку, ветку обработчика, слой просмотра и стили.
+test('№68: миниатюра снимка — кнопка, по нажатию открывается просмотр', () => {
+  const dialog = /const DIALOG_HTML = \[([\s\S]*?)\]\.join/.exec(reportSource)[1];
+  const image = /<img[^>]*data-bug-shot-img[^>]*>/.exec(dialog);
+  assert.ok(image, 'миниатюра снимка найдена');
+  assert.match(image[0], /data-bug-shot-open/, 'у миниатюры есть признак «открыть просмотр»');
+  assert.match(image[0], /role="button"/, 'миниатюра читается как кнопка');
+  assert.match(image[0], /tabindex="0"/, 'до миниатюры можно дойти клавиатурой');
+  assert.match(image[0], /aria-label="[^"]*снимок[^"]*"/i, 'у миниатюры понятное имя');
+  // Ветка обработчика стоит после «убрать», иначе клик по × открывал бы просмотр.
+  const click = /dialog\.addEventListener\('click'[\s\S]*?\n    \}\);/.exec(reportSource);
+  assert.ok(click, 'обработчик нажатий окна найден');
+  const removeAt = click[0].indexOf('[data-bug-shot-remove]');
+  const openAt = click[0].indexOf('[data-bug-shot-open]');
+  assert.ok(openAt > 0, 'ветка открытия просмотра есть');
+  assert.ok(openAt > removeAt, 'сначала «убрать», потом просмотр — × не открывает слой');
+});
+
+test('№68: слой просмотра выше окна жалобы и закрывается всеми способами', () => {
+  const rule = /\.bug-report-shot-view\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, 'стиль слоя просмотра есть');
+  assert.match(rule[1], /position:\s*fixed/, 'слой накрывает экран');
+  assert.match(rule[1], /inset:\s*0/, 'слой во весь экран');
+  const z = /z-index:\s*(\d+)/.exec(rule[1]);
+  assert.ok(z && Number(z[1]) > 10070, 'слой выше окна жалобы (10070): ' + (z && z[1]));
+  assert.match(css, /\.bug-report-shot-view__image\s*\{[^}]*object-fit:\s*contain/,
+    'снимок целиком, без обрезки');
+  // Просмотр закрывается по кнопке, фону, Esc и при сбросе снимка.
+  const open = /function openShotView\(\)[\s\S]*?\n  \}/.exec(reportSource);
+  assert.ok(open, 'функция открытия просмотра найдена');
+  assert.match(open[0], /shot/, 'просмотр показывает текущий снимок');
+  const clear = /function clearShot\(\)[\s\S]*?\n  \}/.exec(reportSource);
+  assert.ok(clear, 'сброс снимка найден');
+  assert.match(clear[0], /closeShotView/, 'сброс снимка закрывает просмотр');
+  assert.match(reportSource, /function closeShotView\(\)/, 'есть функция закрытия слоя');
+  assert.match(reportSource, /event\.key === 'Escape'/, 'Esc закрывает слой');
+  assert.match(reportSource, /className = 'bug-report-shot-view'/, 'слой создаётся в body');
+});

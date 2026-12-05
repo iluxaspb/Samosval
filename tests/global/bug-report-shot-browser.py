@@ -269,6 +269,25 @@ def main():
         assert marked['len'] <= 18 * 1024, 'картинка больше лимита: %d' % marked['len']
         print('OK   «Готово»: предпросмотр обведённого снимка (%d символов)' % marked['len'])
 
+        # 3.1. Жалоба №68: обведённый снимок тоже открывается на весь экран.
+        page.click('[data-bug-shot-img]')
+        page.wait_for_selector('.bug-report-shot-view', timeout=3000)
+        full = page.evaluate("""() => {
+          const img = document.querySelector('.bug-report-shot-view__image');
+          const thumb = document.querySelector('[data-bug-shot-img]');
+          return {same: Boolean(img) && Boolean(thumb) && img.src === thumb.src,
+                  len: img ? img.src.length : 0,
+                  width: img ? img.getBoundingClientRect().width : 0,
+                  viewport: innerWidth};
+        }""")
+        assert full['same'] and full['len'] > 1000, 'просмотр обведённого снимка: %s' % full
+        assert full['width'] > 100, 'снимок в просмотре слишком маленький: %s' % full
+        page.screenshot(path=str(EVIDENCE / 'shot-view-marked.png'))
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(200)
+        assert page.locator('.bug-report-shot-view').count() == 0, 'Esc не закрыл просмотр снимка'
+        print('OK   №68: обведённый снимок открывается на весь экран, Esc закрывает')
+
         # 4. Прокрученная страница: в снимок попадает видимый кусок.
         page.evaluate(TALL)
         page.evaluate("() => scrollTo(0, 300)")

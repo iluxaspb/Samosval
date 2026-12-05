@@ -328,6 +328,23 @@ def main():
         page.screenshot(path=str(SHOTS / 'bug-report-shot.png'))
         print(f'OK   скриншот жалобы на экране с color-mix: {len(shot_src)} символов, предпросмотр виден')
 
+        # 1.0.1. Жалоба №68: нажатие на миниатюру открывает снимок на весь экран.
+        page.click('[data-bug-shot-img]')
+        page.wait_for_selector('.bug-report-shot-view', timeout=3000)
+        view = page.evaluate("""() => {
+          const img = document.querySelector('.bug-report-shot-view__image');
+          const thumb = document.querySelector('[data-bug-shot-img]');
+          return {shown: Boolean(img), same: Boolean(img) && Boolean(thumb) && img.src === thumb.src,
+                  len: img ? img.src.length : 0};
+        }""")
+        assert view['shown'] and view['same'] and view['len'] > 1000, \
+            'просмотр показывает не тот снимок: %s' % view
+        page.screenshot(path=str(SHOTS / 'bug-report-shot-full.png'))
+        page.click('.bug-report-shot-view__close')
+        page.wait_for_timeout(200)
+        assert page.locator('.bug-report-shot-view').count() == 0, 'просмотр не закрылся крестиком'
+        print('OK   №68: миниатюра открывает снимок на весь экран и закрывается')
+
         # 1.1. Окно двигается за заголовок — чтобы, пока говоришь, видеть экран.
         # Тянем за заголовок: справа в шапке теперь значки, и нажатие на них
         # не должно двигать окно (жалоба №57).

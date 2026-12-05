@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const style = readFileSync(join(here, '..', 'styles', 'style-04.css'), 'utf8');
+const bugReportCss = readFileSync(join(here, '..', 'styles', 'bug-report.css'), 'utf8');
 const coins = readFileSync(join(here, '..', 'styles', 'game-coins-style.css'), 'utf8');
 const confirm = readFileSync(join(here, '..', 'features', 'pretty-confirm.js'), 'utf8');
 const release = readFileSync(join(here, '..', 'features', 'release-history.js'), 'utf8');
@@ -99,6 +100,24 @@ test('история версий — то же окно: карточка, ша
   assert.match(dialog, /overflow:\s*hidden/, 'содержимое не вылезает за окно');
   assert.match(rule(style, 'dialog.release-dialog::backdrop'), /background:\s*transparent/, 'подложка истории версий прозрачная');
   assert.equal(num(rule(style, '.release-heading button'), 'width'), 40, 'крестик истории версий 40 px');
+});
+
+// Жалоба №70 (05.12.2026): «модальное окно открывается сверху и слева, должно
+// открываться посередине». Причина — общий сброс `* { margin: 0 }` перебивал
+// браузерное `dialog { margin: auto }`, и окна вставали в левый верхний угол.
+test('модальные окна центрируются, а не встают в левый верхний угол', () => {
+  const reset = topRules(style).find(item => item.head.trim() === '*');
+  assert.ok(reset, 'общий сброс * на месте');
+  assert.match(reset.body, /margin:\s*0/, 'сброс по-прежнему обнуляет поля');
+  // Центрирование возвращается правилом для dialog уже после сброса.
+  const centered = topRules(style).filter(item =>
+    item.head.split(',').map(part => part.trim()).includes('dialog'));
+  assert.ok(centered.find(item => /margin:\s*auto/.test(item.body)),
+    'есть правило dialog { margin: auto } — окно по центру экрана');
+  // Окно жалобы — не модальное: это плавающая карточка со своим краем, и её
+  // собственный margin: 0 общее правило не ломает.
+  assert.match(rule(bugReportCss, '.bug-report-dialog'), /margin:\s*0/,
+    'окно жалобы остаётся плавающей карточкой в своём углу');
 });
 
 test('телефон водителя и «Куда идёт материал» — то же окно', () => {

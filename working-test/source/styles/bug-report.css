@@ -184,6 +184,8 @@ body.tabel-open .bug-report-fab {
   object-fit: cover;
   border-radius: 6px;
   border: 1px solid var(--border);
+  /* Жалоба №68: снимок можно открыть на весь экран — курсор об этом говорит. */
+  cursor: zoom-in;
 }
 .bug-report-shot-note { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); }
 .bug-report-shot-remove {
@@ -195,6 +197,43 @@ body.tabel-open .bug-report-fab {
   background: var(--card);
   color: var(--text);
   font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+/* Полноэкранный просмотр снимка (жалоба №68, 05.12.2026): владелец нажимает
+   на миниатюру и разглядывает снимок целиком. Слой выше окна жалобы (10070) и
+   слоя разметки (10080), но ниже панели ошибки (10100). */
+.bug-report-shot-view {
+  position: fixed;
+  inset: 0;
+  z-index: 10090;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: rgba(2, 6, 23, 0.94);
+}
+.bug-report-shot-view__image {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #000;
+}
+.bug-report-shot-view__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
 }
@@ -487,6 +526,40 @@ body.tabel-open .bug-report-fab {
 .bug-admin-analysis.is-running { color: var(--primary); }
 .bug-admin-analysis.is-ready { color: var(--success); }
 .bug-admin-analysis.is-failed { color: var(--danger); }
+/* Жалоба №71 (05.12.2026): анимация показывает последнюю стадию. Пока идёт
+   разбор — метка разбора крутится (та же обводка прогресса, что у «в работе»),
+   статус «проверена» молчит. Разбор готов — метка дышит, статус молчит.
+   Разбора нет — дышит статус, как раньше (правила ниже). */
+.bug-admin-analysis.is-running,
+.bug-admin-analysis.is-ready {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+.bug-admin-analysis.is-running::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  pointer-events: none;
+  background: conic-gradient(from var(--bug-status-angle, 0deg),
+    transparent 0deg 240deg, currentColor 320deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: bug-status-spin 1.4s linear infinite;
+}
+.bug-admin-analysis.is-ready::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid currentColor;
+  pointer-events: none;
+  animation: bug-status-pulse 1.6s ease-in-out infinite;
+}
 /* Подробности разбора в раскрытой карточке (05.12.2026): отдельный блок,
    чтобы причина, план и файлы читались вместе и не терялись в общем тексте. */
 .bug-admin-analysis-block {
@@ -568,6 +641,10 @@ body.tabel-open .bug-report-fab {
   0%, 100% { opacity: 0.18; transform: scale(1); }
   50% { opacity: 0.75; transform: scale(1.06); }
 }
+/* Жалоба №71: статус, который уже не последняя стадия (идёт разбор или он
+   готов), не дышит — иначе на карточке две анимации сразу и непонятно, где
+   сейчас работа. */
+.bug-admin-status.is-settled::before { animation: none; opacity: 0; }
 /* «Уменьшить движение»: обводка остаётся видимой, но не вращается и не
    пульсирует — ровное кольцо. */
 @media (prefers-reduced-motion: reduce) {
@@ -579,6 +656,8 @@ body.tabel-open .bug-report-fab {
   .bug-admin-status.is-checked::before,
   .bug-admin-status.is-ready::before,
   .bug-admin-status.is-released::before { animation: none; opacity: 0.5; }
+  .bug-admin-analysis.is-running::after,
+  .bug-admin-analysis.is-ready::before { animation: none; opacity: 0.5; }
 }
 .bug-admin-status.is-archived { color: var(--muted); }
 .bug-admin-status.is-fixed { color: var(--muted); }
