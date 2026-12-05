@@ -815,6 +815,21 @@
     const canStart = ready > 0 && !busy && !running && s.paused !== true;
     const canQueue = running && !next && ready > 0 && s.pending !== true && s.paused !== true;
     const status = packStatusText(s);
+    // Разбор в фоне (05.12.2026): пока жалобы ждут запуска, их причины уже
+    // ищутся. Без этой строки владелец видит только «Готовы к работе» и не
+    // понимает, что разбор уже идёт и запуск будет быстрее.
+    const analysisInfo = opts.analysis && typeof opts.analysis === 'object' ? opts.analysis : null;
+    const analysisRow = analysisInfo && (analysisInfo.running || analysisInfo.ready)
+      ? '<div class="bug-pack__analysis" data-bug-pack-analysis>' +
+        (analysisInfo.running
+          ? '<span class="is-running">Разбор в фоне: идёт ' + analysisInfo.running + ' ' + reportsWord(analysisInfo.running) + '</span>'
+          : '') +
+        (analysisInfo.running && analysisInfo.ready ? ' · ' : '') +
+        (analysisInfo.ready
+          ? '<span class="is-ready">разбор готов ' + analysisInfo.ready + ' ' + reportsWord(analysisInfo.ready) + '</span>'
+          : '') +
+        '</div>'
+      : '';
     // Жалоба №29: «Остановить» и «Ход работы» стоят в одном ряду с запуском.
     // Состояние службы — строкой выше, чтобы владелец видел, что именно
     // переключает квадратик.
@@ -845,6 +860,7 @@
       (status ? '<span class="bug-pack__state" data-bug-pack-state>' + esc(status) + '</span>' : '') +
       '</div>' +
       serviceRow +
+      analysisRow +
       // Жалоба №38 (04.12.2026): «Ход работы сейчас» — тоже в верхнем блоке,
       // одной строкой. Длинный текст уезжает бегущей строкой, высота блока
       // остаётся прежней.
@@ -1943,13 +1959,8 @@
   function decisionHtml(report) {
     const decision = report.decision && typeof report.decision === 'object' ? report.decision : null;
     const rows = [];
-    // Предварительный разбор (05.12.2026): пока жалоба ждёт запуска, причина
-    // ищется в фоне. Владелец видит, что разбор идёт или уже найден, — не
-    // приходится гадать, почему жалоба ещё не в работе.
-    const analysis = report.analysis && typeof report.analysis === 'object' ? report.analysis : null;
-    if (report.analysis_state === 'running') rows.push('Разбор причины: идёт в фоне');
-    else if (report.analysis_state === 'ready' && analysis && analysis.cause) rows.push('Разбор причины: ' + analysis.cause);
-    else if (report.analysis_state === 'failed') rows.push('Разбор причины: не удался, ждёт запуска как обычно');
+    // Разбор причины показывается отдельным блоком (analysisHtml): владелец
+    // видит состояние, причину, план и файлы, а не одну строку.
     if (report.work_state === 'running') rows.push('Идёт работа в OpenCode' + (report.work_note ? ' · ' + report.work_note : ''));
     else if (report.work_state === 'failed') rows.push('Работа остановилась: ' + (report.work_note || 'причина неизвестна'));
     if (decision && decision.type) {
@@ -2141,6 +2152,75 @@
 
   // Название статуса в шапке карточки. «Выпущена» — только когда публикация
   // действительно прошла: иначе шапка врала бы так же, как раньше кнопка.
+  // Предварительный разбор виден в свёрнутом списке (05.12.2026). Владелец
+  // включил автоматический разбор, разбор прошёл, но карточка по-прежнему
+  // показывала только «проверена»: состояние разбора читалось лишь внутри
+  // раскрытой карточки, и казалось, что разбор не включается. Отдельная метка
+  // рядом со статусом отвечает на вопрос «разбор был или нет» без раскрытия.
+  function analysisBadgeHtml(report) {
+    const state = String(report && report.analysis_state || '');
+    if (state === 'running') {
+      // Сколько уже идёт: полный разбор субагентом занимает минуты, и без
+      // времени непонятно, работает он или повис.
+      const since = timeOf(report.analysis_started_at);
+      const minutes = since ? Math.max(0, Math.floor((Date.now() - since) / 60000)) : 0;
+      return '<span class="bug-admin-analysis is-running">разбор идёт' +
+        (minutes >= 1 ? ' · ' + minutes + ' мин' : '') + '</span>';
+    }
+    if (state === 'ready') {
+      const at = timeOf(report.analysis_at);
+      return '<span class="bug-admin-analysis is-ready">разбор готов' +
+        (at ? ' · ' + hhmm(at) : '') + '</span>';
+    }
+    if (state === 'failed') return '<span class="bug-admin-analysis is-failed">разбор не удался</span>';
+    return '';
+  }
+
+  // Сколько жалоб сейчас в фоновом разборе и сколько уже разобрано (05.12.2026).
+  // Считаем только проверенные жалобы: остальные ещё не дошли до разбора.
+  function analysisCounts(reports) {
+    const list = Array.isArray(reports) ? reports : [];
+    let running = 0;
+    let ready = 0;
+    for (const report of list) {
+      if (!report || String(report.status || '') !== 'checked') continue;
+      if (report.analysis_state === 'running') running += 1;
+      else if (report.analysis_state === 'ready') ready += 1;
+    }
+    return { running, ready };
+  }
+
+  // Подробности разбора в раскрытой карточке (05.12.2026). Владелец просил
+  // понятные уведомления: видно не только «причина найдена», но и что именно
+  // нашли, что собираются править, в каких файлах и насколько уверены.
+  function analysisHtml(report) {
+    const state = String(report && report.analysis_state || '');
+    if (!state) return '';
+    const analysis = report.analysis && typeof report.analysis === 'object' ? report.analysis : null;
+    const started = timeOf(report.analysis_started_at);
+    const done = timeOf(report.analysis_at);
+    const head = state === 'running'
+      ? 'Разбор причины: идёт в фоне' + (started ? ' с ' + hhmm(started) : '') +
+        ' — полный разбор кода субагентом, обычно 2–5 минут'
+      : state === 'ready'
+        ? 'Разбор причины: готов' + (done ? ' · ' + dateTime(done) : '') +
+          ' — причина уже найдена, при запуске сразу начнётся правка'
+        : 'Разбор причины: не удался' + (done ? ' · ' + dateTime(done) : '') +
+          ' — при запуске причину будет искать обычный разбор пачки';
+    const rows = [head];
+    if (analysis && analysis.cause) rows.push('Что нашли: ' + analysis.cause);
+    if (analysis && analysis.plan) rows.push('План правки: ' + analysis.plan);
+    if (analysis && Array.isArray(analysis.files) && analysis.files.length) {
+      rows.push('Файлы: ' + analysis.files.join(', '));
+    }
+    if (analysis && analysis.confidence) {
+      const label = { high: 'высокая', medium: 'средняя', low: 'низкая' }[analysis.confidence] || analysis.confidence;
+      rows.push('Уверенность разбора: ' + label);
+    }
+    return '<div class="bug-admin-meta bug-admin-analysis-block is-' + esc(state) + '">' +
+      esc(rows.join('\n')) + '</div>';
+  }
+
   function statusLabel(report) {
     const status = String(report.status || 'new');
     const published = publishedInfo(report);
@@ -2281,7 +2361,8 @@
     const badges =
       (CATEGORY_LABELS[report.category] ? '<span class="bug-admin-category is-' + esc(report.category) + '">' +
         esc(CATEGORY_LABELS[report.category]) + '</span>' : '') +
-      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>';
+      '<span class="bug-admin-status is-' + esc(status) + '">' + esc(statusLabel(report)) + '</span>' +
+      analysisBadgeHtml(report);
     const selectHtml = selectable === true && id
       ? '<label class="bug-dash-select" title="Выбрать жалобу">' +
         '<input type="checkbox" data-bug-select="' + esc(id) + '"' + (selected.has(id) ? ' checked' : '') +
@@ -2309,9 +2390,9 @@
     // текст. Шаги, выпуск и решение — ниже: они нужны для разбора, а не для
     // первого взгляда. У группы — общий вердикт, затем тексты участников.
     const main = group
-      ? groupVerdictHtml(group) + memberVerdictsHtml(group) + groupMembersHtml(group) +
+      ? groupVerdictHtml(group) + analysisHtml(report) + memberVerdictsHtml(group) + groupMembersHtml(group) +
         workStepsHtml(report) + publishHtml(report) + candidateHtml(report) + decisionHtml(report)
-      : ownerQuestionHtml(report) + verdictHtml(report) +
+      : ownerQuestionHtml(report) + verdictHtml(report) + analysisHtml(report) +
         '<div class="bug-admin-meta">Автор: ' + esc(author) + esc(referrer) + '</div>' +
         '<div class="bug-admin-text">' + esc(message) + '</div>' +
         (report.expected ? '<div class="bug-admin-text"><b>Ожидал:</b> ' + esc(report.expected) + '</div>' : '') +
@@ -2751,7 +2832,7 @@
     // один блок. Жалобы №35 и №38: итог «всё обработано» и строка «Ход работы
     // сейчас» живут в этом же верхнем блоке.
     const info = activeInfo(data.stats, data.counts);
-    const packBlock = packHtml({ live: data.events, allDone: info.allDone });
+    const packBlock = packHtml({ live: data.events, allDone: info.allDone, analysis: analysisCounts(data.reports) });
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
       (packBlock || serviceHtml(service, { admin: isAdmin() })) +
@@ -3548,6 +3629,12 @@
     // первым текстом карточки, крупный итог «всё обработано» и строка
     // последнего события. Проверяются без DOM.
     statusLabel: statusLabel,
+    // Метка предварительного разбора в свёрнутой карточке (05.12.2026):
+    // владелец видит «разбор идёт / готов / не удался», не раскрывая карточку.
+    analysisBadgeHtml: analysisBadgeHtml,
+    // Подробности разбора в раскрытой карточке и счётчики для верхнего блока.
+    analysisHtml: analysisHtml,
+    analysisCounts: analysisCounts,
     statsHtml: statsHtml,
     countsHtml: countsHtml,
     outcomeHtml: outcomeHtml,

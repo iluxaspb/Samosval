@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.76'
+REQUIRED_VERSION = '1.17.77'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -637,6 +637,10 @@ ALLOWED_NEW_FILES = {
     'server/sql/061_bug_preanalysis.sql',
     'tools/bug-analysis.mjs',
     'tools/bug-analysis.test.mjs',
+    # 05.12.2026 (жалоба владельца «не включается автоматический разбор»):
+    # разбор шёл, но в свёрнутой карточке было видно только «проверена».
+    # Браузерная проверка метки разбора в списке и причины в раскрытой карточке.
+    'tests/global/bug-analysis-badge-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

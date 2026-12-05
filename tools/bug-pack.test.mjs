@@ -524,6 +524,34 @@ test('packTask2: у каждой жалобы адрес из карты и па
   assert.match(text, /node tools\/bug-release\.mjs/);
 });
 
+// Ответ на вопрос владельца 05.12.2026: «разбор идёт заранее, а при запуске
+// сразу правки». Если разбор уже готов и код с тех пор не менялся — шаг поиска
+// причин пропускается, пачка начинает с правки.
+test('packTask2: готовый разбор — сразу правки, без повторного поиска', () => {
+  const sha = 'abc123';
+  const text = packTask2([
+    report(7, 'Карточка съезжает', {
+      screen: 'admin',
+      diagnosis: {understanding: {element: 'bug-admin-card'}},
+      analysis: {cause: 'нет обработчика', plan: 'добавить обработчик', sha},
+    }),
+  ], {release: true, cap: 3, map: appMap, sha});
+  assert.match(text, /ПРАВКИ СРАЗУ — №7/);
+  assert.match(text, /разбор кода уже сделан в фоне/i);
+  assert.doesNotMatch(text, /ПОИСК ПРИЧИН — параллельно/, 'готовый разбор не ищем заново');
+});
+
+test('packTask2: разбор устарел — поиск причин остаётся', () => {
+  const text = packTask2([
+    report(7, 'Карточка съезжает', {
+      screen: 'admin',
+      analysis: {cause: 'нет обработчика', plan: 'добавить', sha: 'old111'},
+    }),
+  ], {release: true, cap: 3, map: appMap, sha: 'new222'});
+  assert.match(text, /ПОИСК ПРИЧИН — параллельно/);
+  assert.doesNotMatch(text, /ПРАВКИ СРАЗУ/);
+});
+
 test('packTask2: без галочки выпуска публикация запрещена', () => {
   const text = packTask2([report(7, 'x')], {release: false});
   assert.match(text, /Публикацию в тестовый канал не выполняй/);
@@ -635,6 +663,38 @@ test('разбор: заявка в очереди — новые разборы
   assert.equal(result.state, 'busy');
   assert.equal(calls.some(call => call.sql.includes('FROM bug_reports b')), false,
     'пока заявка ждёт запуска, сессии разбора не поднимаются');
+});
+
+// 05.12.2026: проверка «что было бы» (dry) оставляла жалобу в состоянии
+// «разбор идёт» без сессии — карточка врала, что разбор запущен, и так висело
+// до 20-минутного срока. Сухой прогон обязан быть только чтением.
+test('разбор: сухой прогон ничего не пишет в базу', async () => {
+  const calls = [];
+  const pending = {
+    report_id: 'bug_68', number: 68, category: 'bug', author_name: 'Илья', author_role: 'admin',
+    screen: 'admin', screen_title: 'Админ', message: 'текст', expected: null, notes: [],
+    tech: {}, version: '1.17.76', build: 'b', diagnosis: null,
+    analysis_state: null, analysis: null, analysis_started_at: null, analysis_tries: 0,
+    analysis_session_id: null,
+  };
+  const pool = {
+    async query(sql, params = []) {
+      const text = String(sql);
+      calls.push({sql: text, params});
+      if (text.includes('FROM bug_service_state')) {
+        return {rows: [{paused: false, paused_at: null, paused_by: null, note: null,
+          bug_mode: '2.0', agent_cap: 5, auto_start: 0, auto_analysis: true}]};
+      }
+      if (text.includes('FROM bug_runs')) return {rows: []};
+      if (text.includes('FROM bug_reports b')) return {rows: [pending]};
+      return {rows: [], rowCount: 0};
+    },
+  };
+  const result = await runAnalysisPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'worked');
+  assert.equal(result.started, 1);
+  assert.equal(calls.some(call => /^\s*(UPDATE|INSERT|DELETE)/i.test(call.sql)), false,
+    'в сухом прогоне нет ни одной записи');
 });
 
 // ---------- жалоба №55: задача, отправленная в работу по одной карточке ----------

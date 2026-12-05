@@ -480,6 +480,28 @@ body.tabel-open .bug-report-fab {
 .bug-admin-status.is-working { color: var(--warning); }
 .bug-admin-status.is-ready { color: var(--danger); }
 .bug-admin-status.is-released { color: var(--success); font-weight: 800; }
+/* Метка предварительного разбора (05.12.2026): владелец видит, что разбор
+   включён и что он дал, прямо в свёрнутом списке. Пунктирная обводка
+   отличает её от статуса жалобы. */
+.bug-admin-analysis { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 6px; border: 1px dashed currentColor; }
+.bug-admin-analysis.is-running { color: var(--primary); }
+.bug-admin-analysis.is-ready { color: var(--success); }
+.bug-admin-analysis.is-failed { color: var(--danger); }
+/* Подробности разбора в раскрытой карточке (05.12.2026): отдельный блок,
+   чтобы причина, план и файлы читались вместе и не терялись в общем тексте. */
+.bug-admin-analysis-block {
+  white-space: pre-wrap;
+  border-left: 2px solid currentColor;
+  padding-left: 8px;
+  margin: 6px 0;
+}
+.bug-admin-analysis-block.is-running { color: var(--primary); }
+.bug-admin-analysis-block.is-ready { color: var(--success); }
+.bug-admin-analysis-block.is-failed { color: var(--danger); }
+/* Строка «Разбор в фоне» в блоке запуска: видно, что причины уже ищутся. */
+.bug-pack__analysis { font-size: 11px; color: var(--muted); }
+.bug-pack__analysis .is-running { color: var(--primary); }
+.bug-pack__analysis .is-ready { color: var(--success); }
 /* Жалоба №43 (04.12.2026): пока жалоба в работе, вокруг статуса крутится
    обводка прогресса — видно, что дело движется, не раскрывая карточку.
    Кольцо рисует псевдоэлемент вращающимся градиентом; сама рамка статуса

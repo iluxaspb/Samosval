@@ -41,7 +41,7 @@ import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {runRollbackPass} from './rollback-release.mjs';
 import {
-  preanalysisTask, parseAnalysis, analysisBrief, analysisStale, ANALYSIS_MAX_TRIES,
+  preanalysisTask, parseAnalysis, analysisBrief, analysisReady, analysisStale, ANALYSIS_MAX_TRIES,
 } from './bug-analysis.mjs';
 
 const DRY = process.argv.includes('--dry');
@@ -308,6 +308,43 @@ export function reportAddress(report, map) {
 //    ускорение без риска: субагенты только читают и возвращают причину, файлы
 //    правит один агент по очереди, поэтому общие файлы не конфликтуют;
 // 3) итог — статус по каждой жалобе, а не один общий.
+// Шаги задания пачки. Жалобы, у которых разбор уже готов и код с тех пор не
+// менялся, идут сразу в правку: полный разбор кода сделан заранее, второй раз
+// его делать незачем (вопрос владельца 05.12.2026 — «запускаю задачу, и сразу
+// идут правки»).
+function workSteps(list, {limit, sha}) {
+  const ready = list.filter(report => analysisReady(report, sha));
+  const unknown = list.filter(report => !analysisReady(report, sha));
+  const numbers = reports => reports.map(report => '№' + report.number).join(', ');
+  const steps = [];
+  if (ready.length) {
+    steps.push([
+      `ПРАВКИ СРАЗУ — ${numbers(ready)}: причина уже найдена заранее, код с тех пор не менялся.`,
+      'Полный разбор кода уже сделан в фоне: заново причину не ищи и субагентов-разборщиков не запускай —',
+      'начинай с правки по плану из разбора выше. Если по коду видно, что разбор ошибся, правь по настоящей',
+      'причине и напиши об этом в итоге.',
+    ]);
+  }
+  if (unknown.length) {
+    steps.push([
+      `ПОИСК ПРИЧИН — параллельно${ready.length ? ', только по ' + numbers(unknown) : ''}. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,`,
+      `но не больше ${limit} сразу; следующая — как только освободилось место. Каждому субагенту дай текст жалобы,`,
+      'её адрес из карты и требование: найти КОРНЕВУЮ причину, точное место в коде (файл и строки), чем подтверждено,',
+      'какие тесты закрывают случай. Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
+    ]);
+  }
+  steps.push([
+    'ПРАВКИ — по очереди, сам. По каждому выводу сделай минимальную правку в стиле проекта (systematic-debugging),',
+    'добавь тест на исправленный случай (TDD). Файлы правит только ты: так общие файлы не конфликтуют.',
+    'Если две жалобы ведут в один файл — правь их подряд, не параллельно.',
+  ]);
+  steps.push(['ПРОВЕРКИ — по одной области: сначала быстрый тест изменённого участка, потом полный набор.']);
+  steps.push(['СБОРКА И ВЫПУСК — одна на всю пачку: tools/build-working-test.py, tools/verify-working-test.py.']);
+  return steps
+    .map((group, index) => group.map((line, i) => (i === 0 ? `${index + 1}) ${line}` : `   ${line}`)))
+    .flat();
+}
+
 export function packTask2(reports, {release = false, cap = 3, map = null, sha = ''} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
   const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
@@ -335,15 +372,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
     'Адрес — подсказка, а не приговор: если по тексту жалобы видно, что элемент другой, ищи по коду сам и в итоге назови настоящий файл.',
     '',
     `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
-    '1) ПОИСК ПРИЧИН — параллельно. Запусти инструмент subagent (agent: "explore") отдельно на каждую жалобу,',
-    `   но не больше ${limit} сразу; следующая — как только освободилось место. Каждому субагенту дай текст жалобы,`,
-    '   её адрес из карты и требование: найти КОРНЕВУЮ причину, точное место в коде (файл и строки), чем подтверждено,',
-    '   какие тесты закрывают случай. Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
-    '2) ПРАВКИ — по очереди, сам. По каждому выводу сделай минимальную правку в стиле проекта (systematic-debugging),',
-    '   добавь тест на исправленный случай (TDD). Файлы правит только ты: так общие файлы не конфликтуют.',
-    '   Если две жалобы ведут в один файл — правь их подряд, не параллельно.',
-    '3) ПРОВЕРКИ — по одной области: сначала быстрый тест изменённого участка, потом полный набор.',
-    '4) СБОРКА И ВЫПУСК — одна на всю пачку: tools/build-working-test.py, tools/verify-working-test.py.',
+    ...workSteps(list, {limit, sha}),
   ];
   if (release) {
     lines.push(
@@ -450,21 +479,35 @@ export async function maybeAutoStart(pool, workspace, {dry = false} = {}) {
   return {state: 'started', runId, count: ids.length};
 }
 
-// ───────────────────── предварительный разбор жалоб ─────────────────────
+// ───────────────────── фоновый разбор жалоб ─────────────────────
 //
 // Владелец попросил (05.12.2026): как только жалоба проверена и ещё ждёт
 // запуска, причина ищется в фоне, чтобы пачка тратила время только на правку.
 // Разбор ничего не меняет в коде: агент читает и отвечает планом.
 //
-// Разбор идёт отдельными короткими сессиями (по одной на жалобу), поэтому
-// несколько жалоб разбираются параллельно. Пока пачка правит файлы, новые
-// разборы не начинаются: разбор должен видеть устойчивый код. Готовый разбор
-// сверяется с HEAD — если код с тех пор менялся, пачка перепроверяет место.
+// Разбор полный — такой же, как при запуске пачки: на каждую жалобу сессия
+// поднимает субагента explore, тот читает код и находит корневую причину, а
+// сессия проверяет его вывод. Разборов идёт столько, сколько разрешено
+// настройкой службы (до 5) — столько же субагентов работает и в пачке.
+//
+// Пока пачка правит файлы, новые разборы не начинаются: разбор должен видеть
+// устойчивый код. Готовый разбор сверяется с HEAD — если код с тех пор менялся,
+// пачка перепроверяет место, а не доверяет слепо.
 
-export const ANALYSIS_CAP = 2;
+// Сколько разборов идёт одновременно. Разбор теперь полный (субагент explore
+// на каждую жалобу), поэтому предел берётся из настройки службы — то же число,
+// что и число субагентов пачки (по умолчанию 3, максимум 5).
+export const ANALYSIS_CAP_MAX = 5;
+
+export function analysisCapacity(service) {
+  const cap = Math.floor(Number(service && service.agentCap));
+  if (!Number.isFinite(cap) || cap < 1) return 3;
+  return Math.min(ANALYSIS_CAP_MAX, cap);
+}
 
 // Разбор идёт агентом «plan»: OpenCode не даёт ему править файлы, поэтому
 // «ничего не менять» — свойство агента, а не только просьба в задании.
+// Субагентов explore он запускать умеет — проверено 05.12.2026.
 export const ANALYSIS_AGENT = 'plan';
 
 // HEAD рабочей копии: по нему видно, устарел ли готовый разбор.
@@ -625,11 +668,20 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
   }
   // 2) Запускаем новые разборы до предела.
   const stillRunning = Math.max(0, running - finished);
-  const capacity = Math.max(0, ANALYSIS_CAP - stillRunning);
+  const capacity = Math.max(0, analysisCapacity(service) - stillRunning);
   const waiting = rows.filter(row => row.analysis_state === null || row.analysis_state === 'failed');
   const map = readAppMap();
+  const agents = analysisCapacity(service);
   let started = 0;
   for (const report of waiting.slice(0, capacity)) {
+    // Сухой прогон ничего не меняет в базе: иначе проверка «что было бы»
+    // оставляла жалобу в состоянии «разбор идёт» без сессии, и она висела
+    // так до 20-минутного срока (05.12.2026, жалобы №68–69).
+    if (dry) {
+      log(`[dry] разбор №${report.number}: запустил бы сессию`);
+      started += 1;
+      continue;
+    }
     // Атомарный забор: второй тик не должен сделать тот же разбор дважды.
     const claim = await pool.query(
       `UPDATE bug_reports SET analysis_state='running', analysis_started_at=now(),
@@ -640,11 +692,6 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
       [workspace, report.report_id, ANALYSIS_MAX_TRIES],
     );
     if (!claim.rowCount) continue;
-    if (dry) {
-      log(`[dry] разбор №${report.number}: запустил бы сессию`);
-      started += 1;
-      continue;
-    }
     let sessionId = null;
     try {
       sessionId = await createSession(`Разбор жалобы №${report.number}`, undefined, undefined, ANALYSIS_AGENT);
@@ -653,7 +700,7 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
         [workspace, report.report_id, sessionId],
       );
       const address = reportAddress(report, map) || '';
-      await promptSession(sessionId, preanalysisTask(report, {address, sha}), ['systematic-debugging']);
+      await promptSession(sessionId, preanalysisTask(report, {address, sha, agents}), ['systematic-debugging']);
       started += 1;
       log(`разбор №${report.number}: сессия ${sessionId}`);
     } catch (error) {
