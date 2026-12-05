@@ -245,8 +245,16 @@ export async function sessionMessages(sessionId) {
 
 export function answerFrom(messages) {
   const list = Array.isArray(messages) ? messages : [];
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const message = list[i];
+  // Порядок в ответе API — от новых сообщений к старым (и список обрезан
+  // последними 50). Полагаться на порядок нельзя: без сортировки «последним»
+  // оказывался самый старый ответ окна, то есть середина работы. 05.12.2026
+  // из-за этого пачка №56–61 с готовым итогом висела «в работе».
+  const ordered = list
+    .map((message, index) => ({message, index, at: Number(message?.time?.created) || 0}))
+    .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at - b.at))
+    .map(row => row.message);
+  for (let i = ordered.length - 1; i >= 0; i -= 1) {
+    const message = ordered[i];
     if (message?.type !== 'assistant') continue;
     const parts = Array.isArray(message.content) ? message.content : [];
     const text = parts.filter(part => part?.type === 'text').map(part => part.text).join('\n').trim();

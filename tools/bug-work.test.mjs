@@ -3,7 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 
 import {
-  parseCandidate, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
+  parseCandidate, answerFrom, skillAttachments, nextTask, runOnce, closeReadyReports, trackStage, purgeArchive, purgeOrphanGroups, failReport,
   reportBrief, pickReport, pollRunning, ownerQuestion, waitOwner, analysisTask, workTask, publishTask, createSession,
   taskReportIds, liveRelease, closeReleasedRequests, attachShot,
 } from './bug-work.mjs';
@@ -20,6 +20,26 @@ process.env.SAMOSVAL_BUG_ARCHIVE_FILE = '/tmp/opencode/bug-work-test-archive.md'
 
 // Разбор ответа агента: служба обязана принимать ответ как есть — модель
 // отвечает человеку, а не машине, и строгий JSON.parse тут не годится.
+test('ответ агента: берётся самое свежее сообщение, даже если список пришёл наоборот', () => {
+  // 05.12.2026: ответ API пришёл от новых к старым (и обрезан последними 50).
+  // Без сортировки «последним» считался самый старый ответ окна — середина
+  // работы, и готовая пачка жалоб висела «в работе» до 6-часового предела.
+  const messages = [
+    {type: 'assistant', time: {created: 3000}, content: [{type: 'text', text: 'третий, свежий'}]},
+    {type: 'assistant', time: {created: 1000}, content: [{type: 'text', text: 'первый, старый'}]},
+    {type: 'assistant', time: {created: 2000}, content: [{type: 'text', text: 'второй'}]},
+  ];
+  assert.equal(answerFrom(messages), 'третий, свежий');
+});
+
+test('ответ агента: без времени порядок списка сохраняется', () => {
+  const messages = [
+    {type: 'assistant', content: [{type: 'text', text: 'первый'}]},
+    {type: 'assistant', content: [{type: 'text', text: 'второй'}]},
+  ];
+  assert.equal(answerFrom(messages), 'второй');
+});
+
 test('кандидат: чистый json-блок читается целиком', () => {
   const text = 'Готово.\n\n```json\n{"summary":"поправил слои","files":["a.js"],"tests":["юнит: зелёные"],"version":"1.17.13","build":"abc","checks":["сборка: ок"],"published":false}\n```';
   const result = parseCandidate(text);
