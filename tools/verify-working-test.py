@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.94'
+REQUIRED_VERSION = '1.17.95'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -724,6 +724,10 @@ ALLOWED_NEW_FILES = {
     'android/app/src/test/java/pro/iluxa/samosvaltest/ApkUpdaterUrlTest.kt',
     'tools/publish-test-app.py',
     'tests/global/apk-settings-browser.py',
+    # 1.17.95 (замечание владельца 06.12.2026): музыка и звуки мини-игр «как в
+    # Mario» — новый звуковой движок, модуль, автотесты звука и браузерная
+    # проверка ползунков, выключателей и реально сыгранных нот.
+    'tests/global/arcade-sound-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
@@ -1004,6 +1008,9 @@ def check_modules(entry_text, model, manifest, build_id):
         # Окно чата (решение владельца 02.12.2026): вкладка вылетает из иконки
         # и сворачивается обратно — тоже только тестовый канал.
         'chat-window',
+        # Звук и музыка мини-игр (замечание владельца 06.12.2026): сначала
+        # только тестовый канал, в рабочую версию пока не входит.
+        'road-arcade-sound',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',

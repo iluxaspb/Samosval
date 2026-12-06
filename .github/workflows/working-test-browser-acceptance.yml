@@ -99,6 +99,9 @@ jobs:
           python3 -u tests/global/apk-settings-browser.py
           # Жалоба №61: масштаб таблицы двумя пальцами (жест, а не только шапка).
           python3 -u tests/global/tabel-pinch-zoom-browser.py
+          # 06.12.2026: музыка и звуки мини-игр «как в Mario» — ползунки,
+          # выключатели, реально сыгранные ноты, тишина после закрытия.
+          python3 -u tests/global/arcade-sound-browser.py
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

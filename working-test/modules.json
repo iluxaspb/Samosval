@@ -360,6 +360,15 @@
       ]
     },
     {
+      "name": "road-arcade-sound",
+      "kind": "script",
+      "attributes": " id=\"road-arcade-sound\"",
+      "sha256": "21c6dae9951a477ff734d838b795847bc683cf9b6951a3d85970a21ce46cc6e2",
+      "sources": [
+        "features/road-arcade-sound.js"
+      ]
+    },
+    {
       "name": "road-arcade-core",
       "kind": "script",
       "attributes": " id=\"road-arcade-core\"",

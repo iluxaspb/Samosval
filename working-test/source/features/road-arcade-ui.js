@@ -2,7 +2,8 @@
 (function(){
 'use strict';
 const A=window.RoadArcade,C=window.RoadArcadeCore,E=escapeHtml;
-let view='home',rankMode='slot',dialogOwner='',viewStamp='',run=null,raf=0,lastFrame=0,slotBusy=false,slotTimer=null,slotMessage='',slotSymbols=['🍒','⭐','💎'],audio=null,sound=true,musicOn=true,invites=true,seenOwner='',lastShiftId='',notice='',levelBusy=false,lastDay=C.dayKey(),coinFx=[],finishSummary=null;
+let view='home',rankMode='slot',dialogOwner='',viewStamp='',run=null,raf=0,lastFrame=0,slotBusy=false,slotTimer=null,slotMessage='',slotSymbols=['🍒','⭐','💎'],sound=true,musicOn=true,musicVol=.5,sfxVol=.8,invites=true,seenOwner='',lastShiftId='',notice='',levelBusy=false,lastDay=C.dayKey(),coinFx=[],finishSummary=null;
+const S=window.RoadArcadeSound,clamp01=(v,d)=>Number.isFinite(Number(v))?Math.max(0,Math.min(1,Number(v))):d;
 let dinoRun=null,dinoRaf=0,dinoLast=0,dinoBusy=false,dinoBestShown=false,dinoCoinFx=[],dinoResizeObs=null;
 // Дино — только горизонтальный режим: в портрете поле закрыто оверлеем
 // .dino-rotate-overlay (видимостью управляет CSS media orientation), заезд
@@ -28,86 +29,51 @@ const mascot=()=>'<div class="slot-mascot" aria-hidden="true"><div class="eyes">
 dialog.addEventListener('click',e=>{const b=e.target.closest?.('button');if(b&&!b.closest('#mario-pad'))tone('click');});
 const prefKey=()=>['samosval-working-test-arcade-prefs-v1',firebaseConfig.projectId,WORKSPACE_ID,currentUid].join(':');
 const inviteKey=()=>prefKey()+':invitations';
-function loadPrefs(){try{const p=JSON.parse(localStorage.getItem(prefKey())||'{}');sound=p.sound!==false;musicOn=p.music!==false;invites=p.invites!==false;}catch(e){sound=true;musicOn=true;invites=true;}}
-function savePrefs(){try{localStorage.setItem(prefKey(),JSON.stringify({sound,music:musicOn,invites}));}catch(e){}if(!sound){speechSynthesisSafeCancel();}if(!musicOn)musicStop();updateSettings();}
+function loadPrefs(){
+ try{const p=JSON.parse(localStorage.getItem(prefKey())||'{}');
+  sound=p.sound!==false;musicOn=p.music!==false;invites=p.invites!==false;
+  musicVol=clamp01(p.musicVol,.5);sfxVol=clamp01(p.sfxVol,.8);
+ }catch(e){sound=true;musicOn=true;invites=true;musicVol=.5;sfxVol=.8;}
+ S.setSound(sound);S.setMusic(musicOn);S.setMusicVolume(musicVol);S.setSfxVolume(sfxVol);
+}
+function savePrefs(){
+ try{localStorage.setItem(prefKey(),JSON.stringify({sound,music:musicOn,invites,musicVol,sfxVol}));}catch(e){}
+ S.setSound(sound);S.setMusic(musicOn);S.setMusicVolume(musicVol);S.setSfxVolume(sfxVol);
+ if(!sound)speechSynthesisSafeCancel();
+ updateSettings();syncMusic();
+}
 function unlocked(){return Math.min(20,A.me().unlocked||1);}
-function unlockSound(){if((!sound&&!musicOn)||appConfig?.testReviewFlags?.game_sound===false)return;try{const Audio=window.AudioContext||window.webkitAudioContext;if(Audio){audio=audio||new Audio();if(audio.state==='suspended')audio.resume().catch(()=>{});}}catch(e){}}
-function audioReady(){return sound&&appConfig?.testReviewFlags?.game_sound!==false&&audio?.state==='running';}
-function musicReady(){return musicOn&&appConfig?.testReviewFlags?.game_sound!==false&&audio?.state==='running';}
-// Звуки 90-х синтезируются здесь же: щелчок барабана, механический «клак»
-// остановки, звон монет, сирена и фанфары джекпота. Никаких внешних сэмплов,
-// поэтому игра звучит и без сети и не тянет чужие лицензии.
-function audioEnv(gain,t,peak,dur,attack){gain.gain.setValueAtTime(.0001,t);gain.gain.linearRampToValueAtTime(peak,t+(attack||.006));gain.gain.exponentialRampToValueAtTime(.0001,t+dur);}
-function audioBeep(freq,t,dur,opt){opt=opt||{};const o=audio.createOscillator(),g=audio.createGain();o.type=opt.type||'sine';o.frequency.setValueAtTime(freq,t);if(opt.to)o.frequency.exponentialRampToValueAtTime(Math.max(40,opt.to),t+dur);audioEnv(g,t,opt.peak||.045,dur,opt.attack);o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+dur+.02);o.onended=()=>{o.disconnect();g.disconnect();};}
-function audioNoise(t,dur,opt){opt=opt||{};const len=Math.max(1,Math.floor(audio.sampleRate*dur)),buf=audio.createBuffer(1,len,audio.sampleRate),data=buf.getChannelData(0);for(let i=0;i<len;i++)data[i]=(Math.random()*2-1)*(1-i/len);const src=audio.createBufferSource(),flt=audio.createBiquadFilter(),g=audio.createGain();src.buffer=buf;flt.type='highpass';flt.frequency.value=opt.hp||900;src.connect(flt);flt.connect(g);g.connect(audio.destination);audioEnv(g,t,opt.peak||.05,dur);src.start(t);src.stop(t+dur);src.onended=()=>{src.disconnect();flt.disconnect();g.disconnect();};}
-function coinDing(t,peak,base){peak=peak||.05;base=base||2093;audioBeep(base,t,.16,{peak:peak});audioBeep(base*1.26,t+.028,.2,{peak:peak*.7});audioBeep(base*1.5,t+.06,.14,{peak:peak*.45});}
-function tone(kind){if(!audioReady())return;
- try{const t=audio.currentTime;
-  if(kind==='spin'){audioNoise(t,.03,{peak:.02,hp:2000});audioBeep(2300,t,.022,{type:'square',peak:.011});}
-  else if(kind==='lever'){[0,.055,.11].forEach((d,i)=>{audioNoise(t+d,.035,{peak:.03-i*.006,hp:1100});audioBeep(140-i*12,t+d,.025,{type:'triangle',peak:.02});});audioBeep(92,t+.18,.12,{type:'triangle',peak:.045,to:60});}
-  else if(kind==='reelstop'){audioNoise(t,.045,{peak:.05,hp:350});audioBeep(150,t,.09,{type:'triangle',peak:.05,to:95});}
-  else if(kind==='coin')coinDing(t);
-  else if(kind==='win'){[523,659,784,1046].forEach((n,i)=>audioBeep(n,t+i*.11,.22,{type:'square',peak:.035}));coinDing(t+.5,.04);}
-  else if(kind==='jackpot'){for(let i=0;i<6;i++){const up=i%2===0;audioBeep(up?640:1180,t+i*.16,.15,{type:'sawtooth',peak:.028,to:up?1180:640});}[523,659,784,1046,1318,1568].forEach((n,i)=>audioBeep(n,t+1.02+i*.1,.26,{type:'square',peak:.04}));for(let i=0;i<14;i++)coinDing(t+1.2+i*.07,.032,1800+(i%3)*220);}
-  else if(kind==='jump'){audioBeep(520,t,.075,{type:'square',peak:.05,to:1450});audioBeep(260,t,.05,{type:'triangle',peak:.03,to:760});}
-  else if(kind==='jumpRun'){audioBeep(620,t,.07,{type:'square',peak:.05,to:1650});audioBeep(310,t,.05,{type:'triangle',peak:.028,to:900});}
-  else if(kind==='jumpBounce'){audioBeep(720,t,.07,{type:'square',peak:.048,to:1800});audioBeep(360,t,.05,{type:'triangle',peak:.026,to:1000});}
-  else if(kind==='land'){audioNoise(t,.035,{peak:.024,hp:260});audioBeep(150,t,.055,{type:'triangle',peak:.03,to:80});}
-  else if(kind==='score'){[988,1319].forEach((n,i)=>audioBeep(n,t+i*.055,.08,{type:'square',peak:.03}));}
-  else if(kind==='click'){audioBeep(1180,t,.028,{type:'square',peak:.018,to:900});}
-  else if(kind==='checkpoint'){[659,988].forEach((n,i)=>audioBeep(n,t+i*.09,.11,{type:'square',peak:.032}));}
-  else if(kind==='record'){[784,988,1175,1568].forEach((n,i)=>audioBeep(n,t+i*.09,.14,{type:'square',peak:.036}));coinDing(t+.4,.035,1760);}
-  else if(kind==='hornHit'){[392,330,262].forEach((n,i)=>audioBeep(n,t+i*.12,.1,{type:'square',peak:.05}));[392,330,262].forEach((n,i)=>audioBeep(n,t+.42+i*.12,.1,{type:'square',peak:.05}));audioNoise(t+.8,.28,{peak:.075,hp:120});audioBeep(110,t+.8,.3,{type:'sine',peak:.07,to:40});}
-  else if(kind==='gameover'){[523,494,440,392,330,262,196].forEach((n,i)=>audioBeep(n,t+i*.19,.22,{type:'square',peak:.036}));audioBeep(98,t+1.35,.5,{type:'triangle',peak:.05,to:60});}
-  else if(kind==='block'){audioNoise(t,.03,{peak:.03,hp:700});audioBeep(180,t,.07,{type:'square',peak:.04,to:120});}
-  else if(kind==='stomp'){audioNoise(t,.04,{peak:.045,hp:400});audioBeep(220,t,.1,{type:'square',peak:.045,to:90});}
-  else if(kind==='clear'){[523,659,784,1046,1318,1568,2093].forEach((n,i)=>audioBeep(n,t+i*.12,.2,{type:'square',peak:.04}));}
-  else if(kind==='finish'){[659,784,1046,1318].forEach((n,i)=>audioBeep(n,t+i*.1,.22,{type:'triangle',peak:.04}));}
-  else if(kind==='hurt')audioBeep(230,t,.28,{type:'sawtooth',peak:.04,to:95});
-  else audioBeep(330,t,.12,{peak:.03});
- }catch(e){}
+// Звук включает только жест человека (иначе браузер его не пустит). Общий
+// выключатель звуков администратора тоже учитывается.
+function unlockSound(){
+ if(gameSoundOff()||(!sound&&!musicOn))return;
+ S.setSound(sound);S.setMusic(musicOn);S.setMusicVolume(musicVol);S.setSfxVolume(sfxVol);
+ S.unlock();
 }
-function speak(text){if(!sound||appConfig?.testReviewFlags?.game_sound===false||!audio||audio.state!=='running'||!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;try{const u=new SpeechSynthesisUtterance(text);u.lang='ru-RU';u.rate=1.05;u.volume=.55;window.speechSynthesis.speak(u);}catch(e){}}
-function speechSynthesisSafeCancel(){try{window.speechSynthesis?.cancel();}catch(e){}}
-// Фоновая восьмибитная музыка уровня: своя тема из восьми фраз, цикл ~49 секунд.
-// Планировщик ставит ноты заранее по audio.currentTime, поэтому нет рывков и обрыва на стыке.
-const MUSIC_STEP=.19;
-const MUSIC_ORDER=['A','B','A','C','A','B','C','D'];
-const MUSIC_LEAD={
- A:[523,523,0,392,523,659,0,784, 659,0,587,523,0,440,392,0, 523,523,0,392,523,659,784,0, 880,784,659,523,587,0,523,0],
- B:[659,0,659,784,880,0,784,659, 587,0,587,659,523,0,440,0, 659,0,659,784,880,988,880,784, 659,587,523,440,392,0,523,0],
- C:[784,784,880,784,659,0,587,0, 523,587,659,784,880,0,0,0, 1046,880,784,659,587,0,523,0, 440,523,587,659,523,0,0,0],
- D:[392,0,440,0,523,0,587,0, 659,0,784,0,659,0,523,0, 392,0,440,0,523,0,659,0, 784,0,880,0,1046,0,0,0]
-};
-const MUSIC_BASS={
- A:[131,131,165,165,175,175,196,196],
- B:[131,131,165,165,175,175,196,196],
- C:[175,175,196,196,131,131,165,165],
- D:[131,165,175,196,131,165,175,196]
-};
-const MUSIC_ARP={
- A:[523,659,784,1046],B:[659,784,988,1175],C:[784,988,1175,1568],D:[523,659,784,988]
-};
-let musicTimer=0,musicStep=0,musicNext=0;
-function musicScheduleStep(i,t){
- const sec=MUSIC_ORDER[Math.floor(i/32)%MUSIC_ORDER.length],s=i%32,lead=MUSIC_LEAD[sec][s];
- if(lead)audioBeep(lead,t,.15,{type:'square',peak:.02,attack:.012});
- if(s%2===1){const arp=MUSIC_ARP[sec];audioBeep(arp[Math.floor(s/2)%arp.length],t,.08,{type:'triangle',peak:.008});}
- if(s%4===0){const bass=MUSIC_BASS[sec][Math.floor(s/4)];audioBeep(bass,t,.3,{type:'triangle',peak:.028});}
- if(s%2===0)audioNoise(t,.02,{peak:.006,hp:4200});
- if(s%8===0)audioBeep(120,t,.09,{type:'triangle',peak:.035,to:60});
- if(s===8||s===24)audioNoise(t,.05,{peak:.016,hp:1500});
+function gameSoundOff(){return appConfig?.testReviewFlags?.game_sound===false;}
+function audioReady(){return !gameSoundOff()&&S.ready();}
+function musicReady(){return audioReady()&&musicOn;}
+function tone(kind){if(!audioReady()||!sound)return;S.sfx(kind);}
+function speak(text){
+ if(!sound||gameSoundOff()||!S.ready()||!window.speechSynthesis||!window.SpeechSynthesisUtterance)return;
+ try{
+  const u=new SpeechSynthesisUtterance(text);u.lang='ru-RU';u.rate=1.05;u.volume=.55;
+  // Пока говорит голос, музыка тише — иначе слова тонут в мелодии.
+  u.onstart=()=>S.duck(true);u.onend=u.onerror=()=>S.duck(false);S.duck(true);
+  window.speechSynthesis.speak(u);
+ }catch(e){S.duck(false);}
 }
-function musicStart(){
- if(musicTimer||!musicReady())return;
- musicStep=0;musicNext=audio.currentTime+.06;
- const tick=()=>{
-  if(!musicReady()||!run||run.paused||run.done||run.over||view!=='mario'||!dialog.open){musicStop();return;}
-  while(musicNext<audio.currentTime+.35){musicScheduleStep(musicStep,musicNext);musicStep=(musicStep+1)%(32*MUSIC_ORDER.length);musicNext+=MUSIC_STEP;}
- };
- tick();musicTimer=setInterval(tick,60);
+function speechSynthesisSafeCancel(){try{window.speechSynthesis?.cancel();}catch(e){}S.duck(false);}
+// У каждого экрана своя музыка: меню, автомат, дино-бег, уровень Марио.
+// Дорожка не перезапускается, пока не сменится экран или состояние игры.
+function syncMusic(){
+ if(!dialog.open||gameSoundOff()||!musicOn){S.stop();return;}
+ if(view==='mario'){if(run&&!run.paused&&!run.done&&!run.over)S.play('overworld');else S.stop();return;}
+ if(view==='dino'){if(dinoRun&&!dinoRun.over)S.play('dino');else S.stop();return;}
+ S.play(view==='slot'?'slot':'menu');
 }
-function musicStop(){if(musicTimer)clearInterval(musicTimer);musicTimer=0;}
+function musicStart(){syncMusic();}
+function musicStop(){S.stop();}
 function stopRun(){musicStop();if(raf)cancelAnimationFrame(raf);raf=0;lastFrame=0;keys.clear();pointers.clear();if(run)run.paused=true;stopDino();}
 function stopDino(){if(dinoRaf)cancelAnimationFrame(dinoRaf);dinoRaf=0;dinoLast=0;if(dinoResizeObs){try{dinoResizeObs.disconnect();}catch(e){}dinoResizeObs=null;}}
 function close(){stopRun();clearInterval(slotTimer);slotTimer=null;stopMatrixIdle();speechSynthesisSafeCancel();hideJackpot();if(dialog.open)dialog.close();}
@@ -116,6 +82,7 @@ function open(next='home'){if(!A.visible())return;unlockSound();hideInvite();if(
 entry.onclick=()=>open();
 function render(force=false){
  if(!dialog.open)return;if(dialogOwner!==currentUid||!A.visible()||!A.available()||(view==='slot'&&!A.available('slot'))||(view==='mario'&&!A.available('mario'))||(view==='dino'&&!A.available('dino'))){close();return;}
+ syncMusic();
  const status=A.status(),player=A.me(),today=player.daily?.day===C.dayKey()?player.daily.claims.length:0;
  const stamp=JSON.stringify([view,rankMode,sound,slotBusy,slotMessage,slotSymbols,status.ready,status.error,A.head().gameRound,unlocked(),view==='ranking'?Object.values(A.players()).map(p=>[p.uid,p._round]):null,view==='ranking'?A.recent().map(r=>r.id):null]);
  if(!force&&stamp===viewStamp){updateNumbers();return;}
@@ -125,8 +92,21 @@ function render(force=false){
  dialog.classList.toggle('slot-fullscreen',view==='slot');
  dialog.innerHTML='<div class="arcade-head"><h2 id="arcade-title">🎮 Дорожная аркада</h2><button class="arcade-close" aria-label="'+(view==='slot'?'Выйти из автомата':'Закрыть мини-игры')+'">'+(view==='slot'?'Выйти':'×')+'</button></div>'
  +'<div class="arcade-tabs"><button data-view="home" aria-pressed="'+(view==='home')+'">Игры</button><button data-view="ranking" aria-pressed="'+(view==='ranking')+'">Выигрыши</button></div>'
- +'<div class="arcade-balance"><span>Кошелёк <b data-arcade-balance>'+f(A.balance())+'</b> 🪙</span><span>Монеты Марио — в кошелёк в конце уровня</span></div><p class="arcade-note">Только виртуальные монеты приложения. Игры не меняют рабочий рейтинг.</p><div class="arcade-status" id="arcade-status" role="status">'+E(status.error||(!status.ready?'Синхронизируем игровой банк…':notice))+'</div><div id="arcade-content"></div>';
+ +'<div class="arcade-balance"><span>Кошелёк <b data-arcade-balance>'+f(A.balance())+'</b> 🪙</span><span>Монеты Марио — в кошелёк в конце уровня</span></div><p class="arcade-note">Только виртуальные монеты приложения. Игры не меняют рабочий рейтинг.</p>'
+ +'<div class="arcade-audio" aria-label="Звук и музыка">'
+ +'<label>🎵 Музыка<input type="range" id="arcade-vol-music" min="0" max="100" step="5" value="'+Math.round(musicVol*100)+'" aria-label="Громкость музыки"></label>'
+ +'<label>🔔 Звуки<input type="range" id="arcade-vol-sfx" min="0" max="100" step="5" value="'+Math.round(sfxVol*100)+'" aria-label="Громкость звуков"></label>'
+ +'<span class="arcade-audio-btns"><button type="button" id="arcade-sound-toggle" aria-pressed="'+sound+'" aria-label="Звуки">'+(sound?'🔔':'🔕')+'</button>'
+ +'<button type="button" id="arcade-music-toggle" aria-pressed="'+musicOn+'" aria-label="Музыка">'+(musicOn?'🎵':'🚫')+'</button></span></div>'
+ +'<div class="arcade-status" id="arcade-status" role="status">'+E(status.error||(!status.ready?'Синхронизируем игровой банк…':notice))+'</div><div id="arcade-content"></div>';
  dialog.querySelector('.arcade-close').onclick=close;dialog.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>open(b.dataset.view));
+ // Громкость двигается сразу, повторной перерисовки не нужно.
+ const volMusic=dialog.querySelector('#arcade-vol-music'),volSfx=dialog.querySelector('#arcade-vol-sfx');
+ volMusic?.addEventListener('input',()=>{musicVol=clamp01(volMusic.value/100,musicVol);S.setMusicVolume(musicVol);savePrefs();});
+ volSfx?.addEventListener('input',()=>{sfxVol=clamp01(volSfx.value/100,sfxVol);S.setSfxVolume(sfxVol);savePrefs();});
+ volSfx?.addEventListener('change',()=>{unlockSound();tone('coin');});
+ dialog.querySelector('#arcade-sound-toggle')?.addEventListener('click',()=>{sound=!sound;savePrefs();unlockSound();tone('click');render(true);});
+ dialog.querySelector('#arcade-music-toggle')?.addEventListener('click',()=>{musicOn=!musicOn;savePrefs();unlockSound();tone('click');render(true);});
  const host=dialog.querySelector('#arcade-content');
  if(view==='home'){
   host.innerHTML='<div class="arcade-hub">'+(A.available()?'':'<section class="arcade-game-card"><div class="game-emoji">🎮</div><h3>Игры ждут смены</h3><p class="arcade-note">Мини-игры открываются, когда на линии начата смена: игра идёт во время рабочей смены. Начните смену — и кнопки Марио и автомата появятся здесь.</p></section>')+(A.available('mario')?'<section class="arcade-game-card"><div class="game-emoji">🍄 🚧</div><h3>Марио: дорожное приключение</h3><p class="arcade-note">20 уровней: блоки «?» с монетами, враги, трубы и флажок. Каждый враг и монета — в кошелёк, в конце уровня ещё бонус за высоту прыжка. Дневного лимита нет.</p><button class="arcade-start" data-launch="mario">Играть</button></section>':'')+(A.available('slot')?'<section class="arcade-game-card">'+mascot()+'<h3>Однорукий бандит</h3><p class="arcade-note">Ставка 10 монет. Частые небольшие выплаты и редкий общий джекпот. Выигрыш не гарантирован.</p><button class="arcade-start" data-launch="slot">К автомату</button></section>':'')+(A.available('dino')?'<section class="arcade-game-card"><div class="game-emoji">🦖 🌵</div><h3>Дино-бегун</h3><p class="arcade-note">Как офлайн-игра в Chrome: динозаврик бежит, перепрыгивает кактусы, птицы летят навстречу, скорость растёт. По пути монетки — в кошелёк в конце заезда. Тап по экрану или пробел — прыжок, вниз — пригнуться.</p><button class="arcade-start" data-launch="dino">Играть</button></section>':'')+'</div>';
@@ -356,7 +336,7 @@ const dinoInput={jump:false,duck:false};
 const dinoKeyMap={Space:'jump',ArrowUp:'jump',ArrowDown:'duck',KeyW:'jump',KeyS:'duck'};
 document.addEventListener('keydown',e=>{if(!dialog.open||view!=='dino'||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;const k=dinoKeyMap[e.code];if(k){e.preventDefault();dinoInput[k]=true;unlockSound();if(!dinoRun||dinoRun.over)startDino();}});
 document.addEventListener('keyup',e=>{const k=dinoKeyMap[e.code];if(k)dinoInput[k]=false;});
-function startDino(){if(!A.available('dino')||dinoBusy||dinoPortrait())return;stopDino();unlockSound();dinoRun=C.createDinoRun();dinoBestShown=false;dinoCoinFx.length=0;notice='';render(true);startDinoLoop();}
+function startDino(){if(!A.available('dino')||dinoBusy||dinoPortrait())return;stopDino();unlockSound();dinoRun=C.createDinoRun();dinoBestShown=false;dinoCoinFx.length=0;notice='';render(true);startDinoLoop();syncMusic();}
 function startDinoLoop(){if(!dinoRaf&&dialog.open&&view==='dino'&&dinoRun&&!dinoRun.over)dinoRaf=requestAnimationFrame(tickDino);}
 function tickDino(now){
  dinoRaf=0;if(!dinoRun||!dialog.open||view!=='dino'||!A.available('dino'))return;
@@ -372,7 +352,7 @@ function onDinoEvent(event){
  if(event.type==='jump'){tone('jump');return;}
  if(event.type==='land'){tone('land');return;}
  if(event.type==='coin'){tone('coin');dinoCoinFx.push({x:70,y:80,vy:-230,t:0,life:.7});return;}
- if(event.type==='gameover'){tone('gameover');stopDino();void creditDino(event);return;}
+ if(event.type==='gameover'){tone('gameover');stopDino();syncMusic();void creditDino(event);return;}
 }
 // Монеты — ТОЛЬКО по факту завершённого заезда, одной серверной операцией с
 // уникальным requestId (id заезда). Повтор того же id сервер не задваивает.
@@ -844,9 +824,9 @@ function drawMario(){
  if(!(run.invuln>0&&Math.floor(run.time*14)%2))drawPlayerSprite(g,p,run.time);
  g.restore();
  for(const fx2 of coinFx){if(fx2.t<fx2.life)drawCoinSprite(g,fx2.x-cam,fx2.y,run.time,1-fx2.t/fx2.life*.4);}
- // Счётчик монет в углу — как в настоящей игре.
- g.fillStyle='#00000088';g.fillRect(12,10,170,38);g.fillStyle='#ffd230';g.font='bold 24px monospace';g.textAlign='left';g.textBaseline='top';g.fillText('🪙 × '+run.coins,22,17);
- g.fillStyle='#ffffff';g.font='bold 15px monospace';g.fillText('УРОВЕНЬ '+m.level,205,18);g.fillText('ОЧКИ '+run.score,205,36);
+ // Счёт уровня, монет и очков теперь показывает живая панель над полем
+ // (.mario-ingame-hud). Раньше то же самое рисовалось ещё и на холсте и
+ // налезало под панель — поэтому canvas-счётчики убраны.
  if(run.paused||run.done){
   g.fillStyle='#06101de0';g.fillRect(0,0,960,540);
   g.textAlign='center';g.textBaseline='middle';g.fillStyle='#ffd230';g.font='900 34px Arial Black,Arial,sans-serif';
@@ -886,5 +866,7 @@ function syncUI(){
  if(!A.available()||appConfig?.testReviewFlags?.arcade_invites===false||!invites)hideInvite();
  if(dialog.open)render();
 }
-A.subscribe(syncUI);window.addEventListener('review-flags-changed',syncUI);window.addEventListener('storage',e=>{if(e.key===prefKey()){loadPrefs();syncUI();}});setInterval(()=>{syncUI();invitation();},1000);syncUI();window.openRoadArcade=open;
+A.subscribe(syncUI);window.addEventListener('review-flags-changed',syncUI);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){S.suspend();}else{S.resume();syncMusic();}});
+window.addEventListener('pagehide',()=>S.suspend());window.addEventListener('storage',e=>{if(e.key===prefKey()){loadPrefs();syncUI();}});setInterval(()=>{syncUI();invitation();},1000);syncUI();window.openRoadArcade=open;
 })();
