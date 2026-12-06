@@ -11,6 +11,7 @@
 //    без них страница открывается, а офлайн и обновления не работают.
 // 4) Мост сохранения файлов (PNG/CSV) не должен менять поведение сайта.
 const assert = require('node:assert');
+const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -222,7 +223,22 @@ check('публикация APK отдаёт полный адрес файла'
   // Даже уже установленные старые версии должны суметь скачать обновление:
   // они берут адрес из version.json как есть, а относительный адрес ломался.
   assert.ok(/PUBLIC_BASE/.test(publish), 'нет публичного адреса канала');
-  assert.ok(/\{PUBLIC_BASE\}\/apk\//.test(publish), 'в version.json уходит относительный адрес APK');
+  // Проверяем не текст функции, а её результат: адрес в version.json обязан
+  // быть полным. Раньше здесь искали строку «{PUBLIC_BASE}/apk/», и любая
+  // правка построения адреса (например, вынос базы в параметр) роняла проверку,
+  // хотя адрес оставался полным (выпуск 1.17.97, 07.12.2026).
+  const env = {...process.env};
+  delete env.SAMOSVAL_TEST_BASE;
+  const script = [
+    'import importlib.util',
+    'spec = importlib.util.spec_from_file_location("pub", ' + JSON.stringify(path.join(root, 'tools', 'publish-test-app.py')) + ')',
+    'mod = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(mod)',
+    'print(mod.decide_apk(None, {"code": 9, "file": "samosval-test-9.apk", "sha256": "aa"})["url"])',
+  ].join('\n');
+  const url = execFileSync('python3', ['-c', script], {cwd: root, encoding: 'utf8', env}).trim();
+  assert.ok(/^https:\/\/[^/]+\/apk\/samosval-test-9\.apk$/.test(url),
+    'в version.json уходит относительный адрес APK: ' + url);
 });
 
 check('сборка для Google Play: без самообновления и без права ставить APK', () => {
