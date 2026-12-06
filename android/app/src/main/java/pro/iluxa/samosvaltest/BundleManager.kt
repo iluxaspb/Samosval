@@ -265,6 +265,10 @@ object BundleManager {
             connectTimeout = 15_000
             readTimeout = 60_000
             requestMethod = "GET"
+            // Кэш на телефоне не должен отдать старый файл: сверка идёт по
+            // SHA-256, но лишняя загрузка из кэша только путает.
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "SamosvalTest-APK")
             setRequestProperty("Accept-Encoding", "gzip")
         }

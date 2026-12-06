@@ -96,6 +96,8 @@ object ApkUpdater {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 300_000
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "SamosvalTest-APK")
             // APK — уже сжатый архив, но заголовок просим: сервер может отдать
             // его как есть, а если сжал — разожмём и проверим SHA.
