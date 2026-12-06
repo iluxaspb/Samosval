@@ -203,6 +203,9 @@ class MainActivity : AppCompatActivity() {
     private inner class BundlePathHandler : WebViewAssetLoader.PathHandler {
         override fun handle(path: String): WebResourceResponse? {
             val clean = path.trimStart('/').ifEmpty { Config.START_PATH }
+            // Никаких выходов за пределы комплекта: «..» в пути отдаём сети,
+            // а не файловой системе.
+            if (clean.split('/').any { it == ".." }) return null
             val file = File(BundleManager.currentDir(this@MainActivity), clean)
             if (!file.isFile) return null // нет в комплекте — пусть идёт в сеть
             val mime = mimeOf(clean)
