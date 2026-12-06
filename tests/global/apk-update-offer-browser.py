@@ -37,14 +37,12 @@ BRIDGE = """(() => {
   window.__apkInstalled = 0;
   window.__apkChecks = 0;
   window.SamosvalShell = {
+    // Нарочно СТАРЫЙ формат оболочки: только apkUpdate, установка отвечает
+    // true/false. Содержимое обновляется само, поэтому новая страница обязана
+    // работать и на уже установленной старой оболочке.
     info: () => JSON.stringify({shell: true, appVersion: '1.0.1256', appCode: 1256,
-      bundleVersion: '1.17.90', bundleBuild: '0000000000000000', notifications: true,
-      android: '14',
-      apk: {installed: {code: 1256, version: '1.0.1256'},
-            latest: {code: 1300, version: '1.0.1300'},
-            ready: {code: 1300, version: '1.0.1300'},
-            state: 'ready', message: 'Обновление 1.0.1300 скачано', canInstall: true},
-      apkUpdate: {code: 1300, version: '1.0.1300'}}),
+      bundleVersion: '1.17.91', bundleBuild: '0000000000000000', notifications: true,
+      android: '14', apkUpdate: {code: 1300, version: '1.0.1300'}}),
     checkAppUpdate: () => { window.__apkChecks += 1; return '{}'; },
     installAppUpdate: () => { window.__apkInstalled += 1; return true; },
     checkUpdates: () => {},

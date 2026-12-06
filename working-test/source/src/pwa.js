@@ -441,7 +441,13 @@
         appBtn.disabled = true;
         return {info: {}, apk: {}};
       }
-      const apk = info.apk || {};
+      // Старая оболочка (до 1.17.91) отдаёт только apkUpdate. Содержимое
+      // обновляется само, поэтому новая страница обязана работать и с ней:
+      // иначе у владельца раздел снова выглядел бы пустым.
+      const apk = info.apk || (info.apkUpdate
+        ? {installed: {code: info.appCode, version: info.appVersion},
+           latest: info.apkUpdate, ready: info.apkUpdate, state: 'ready', message: ''}
+        : {});
       const inst = apk.installed || {};
       const play = isPlay(info, apk);
       versionEl.textContent = 'Установлено: ' + name(inst.code || info.appCode, inst.version || info.appVersion)
@@ -497,8 +503,16 @@
     function installNow() {
       stateEl.textContent = 'Открываю установку…';
       try {
-        const res = JSON.parse(bridge.installAppUpdate() || '{}');
-        if (res && res.message) stateEl.textContent = res.message;
+        const reply = bridge.installAppUpdate();
+        // Старая оболочка отвечает true/false, новая — состоянием в JSON.
+        if (typeof reply === 'boolean') {
+          stateEl.textContent = reply
+            ? 'Открыт системный экран установки.'
+            : 'Не удалось открыть установку. Проверьте обновление ещё раз.';
+        } else {
+          const res = JSON.parse(reply || '{}');
+          if (res && res.message) stateEl.textContent = res.message;
+        }
       } catch (_) {
         stateEl.textContent = 'Не удалось открыть установку. Проверьте обновление ещё раз.';
       }
