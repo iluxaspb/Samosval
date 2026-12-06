@@ -10,10 +10,8 @@ android {
     defaultConfig {
         applicationId = "pro.iluxa.samosvaltest"
         minSdk = 26
-        // Google Play с 31.08.2026 не принимает новые приложения и обновления
-        // ниже API 36 (Android 16). Для APK тестового канала это же значение:
-        // один код, одно поведение.
-        targetSdk = 36
+        // targetSdk задаётся у каждой сборки отдельно (см. productFlavors):
+        // у тестовой — 34, у сборки для Play — 36.
         // Номер сборки оболочки задаёт tools/build-apk.sh: он монотонно растёт
         // с каждым коммитом, поэтому обновление поверх установленного проходит.
         versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 1
@@ -35,12 +33,21 @@ android {
             applicationId = "pro.iluxa.samosvaltest"
             buildConfigField("boolean", "PLAY_BUILD", "false")
             resValue("string", "app_name", "Самосвал Тест")
+            // Тестовая сборка остаётся на 34. С 35 Android включает режим
+            // «во весь экран» (edge-to-edge) принудительно: окно рисуется под
+            // шторкой и нижней панелью, и приложение «вылезает» за них
+            // (замечание владельца 06.12.2026). В Play эту сборку не отдаём,
+            // поэтому требование магазина к ней не относится.
+            targetSdk = 34
         }
         create("play") {
             dimension = "channel"
             applicationId = "pro.iluxa.samosval"
             buildConfigField("boolean", "PLAY_BUILD", "true")
             resValue("string", "app_name", "Самосвал")
+            // Google Play с 31.08.2026 не принимает новые приложения и
+            // обновления ниже API 36 (Android 16).
+            targetSdk = 36
         }
     }
 

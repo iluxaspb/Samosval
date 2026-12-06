@@ -240,6 +240,12 @@ check('сборка для Google Play: без самообновления и �
   assert.ok(/buildConfigField\("boolean", "PLAY_BUILD", "true"\)/.test(gradle), 'сборка Play не помечена PLAY_BUILD');
   assert.ok(/targetSdk = 36/.test(gradle), 'targetSdk не 36: Play не примет сборку с 31.08.2026');
   assert.ok(/compileSdk = 36/.test(gradle), 'compileSdk не 36');
+  // Тестовая сборка — targetSdk 34. С 35 Android включает edge-to-edge
+  // принудительно, и окно рисуется под шторкой и нижней панелью: приложение
+  // «вылезает» за них (замечание владельца 06.12.2026). В Play тестовую
+  // сборку не отдаём, поэтому требование магазина к ней не относится.
+  const directBlock = gradle.slice(gradle.indexOf('create("direct")'), gradle.indexOf('create("play")'));
+  assert.ok(/targetSdk = 34/.test(directBlock), 'у тестовой сборки targetSdk не 34: приложение уедет под шторку');
   // Право на установку APK убирается именно в сборке магазина.
   assert.ok(/tools:node="remove"/.test(playManifest), 'в манифесте Play не убрано право установки APK');
   assert.ok(/REQUEST_INSTALL_PACKAGES/.test(playManifest), 'манифест Play не упоминает REQUEST_INSTALL_PACKAGES');
