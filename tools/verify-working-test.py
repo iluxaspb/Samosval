@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.96'
+REQUIRED_VERSION = '1.17.97'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -728,6 +728,16 @@ ALLOWED_NEW_FILES = {
     # Mario» — новый звуковой движок, модуль, автотесты звука и браузерная
     # проверка ползунков, выключателей и реально сыгранных нот.
     'tests/global/arcade-sound-browser.py',
+    # 1.17.97 (решение владельца 07.12.2026): новый APK — только при правке
+    # оболочки. Отпечаток оболочки, решение публикации, «хвост» выпуска кладёт
+    # сборку и на свой сервер, проверка этого правила и путь в обязательном CI.
+    'tools/apk-shell-fingerprint.py',
+    'tools/bug-release.mjs',
+    'tools/bug-release.test.mjs',
+    'tests/android/apk-content-only.py',
+    # Пояснение для людей о правиле «новый APK — только при правке оболочки».
+    # В отпечаток оболочки .md не входит, нового APK не требует.
+    'android/README.md',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

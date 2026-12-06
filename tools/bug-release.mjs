@@ -7,8 +7,10 @@
 //      tools/*.test.mjs tests/tabel-v2/*.test.mjs на Node 22;
 //   2. git push origin release/working-test;
 //   3. ждёт зелёный CI «Working-test browser acceptance» по отправленному HEAD;
-//   4. публикует собранную линию в канал (tools/publish-working-test.py);
-//   5. сверяет живой version.json и sha256 всех ассетов build-manifest;
+//   4. публикует собранную линию в оба канала: GitHub Pages (зеркало и путь
+//      отката) и свой сервер — источник обновлений APK;
+//   5. сверяет живой version.json и sha256 всех ассетов build-manifest на
+//      GitHub Pages и версию/сборку на своём сервере;
 //   6. печатает JSON-сводку {version, build, ci, published, liveOk}.
 //
 // Режимы: --dry (показать план, ничего не выполнять), --skip-checks,
@@ -29,6 +31,10 @@ export const WORKFLOW = 'Working-test browser acceptance';
 // Канал тестовой линии: клон iluxaspb/samosval-working-test (ветка main).
 export const CHANNEL_DIR = process.env.SAMOSVAL_CHANNEL_DIR || '/tmp/opencode/publish-wt';
 export const LIVE_BASE = process.env.SAMOSVAL_LIVE_BASE || 'https://iluxaspb.github.io/samosval-working-test';
+// Свой сервер: оболочка APK берёт обновления содержимого и APK только отсюда.
+// Выпуск обязан доехать и туда, иначе правки не видны на телефоне (выпуск
+// 1.17.96 ушёл только в GitHub-канал — APK остался на 1.17.95).
+export const TEST_APP_DIR = process.env.SAMOSVAL_TEST_APP_DIR || '/srv/samosval-test-app';
 
 // Прогон CI появляется не сразу после push; канал обновляется за минуты.
 // Дольше указанного — честный отказ, а не бесконечное ожидание.
@@ -141,10 +147,35 @@ export async function waitCi(ciRun) {
   throw new Error(`CI не завершился за 20 минут (последнее: ${current.status || '—'})`);
 }
 
-// Шаг 4: публикация собранной линии в канал.
-export async function publish({version, build}) {
-  await run('python3', [path.join('tools', 'publish-working-test.py'), REPO, CHANNEL_DIR, version, build]);
+// Шаг 4: публикация собранной линии в оба канала.
+//   GitHub Pages — зеркало и путь отката (iluxaspb/samosval-working-test);
+//   свой сервер   — источник обновлений приложения (Caddy + /srv/samosval-test-app).
+// Раньше публиковался только Pages, и правки не доезжали до APK.
+export async function publishChannels({version, build}, runCmd = run) {
+  await runCmd('python3', [path.join('tools', 'publish-working-test.py'), REPO, CHANNEL_DIR, version, build]);
+  await runCmd('python3', [path.join('tools', 'publish-test-app.py')]);
   return {ok: true};
+}
+
+export async function publish({version, build}) {
+  return publishChannels({version, build});
+}
+
+// Свой сервер отдаёт ровно то, что лежит в /srv/samosval-test-app/current
+// (Caddy root), поэтому сверяем файл, а не ходим в сеть: с сервера публичный
+// адрес изнутри нестабилен (hairpin NAT), а прокси в замерах врёт.
+export function ownServerMismatch(live, version, build) {
+  if (!live || live.version !== version) {
+    return `свой сервер отдаёт версию ${live && live.version ? live.version : '—'}`;
+  }
+  if (live.build !== build) {
+    return `свой сервер отдаёт сборку ${live && live.build ? live.build : '—'}`;
+  }
+  return null;
+}
+
+function readOwnServer() {
+  return JSON.parse(readFileSync(path.join(TEST_APP_DIR, 'current', 'version.json'), 'utf8'));
 }
 
 // Расхождение ассетов: канал обязан отдавать ровно те же файлы с теми же
@@ -182,6 +213,9 @@ export async function liveCheck({version, build}) {
       if (manifest.version !== build) throw new Error(`манифест канала — сборка ${manifest.version || '—'}`);
       const diff = assetMismatch(localManifest.assets, manifest.assets);
       if (diff) throw new Error(diff);
+      // Свой сервер — источник обновлений APK: там должна быть та же сборка.
+      const ownDiff = ownServerMismatch(readOwnServer(), version, build);
+      if (ownDiff) throw new Error(ownDiff);
       return {ok: true, live: {version: live.version, build: live.build}};
     } catch (error) {
       reason = firstLine(error);

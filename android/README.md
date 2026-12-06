@@ -39,8 +39,8 @@ APK для Android, который показывает тестовое при�
 
 ```bash
 python3 tools/build-working-test.py      # сборка сайта (как обычно)
-tools/build-apk.sh                       # комплект + APK + подпись
-tools/publish-test-app.py                # статика и APK на сервер
+tools/build-apk.sh                       # комплект + APK + подпись (если оболочка менялась)
+tools/publish-test-app.py                # статика и (если новый) APK на сервер
 ```
 
 Ключ подписи — `/home/iluxa/samosval-secrets/android/samosval-test.jks`
@@ -50,10 +50,18 @@ tools/publish-test-app.py                # статика и APK на серве
 `versionCode` APK = число коммитов в ветке, поэтому он всегда растёт и
 обновление поверх установленного проходит.
 
+**Новый APK — только при правке оболочки.** `tools/build-apk.sh` считает
+отпечаток `android/` (код, манифест, ресурсы, настройки сборки; без
+`assets/www` и без `.md`) и при неизменном отпечатке APK не пересобирает.
+Правка содержимого — музыка, экраны, отчёты — приходит по воздуху, и телефон
+не показывает «Обновление приложения». Принудительно: `tools/build-apk.sh --force`
+(решение владельца 07.12.2026, `docs/opyt-oshibok.md` № 181).
+
 ## Проверки
 
 ```bash
 python3 tests/android/site-browser.py     # сайт + офлайн-копия в Chromium
+python3 tests/android/apk-content-only.py # новый APK только при правке оболочки
 python3 tools/pack-android-assets.py --check   # комплект в APK совпадает со сборкой
 ```
 

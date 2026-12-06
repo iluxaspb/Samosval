@@ -12,13 +12,18 @@
   2) version.json получает поле `apk` (номер, адрес, SHA-256 файла) — по нему
      оболочка предлагает обновление самого APK;
   3) только после успешной сверки симлинк `current` переключается на новый выпуск;
-  4) APK кладётся в apk/ вместе с короткой страницей-инструкцией.
+  4) новый APK кладётся в apk/ вместе с короткой страницей-инструкцией.
+
+Новый APK публикуется только если он новее уже опубликованного. Правка
+содержимого (музыка, экраны, отчёты) нового APK не требует: в version.json
+остаётся прежняя запись, и телефон не показывает «Обновление приложения».
+Решение владельца 07.12.2026.
 
 Старые выпуски не удаляются: это путь отката.
 
 Использование:
     tools/publish-test-app.py                 # опубликовать текущую сборку
-    tools/publish-test-app.py --no-apk        # только статику
+    tools/publish-test-app.py --no-apk        # не брать новый APK из dist
     tools/publish-test-app.py --dry-run       # показать, что будет сделано
 """
 import argparse
@@ -94,6 +99,37 @@ def apk_info():
     if got != info["sha256"]:
         raise SystemExit(f"APK не совпал по SHA-256: {got} != {info['sha256']}")
     return info, apk
+
+
+def published_apk():
+    """Запись об APK из уже опубликованного version.json (если она есть)."""
+    path = DEST / "current" / "version.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    apk = data.get("apk")
+    return apk if isinstance(apk, dict) and apk.get("code") else None
+
+
+def decide_apk(published, dist_info, base=PUBLIC_BASE):
+    """Какая запись об APK попадёт в version.json.
+
+    Новый файл публикуется, только если он новее уже опубликованного: выпуск
+    содержимого (музыка, экраны, отчёты) не должен ни заново предлагать тот же
+    APK, ни откатывать его на старую версию. Решение владельца 07.12.2026.
+    """
+    newest = int((published or {}).get("code") or 0)
+    code = int((dist_info or {}).get("code") or 0)
+    if dist_info and code > newest:
+        return {
+            "code": code,
+            # Адрес — полный, с доменом: относительный («/apk/…») уже ломал
+            # обновление (URL("/apk/…") падает с MalformedURLException).
+            "url": f"{base.rstrip('/')}/apk/{dist_info['file']}",
+            "sha256": dist_info["sha256"],
+        }
+    return published or None
 
 
 INSTRUCTION = """<!DOCTYPE html>
@@ -180,22 +216,25 @@ def main() -> int:
             print(f"внимание: нет служебного файла {name}", file=sys.stderr)
 
     # version.json — единственный файл, который меняется на сервере: в него
-    # добавляется сведения о APK. В манифест он не входит, SHA не ломается.
-    published = dict(version)
+    # добавляются сведения об APK. В манифест он не входит, SHA не ломается.
+    #
+    # Новый APK нужен только когда меняется оболочка (код, манифест, ресурсы).
+    # Правка содержимого — музыка, экраны, отчёты — приходит вместе со сборкой
+    # сайта, и тогда в version.json остаётся прежняя запись об APK: телефон не
+    # показывает «Обновление приложения» без причины (решение владельца
+    # 07.12.2026). Старая запись также не даёт откатить APK на прежнюю версию.
+    keep = published_apk()
     info = None
+    apk_path = None
     if not args.no_apk:
         got = apk_info()
         if got:
             info, apk_path = got
-            published["apk"] = {
-                "code": info["code"],
-                # Адрес — полный, с доменом. Относительный («/apk/…») уже
-                # ломал обновление: оболочка вызывала URL("/apk/…") и падала
-                # с MalformedURLException (жалоба владельца 06.12.2026).
-                # Полный адрес понимают и старые уже установленные версии.
-                "url": f"{PUBLIC_BASE}/apk/{info['file']}",
-                "sha256": info["sha256"],
-            }
+    use_new_apk = info is not None and int(info["code"]) > int((keep or {}).get("code") or 0)
+    block = decide_apk(keep, info)
+    published = dict(version)
+    if block:
+        published["apk"] = block
     (target / "version.json").write_text(
         json.dumps(published, ensure_ascii=False, separators=(",", ":")) + "\n"
     )
@@ -208,7 +247,7 @@ def main() -> int:
     tmp_link.symlink_to(target)
     os.replace(tmp_link, current)
 
-    if info is not None:
+    if use_new_apk:
         apk_dir = DEST / "apk"
         apk_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(apk_path, apk_dir / info["file"])
@@ -219,7 +258,8 @@ def main() -> int:
         )
 
     print(json.dumps({"published": str(target), "current": str(current),
-                      "apk": info["code"] if info else None}, ensure_ascii=False))
+                      "apk": block["code"] if block else None,
+                      "apkNew": use_new_apk}, ensure_ascii=False))
     return 0
 
 

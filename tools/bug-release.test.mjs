@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {releaseSteps, assetMismatch} from './bug-release.mjs';
+import {releaseSteps, assetMismatch, publishChannels, ownServerMismatch} from './bug-release.mjs';
 
 // Предохранитель: тесты не трогают настоящую службу OpenCode.
 process.env.SAMOSVAL_OPENCODE_URL = 'http://127.0.0.1:9';
@@ -112,4 +112,26 @@ test('assetMismatch: одинаковые sha256 — совпало, разны�
   assert.equal(assetMismatch(local, local.map(item => ({...item}))), null);
   assert.match(assetMismatch(local, [{url: './a.js', sha256: 'aa'}, {url: './b.js', sha256: 'cc'}]), /b\.js/);
   assert.match(assetMismatch(local, [{url: './a.js', sha256: 'aa'}]), /ассетов/);
+});
+
+// Решение владельца 07.12.2026: выпуск кладёт сборку в оба канала. Раньше
+// «хвост» публиковал только GitHub Pages, а приложение берёт обновления со
+// своего сервера — правки жалоб до телефона не доезжали (выпуск 1.17.96).
+test('publishChannels: публикует и в GitHub-канал, и на свой сервер', async () => {
+  const calls = [];
+  const run = async (cmd, args) => { calls.push([cmd, args]); return ''; };
+  await publishChannels({version: '1.17.97', build: 'abcdef0123456789'}, run);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][0], 'python3');
+  assert.match(calls[0][1][0], /publish-working-test\.py$/);
+  assert.deepEqual(calls[0][1].slice(-2), ['1.17.97', 'abcdef0123456789']);
+  assert.equal(calls[1][0], 'python3');
+  assert.match(calls[1][1][0], /publish-test-app\.py$/);
+});
+
+test('ownServerMismatch: свой сервер обязан отдавать ту же версию и сборку', () => {
+  const live = {version: '1.17.97', build: 'abcdef0123456789'};
+  assert.equal(ownServerMismatch(live, '1.17.97', 'abcdef0123456789'), null);
+  assert.match(ownServerMismatch({...live, version: '1.17.95'}, '1.17.97', 'abcdef0123456789'), /версию/);
+  assert.match(ownServerMismatch({...live, build: 'ffff'}, '1.17.97', 'abcdef0123456789'), /сборку/);
 });

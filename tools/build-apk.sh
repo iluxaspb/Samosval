@@ -21,9 +21,11 @@ export ANDROID_HOME="${ANDROID_HOME:-/home/iluxa/android-sdk}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 PACK=1
+FORCE=0
 for arg in "$@"; do
   case "$arg" in
     --no-pack) PACK=0 ;;
+    --force) FORCE=1 ;;
     *) echo "неизвестный аргумент: $arg" >&2; exit 2 ;;
   esac
 done
@@ -36,6 +38,22 @@ fi
 
 # shellcheck disable=SC1090
 set -a; . "$KEYPROPS"; set +a
+
+# Новый APK нужен только когда меняется сама оболочка (код Kotlin, манифест,
+# ресурсы, настройки сборки). Правка содержимого — музыка, экраны, отчёты —
+# приходит вместе со сборкой сайта по воздуху. Без этой проверки каждый выпуск
+# давал новый номер APK, и телефон показывал «Обновление приложения» без
+# причины (решение владельца 07.12.2026).
+if [ "$FORCE" = 0 ]; then
+  if REASON="$(python3 "$ROOT/tools/apk-shell-fingerprint.py" --needs-build)"; then
+    echo "новый APK нужен: $REASON"
+  else
+    echo "APK не пересобираю: $REASON"
+    echo "Содержимое обновится само по воздуху; APK нужен только при правке оболочки."
+    echo "Собрать принудительно: tools/build-apk.sh --force"
+    exit 0
+  fi
+fi
 
 if [ "$PACK" = 1 ]; then
   python3 "$ROOT/tools/pack-android-assets.py"
@@ -87,3 +105,8 @@ PY
 echo "APK: $DIST/samosval-test-$CODE.apk"
 echo "versionCode=$CODE versionName=$NAME"
 echo "sha256=$SHA"
+
+# Запомнить отпечаток оболочки: следующий выпуск без правки оболочки новый APK
+# не потребует.
+python3 "$ROOT/tools/apk-shell-fingerprint.py" --write >/dev/null
+echo "отпечаток оболочки записан"
