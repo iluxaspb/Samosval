@@ -5,30 +5,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  ANALYSIS_CHATS, ANALYSIS_KEYS, ANALYSIS_SLOTS, PACK_HELPER_KEYS, chatByKey, ensureChat, ensureAllChats,
+  ANALYSIS_CHATS, ANALYSIS_KEYS, ANALYSIS_SLOTS, chatByKey, ensureChat, ensureAllChats,
 } from './bug-chats.mjs';
 
 // Жалоба №78 (05.12.2026): «Пять чатов разбора, каждый делает разбор целиком».
 // Двухступенчатой схемы помощник→бригадир больше нет: все пять слотов — plan.
-test('пять чатов разбора агента plan и два помощника пачки explore', () => {
+// 07.12.2026: чаты-помощники пачки удалены — постоянные чаты нужны только
+// авторазбору из приложения, а пачка запускает субагентов в своей сессии.
+test('пять чатов разбора агента plan, без лишних помощников', () => {
   assert.deepEqual(ANALYSIS_CHATS.map(chat => chat.title), [
     'Разбор номер один',
     'Разбор номер два',
     'Разбор номер три',
     'Разбор номер четыре',
     'Разбор номер пять',
-    'Агент по разбору жалоб номер один',
-    'Агент по разбору жалоб номер два',
   ]);
   assert.deepEqual(ANALYSIS_KEYS, ['analysis-1', 'analysis-2', 'analysis-3', 'analysis-4', 'analysis-5']);
   assert.equal(ANALYSIS_SLOTS, 5, 'пять слотов авторазбора');
   for (const key of ANALYSIS_KEYS) {
     assert.equal(chatByKey(key).agent, 'plan', `${key}: разбор целиком агентом plan`);
   }
-  for (const key of PACK_HELPER_KEYS) {
-    assert.equal(chatByKey(key).agent, 'explore', `${key}: помощник пачки только читает`);
-  }
-  assert.deepEqual(PACK_HELPER_KEYS, ['pack-helper-1', 'pack-helper-2']);
+  assert.equal(ANALYSIS_CHATS.length, 5, 'постоянных чатов ровно пять');
+  assert.equal(chatByKey('pack-helper-1'), null, 'чатов-помощников пачки больше нет');
 });
 
 test('ensureChat: сохранённый чат продолжается, новый не создаётся', async () => {
@@ -63,7 +61,7 @@ test('ensureChat: удалённый чат поднимается заново 
   };
   const api = async () => { throw new Error('OpenCode GET /api/session/ses_gone: HTTP 404 — not found'); };
   const created = [];
-  const id = await ensureChat(pool, 'ws', 'pack-helper-1', {
+  const id = await ensureChat(pool, 'ws', 'analysis-2', {
     api,
     create: async (title, directory, _api, agent) => {
       created.push({title, agent});
@@ -71,8 +69,8 @@ test('ensureChat: удалённый чат поднимается заново 
     },
   });
   assert.equal(id, 'ses_new');
-  assert.deepEqual(created, [{title: 'Агент по разбору жалоб номер один', agent: 'explore'}]);
-  assert.deepEqual(written[0], ['ws', 'pack-helper-1', 'ses_new'], 'новый id запомнен');
+  assert.deepEqual(created, [{title: 'Разбор номер два', agent: 'plan'}]);
+  assert.deepEqual(written[0], ['ws', 'analysis-2', 'ses_new'], 'новый id запомнен');
 });
 
 test('ensureChat: служба недоступна — второй чат вслепую не создаётся', async () => {

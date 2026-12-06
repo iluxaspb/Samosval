@@ -399,13 +399,15 @@ test('packTask2: адреса из карты, параллельный поис
   const text = packTask2([
     report(4, 'Карточка жалобы съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}}),
     report(5, 'Фильтры не запоминаются', {screen: 'admin'}),
-  ], {release: true, cap: 2, map: appMap, helpers: ['ses_pack1', 'ses_pack2']});
+  ], {release: true, cap: 2, map: appMap});
   assert.match(text, /Жалобы 2\.0/);
   assert.match(text, /Жалоба №4 \(экран «Линия»\)/);
   assert.match(text, /bug-report-admin\.js/);
   assert.match(text, /одновременно не больше 2 субагентов/);
-  assert.match(text, /Агент по разбору жалоб номер один.*ses_pack1/, 'поиск идёт в постоянном чате');
-  assert.match(text, /новых не создавай/i, 'новые чаты запрещены');
+  assert.match(text, /ВНУТРИ этого чата, без sessionID/, 'субагенты — дети своей сессии');
+  assert.match(text, /Постоянные чаты разбора.*авторазбор из приложения/, 'чужие чаты не трогать');
+  assert.doesNotMatch(text, /sessionID: ses_/, 'sessionID постоянных чатов не передаётся');
+  assert.match(text, /Новых чатов не создавай/);
   assert.match(text, /Субагент НИЧЕГО не меняет/);
   assert.match(text, /"reports"/);
   assert.match(text, /node tools\/bug-release\.mjs/);
@@ -583,13 +585,13 @@ test('packTask2: у каждой жалобы адрес из карты и па
     note: 'Карточка жалобы. Тест: tests/global/bug-admin-layout-browser.py',
   }]};
   const text = packTask2([report(7, 'Карточка съезжает', {screen: 'admin', diagnosis: {understanding: {element: 'bug-admin-card'}}})],
-    {release: true, cap: 2, map, helpers: ['ses_pack1', 'ses_pack2']});
+    {release: true, cap: 2, map});
   assert.match(text, /Жалобы 2\.0/);
   assert.match(text, /Карточка жалобы/);
   assert.match(text, /bug-report-admin\.js/);
   assert.match(text, /bug-admin-layout-browser\.py/);
   assert.match(text, /одновременно не больше 2 субагентов/);
-  assert.match(text, /Агент по разбору жалоб номер один/);
+  assert.match(text, /ВНУТРИ этого чата, без sessionID/);
   assert.match(text, /Файлы правит только ты/);
   assert.match(text, /"reports"/);
   assert.match(text, /node tools\/bug-release\.mjs/);
@@ -994,12 +996,15 @@ test('обновление разбора ограничено, чтобы ко�
   assert.equal(ANALYSIS_REFRESH_MAX, 3);
 });
 
-// 05.12.2026: если постоянные чаты помощников недоступны, пачка не создаёт
-// новые, а ищет причину сама — иначе список сессий снова разрастётся.
-test('packTask2: без постоянных чатов пачка ищет причину сама', () => {
-  const text = packTask2([report(7, 'Карточка съезжает')], {release: true, cap: 2, helpers: []});
+// 07.12.2026: постоянные чаты разбора принадлежат только авторазбору из
+// приложения. Пачка запускает субагентов в своей сессии, без sessionID, и
+// никаких чатов-помощников не создаёт.
+test('packTask2: субагенты запускаются внутри своей сессии, без чужих sessionID', () => {
+  const text = packTask2([report(7, 'Карточка съезжает')], {release: true, cap: 2});
   assert.match(text, /Новых чатов не создавай/);
-  assert.doesNotMatch(text, /sessionID:/);
+  assert.match(text, /ВНУТРИ этого чата, без sessionID/);
+  assert.doesNotMatch(text, /sessionID: ses_/);
+  assert.doesNotMatch(text, /Агент по разбору жалоб/);
 });
 
 // ─────────── push «Разбор готов» (жалоба №76, 05.12.2026) ───────────

@@ -42,11 +42,11 @@ import {detectStage, publishEvent} from './bug-stages.mjs';
 import {queueBugPush} from '../server/src/bug-push.mjs';
 import {runRollbackPass} from './rollback-release.mjs';
 import {
-  preanalysisTask, helperTask, parseAnalysis, analysisBrief, analysisReady, analysisFresh,
+  preanalysisTask, parseAnalysis, analysisBrief, analysisReady, analysisFresh,
   analysisFiles, analysisStale, ANALYSIS_MAX_TRIES,
 } from './bug-analysis.mjs';
 import {
-  ANALYSIS_CHATS, ANALYSIS_KEYS, ANALYSIS_SLOTS, PACK_HELPER_KEYS, chatByKey, ensureAllChats, ensureChat,
+  ANALYSIS_CHATS, ANALYSIS_KEYS, ANALYSIS_SLOTS, chatByKey, ensureAllChats,
 } from './bug-chats.mjs';
 
 const DRY = process.argv.includes('--dry');
@@ -324,7 +324,7 @@ function analysisHint(report) {
   return Boolean(report && report.analysis && report.analysis.cause);
 }
 
-function workSteps(list, {limit, sha, hashes, helpers = null}) {
+function workSteps(list, {limit, sha, hashes}) {
   const ready = list.filter(report => analysisReady(report, sha, hashes));
   const verify = list.filter(report => !analysisReady(report, sha, hashes) && analysisHint(report));
   const unknown = list.filter(report => !analysisHint(report));
@@ -346,19 +346,13 @@ function workSteps(list, {limit, sha, hashes, helpers = null}) {
     ]);
   }
   if (unknown.length) {
-    const chatList = Array.isArray(helpers) ? helpers.filter(Boolean) : [];
-    const helperLine = chatList.length
-      ? 'Помощники по разбору уже существуют — это постоянные чаты, новых не создавай: '
-        + chatList.map((id, index) => {
-          const title = chatByKey(PACK_HELPER_KEYS[index])?.title || `помощник №${index + 1}`;
-          return `«${title}» (sessionID: ${id})`;
-        }).join(', ')
-        + '. Запуская subagent (agent: "explore"), передавай sessionID этого чата. Если оба заняты — ищи причину сам.'
-      : 'Новых чатов не создавай: причину ищи сам в этом чате.';
     steps.push([
       `ПОИСК ПРИЧИН — параллельно${ready.length || verify.length ? ', только по ' + numbers(unknown) : ''}. На каждую жалобу нужно найти КОРНЕВУЮ причину,`,
       'точное место в коде (файл и строки), чем подтверждено и какие тесты закрывают случай.',
-      helperLine,
+      'Субагентов (agent: "explore") запускай ВНУТРИ этого чата, без sessionID: они — дети твоей сессии.',
+      'Постоянные чаты разбора («Разбор номер один»…«Разбор номер пять») — это авторазбор из приложения,',
+      'их не трогай и sessionID оттуда не передавай: инструмент принимает только детей своего чата.',
+      'Новых чатов не создавай: причину ищешь в этом чате.',
       'Субагент НИЧЕГО не меняет: только читает код и возвращает вывод.',
     ]);
   }
@@ -374,7 +368,7 @@ function workSteps(list, {limit, sha, hashes, helpers = null}) {
     .flat();
 }
 
-export function packTask2(reports, {release = false, cap = 3, map = null, sha = '', hashes = null, helpers = null} = {}) {
+export function packTask2(reports, {release = false, cap = 3, map = null, sha = '', hashes = null} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
   const limit = Math.min(5, Math.max(1, Math.floor(Number(cap) || 3)));
   // Заранее сделанный разбор (05.12.2026): если причина уже найдена, она идёт
@@ -401,7 +395,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
     'Адрес — подсказка, а не приговор: если по тексту жалобы видно, что элемент другой, ищи по коду сам и в итоге назови настоящий файл.',
     '',
     `Порядок работы (жалоб ${list.length}, одновременно не больше ${limit} субагентов):`,
-    ...workSteps(list, {limit, sha, hashes, helpers}),
+    ...workSteps(list, {limit, sha, hashes}),
   ];
   if (release) {
     lines.push(
@@ -1716,20 +1710,13 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     // каждой жалобе. 1.0: прежнее задание одной строкой.
     const serviceMode = await readBugMode(pool, workspace).catch(() => ({mode: '1.0', agentCap: 3, autoStart: 0}));
     const release = run.release_after === true;
-    // Постоянные чаты помощников пачки: в них идёт поиск причин, новых чатов
-    // пачка не создаёт (решение владельца 05.12.2026).
-    let packHelpers = [];
-    if (serviceMode.mode === BUG_MODE_V2) {
-      packHelpers = await Promise.all(PACK_HELPER_KEYS.map(key =>
-        ensureChat(pool, workspace, key, {api: api || oc, create: createSession}).catch(error => {
-          log(`помощник пачки «${chatByKey(key).title}» недоступен: ${firstLine(error)}`);
-          return null;
-        })));
-    }
+    // Субагентов пачка запускает внутри своей сессии (07.12.2026): постоянные
+    // чаты разбора принадлежат авторазбору из приложения, а инструмент
+    // субагента принимает только детей своего чата. Отдельные чаты-помощники
+    // удалены — они только засоряли список сессий.
     const taskText = serviceMode.mode === BUG_MODE_V2
       ? packTask2(reports, {release, cap: serviceMode.agentCap, map: readAppMap(), sha: readHeadSha(),
-          hashes: readFileHashes(reports.flatMap(report => analysisFiles(report.analysis))),
-          helpers: packHelpers})
+          hashes: readFileHashes(reports.flatMap(report => analysisFiles(report.analysis)))})
       : packTask(reports, {release});
     if (dry) {
       log(`[dry] заявка ${run.run_id}: поднял бы одну сессию на ${reports.length} жалоб `
