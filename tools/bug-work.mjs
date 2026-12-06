@@ -904,8 +904,14 @@ export async function failReport(pool, workspace, report, reason, kind) {
     await recordEvent(pool, workspace, report, 'release_failed', {reason: text});
     return;
   }
+  // Провал работы возвращает жалобу в «проверено»: причина видна в карточке,
+  // у владельца снова есть кнопка «Запустить», и жалоба больше не висит
+  // «в работе» (жалобы №86–89, 06.12.2026 — исполненные жалобы висели как
+  // рабочие, потому что статус не менялся).
   await pool.query(
-    `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
+    `UPDATE bug_reports SET work_state='failed', work_note=$3,
+            status=CASE WHEN status IN ('working','analysis') THEN 'checked' ELSE status END,
+            work_session_id=NULL, work_stage=NULL, updated_at=now()
       WHERE workspace_id=$1 AND report_id=$2`,
     [workspace, report.report_id, text],
   );

@@ -2929,6 +2929,16 @@
     focusFromHashId(id);
   }
 
+  // Нажатие на уведомление о жалобе в APK: оболочка зовёт
+  // window.openBugReport('bug_…'). Раньше такого имени в странице не было,
+  // поэтому уведомление открывало приложение на прежнем экране (замечание
+  // владельца 06.12.2026). Без id — просто раздел жалоб.
+  root.openBugReport = function (id) {
+    const reportId = String(id || '').trim();
+    if (reportId) focusFromHashId(reportId);
+    else openAdminBugsSection();
+  };
+
   function paintDashboard() {
     const host = document.getElementById('bugAdminRoot');
     if (!host || view !== 'dashboard') return;

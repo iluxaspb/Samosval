@@ -135,6 +135,7 @@ class NotifyService : Service() {
         var title = ""
         var detail = ""
         var hasText = false
+        var reportId = ""
         for (i in 0 until events.length()) {
             val e = events.getJSONObject(i)
             val at = e.optLong("at", 0L)
@@ -155,6 +156,9 @@ class NotifyService : Service() {
             if (!hasText) {
                 title = textOf(e, "title")
                 detail = textOf(e, "detail").ifEmpty { textOf(e, "reportTitle") }
+                // Карточка, к которой ведёт уведомление: нажатие должно открыть
+                // именно её, а не просто приложение (замечание владельца 06.12.2026).
+                reportId = textOf(e, "reportId")
                 hasText = true
             }
         }
@@ -167,7 +171,8 @@ class NotifyService : Service() {
                 id = 4202,
                 title = if (count == 1) "Жалобы: $head" else "Жалобы: $count событий",
                 body = detail.take(160),
-                route = "bugs"
+                route = "bugs",
+                reportId = reportId
             )
         }
     }
@@ -182,13 +187,15 @@ class NotifyService : Service() {
     /** Время сервера для параметра `since` — ISO-8601 с миллисекундами. */
     private fun isoFromMs(ms: Long): String = java.time.Instant.ofEpochMilli(ms).toString()
 
-    private fun notifyEvent(id: Int, title: String, body: String, route: String) {
+    private fun notifyEvent(id: Int, title: String, body: String, route: String, reportId: String = "") {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return
         val intent = Intent(this, MainActivity::class.java).apply {
             putExtra("route", route)
+            // Какую именно карточку жалобы открыть. Пусто — только раздел.
+            if (reportId.isNotEmpty()) putExtra("reportId", reportId)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val pending = PendingIntent.getActivity(

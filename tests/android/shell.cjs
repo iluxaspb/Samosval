@@ -126,4 +126,40 @@ check('служба уведомлений APK читает фактически
   assert.ok(!/K_BUG_SINCE\b/.test(sessionCode), 'старый строковый курсор жалоб остался');
 });
 
+check('нажатие на уведомление ведёт туда, о чём оно (чат и жалоба)', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  const notify = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt');
+  const chat = read('working-test/source/features/chat.js');
+  const admin = read('working-test/source/features/bug-report-admin.js');
+  // Оболочка обязана звать функции, которые в странице действительно есть:
+  // раньше имена window.openChatWindow / window.openBugReport нигде не были
+  // определены, и уведомление открывало приложение на прежнем экране
+  // (замечание владельца 06.12.2026).
+  assert.ok(/window\.openChatWindow/.test(activity), 'оболочка не открывает чат по уведомлению');
+  assert.ok(/window\.openBugReport/.test(activity), 'оболочка не открывает карточку жалобы');
+  assert.ok(/putExtra\("reportId"/.test(activity) || /getStringExtra\("reportId"\)/.test(activity),
+    'оболочка не передаёт id жалобы из уведомления');
+  assert.ok(/root\.openChatWindow\s*=/.test(chat), 'страница не определяет window.openChatWindow');
+  assert.ok(/root\.openBugReport\s*=/.test(admin), 'страница не определяет window.openBugReport');
+  // Номер жалобы берётся из события, иначе карточка не откроется.
+  assert.ok(/textOf\(e, "reportId"\)/.test(notify), 'уведомление жалобы не несёт reportId');
+});
+
+check('обновление APK видно: предложение не глушится навсегда', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  const code = updater.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  // Прежнее «уже предлагали — не навязываемся» навсегда прятало обновление
+  // после одного показа (замечание владельца 06.12.2026).
+  assert.ok(!/code <= Prefs\.apkCodeSeen\(ctx\)\) return/.test(code),
+    'обновление по-прежнему глушится через apkCodeSeen');
+  assert.ok(/fun availableUpdate\(/.test(code), 'нет сведений о скачанном обновлении для страницы');
+  assert.ok(/fun install\(/.test(code), 'нет установки обновления из приложения');
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  assert.ok(/apkUpdate/.test(bridge), 'ShellBridge.info не отдаёт apkUpdate');
+  assert.ok(/installAppUpdate/.test(bridge), 'нет моста установки обновления');
+  const pwa = read('working-test/source/src/pwa.js');
+  assert.ok(/offerApkUpdate/.test(pwa), 'страница не предлагает обновление приложения');
+  assert.ok(/showConfirmModal/.test(pwa), 'предложение обновления не показывается окном');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

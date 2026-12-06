@@ -222,15 +222,22 @@ test('сценарий F: несохранённые данные НЕ блок�
   assert.ok(run.updateCalls() > 0, 'несохранённые данные не должны блокировать update()');
 });
 
-test('статически: баннер «Доступно обновление» и кнопка «Установить» удалены (обе копии)', () => {
+test('статически: баннер «Доступно обновление» и кнопка «Установить» удалены из пути веб-обновления', () => {
   const buildPwa = readFileSync(path.join(root, 'working-test/src/pwa.js'), 'utf8');
   for (const [name, pwa] of [['source', source], ['published', buildPwa]]) {
-    assert.doesNotMatch(pwa, /app-update-banner/, name + ': баннер обновления должен быть удалён');
-    assert.doesNotMatch(pwa, /app-update-apply/, name + ': кнопка «Установить» удалена из основного пути');
-    assert.doesNotMatch(pwa, /Доступно обновление/, name + ': текст баннера удалён');
-    assert.doesNotMatch(pwa, /function\s+assertUpdateSafe|function\s+updateBlockReason/, name + ': блокировки удалены из пути обновления');
-    assert.doesNotMatch(pwa, /installPublishedUpdate/, name + ': путь ручной установки удалён');
+    // Режим оболочки APK — отдельный путь: там обновление самой оболочки
+    // показывается окном с кнопкой «Установить» (решение владельца 06.12.2026).
+    // Молчаливое веб-обновление относится к браузерной части, поэтому блок
+    // initShellMode из проверяемого текста убираем.
+    const web = pwa.replace(/function initShellMode\(\)[\s\S]*?\n  \}\n/, '');
+    assert.doesNotMatch(web, /app-update-banner/, name + ': баннер обновления должен быть удалён');
+    assert.doesNotMatch(web, /app-update-apply/, name + ': кнопка «Установить» удалена из основного пути');
+    assert.doesNotMatch(web, /Доступно обновление/, name + ': текст баннера удалён');
+    assert.doesNotMatch(web, /function\s+assertUpdateSafe|function\s+updateBlockReason/, name + ': блокировки удалены из пути обновления');
+    assert.doesNotMatch(web, /installPublishedUpdate/, name + ': путь ручной установки удалён');
     assert.match(pwa, /обновление установлено/, name + ': тихая строка статуса «обновление установлено»');
+    // А в оболочке APK предложение обновления обязано быть видимым.
+    assert.match(pwa, /offerApkUpdate/, name + ': оболочка не предлагает обновление APK');
   }
 });
 

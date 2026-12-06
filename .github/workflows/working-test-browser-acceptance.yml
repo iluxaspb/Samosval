@@ -90,6 +90,10 @@ jobs:
           # Жалоба №89: в APK клавиатура поднимала нижнее меню и закрывала
           # пол-экрана. Проверка прятания меню при клавиатуре.
           python3 -u tests/global/keyboard-dock-browser.py
+          # 06.12.2026: нажатие на пуш-уведомление обязано вести в чат или
+          # карточку жалобы, а обновление APK — показываться само окном.
+          python3 -u tests/global/push-route-browser.py
+          python3 -u tests/global/apk-update-offer-browser.py
           # Жалоба №61: масштаб таблицы двумя пальцами (жест, а не только шапка).
           python3 -u tests/global/tabel-pinch-zoom-browser.py
       - name: Upload evidence

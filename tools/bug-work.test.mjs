@@ -780,6 +780,28 @@ test('слот: outcome≠succeeded — видимый провал и осво�
   assert.match(String(released.params[3]), /провал сессии/);
 });
 
+// Жалобы №86–89 (06.12.2026): после провала работы жалоба оставалась
+// status='working' и навсегда висела «в работе», хотя исполнена и выпущена.
+// Провал обязан вернуть её в «проверено» с видимой причиной.
+test('провал работы: причина в карточке, а жалоба возвращается в «проверено»', async () => {
+  const pool = fakePool(() => []);
+  await failReport(pool, 'ws', sampleReport({report_id: 'r1', status: 'working', work_state: 'running'}), 'сессия закончила работу без итогового блока', 'work');
+  const update = pool.calls.find(call => call.sql.includes("work_state='failed'"));
+  assert.ok(update, 'провал должен быть записан');
+  assert.match(update.sql, /status=CASE WHEN status IN \('working','analysis'\) THEN 'checked' ELSE status END/,
+    'статус обязан вернуться из «в работе» в «проверено»');
+  assert.match(update.sql, /work_session_id=NULL/, 'мёртвая сессия не должна оставаться в карточке');
+  assert.equal(update.params[2], 'сессия закончила работу без итогового блока');
+});
+
+test('провал выпуска: жалоба остаётся «ждёт выпуска», а не уходит в «проверено»', async () => {
+  const pool = fakePool(() => []);
+  await failReport(pool, 'ws', sampleReport({report_id: 'r1', status: 'released', work_state: 'running'}), 'публикация не подтверждена', 'publish');
+  const update = pool.calls.find(call => call.sql.includes("work_state='failed'"));
+  assert.ok(update, 'провал выпуска должен быть записан');
+  assert.doesNotMatch(update.sql, /status=CASE/, 'выпуск не должен менять стадию жалобы');
+});
+
 test('слот: ошибка после отправки задания не освобождает слот', async () => {
   const report = sampleReport({report_id: 'r1', status: 'working', work_state: 'idle', number: 1});
   const pool = leasePool({

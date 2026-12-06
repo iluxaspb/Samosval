@@ -1174,6 +1174,48 @@ async function readPackReports(pool, workspace, ids) {
   return rows;
 }
 
+// Провал работы: причина видна в карточке, а жалоба возвращается в «проверено».
+// Раньше здесь менялся только work_state, а status оставался 'working' — жалоба
+// навсегда висела «в работе» и занимала счётчик, хотя работа давно остановилась
+// (жалобы №86–89, 06.12.2026: четыре исполненные жалобы висели как рабочие).
+// «Проверено» — честное состояние: у владельца снова есть кнопка «Запустить»,
+// и следующая сессия берёт жалобу только по его решению, а не молча.
+export function failReportsSql() {
+  return `UPDATE bug_reports SET work_state='failed', work_note=$3,
+            status=CASE WHEN status IN ('working','analysis') THEN 'checked' ELSE status END,
+            work_session_id=NULL, work_stage=NULL, updated_at=now()
+      WHERE workspace_id=$1 AND report_id=ANY($2::text[])`;
+}
+
+export async function markReportsFailed(pool, workspace, reports, reason) {
+  const ids = (Array.isArray(reports) ? reports : []).map(report => report.report_id || report).filter(Boolean);
+  if (!ids.length) return 0;
+  await pool.query(failReportsSql(), [workspace, ids, String(reason || '').slice(0, 300)]);
+  return ids.length;
+}
+
+// Уборка зависших: жалоба в работе, но работа уже провалилась (например,
+// строка осталась от прежней версии службы). Без этого она висит «в работе»
+// вечно: очередь её не берёт, а владелец видит выдуманную занятость.
+export async function releaseStuckReports(pool, workspace, {dry = DRY} = {}) {
+  const {rows} = await pool.query(
+    `SELECT report_id FROM bug_reports
+      WHERE workspace_id=$1 AND archived_at IS NULL
+        AND status IN ('working','analysis') AND work_state='failed'`,
+    [workspace],
+  );
+  if (!rows.length) return {count: 0};
+  if (!dry) {
+    await pool.query(
+      `UPDATE bug_reports SET status='checked', work_session_id=NULL, work_stage=NULL, updated_at=now()
+        WHERE workspace_id=$1 AND report_id=ANY($2::text[]) AND archived_at IS NULL
+          AND status IN ('working','analysis') AND work_state='failed'`,
+      [workspace, rows.map(row => row.report_id)],
+    );
+  }
+  return {count: rows.length, dry};
+}
+
 async function closeRun(pool, workspace, run, status, note) {
   await pool.query(
     `UPDATE bug_runs SET status=$3, note=$4, finished_at=now()
@@ -1738,11 +1780,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
       if (!prompted) {
         await releaseTask(pool, workspace, claim.fencingToken, `запуск не удался: ${reason}`.slice(0, 300))
           .catch(releaseError => log(`заявка ${run.run_id}: слот не освобождён — ${firstLine(releaseError)}`));
-        await pool.query(
-          `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-            WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-          [workspace, reports.map(report => report.report_id), `запуск не удался: ${reason}`.slice(0, 300)],
-        ).catch(() => {});
+        await markReportsFailed(pool, workspace, reports, `запуск не удался: ${reason}`).catch(() => {});
       }
       await closeRun(pool, workspace, run, 'failed', `запуск не удался: ${reason}`);
       log(`заявка ${run.run_id}: запуск не удался — ${reason}`);
@@ -1816,11 +1854,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
     if (sessionGone(error)) {
       const reason = 'сессия не найдена — работа не состоялась';
       if (!dry) {
-        await pool.query(
-          `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-            WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-          [workspace, reports.map(report => report.report_id), reason],
-        ).catch(() => {});
+        await markReportsFailed(pool, workspace, reports, reason).catch(() => {});
         await closeRun(pool, workspace, run, 'failed', reason);
         await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
       }
@@ -1846,11 +1880,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   if (runStale(run)) {
     const reason = 'сессия не дала итоговый ответ за 6 часов';
     if (!dry) {
-      await pool.query(
-        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-        [workspace, reports.map(report => report.report_id), reason],
-      ).catch(() => {});
+      await markReportsFailed(pool, workspace, reports, reason).catch(() => {});
       await closeRun(pool, workspace, run, 'failed', reason);
       await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
     }
@@ -1880,11 +1910,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
   if (state.succeeded !== true) {
     const reason = `сессия завершилась с исходом ${state.outcome || 'неизвестно'}`;
     if (!dry) {
-      await pool.query(
-        `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-          WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-        [workspace, reports.map(report => report.report_id), reason.slice(0, 300)],
-      ).catch(() => {});
+      await markReportsFailed(pool, workspace, reports, reason).catch(() => {});
       await closeRun(pool, workspace, run, 'failed', reason);
       await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
     }
@@ -1909,11 +1935,7 @@ export async function runPass(pool, workspace, {dry = DRY, api = null} = {}) {
       log(`[dry] заявка ${run.run_id}: закрыл бы провалом — ${reason}`);
       return {state: 'would-fail', runId: run.run_id};
     }
-    await pool.query(
-      `UPDATE bug_reports SET work_state='failed', work_note=$3, updated_at=now()
-        WHERE workspace_id=$1 AND report_id=ANY($2::text[])`,
-      [workspace, reports.map(report => report.report_id), reason],
-    ).catch(() => {});
+    await markReportsFailed(pool, workspace, reports, reason).catch(() => {});
     await closeRun(pool, workspace, run, 'failed', reason);
     await releaseTask(pool, workspace, run.lease_token, reason).catch(() => {});
     log(`заявка ${run.run_id}: ${reason} — заявка снята, очередь свободна`);
@@ -1980,6 +2002,13 @@ async function main() {
     if (auto.state === 'started' || auto.state === 'would-start') {
       log(`автозапуск: ${auto.state}${auto.count ? ' — ' + auto.count + ' жалоб' : ''}`);
     }
+    // Зависшие строки «в работе, но работа провалилась» возвращаем в «проверено»
+    // до выбора новой задачи: иначе они навсегда занимают счётчик и очередь.
+    const stuck = await releaseStuckReports(pool, conn.workspace, {dry: DRY}).catch(error => {
+      log(`уборка зависших жалоб не сработала: ${firstLine(error)}`);
+      return {count: 0};
+    });
+    if (stuck.count) log(`зависших жалоб возвращено в «проверено»: ${stuck.count}${stuck.dry ? ' [dry]' : ''}`);
     const result = await runPass(pool, conn.workspace);
     if (result.state === 'idle') log('заявок нет');
     else if (result.state === 'started') log(`итог прохода: пачка ${result.count} жалоб в сессии ${result.sessionId}`);

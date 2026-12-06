@@ -21,6 +21,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -153,12 +154,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleRoute(intent: Intent?) {
+        // Нажатие на уведомление обязано вести туда, о чём оно: чат — в чат,
+        // жалобу — в её карточку (замечание владельца 06.12.2026). Прежние
+        // имена window.openChatWindow / window.openBugReport в странице не
+        // существовали, поэтому приложение просто открывалось на прежнем экране.
         when (intent?.getStringExtra("route")) {
-            "chat" -> web.evaluateJavascript("window.openChatWindow&&window.openChatWindow()", null)
-            "bugs" -> web.evaluateJavascript("window.openBugReport&&window.openBugReport()", null)
-            "line" -> web.evaluateJavascript("window.switchTab&&window.switchTab('line')", null)
+            "chat" -> js("window.openChatWindow&&window.openChatWindow()")
+            "bugs" -> {
+                val reportId = intent.getStringExtra("reportId") ?: ""
+                js("window.openBugReport&&window.openBugReport(" + JSONObject.quote(reportId) + ")")
+            }
+            "line" -> js("window.switchTab&&window.switchTab('line')")
         }
         intent?.removeExtra("route")
+        intent?.removeExtra("reportId")
+    }
+
+    private fun js(code: String) {
+        runCatching { web.evaluateJavascript(code, null) }
     }
 
     private fun maybeStartNotifications() {

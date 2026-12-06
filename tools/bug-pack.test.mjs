@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {packTask, packTitle, finishPlan} from './bug-pack.mjs';
+import {packTask, packTitle, finishPlan, markReportsFailed, releaseStuckReports, failReportsSql} from './bug-pack.mjs';
 
 // Предохранитель: тесты не должны трогать настоящую службу OpenCode.
 process.env.SAMOSVAL_OPENCODE_URL = 'http://127.0.0.1:9';
@@ -117,6 +117,11 @@ function packPool({run = null, publish = null, paused = false, lease = null, rep
       calls.push({sql, params});
       if (sql.includes('FROM bug_runs')) return {rows: run ? [run] : [], rowCount: run ? 1 : 0};
       if (sql.includes('FROM bug_reports b') && sql.includes('report_id=ANY')) {
+        return {rows: reports, rowCount: reports.length};
+      }
+      // Уборка зависших (1.17.89): выборка строк «в работе, но работа
+      // провалилась». Тест подаёт их через тот же параметр reports.
+      if (sql.includes('FROM bug_reports') && sql.includes("work_state='failed'")) {
         return {rows: reports, rowCount: reports.length};
       }
       if (sql.includes('FROM bug_service_state')) return {rows: [{paused, note: null}], rowCount: 1};
@@ -1136,4 +1141,40 @@ test('№78: активная заявка пачки останавливает
   const result = await runAnalysisPass(
     analysisPool({ ready: rows, active: { run_id: 'run_1' } }), 'ws', { dry: true });
   assert.equal(result.state, 'busy', 'пока идёт пачка, новые разборы не начинаем');
+});
+
+// Жалобы №86–89 (06.12.2026): после провала пачки жалобы оставались
+// status='working' и висели «в работе» даже после выпуска. Провал обязан
+// вернуть их в «проверено», а уборка — подобрать строки от прежней версии.
+test('провал пачки: жалобы возвращаются в «проверено» с причиной', async () => {
+  const pool = packPool();
+  await markReportsFailed(pool, 'ws', [{report_id: 'r1'}, {report_id: 'r2'}], 'сессия закончила работу без итогового блока');
+  const update = pool.calls.find(call => call.sql.includes("work_state='failed'"));
+  assert.ok(update, 'провал должен быть записан');
+  assert.match(update.sql, /status=CASE WHEN status IN \('working','analysis'\) THEN 'checked' ELSE status END/);
+  assert.deepEqual(update.params[1], ['r1', 'r2']);
+  assert.equal(update.params[2], 'сессия закончила работу без итогового блока');
+});
+
+test('уборка зависших: «в работе» с провалом возвращается в «проверено»', async () => {
+  const pool = packPool({reports: [{report_id: 'r1'}, {report_id: 'r2'}]});
+  const result = await releaseStuckReports(pool, 'ws');
+  assert.equal(result.count, 2);
+  const update = pool.calls.find(call => call.sql.includes("SET status='checked'"));
+  assert.ok(update, 'зависшие строки должны вернуться в «проверено»');
+  assert.match(update.sql, /work_state='failed'/);
+  assert.deepEqual(update.params[1], ['r1', 'r2']);
+});
+
+test('уборка зависших: пусто — запросов на запись нет', async () => {
+  const pool = packPool();
+  const result = await releaseStuckReports(pool, 'ws');
+  assert.equal(result.count, 0);
+  assert.equal(pool.calls.some(call => call.sql.includes("SET status='checked'")), false);
+});
+
+test('failReportsSql: смена статуса только из «в работе» и «на анализе»', () => {
+  const sql = failReportsSql();
+  assert.match(sql, /THEN 'checked' ELSE status END/);
+  assert.match(sql, /work_session_id=NULL/);
 });

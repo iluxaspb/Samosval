@@ -917,6 +917,24 @@
     } catch (error) { /* откроется иконкой */ }
   }
 
+  // Нажатие на уведомление в APK: оболочка зовёт window.openChatWindow().
+  // Права при холодном старте приходят позже разметки, поэтому ждём их, а не
+  // сдаёмся с первого раза — иначе приложение открывалось на прежнем экране
+  // и чат не показывался (замечание владельца 06.12.2026).
+  function openFromPush() {
+    let tries = 0;
+    const attempt = function () {
+      if (permsReady()) {
+        try { open(); } catch (error) { console.warn('[chat] пуш', error && error.message); }
+        return;
+      }
+      if (++tries > 60) return;
+      setTimeout(attempt, 250);
+    };
+    attempt();
+  }
+  root.openChatWindow = openFromPush;
+
   // Один запрос при старте: счётчик непрочитанного на кнопке и публичный ключ
   // push нужны раньше, чем человек откроет чат. Это не опрос — один раз.
   async function prime() {

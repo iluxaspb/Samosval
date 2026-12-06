@@ -428,17 +428,73 @@
       if (!info) { versionEl.textContent = 'Оболочка не ответила.'; return; }
       versionEl.textContent = 'Версия ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
         + ' · оболочка ' + (info.appVersion || '?') + ' · Android ' + (info.android || '?');
-      stateEl.textContent = navigator.onLine
-        ? 'Есть связь с интернетом.'
-        : 'Нет интернета — работаем на сохранённой копии.';
+      const update = info.apkUpdate;
+      if (update && update.code) {
+        // Скачанное обновление оболочки видно и в настройках, и отдельным окном
+        // при запуске (решение владельца 06.12.2026: «обязательно показывается»).
+        stateEl.textContent = 'Есть новая версия приложения'
+          + (update.version ? ' ' + update.version : '') + '. Нажмите «Обновить приложение».';
+        appBtn.classList.add('btn-primary');
+        appBtn.classList.remove('btn-secondary');
+      } else {
+        stateEl.textContent = navigator.onLine
+          ? 'Есть связь с интернетом.'
+          : 'Нет интернета — работаем на сохранённой копии.';
+        appBtn.classList.remove('btn-primary');
+        appBtn.classList.add('btn-secondary');
+      }
       notifyBox.checked = info.notifications === true;
     }
+
+    // Окно о новой версии приложения. Показывается само, как только оболочка
+    // скачала файл: раньше обновление можно было найти только в настройках, а
+    // уведомление терялось без разрешения на уведомления.
+    let offeredApk = 0;
+    function offerApkUpdate(info) {
+      const update = info && info.apkUpdate;
+      const code = Number(update && update.code) || 0;
+      if (!code || code === offeredApk) return;
+      offeredApk = code;
+      if (typeof window.showConfirmModal !== 'function') return;
+      const version = update.version ? ' ' + update.version : '';
+      window.showConfirmModal(
+        'Обновление приложения',
+        'Вышла новая версия приложения' + version + '. Установить сейчас? '
+          + 'Телефон покажет системный экран установки, данные и вход сохранятся.',
+        { confirmLabel: 'Установить', cancelLabel: 'Позже', icon: '⬆️', variant: 'primary', focus: 'cancel' }
+      ).then(ok => {
+        if (!ok) return;
+        try { bridge.installAppUpdate(); } catch (_) { /* откроется из настроек */ }
+      });
+    }
+
+    // Проверка оболочки при запуске: файл качается в фоне, страница ждёт
+    // результат недолго (2 минуты шагом 5 секунд) и показывает окно.
+    let apkTries = 0;
+    function pollApkUpdate() {
+      const info = shellInfo();
+      offerApkUpdate(info);
+      if (info && info.apkUpdate) { renderShell(); return; }
+      if (++apkTries > 24) return;
+      setTimeout(pollApkUpdate, 5000);
+    }
+    try { bridge.checkAppUpdate(); } catch (_) {}
     checkBtn.onclick = () => {
       stateEl.textContent = 'Проверяю обновление…';
       try { bridge.checkUpdates(); } catch (_) {}
       setTimeout(renderShell, 4000);
     };
-    appBtn.onclick = () => { try { bridge.checkAppUpdate(); } catch (_) {} };
+    appBtn.onclick = () => {
+      const info = shellInfo();
+      if (info && info.apkUpdate) {
+        stateEl.textContent = 'Открываю установку…';
+        try { bridge.installAppUpdate(); } catch (_) { /* ниже — проверка */ }
+        return;
+      }
+      stateEl.textContent = 'Проверяю обновление…';
+      try { bridge.checkAppUpdate(); } catch (_) {}
+      setTimeout(pollApkUpdate, 3000);
+    };
     notifyBox.onchange = () => { try { bridge.setNotificationsEnabled(notifyBox.checked); } catch (_) {} };
     window.addEventListener('online', renderShell);
     window.addEventListener('offline', renderShell);
@@ -447,6 +503,7 @@
     window.TestPWA = { snapshot: shellInfo, render: renderShell, checkForUpdates: () => { try { bridge.checkUpdates(); } catch (_) {} } };
     window.__apkShell = window.TestPWA;
     renderShell();
+    pollApkUpdate();
   }
   window.TestPWA={snapshot:state,inlineHtml,checkForUpdates:discoverPublishedUpdate,__autoUpdate:autoUpdate};
   checkForUpdates();discoverPublishedUpdate().then(()=>autoUpdate());render();

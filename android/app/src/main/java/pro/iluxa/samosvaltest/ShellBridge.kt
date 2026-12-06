@@ -85,7 +85,7 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
     @JavascriptInterface
     fun info(): String {
         val (version, build) = BundleManager.currentVersion(ctx)
-        return JSONObject()
+        val out = JSONObject()
             .put("shell", true)
             .put("appVersion", BuildConfig.VERSION_NAME)
             .put("appCode", BuildConfig.VERSION_CODE)
@@ -93,7 +93,10 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
             .put("bundleBuild", build)
             .put("notifications", Prefs.notificationsEnabled(ctx))
             .put("android", Build.VERSION.RELEASE)
-            .toString()
+        // Скачанное обновление оболочки: страница показывает окно с кнопкой
+        // «Установить», даже если системное уведомление не показалось.
+        ApkUpdater.availableUpdate(ctx)?.let { out.put("apkUpdate", it) }
+        return out.toString()
     }
 
     /** Проверить обновление комплекта прямо сейчас. */
@@ -102,11 +105,22 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
         UpdateScheduler.runNow(ctx)
     }
 
-    /** Обновить оболочку (APK) — одно нажатие «Установить» на системном экране. */
+    /**
+     * Проверить обновление оболочки (APK). Загрузка идёт в своём потоке: на
+     * потоке моста страница не получила бы info(), пока качаются мегабайты.
+     * Сразу возвращаем то, что уже скачано; остальное страница дочитает из info().
+     */
     @JavascriptInterface
-    fun checkAppUpdate() {
-        ApkUpdater.checkAndOffer(ctx)
+    fun checkAppUpdate(): String {
+        Thread {
+            runCatching { ApkUpdater.checkAndOffer(ctx) }
+        }.apply { isDaemon = true }.start()
+        return ApkUpdater.availableUpdate(ctx)?.toString() ?: "{}"
     }
+
+    /** Установить уже скачанное обновление оболочки — одно нажатие. */
+    @JavascriptInterface
+    fun installAppUpdate(): Boolean = ApkUpdater.install(ctx)
 
     @JavascriptInterface
     fun setNotificationsEnabled(value: Boolean) {
