@@ -102,6 +102,24 @@
     return {shiftId:id,closing:!!state.shift.closing,source:'legacy'};
   }
   let closeShiftInFlight=false;
+  // Жалоба №91 (06.12.2026): сервер отвечает стабильным кодом, а на экране
+  // было «api-http-409» — по нему нельзя понять, что делать. Переводим коды
+  // закрытия в понятные слова; незнакомый код по-прежнему показываем как есть.
+  function closeErrorText(error){
+    const code=String(error&&(error.serverCode||error.code)||'');
+    const messages={
+      'material-not-confirmed':'Материал смены ещё не перенесён в табель. Нажмите «Закрыть смену» ещё раз — приложение перенесёт объёмы и завершит закрытие.',
+      'material-over-import':'В табеле больше материала, чем в смене. Проверьте ручные объёмы в табеле и повторите закрытие.',
+      'archive-source-mismatch':'Рейсы смены изменились после начала закрытия, и сохранённый архив уже не совпадает с линией. Закрытие остановлено — сообщите администратору.',
+      'shift-changed':'Смена изменилась на другом устройстве. Обновите экран и повторите закрытие.',
+      'shift-not-prepared':'Закрытие ещё не начато. Нажмите «Закрыть смену» ещё раз.',
+      'shift-already-closed':'Смена уже закрыта.',
+      'shift-closed':'Смена уже закрыта.',
+      'tabel-not-ready':'Табель отключён на сервере — закрытие невозможно, пока его не включат.',
+      'missing-shift-object':'У смены не выбран объект — закрытие невозможно.'
+    };
+    return messages[code]||'';
+  }
   async function closeShift() {
     if (closeShiftInFlight) return;
     const target=closeTarget();
@@ -128,7 +146,7 @@
       }
       // Firebase-путь закрытия смены удалён (очистка 2026-11-23): Ubuntu —
       // единственный сервер данных, Firebase-режим недостижим.
-    } catch(e){ console.error('[closeShift:'+phase+']',e);showError('Не удалось завершить закрытие ('+phase+'): '+(e.message||e.code||e)+'. Сохранённый архив не удалён; можно повторить закрытие.'); }
+    } catch(e){ console.error('[closeShift:'+phase+']',e);const human=closeErrorText(e);showError(human||('Не удалось завершить закрытие ('+phase+'): '+(e.message||e.code||e)+'. Сохранённый архив не удалён; можно повторить закрытие.')); }
     finally {closeShiftInFlight=false;if(button){button.disabled=false;button.textContent=oldLabel||'🔄 Закрыть смену';}}
   }
   function openStartShiftModal() {

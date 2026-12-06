@@ -69,11 +69,21 @@
 
   // Пускает ли сервер человека в содержимое этой смены. Отсутствие joinState —
   // старый сервер или фикстура: ведём себя как раньше, то есть пускаем.
-  function mayOpenShift(shift) {
+  function mayOpenShift(shift, viewerUid) {
     if (!shift || typeof shift !== 'object') return false;
     const joinState = typeof shift.joinState === 'string' ? shift.joinState : '';
     if (!joinState) return true;
-    return OPEN_JOIN_STATES[joinState] === true;
+    if (OPEN_JOIN_STATES[joinState] === true) return true;
+    // Жалоба №92 (06.12.2026): пока смена закрывается, сервер старой версии
+    // отдавал `blocked` даже тому, кто её открыл. Не выбрасываем из смены
+    // участника и хозяина: иначе закрытие обрывается текстом «Смена не
+    // начата». Новый сервер отдаёт им `bypass`, эта ветка — только запас.
+    if (joinState === 'blocked' && shift.state === 'closing') {
+      if (shift.isMember === true) return true;
+      const owner = shift.ownerUid || shift.startedByUid || shift.openedByUid || '';
+      if (owner && owner === viewerUid) return true;
+    }
+    return false;
   }
 
   // Нужно ли администратору сначала войти в смену, чтобы что-то в ней менять
@@ -209,16 +219,16 @@
         }
       }
 
-      let candidate = activeShiftId && nextById[activeShiftId] && mayOpenShift(nextById[activeShiftId])
+      let candidate = activeShiftId && nextById[activeShiftId] && mayOpenShift(nextById[activeShiftId], uid)
         ? activeShiftId
         : null;
-      if (!candidate && pendingSelection && nextById[pendingSelection] && mayOpenShift(nextById[pendingSelection])) {
+      if (!candidate && pendingSelection && nextById[pendingSelection] && mayOpenShift(nextById[pendingSelection], uid)) {
         candidate = pendingSelection;
       }
       // Автовыбор — только по сменам, куда человека действительно пускают:
       // иначе первый же снимок чужой смены вернёт 404 и покрасит шапку.
       if (!candidate) {
-        const openable = next.find(mayOpenShift);
+        const openable = next.find(s => mayOpenShift(s, uid));
         if (openable) candidate = openable.shiftId;
       }
       pendingSelection = null;
@@ -234,7 +244,7 @@
       if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
       // В чужую смену переключиться нельзя: её содержимое сервер всё равно не
       // отдаст. Вход — через лобби, заявкой или добавлением участника.
-      if (!mayOpenShift(visibleById[shiftId])) return false;
+      if (!mayOpenShift(visibleById[shiftId], uid)) return false;
       activeShiftId = shiftId;
       writeSelection(shiftId);
       return true;
@@ -242,7 +252,7 @@
 
     function canOpenShift(shiftId) {
       if (typeof shiftId !== 'string' || !visibleById[shiftId]) return false;
-      return mayOpenShift(visibleById[shiftId]);
+      return mayOpenShift(visibleById[shiftId], uid);
     }
 
     // Сервер только что подтвердил участие командой (вход в смену, добавление

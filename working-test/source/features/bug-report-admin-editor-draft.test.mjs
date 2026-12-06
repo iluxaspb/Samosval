@@ -59,6 +59,23 @@ test('№69: после перерисовки возвращаются фоку
   assert.match(dash[0], /restoreEditorFocus\(focus\)/, 'сводка возвращает фокус');
 });
 
+// Жалоба №94 (06.12.2026): «поле дёргается каждые 10 секунд, голосовой ввод
+// сбрасывается». Опрос раз в 5 секунд перерисовывал экран через innerHTML,
+// пока человек печатал или было открыто окно жалобы. Пока идёт ввод,
+// перерисовку не делаем.
+test('№94: перерисовка не мешает вводу и открытому окну жалобы', () => {
+  assert.match(source, /function holdRepaint\(\)/, 'есть проверка «сейчас вводят»');
+  const hold = /function holdRepaint\(\) \{[\s\S]*?\n  \}/.exec(source);
+  assert.ok(hold, 'проверка найдена');
+  assert.match(hold[0], /dialog\.bug-report-dialog\[open\]/, 'открытое окно жалобы не перерисовывается');
+  assert.match(hold[0], /TEXTAREA/, 'многострочное поле не трогаем');
+  assert.match(hold[0], /isContentEditable/, 'голосовой ввод в поле не прерываем');
+  const paint = /function paint\(\) \{[\s\S]*?\n  \}/.exec(source);
+  assert.match(paint[0], /if \(holdRepaint\(\)\) return;/, 'пока вводят — перерисовки нет');
+  const dash = /function paintDashboard\(\) \{[\s\S]*?\n  \}/.exec(source);
+  assert.match(dash[0], /if \(holdRepaint\(\)\) return;/, 'сводка тоже ждёт конца ввода');
+});
+
 test('№69: черновик очищается после действия, отмены и смены кнопки', () => {
   const operation = /async function operation\(type, payload, okText\)[\s\S]*?\n  \}/.exec(source);
   assert.ok(operation, 'операция найдена');

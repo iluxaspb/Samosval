@@ -469,3 +469,16 @@ test('№79: кнопки окна стоят в один ряд и делят �
     'кнопки делят ширину поровну');
   assert.match(css, /\.error-panel-hint\s*\{/, 'у подсказки свой стиль');
 });
+
+// ─────────── жалоба №90 (06.12.2026): шум раскладки — не жалоба ───────────
+// Владелец получал авто-жалобу «ResizeObserver loop completed with undelivered
+// notifications». Это предупреждение браузера о раскладке, а не сбой: экран
+// работает. Такую строку пишем в журнал как сведения, но жалобу не заводим,
+// иначе админка заполняется техническим шумом, по которому нечего исправлять.
+test('№90: ResizeObserver loop не заводит авто-жалобу', () => {
+  const handler = /window\.addEventListener\('error',[\s\S]*?\n  \}\);/.exec(configState);
+  assert.ok(handler, 'обработчик window.error найден');
+  assert.match(handler[0], /ResizeObserver loop/, 'шум раскладки распознаётся по тексту');
+  assert.match(handler[0], /benign/, 'у строки есть признак «не сбой»');
+  assert.match(handler[0], /if \(!benign\)[\s\S]{0,120}__wtAutoError/, 'жалоба отправляется только для настоящих ошибок');
+});

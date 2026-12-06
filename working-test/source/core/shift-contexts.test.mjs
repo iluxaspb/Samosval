@@ -67,6 +67,32 @@ test('visible list keeps only active and closing shifts and auto-selects the fir
   assert.equal(store.context('shift_old'), null);
 });
 
+// Жалоба №92 (06.12.2026): когда сервер переводит смену в `closing`, лобби
+// отвечает joinState='blocked' всем, кроме участников. Раньше открытую смену
+// из-за этого снимали с выбора, и тот, кто её закрывает, получал «Смена не
+// начата» и не мог завершить закрытие. Уже открытая закрывающаяся смена
+// должна остаться рабочей, даже если вход в неё новым закрыт.
+test('№92: открытая смена в состоянии closing не теряется из-за joinState=blocked', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA, shiftB]);
+  assert.equal(store.selectShift('shift_b'), true);
+
+  const closing = { ...shiftB, state: 'closing', joinState: 'blocked', openedByUid: 'uid_alpha' };
+  store.replaceVisibleShifts([shiftA, closing]);
+  assert.equal(store.activeShiftId(), 'shift_b',
+    'кто закрывает смену, продолжает работать в ней');
+});
+
+test('№92: закрытую для входа смену по-прежнему не выбирают автоматически', () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([
+    { ...shiftA, joinState: 'blocked' },
+    shiftB
+  ]);
+  assert.equal(store.activeShiftId(), 'shift_b',
+    'автовыбор идёт в смену, куда действительно пускают');
+});
+
 test('selection is restored only for a visible active or closing shift', () => {
   const storage = memoryStorage();
   const first = makeStore({ storage });

@@ -200,26 +200,24 @@ export async function transferClosedLine(host,shift,archive) {
     const liveNow=storedRaw && (storedRaw.lineImports?.[shift.id]?.mode==='live' || hasLiveLineImport(storedRaw,shift.id));
     if(liveNow) {
       const vol=liveLineVolume(storedRaw,shift.id);
-      if(vol>0) {
-        // Живой синк уже записал объёмы — не задваиваем. Если ячейки покрывают
-        // весь объём, пишем подтверждение переноса и снимаем live-метку, чтобы
-        // сервер принял закрытие. Иначе оставляем как есть (прораб вёл вручную).
-        if(Math.abs(vol-total)<=0.0005) {
-          const next=D.copy(storedRaw);next.lineImports ||= {};
-          for(const [k,v] of Object.entries(next.lineImports))
-            if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete next.lineImports[k];
-          for(const cell of liveLineCells(storedRaw,shift.id)) next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
-          const beforeNow=store.get(dayKey);
-          if(!await store.save(dayKey,next,beforeNow,'Материал с Линии: подтверждение живого переноса')) throw Error('Конфликт подтверждения материала; обе версии сохранены');
-          await confirm();
-          return {confirmed:'live',manual:manualLineMaterials(c,next)};
-        }
-        return {skipped:'live',manual:manualLineMaterials(c,storedRaw)};
+      if(vol>0 && Math.abs(vol-total)<=0.0005) {
+        // Живой синк уже записал ровно объём архива — не задваиваем. Пишем
+        // подтверждение переноса и снимаем live-метку, чтобы сервер принял
+        // закрытие.
+        const next=D.copy(storedRaw);next.lineImports ||= {};
+        for(const [k,v] of Object.entries(next.lineImports))
+          if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete next.lineImports[k];
+        for(const cell of liveLineCells(storedRaw,shift.id)) next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
+        const beforeNow=store.get(dayKey);
+        if(!await store.save(dayKey,next,beforeNow,'Материал с Линии: подтверждение живого переноса')) throw Error('Конфликт подтверждения материала; обе версии сохранены');
+        await confirm();
+        return {confirmed:'live',manual:manualLineMaterials(c,next)};
       }
-      // Метка без ячеек: живой перенос на деле не состоялся (рейсы не пришли,
-      // конфликт ревизий стёр ячейки). Снимаем метку и недописанные ячейки и
-      // переносим архив заново — иначе смена навсегда упирается в «материал не
-      // подтверждён» и не закрывается.
+      // Живой объём не совпал с архивом (рейсы изменились после prepare или
+      // остались ячейки прошлого состояния) либо метка есть, а ячеек нет.
+      // Раньше такой случай возвращал skipped и смена навсегда упиралась в
+      // 409 material-not-confirmed. Снимаем устаревшие live-ячейки и
+      // переносим архив заново — закрытие сверяется с замороженным архивом.
       const cleaned=D.copy(storedRaw);cleaned.lineImports ||= {};
       for(const [k,v] of Object.entries(cleaned.lineImports))
         if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete cleaned.lineImports[k];

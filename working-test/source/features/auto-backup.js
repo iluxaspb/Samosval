@@ -504,6 +504,7 @@ try { (function(){
     return { format: FORMAT + '-file', version: VERSION, payload, sha256: await digest(canonical(payload)) };
   }
   async function exportFileData() {
+    if (typeof isNasRuntime === 'function' && isNasRuntime()) throw new Error('В версии Ubuntu файл на диск не выгружается: скачайте нужную копию кнопкой «Скачать» в списке');
     if (backupInProgress || restoreInProgress) throw new Error('Другая операция уже выполняется');
     backupInProgress = true;
     try {
@@ -514,6 +515,7 @@ try { (function(){
     } finally { backupInProgress = false; }
   }
   async function importRows(data) {
+    if (typeof isNasRuntime === 'function' && isNasRuntime()) throw new Error('В версии Ubuntu импорт файла отключён: восстанавливайте из копий на сервере');
     if (restoreInProgress || backupInProgress) throw new Error('Другая операция уже выполняется');
     assertRestoreReady();
     const owner = actor(), names = ['trucks','objects','archive'];
@@ -578,11 +580,23 @@ try { (function(){
   // ===== Модалка восстановления =====
   async function openRestoreModal(id) {
     assertAdmin(); const owner = actor();
-    const metaDoc = serverSnapshot(await BACKUPS_COLL.doc(id).get({ source: 'server' }));
-    if (!metaDoc.exists) { showError('Бэкап не найден'); return; }
-    assertActor(owner);
-    const meta = metaDoc.data();
-    if (meta.version !== VERSION || meta.complete !== true) { showError('Старая или неполная копия: восстановление заблокировано. Скачайте файл для проверки; допустим только явный импорт базы/архива без удаления.'); return; }
+    // Жалоба №93 (06.12.2026): в версии Ubuntu копии и их метаданные живут на
+    // сервере, а не в Firestore. Раньше окно восстановления читало заглушку и
+    // показывало «Firebase SDK не загружен».
+    const nas = typeof isNasRuntime === 'function' && isNasRuntime();
+    let meta;
+    if (nas) {
+      const response = await nasBackupRead(id);
+      meta = response?.meta || null;
+      if (!meta) { showError('Копия не найдена'); return; }
+      assertActor(owner);
+    } else {
+      const metaDoc = serverSnapshot(await BACKUPS_COLL.doc(id).get({ source: 'server' }));
+      if (!metaDoc.exists) { showError('Бэкап не найден'); return; }
+      assertActor(owner);
+      meta = metaDoc.data();
+      if (meta.version !== VERSION || meta.complete !== true) { showError('Старая или неполная копия: восстановление заблокировано. Скачайте файл для проверки; допустим только явный импорт базы/архива без удаления.'); return; }
+    }
 
     const old = document.getElementById('restoreBackupModal');
     if (old) old.remove();
@@ -814,6 +828,14 @@ try { (function(){
           const id = btn.dataset.importantId;
           const isImportant = btn.dataset.important === '1';
           try {
+            // Жалоба №93 (06.12.2026): в версии Ubuntu звёздочка «важно»
+            // раньше шла в Firestore-заглушку и показывала «Firebase SDK не
+            // загружен». Отметка хранится на сервере рядом с копией.
+            if (typeof isNasRuntime === 'function' && isNasRuntime()) {
+              await nasBackupCommand(id, { type: 'backup.mark', backupId: id, important: !isImportant });
+              loadBackupsList();
+              return;
+            }
             await BACKUPS_COLL.doc(id).update({ important: !isImportant });
             loadBackupsList();
           } catch(e) {

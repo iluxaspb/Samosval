@@ -44,13 +44,16 @@ export function isBypassRole(role) {
 // ({status, rejectScope}) или null. Участник и обход важнее заявки: если человек
 // уже в смене, остаток старой заявки ничего не меняет.
 //
-// `closing` — смена уже закрывается (`state='closing'`). Войти в неё нельзя
-// никому, кроме тех, кто уже участник: участник остаётся `member` (он внутри и
-// видит смену), все остальные получают `blocked`, даже администратор и хозяин —
-// «Войти» в закрывающуюся смену сервер всё равно откажет.
+// `closing` — смена уже закрывается (`state='closing'`). Войти в неё как новый
+// участник нельзя, но завершить закрытие должны те, кто имеет на это право:
+// участник остаётся `member`, администратор, старший прораб и хозяин получают
+// `bypass` (они могут открыть смену и довести закрытие). Остальным — `blocked`.
+// Жалоба №92 (06.12.2026): раньше `blocked` получал и администратор, который
+// эту смену открыл, — его выкидывало из смены с текстом «Смена не начата», и
+// закрыть её было некому.
 export function joinStateFor({ role, isMember = false, isOwner = false, request = null, closing = false } = {}) {
   if (isMember === true) return 'member';
-  if (closing === true) return 'blocked';
+  if (closing === true) return (isBypassRole(role) || isOwner === true) ? 'bypass' : 'blocked';
   if (isBypassRole(role) || isOwner === true) return 'bypass';
   if (request?.status === 'pending') return 'pending';
   if (request?.status === 'rejected' && request.rejectScope === SHIFT_WIDE_REJECT) return 'blocked';

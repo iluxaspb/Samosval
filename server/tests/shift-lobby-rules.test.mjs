@@ -45,16 +45,20 @@ test('состояние лобби: участник и обход важнее
   assert.equal(joinStateFor({ role: 'viewer' }), 'can-request');
 });
 
-test('закрывающаяся смена закрыта для входа, но участник остаётся участником', () => {
-  // Решение владельца 01.12.2026: пока смена в `closing`, войти в неё нельзя.
-  // Список отдаёт `blocked` (а не `can-request`), иначе клиент предлагает
+test('закрывающаяся смена: участник остаётся, управляющие могут завершить закрытие', () => {
+  // Решение владельца 01.12.2026: пока смена в `closing`, новый участник в неё
+  // не войдёт. Список отдаёт `blocked`, и клиент не предлагает
   // «Присоединиться» на смену, куда сервер всё равно откажет.
   assert.equal(joinStateFor({ role: 'foreman', closing: true }), 'blocked');
   assert.equal(joinStateFor({ role: 'viewer', closing: true }), 'blocked');
-  // Даже администратор и хозяин не «входят» в закрывающуюся смену.
-  assert.equal(joinStateFor({ role: 'admin', closing: true }), 'blocked');
-  assert.equal(joinStateFor({ role: 'senior_foreman', closing: true }), 'blocked');
-  assert.equal(joinStateFor({ role: 'foreman', isOwner: true, closing: true }), 'blocked');
+  // Жалоба №92 (06.12.2026): администратор, старший прораб и хозяин смены
+  // должны довести закрытие до конца — им смена остаётся доступной (`bypass`),
+  // но заявку они всё равно подать не могут (`canRequestJoin` требует active).
+  assert.equal(joinStateFor({ role: 'admin', closing: true }), 'bypass');
+  assert.equal(joinStateFor({ role: 'senior_foreman', closing: true }), 'bypass');
+  assert.equal(joinStateFor({ role: 'foreman', isOwner: true, closing: true }), 'bypass');
+  assert.equal(canRequestJoin({ role: 'admin', state: 'bypass', shiftState: 'closing' }), false,
+    'войти заявкой в закрывающуюся смену по-прежнему нельзя');
   // Участник уже внутри: он остаётся `member`, а `closing` говорит клиенту, что
   // смена закрывается.
   assert.equal(joinStateFor({ role: 'foreman', isMember: true, closing: true }), 'member');

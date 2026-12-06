@@ -212,9 +212,18 @@ const firebaseConfig = {
   // консоли (как раньше), затем авто-жалоба. Два разных вызова, потому что
   // журнал нужен всегда, а жалоба — только человеку с правом 🐞.
   window.addEventListener('error', (e) => {
-    const text = '[Uncaught] ' + (e.message||'') + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'');
-    _addConsoleEntry('error', [text], 'error');
-    try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+    const message = String(e.message || '');
+    const text = '[Uncaught] ' + message + ' — ' + (e.filename||'').split('/').pop() + ':' + (e.lineno||'');
+    // Жалоба №90 (06.12.2026): «ResizeObserver loop completed with undelivered
+    // notifications» — это предупреждение браузера о раскладке, а не сбой
+    // приложения. Экран не ломается, и сообщение повторяется само. В журнал
+    // пишем как info, авто-жалобу на него не заводим: иначе админка
+    // заполняется техническим шумом, по которому нечего исправлять.
+    const benign = /ResizeObserver loop/i.test(message);
+    _addConsoleEntry(benign ? 'info' : 'error', [text], benign ? 'app' : 'error');
+    if (!benign) {
+      try { window.__wtAutoError?.('js', text); } catch (err) { /* автоловля не критична */ }
+    }
   });
   window.addEventListener('unhandledrejection', (e) => {
     const r = e.reason;

@@ -31,6 +31,12 @@
   let node = null;
   let badge = null;
   let pos = { x: 0, y: 0 };
+  // Куда иконку поставил человек (до временного сжатия экрана). Экранная
+  // клавиатура уменьшает innerHeight, и границы на миг становятся ниже. Если
+  // запоминать уже сжатое положение, иконка «убегает» на середину правого
+  // края и там остаётся (жалоба №95, 06.12.2026). Поэтому храним намерение
+  // отдельно, а pos — только то, что видно сейчас.
+  let anchor = { x: 0, y: 0 };
   let unread = 0;
   let drag = null;
   let timer = 0;
@@ -96,8 +102,11 @@
     } catch (error) { /* приватный режим — позиция просто не запомнится */ }
   }
 
-  function apply(next) {
-    pos = clamp(next.x, next.y);
+  // Показать текущее намерение (anchor) в пределах сегодняшних границ.
+  // Границы могут быть временно меньше из-за клавиатуры: иконка прижмётся
+  // вверх, но anchor не изменится, и после закрытия клавиатуры она вернётся.
+  function paintPosition() {
+    pos = clamp(anchor.x, anchor.y);
     if (node) {
       node.style.left = pos.x + 'px';
       node.style.top = pos.y + 'px';
@@ -116,15 +125,23 @@
     return { x: pos.x, y: pos.y };
   }
 
+  function apply(next) {
+    anchor = { x: num(next.x), y: num(next.y) };
+    return paintPosition();
+  }
+
   // Прямоугольник иконки на экране: окно считает по нему, с какой стороны
   // остаётся место и насколько ему можно растянуться.
   function rect() {
     return { left: pos.x, top: pos.y, right: pos.x + SIZE, bottom: pos.y + SIZE, size: SIZE };
   }
 
+  // Жалоба №95 (06.12.2026): без сохранённой позиции иконка встаёт в правый
+  // нижний угол — над нижним меню и выше кнопки «Резерв», а не посередине
+  // правого края. Дальше она остаётся там, куда её поставил человек.
   function defaultPosition() {
     const box = bounds();
-    return { x: box.maxX - 8, y: box.maxY - 8 };
+    return { x: box.maxX, y: box.maxY };
   }
 
   // ===================== когда иконку видно =====================
@@ -276,7 +293,10 @@
     const moved = drag.moved;
     drag = null;
     if (!moved) { openChat(); return; }
-    writePosition(pos);
+    // Фиксируем именно то место, где иконку отпустили (уже в границах экрана),
+    // а не промежуточное значение во время переноса.
+    anchor = { x: pos.x, y: pos.y };
+    writePosition(anchor);
   }
 
   function onCancel() { drag = null; }
@@ -348,9 +368,11 @@
   }
 
   // После поворота телефона или изменения окна позиция пересчитывается в
-  // видимую зону: иначе иконку не достать пальцем.
+  // видимую зону: иначе иконку не достать пальцем. Намерение (anchor) при
+  // этом не меняется — когда экран снова станет прежним, иконка вернётся на
+  // своё место, а не останется прижатой к середине края.
   function reflow() {
-    apply(pos);
+    paintPosition();
     paint();
   }
 
@@ -380,9 +402,10 @@
     position: function () { return { x: pos.x, y: pos.y }; },
     rect: rect,
     place: function (x, y) {
-      const next = apply({ x: x, y: y });
-      writePosition(next);
-      return next;
+      apply({ x: x, y: y });
+      anchor = { x: pos.x, y: pos.y };
+      writePosition(anchor);
+      return { x: pos.x, y: pos.y };
     },
     setUnread: setUnread
   };

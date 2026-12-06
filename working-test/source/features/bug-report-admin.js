@@ -2942,6 +2942,7 @@
   function paintDashboard() {
     const host = document.getElementById('bugAdminRoot');
     if (!host || view !== 'dashboard') return;
+    if (holdRepaint()) return;
     const worker = workerLine(data.worker);
     // Жалоба №29 (04.12.2026): запуск, «Ход работы» и квадратик Play/Пауза —
     // один блок. Жалобы №35 и №38: итог «всё обработано» и строка «Ход работы
@@ -2991,6 +2992,28 @@
   // Жалоба №69 (05.12.2026): «поле ввода постоянно теряет фокус». Список
   // перерисовывается опросом раз в 5 секунд, поле создаётся заново и теряет
   // курсор. Запоминаем, где стоял курсор, и после перерисовки возвращаем его.
+  // Жалоба №94 (06.12.2026): «поле постоянно дёргается, голосовой набор
+  // сбрасывается каждые 10 секунд». Опрос раз в 5 секунд перерисовывал экран
+  // через innerHTML, даже пока человек печатал (в том числе голосом) или было
+  // открыто окно жалобы. Android сбрасывает голосовой ввод, когда узел поля
+  // заменяется. Пока идёт ввод, перерисовку не делаем: данные продолжают
+  // обновляться, экран перерисуется сразу после ухода из поля.
+  function holdRepaint() {
+    try {
+      if (typeof document.querySelector === 'function' && document.querySelector('dialog.bug-report-dialog[open]')) return true;
+      const active = document.activeElement;
+      if (!active || typeof active.closest !== 'function') return false;
+      if (active.isContentEditable) return true;
+      const tag = String(active.tagName || '').toUpperCase();
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = String(active.type || 'text').toLowerCase();
+        return !['button', 'checkbox', 'radio', 'submit', 'reset', 'file', 'color', 'range'].includes(type);
+      }
+      return false;
+    } catch (error) { return false; }
+  }
+
   function captureEditorFocus() {
     const active = document.activeElement;
     if (!active || typeof active.closest !== 'function') return null;
@@ -3020,6 +3043,7 @@
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
+    if (holdRepaint()) return;
     if (view === 'dashboard') { paintDashboard(); return; }
     // Открыт план — рисуем его: опрос обновляет и карточку плана.
     if (view === 'plan') { paintPlan(); return; }
