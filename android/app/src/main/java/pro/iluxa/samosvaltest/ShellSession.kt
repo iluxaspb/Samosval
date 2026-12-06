@@ -17,7 +17,11 @@ object ShellSession {
     private const val K_NAME = "name"
     private const val K_ADMIN = "admin"
     private const val K_CHAT_AFTER = "chat_after"
-    private const val K_BUG_SINCE = "bug_since"
+    // Курсор ленты жалоб — пара «миллисекунды события + его номер»: время
+    // сервер отдаёт числом `at`, а номер `id` разделяет события одной
+    // миллисекунды (жалоба №82, 06.12.2026).
+    private const val K_BUG_SINCE_MS = "bug_since_ms"
+    private const val K_BUG_SINCE_ID = "bug_since_id"
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -47,8 +51,10 @@ object ShellSession {
 
     fun chatAfter(ctx: Context): String = p(ctx).getString(K_CHAT_AFTER, "").orEmpty()
     fun setChatAfter(ctx: Context, id: String) = p(ctx).edit().putString(K_CHAT_AFTER, id).apply()
-    fun bugSince(ctx: Context): String = p(ctx).getString(K_BUG_SINCE, "").orEmpty()
-    fun setBugSince(ctx: Context, at: String) = p(ctx).edit().putString(K_BUG_SINCE, at).apply()
+    fun bugSinceMs(ctx: Context): Long = p(ctx).getLong(K_BUG_SINCE_MS, 0L)
+    fun bugSinceId(ctx: Context): Long = p(ctx).getLong(K_BUG_SINCE_ID, 0L)
+    fun setBugCursor(ctx: Context, atMs: Long, eventId: Long) = p(ctx).edit()
+        .putLong(K_BUG_SINCE_MS, atMs).putLong(K_BUG_SINCE_ID, eventId).apply()
 
     fun hasSession(ctx: Context): Boolean = access(ctx).isNotEmpty() || refresh(ctx).isNotEmpty()
 }

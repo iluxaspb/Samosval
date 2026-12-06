@@ -87,4 +87,31 @@ check('APK не подписывается отладочным ключом н�
   assert.ok(/НЕТ КЛЮЧА ПОДПИСИ/.test(script), 'сборка не падает без ключа');
 });
 
+check('служба уведомлений APK читает фактические поля ответа и не шумит', () => {
+  const src = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt');
+  // Проверяем код, а не пояснения: в комментариях названия старых полей
+  // упоминаются намеренно (объясняют причину дефекта).
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  // Ответ /api/v1/bugs/events отдаёт at (миллисекунды) и id. Прежнее чтение
+  // created_at курсор не двигало: каждые 20 секунд приходили все 20 событий
+  // (жалоба №82).
+  assert.ok(!/created_at/.test(code), 'служба читает несуществующее created_at');
+  assert.ok(/optLong\("at"/.test(code), 'время события не читается из поля at');
+  // Ответ /api/v1/chat — camelCase; snake_case поля не существуют, из-за чего
+  // свои сообщения считались чужими (жалоба №81).
+  assert.ok(!/author_uid|author_name/.test(code), 'служба читает snake_case поля чата');
+  assert.ok(/optString\("authorUid"/.test(code), 'автор сообщения не читается из authorUid');
+  // JSON null не должен превращаться в строку «null» в тексте уведомления.
+  assert.ok(/isNull\(/.test(code), 'null из JSON попадает в текст уведомления');
+  // Служебный ход работы не будит телефон: уведомляют только важные виды.
+  assert.ok(/BUG_NOTIFY_KINDS/.test(code), 'нет отбора видов событий жалоб');
+  // Повторная публикация того же уведомления не звучит как новое.
+  assert.ok(/setOnlyAlertOnce\(true\)/.test(code), 'нет setOnlyAlertOnce');
+  // Курсор жалоб — «миллисекунды + номер»: строковый курсор оставлял повторы.
+  const session = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellSession.kt');
+  const sessionCode = session.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  assert.ok(/bug_since_ms/.test(sessionCode) && /bug_since_id/.test(sessionCode), 'курсор жалоб не хранит время и номер');
+  assert.ok(!/K_BUG_SINCE\b/.test(sessionCode), 'старый строковый курсор жалоб остался');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

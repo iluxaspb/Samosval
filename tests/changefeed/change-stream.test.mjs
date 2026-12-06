@@ -355,3 +355,37 @@ test('неверные параметры отклоняются без побо
   assert.throws(() => createChangeFeed({ baseUrl: 'https://x', getToken: async () => '', safetyMs: 10 }), /invalid-change-feed-safety/);
   assert.ok(new ChangeStreamError('transport', { status: 502 }) instanceof Error);
 });
+
+// Жалоба №80 (06.12.2026): обрыв сети оставлял необработанный отказ. В finally
+// connect() вызывался reader.cancel(); на сломанном потоке он возвращает
+// Promise.reject(TypeError('network error')), а синхронный try/catch его не
+// ловит — всплывал unhandledrejection, и приложение заводило авто-жалобу.
+test('обрыв тела потока не оставляет необработанного отказа', async () => {
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const states = [];
+    const rejecting = () => Promise.reject(new TypeError('network error'));
+    const stream = createChangeStream(streamOptions({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        body: {
+          getReader: () => ({ read: rejecting, cancel: rejecting, releaseLock() {} }),
+        },
+      }),
+      onState: (state, detail) => states.push({ state, detail }),
+    }));
+    stream.start();
+    await flush();
+    await flush();
+    assert.ok(states.some(s => s.state === 'offline' && s.detail.reason === 'transport'),
+      'обрыв чтения — это transport, а не тишина');
+    stream.stop();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(unhandled, [], 'отказ cancel() не должен всплывать наружу');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

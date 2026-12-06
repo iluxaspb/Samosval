@@ -31,6 +31,15 @@ export class ChangeStreamError extends Error {
 
 const isSafeCount = value => Number.isSafeInteger(value) && value >= 0;
 
+// Уборка после соединения не должна шуметь. cancel()/releaseLock() могут
+// вернуть промис, который на уже сломанном потоке отклоняется (жалоба №80):
+// без catch отказ всплывает как unhandledrejection и заводит авто-жалобу.
+// Синхронные исключения по-прежнему ловит вызывающий.
+function quiet(result) {
+  if (result && typeof result.catch === 'function') result.catch(() => {});
+  return result;
+}
+
 export function createChangeStream({
   url,
   getToken,
@@ -229,8 +238,12 @@ export function createChangeStream({
     } finally {
       disarmIdle();
       if (controller === active) { controller = null; connected = false; }
-      try { reader.cancel(); } catch (_) {}
-      try { reader.releaseLock?.(); } catch (_) {}
+      // Жалоба №80 (06.12.2026): на сломанном потоке cancel() возвращает
+      // Promise.reject(TypeError('network error')), и синхронный try/catch его
+      // не ловит — всплывал unhandledrejection, а с ним авто-жалоба. Гасим
+      // отказ явно: отмена чтения — уборка, а не событие для пользователя.
+      quiet(reader.cancel());
+      try { quiet(reader.releaseLock?.()); } catch (_) {}
     }
   }
 

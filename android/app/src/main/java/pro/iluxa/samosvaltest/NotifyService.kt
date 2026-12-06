@@ -93,14 +93,21 @@ class NotifyService : Service() {
         var text = ""
         for (i in 0 until messages.length()) {
             val m = messages.getJSONObject(i)
-            val id = m.optString("message_id", m.optString("id", ""))
+            val id = m.optString("id", "")
             if (id.isNotEmpty()) lastId = id
-            if (m.optString("author_uid") == me) continue
+            // Ответ /api/v1/chat — camelCase (chat-store.mjs). Прежние
+            // author_uid/author_name не существуют, поэтому свои сообщения
+            // считались чужими, а имя автора приходило пустым (жалоба №81).
+            if (m.optString("authorUid", "") == me) continue
             count++
-            author = m.optString("author_name", author)
+            author = m.optString("authorName", author)
             text = m.optString("body", text)
         }
         if (lastId.isNotEmpty() && lastId != after) ShellSession.setChatAfter(this, lastId)
+        // Самый первый опрос (курсора ещё нет) — это не «новые сообщения»:
+        // иначе после установки телефон получал бы пачку уведомлений обо всей
+        // ленте. Просто запоминаем, что уже показано.
+        if (after.isEmpty()) return
         if (count > 0) {
             notifyEvent(
                 id = 4201,
@@ -112,33 +119,68 @@ class NotifyService : Service() {
     }
 
     private suspend fun checkBugs(token: String) {
-        val since = ShellSession.bugSince(this)
+        // Курсор — пара «миллисекунды + номер». Раньше время читалось из поля
+        // created_at, которого в ответе нет (там `at` числом), поэтому курсор
+        // не сохранялся и каждые 20 секунд приходили все 20 событий с пометкой
+        // «null» (жалоба №82, 06.12.2026).
+        val sinceMs = ShellSession.bugSinceMs(this)
+        val sinceId = ShellSession.bugSinceId(this)
         val url = Config.BASE + "api/v1/bugs/events?limit=20" +
-            (if (since.isNotEmpty()) "&since=" + enc(since) else "")
+            (if (sinceMs > 0L) "&since=" + enc(isoFromMs(sinceMs)) else "")
         val body = getJson(url, token) ?: return
         val events = body.optJSONArray("events") ?: body.optJSONArray("rows") ?: return
-        var newest = since
+        var newestMs = sinceMs
+        var newestId = sinceId
         var count = 0
         var title = ""
         var detail = ""
+        var hasText = false
         for (i in 0 until events.length()) {
             val e = events.getJSONObject(i)
-            val at = e.optString("created_at", "")
-            if (at.isNotEmpty() && (newest.isEmpty() || at > newest)) newest = at
+            val at = e.optLong("at", 0L)
+            val eventId = e.optLong("id", 0L)
+            if (at <= 0L) continue
+            if (at > newestMs || (at == newestMs && eventId > newestId)) {
+                newestMs = at
+                newestId = eventId
+            }
+            // Курсор отсекает уже показанное, включая события той же
+            // миллисекунды (их разделяет номер события).
+            if (at < sinceMs || (at == sinceMs && eventId <= sinceId)) continue
+            // Служебный ход работы (анализ по шагам, этапы выпуска) виден в
+            // админке, но не будит телефон. Тот же отбор, что у серверной
+            // очереди push (bug-push.mjs).
+            if (e.optString("kind", "") !in BUG_NOTIFY_KINDS) continue
             count++
-            title = e.optString("title", title)
-            detail = e.optString("detail", detail)
+            if (!hasText) {
+                title = textOf(e, "title")
+                detail = textOf(e, "detail").ifEmpty { textOf(e, "reportTitle") }
+                hasText = true
+            }
         }
-        if (newest.isNotEmpty() && newest != since) ShellSession.setBugSince(this, newest)
+        if (newestMs > sinceMs || newestId > sinceId) ShellSession.setBugCursor(this, newestMs, newestId)
+        // Первый опрос — только ставим курсор, без пачки старых уведомлений.
+        if (sinceMs <= 0L) return
         if (count > 0) {
+            val head = title.ifEmpty { "новое событие" }
             notifyEvent(
                 id = 4202,
-                title = if (count == 1) "Жалобы: $title" else "Жалобы: $count событий",
+                title = if (count == 1) "Жалобы: $head" else "Жалобы: $count событий",
                 body = detail.take(160),
                 route = "bugs"
             )
         }
     }
+
+    /**
+     * Текст поля события. JSON null — это пусто, а не строка «null»: Android
+     * optString на null возвращает ровно «null» (жалоба №82).
+     */
+    private fun textOf(e: JSONObject, key: String): String =
+        if (e.isNull(key)) "" else e.optString(key, "")
+
+    /** Время сервера для параметра `since` — ISO-8601 с миллисекундами. */
+    private fun isoFromMs(ms: Long): String = java.time.Instant.ofEpochMilli(ms).toString()
 
     private fun notifyEvent(id: Int, title: String, body: String, route: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -160,6 +202,10 @@ class NotifyService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(pending)
+            // Повторная публикация того же уведомления не должна звучать и
+            // всплывать заново (жалоба №81: одно и то же сообщение приходило
+            // каждые 10–15 секунд).
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
         getSystemService(NotificationManager::class.java).notify(id, n)
@@ -219,6 +265,11 @@ class NotifyService : Service() {
     companion object {
         private const val FOREGROUND_ID = 4100
         private const val TICK_MS = 20_000L
+
+        // События жалоб, о которых стоит уведомлять телефон: нужен выпуск,
+        // выпуск готов, разбор закончен. Остальные виды — служебный ход работы
+        // в админке (жалоба №82: «20 уведомлений от жалоб»).
+        private val BUG_NOTIFY_KINDS = setOf("release_needed", "release_ready", "analysis")
 
         fun start(ctx: Context) {
             val intent = Intent(ctx, NotifyService::class.java)

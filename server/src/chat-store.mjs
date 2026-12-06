@@ -41,11 +41,18 @@ export async function readChat(pool,uid,{after=null,limit=50}={}){
   const size=Number.isInteger(limit)?Math.min(Math.max(limit,1),100):50;
   let rows;
   if(typeof after==='string'&&chatMessageId(after)){
-    const anchor=(await pool.query('SELECT created_at,message_id FROM chat_messages WHERE workspace_id=$1 AND message_id=$2',[WS,after])).rows[0];
+    // Время якоря берём текстом: драйвер `pg` отдаёт timestamptz как JS Date,
+    // а он хранит только миллисекунды. Микросекунды терялись, и якорь
+    // оказывался «новее самого себя» — `after=<последнее>` снова возвращал это
+    // же сообщение. Веб-клиент отбрасывал дубль по id, а служба уведомлений
+    // APK каждые 20 секунд считала его новым (жалоба №81, 06.12.2026).
+    const anchor=(await pool.query(
+      'SELECT created_at::text AS created_at,message_id FROM chat_messages WHERE workspace_id=$1 AND message_id=$2',
+      [WS,after])).rows[0];
     if(anchor){
       rows=(await pool.query(
         `SELECT message_id,author_uid,author_name,body,created_at FROM chat_messages
-          WHERE workspace_id=$1 AND (created_at,message_id)>($2,$3)
+          WHERE workspace_id=$1 AND (created_at,message_id)>($2::timestamptz,$3)
           ORDER BY created_at,message_id LIMIT $4`,
         [WS,anchor.created_at,anchor.message_id,size])).rows;
     }else{

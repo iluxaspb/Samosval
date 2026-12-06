@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.84'
+REQUIRED_VERSION = '1.17.85'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -656,6 +656,18 @@ ALLOWED_NEW_FILES = {
     'server/scripts/isolated-db/legacy-guards.mjs',
     'tools/bug-chats.mjs',
     'tools/bug-chats.test.mjs',
+    # 1.17.85 (жалобы №80–82, 06.12.2026): уведомления чата и жалоб в APK и
+    # авто-жалоба при обрыве связи. Причины: SSE cancel() оставлял
+    # unhandledrejection; серверный курсор чата терял микросекунды; APK читал
+    # несуществующие поля ответа (created_at вместо at, snake_case вместо
+    # camelCase). Правки, их тесты и журнал уроков.
+    'working-test/synology/change-stream.mjs',
+    'tests/changefeed/change-stream.test.mjs',
+    'server/src/chat-store.mjs',
+    'server/tests/chat-store.test.mjs',
+    'android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt',
+    'android/app/src/main/java/pro/iluxa/samosvaltest/ShellSession.kt',
+    'tests/android/shell.cjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
