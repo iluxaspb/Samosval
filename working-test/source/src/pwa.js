@@ -408,8 +408,10 @@
     // можно установить. Решение владельца 06.12.2026: обновление обязано быть
     // видимым, а проверка — работать и честно говорить о результате.
     group.innerHTML = '<label>📲 Приложение</label>'
-      + '<p id="apk-shell-version" class="release-diagnostics" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere"></p>'
-      + '<p id="apk-shell-latest" class="release-diagnostics" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere"></p>'
+      // Класс release-diagnostics не используем: он скрыт от не-администратора,
+      // а номер версии владелец сверяет сам (замечание 06.12.2026).
+      + '<p id="apk-shell-version" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-line"></p>'
+      + '<p id="apk-shell-latest" style="font-size:13px;line-height:1.5;overflow-wrap:anywhere;margin-top:6px"></p>'
       + '<p id="apk-shell-state" role="status" style="font-size:13px;line-height:1.5"></p>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
       + '<button type="button" class="btn btn-secondary btn-small" id="apk-check">🔄 Проверить обновление</button>'
@@ -450,9 +452,11 @@
         : {});
       const inst = apk.installed || {};
       const play = isPlay(info, apk);
-      versionEl.textContent = 'Установлено: ' + name(inst.code || info.appCode, inst.version || info.appVersion)
-        + ' · сайт ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
-        + ' · Android ' + (info.android || '?');
+      // Только то, что владелец сверяет глазами: версия приложения и версия
+      // сайта. Служебный номер сборки ему не нужен и только путал.
+      versionEl.textContent = 'Установлено приложение: '
+        + name(inst.code || info.appCode, inst.version || info.appVersion)
+        + '\nСайт: ' + (info.bundleVersion || '?') + ' · Android ' + (info.android || '?');
       const latest = apk.latest || null;
       const ready = apk.ready || null;
       if (play) latestEl.textContent = 'Обновления этой сборки приносит Google Play';

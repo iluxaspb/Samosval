@@ -47,7 +47,7 @@ BRIDGE = """(() => {
     info: () => JSON.stringify({
       shell: true, appVersion: window.__mock.installed.version,
       appCode: window.__mock.installed.code,
-      bundleVersion: '1.17.90', bundleBuild: '0000000000000000',
+      bundleVersion: '1.17.92', bundleBuild: '0000000000000000',
       notifications: true, android: '14', play: false,
       apk: {
         installed: window.__mock.installed,
@@ -176,12 +176,21 @@ def main():
             timeout=15000)
         installed = text(page, 'apk-shell-version')
         assert '1.0.1257' in installed, 'нет установленной версии: ' + installed
-        assert '1.17.90' in installed, 'нет версии сайта: ' + installed
+        assert '1.17.92' in installed, 'нет версии сайта: ' + installed
+        assert 'Установлено приложение' in installed, 'нет понятной подписи версии: ' + installed
         latest = text(page, 'apk-shell-latest')
         assert '1.0.1257' in latest, 'нет последней версии с сервера: ' + latest
         state = text(page, 'apk-shell-state')
         assert 'Обновлений нет' in state, 'нет строки «обновлений нет»: ' + state
         assert page.is_disabled('#apk-app-update'), 'кнопка установки активна, хотя ставить нечего'
+        # Строки версий обязаны быть ВИДИМЫ: владелец сверяет номер глазами.
+        for element_id in ('apk-shell-version', 'apk-shell-latest'):
+            visible = page.evaluate(
+                "(id) => { const el = document.getElementById(id); if (!el) return false;"
+                " const cs = getComputedStyle(el); const r = el.getBoundingClientRect();"
+                " return cs.display !== 'none' && cs.visibility !== 'hidden' && r.height > 0; }",
+                element_id)
+            assert visible, 'строка ' + element_id + ' скрыта от владельца'
         page.screenshot(path=str(EVIDENCE / 'no-update.png'))
         print('OK   показаны установленная и последняя версии, установка выключена')
 
