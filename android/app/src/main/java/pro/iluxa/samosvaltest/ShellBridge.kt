@@ -96,11 +96,19 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
             // Сборка из Google Play: обновление самой оболочки приносит магазин,
             // поэтому страница не показывает кнопку «Обновить приложение».
             .put("play", BuildConfig.PLAY_BUILD)
-        // Скачанное обновление оболочки: страница показывает окно с кнопкой
-        // «Установить», даже если системное уведомление не показалось.
-        ApkUpdater.availableUpdate(ctx)?.let { out.put("apkUpdate", it) }
+        // Полное состояние проверки обновления оболочки: установлено, последняя
+        // версия на сервере, что скачано, ошибка. Страница показывает его в
+        // разделе «Приложение» без догадок.
+        val apk = ApkUpdater.snapshot(ctx)
+        out.put("apk", apk)
+        // Совместимость: окно о новой версии читает apkUpdate.
+        apk.optJSONObject("ready")?.let { out.put("apkUpdate", it) }
         return out.toString()
     }
+
+    /** Состояние обновления оболочки — для раздела «Приложение». */
+    @JavascriptInterface
+    fun appUpdateStatus(): String = ApkUpdater.snapshot(ctx).toString()
 
     /** Проверить обновление комплекта прямо сейчас. */
     @JavascriptInterface
@@ -115,15 +123,18 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
      */
     @JavascriptInterface
     fun checkAppUpdate(): String {
-        Thread {
-            runCatching { ApkUpdater.checkAndOffer(ctx) }
-        }.apply { isDaemon = true }.start()
-        return ApkUpdater.availableUpdate(ctx)?.toString() ?: "{}"
+        if (!BuildConfig.PLAY_BUILD) {
+            ApkUpdater.beginCheck(ctx)
+            Thread {
+                runCatching { ApkUpdater.checkAndOffer(ctx) }
+            }.apply { isDaemon = true }.start()
+        }
+        return ApkUpdater.snapshot(ctx).toString()
     }
 
     /** Установить уже скачанное обновление оболочки — одно нажатие. */
     @JavascriptInterface
-    fun installAppUpdate(): Boolean = ApkUpdater.install(ctx)
+    fun installAppUpdate(): String = ApkUpdater.install(ctx).toString()
 
     @JavascriptInterface
     fun setNotificationsEnabled(value: Boolean) {

@@ -404,16 +404,23 @@
     group.id = 'test-pwa-settings';
     group.className = 'form-group';
     group.style.cssText = 'border-top:1px solid var(--border);padding-top:12px;margin-top:12px';
-    group.innerHTML = '<label>📲 Приложение на телефоне</label>'
+    // Раздел «Приложение»: что установлено, что последнее на сервере, что
+    // можно установить. Решение владельца 06.12.2026: обновление обязано быть
+    // видимым, а проверка — работать и честно говорить о результате.
+    group.innerHTML = '<label>📲 Приложение</label>'
       + '<p id="apk-shell-version" class="release-diagnostics" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere"></p>'
+      + '<p id="apk-shell-latest" class="release-diagnostics" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere"></p>'
       + '<p id="apk-shell-state" role="status" style="font-size:13px;line-height:1.5"></p>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap">'
       + '<button type="button" class="btn btn-secondary btn-small" id="apk-check">🔄 Проверить обновление</button>'
-      + '<button type="button" class="btn btn-secondary btn-small" id="apk-app-update" style="margin-left:6px">Обновить приложение</button>'
+      + '<button type="button" class="btn btn-primary btn-small" id="apk-app-update" disabled>⬆️ Установить обновление</button>'
+      + '</div>'
       + '<label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="apk-notify"> Уведомления в фоне</label>'
-      + '<p style="font-size:12px;color:var(--muted);line-height:1.5;margin:8px 0">Приложение работает без интернета: копия сохранена на телефоне. Обновления содержимого приходят сами. Фоновые уведомления требуют постоянного уведомления «Самосвал работает».</p>';
+      + '<p style="font-size:12px;color:var(--muted);line-height:1.5;margin:8px 0">Обновление приложения скачивается само, и окно о нём появляется при запуске. Кнопки здесь — на случай, если окно пропустили. Приложение работает без интернета: копия сохранена на телефоне.</p>';
     document.querySelector('#settingsModal .modal-body')?.append(group);
 
     const versionEl = group.querySelector('#apk-shell-version');
+    const latestEl = group.querySelector('#apk-shell-latest');
     const stateEl = group.querySelector('#apk-shell-state');
     const checkBtn = group.querySelector('#apk-check');
     const appBtn = group.querySelector('#apk-app-update');
@@ -423,95 +430,136 @@
       if (!bridge || typeof bridge.info !== 'function') return null;
       try { return JSON.parse(bridge.info()); } catch (_) { return null; }
     }
+    function name(code, version) { return version || (code ? '1.0.' + code : '?'); }
+    function isPlay(info, apk) { return (info && info.play === true) || (apk && apk.state === 'play'); }
+
     function renderShell() {
       const info = shellInfo();
-      if (!info) { versionEl.textContent = 'Оболочка не ответила.'; return; }
-      versionEl.textContent = 'Версия ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
-        + ' · оболочка ' + (info.appVersion || '?') + ' · Android ' + (info.android || '?');
-      // Сборка из Google Play: оболочку обновляет магазин, кнопка установки
-      // здесь не нужна и только сбивала бы с толку.
-      const fromPlay = info.play === true;
-      if (appBtn) appBtn.style.display = fromPlay ? 'none' : '';
-      const update = fromPlay ? null : info.apkUpdate;
-      if (update && update.code) {
-        // Скачанное обновление оболочки видно и в настройках, и отдельным окном
-        // при запуске (решение владельца 06.12.2026: «обязательно показывается»).
-        stateEl.textContent = 'Есть новая версия приложения'
-          + (update.version ? ' ' + update.version : '') + '. Нажмите «Обновить приложение».';
-        appBtn.classList.add('btn-primary');
-        appBtn.classList.remove('btn-secondary');
-      } else {
-        stateEl.textContent = navigator.onLine
-          ? 'Есть связь с интернетом.'
-          : 'Нет интернета — работаем на сохранённой копии.';
-        appBtn.classList.remove('btn-primary');
-        appBtn.classList.add('btn-secondary');
+      if (!info || !info.shell) {
+        versionEl.textContent = 'Оболочка не ответила.';
+        stateEl.textContent = '';
+        appBtn.disabled = true;
+        return {info: {}, apk: {}};
       }
+      const apk = info.apk || {};
+      const inst = apk.installed || {};
+      const play = isPlay(info, apk);
+      versionEl.textContent = 'Установлено: ' + name(inst.code || info.appCode, inst.version || info.appVersion)
+        + ' · сайт ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
+        + ' · Android ' + (info.android || '?');
+      const latest = apk.latest || null;
+      const ready = apk.ready || null;
+      if (play) latestEl.textContent = 'Обновления этой сборки приносит Google Play';
+      else if (latest) latestEl.textContent = 'Последняя версия: ' + name(latest.code, latest.version);
+      else if (apk.state === 'checking' || apk.state === 'downloading') latestEl.textContent = 'Последняя версия: проверяю…';
+      else latestEl.textContent = 'Последняя версия: ещё не проверялась';
+
+      let text = apk.message || '';
+      if (play) text = 'Обновления этой сборки приносит Google Play.';
+      else if (apk.state === 'permission') text = apk.message
+        || 'Разрешите установку приложений для «Самосвал Тест» и нажмите «Установить обновление» ещё раз.';
+      else if (ready) {
+        text = 'Обновление ' + name(ready.code, ready.version) + ' скачано. Нажмите «Установить обновление».';
+        if (apk.canInstall === false)
+          text += ' Система пока не разрешает установку приложений из «Самосвал Тест» — разрешите её на открывшемся экране.';
+      }
+      else if (apk.state === 'none') text = 'Обновлений нет: установлена последняя версия.';
+      else if (apk.state === 'error') text = 'Не удалось проверить: ' + (apk.message || 'неизвестная ошибка') + '. Нажмите «Проверить обновление» ещё раз.';
+      else if (apk.state === 'checking' || apk.state === 'downloading') text = apk.message || 'Проверяю обновление…';
+      stateEl.textContent = text;
+      stateEl.style.color = apk.state === 'error' ? 'var(--danger,#dc2626)' : '';
+
+      appBtn.style.display = play ? 'none' : '';
+      appBtn.disabled = play || !ready;
+      checkBtn.disabled = play || apk.state === 'checking' || apk.state === 'downloading';
       notifyBox.checked = info.notifications === true;
+      return {info, apk};
     }
 
     // Окно о новой версии приложения. Показывается само, как только оболочка
-    // скачала файл: раньше обновление можно было найти только в настройках, а
-    // уведомление терялось без разрешения на уведомления.
+    // скачала файл: уведомление теряется без разрешения на уведомления.
     let offeredApk = 0;
-    function offerApkUpdate(info) {
-      if (info && info.play === true) return;
-      const update = info && info.apkUpdate;
-      const code = Number(update && update.code) || 0;
+    function offerApkUpdate(apk, info) {
+      if (isPlay(info, apk)) return;
+      const ready = apk && apk.ready;
+      const code = Number(ready && ready.code) || 0;
       if (!code || code === offeredApk) return;
       offeredApk = code;
       if (typeof window.showConfirmModal !== 'function') return;
-      const version = update.version ? ' ' + update.version : '';
       window.showConfirmModal(
         'Обновление приложения',
-        'Вышла новая версия приложения' + version + '. Установить сейчас? '
+        'Вышла новая версия приложения ' + name(code, ready.version) + '. Установить сейчас? '
           + 'Телефон покажет системный экран установки, данные и вход сохранятся.',
         { confirmLabel: 'Установить', cancelLabel: 'Позже', icon: '⬆️', variant: 'primary', focus: 'cancel' }
-      ).then(ok => {
-        if (!ok) return;
-        try { bridge.installAppUpdate(); } catch (_) { /* откроется из настроек */ }
-      });
+      ).then(ok => { if (ok) installNow(); });
     }
 
-    // Проверка оболочки при запуске: файл качается в фоне, страница ждёт
-    // результат недолго (2 минуты шагом 5 секунд) и показывает окно.
-    let apkTries = 0;
-    function pollApkUpdate() {
-      const info = shellInfo();
-      offerApkUpdate(info);
-      if (info && (info.apkUpdate || info.play === true)) { renderShell(); return; }
-      if (++apkTries > 24) return;
-      setTimeout(pollApkUpdate, 5000);
+    function installNow() {
+      stateEl.textContent = 'Открываю установку…';
+      try {
+        const res = JSON.parse(bridge.installAppUpdate() || '{}');
+        if (res && res.message) stateEl.textContent = res.message;
+      } catch (_) {
+        stateEl.textContent = 'Не удалось открыть установку. Проверьте обновление ещё раз.';
+      }
+      renderShell();
     }
-    const bootInfo = shellInfo();
-    if (!(bootInfo && bootInfo.play === true)) {
-      try { bridge.checkAppUpdate(); } catch (_) {}
+
+    // Опрос состояния, пока оболочка проверяет или качает файл (до 3 минут).
+    let pollTimer = null;
+    function pollApk(maxTries) {
+      let left = maxTries || 180;
+      if (pollTimer) return;
+      const step = () => {
+        pollTimer = null;
+        const view = renderShell() || {};
+        if (view.apk) offerApkUpdate(view.apk, view.info);
+        const busy = view.apk && (view.apk.state === 'checking' || view.apk.state === 'downloading');
+        if (busy && left-- > 0) pollTimer = setTimeout(step, 1000);
+      };
+      pollTimer = setTimeout(step, 800);
+    }
+
+    const boot = renderShell();
+    if (!isPlay(boot.info, boot.apk)) {
+      try { bridge.checkAppUpdate(); } catch (_) { /* ниже видно состояние */ }
+      pollApk(180);
     }
     checkBtn.onclick = () => {
       stateEl.textContent = 'Проверяю обновление…';
-      try { bridge.checkUpdates(); } catch (_) {}
-      setTimeout(renderShell, 4000);
-    };
-    appBtn.onclick = () => {
-      const info = shellInfo();
-      if (info && info.apkUpdate) {
-        stateEl.textContent = 'Открываю установку…';
-        try { bridge.installAppUpdate(); } catch (_) { /* ниже — проверка */ }
+      try { bridge.checkAppUpdate(); } catch (_) {
+        stateEl.textContent = 'Оболочка не ответила на проверку.';
         return;
       }
-      stateEl.textContent = 'Проверяю обновление…';
-      try { bridge.checkAppUpdate(); } catch (_) {}
-      setTimeout(pollApkUpdate, 3000);
+      renderShell();
+      pollApk(180);
     };
+    appBtn.onclick = installNow;
     notifyBox.onchange = () => { try { bridge.setNotificationsEnabled(notifyBox.checked); } catch (_) {} };
     window.addEventListener('online', renderShell);
     window.addEventListener('offline', renderShell);
     window.addEventListener('samosval-shell-resume', renderShell);
     // Команда «обновить приложение» из серверного пульта тоже работает в APK.
-    window.TestPWA = { snapshot: shellInfo, render: renderShell, checkForUpdates: () => { try { bridge.checkUpdates(); } catch (_) {} } };
+    window.TestPWA = {
+      snapshot: shellInfo,
+      render: renderShell,
+      checkForUpdates: () => { try { bridge.checkUpdates(); } catch (_) {} },
+      checkAppUpdate: () => { try { bridge.checkAppUpdate(); } catch (_) {} }
+    };
     window.__apkShell = window.TestPWA;
-    renderShell();
-    pollApkUpdate();
+
+    // Переход из уведомления «Доступна новая версия»: открываем раздел
+    // «Приложение» с уже показанным состоянием проверки. Оболочка зовёт эту
+    // функцию, если установку сразу открыть нельзя (нужно разрешение).
+    window.openAppUpdate = function () {
+      try { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); } catch (_) {}
+      setTimeout(() => {
+        const tile = document.querySelector('#settingsModal [data-category="pwa"]');
+        if (tile) tile.click();
+        renderShell();
+      }, 350);
+      pollApk(60);
+    };
   }
   window.TestPWA={snapshot:state,inlineHtml,checkForUpdates:discoverPublishedUpdate,__autoUpdate:autoUpdate};
   checkForUpdates();discoverPublishedUpdate().then(()=>autoUpdate());render();

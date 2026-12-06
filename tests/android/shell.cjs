@@ -145,21 +145,84 @@ check('нажатие на уведомление ведёт туда, о чём
   assert.ok(/textOf\(e, "reportId"\)/.test(notify), 'уведомление жалобы не несёт reportId');
 });
 
-check('обновление APK видно: предложение не глушится навсегда', () => {
+check('обновление APK: адрес из version.json склеивается с сервером', () => {
   const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
-  const code = updater.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  // Прежнее «уже предлагали — не навязываемся» навсегда прятало обновление
-  // после одного показа (замечание владельца 06.12.2026).
-  assert.ok(!/code <= Prefs\.apkCodeSeen\(ctx\)\) return/.test(code),
-    'обновление по-прежнему глушится через apkCodeSeen');
-  assert.ok(/fun availableUpdate\(/.test(code), 'нет сведений о скачанном обновлении для страницы');
-  assert.ok(/fun install\(/.test(code), 'нет установки обновления из приложения');
+  // Корневая причина 1.17.90: в version.json адрес файла относительный
+  // («/apk/…»), а URL("/apk/…") падает с MalformedURLException. Ошибка уходила
+  // в журнал, страница ничего не показывала — обновление «не приходило».
+  assert.ok(/fun resolveUrl\(raw: String, base: String = Config\.BASE\)/.test(updater),
+    'нет склейки относительного адреса обновления с адресом сервера');
+  assert.ok(/val url = resolveUrl\(apk\.optString\("url", ""\)\)/.test(updater),
+    'проверка обновления берёт адрес без склейки');
+  assert.ok(!/download\(apk\.optString\("url"/.test(updater),
+    'в загрузку уходит относительный адрес');
+});
+
+check('раздел «Приложение» видит состояние проверки и ошибку', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
   const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
-  assert.ok(/apkUpdate/.test(bridge), 'ShellBridge.info не отдаёт apkUpdate');
-  assert.ok(/installAppUpdate/.test(bridge), 'нет моста установки обновления');
+  const prefs = read('android/app/src/main/java/pro/iluxa/samosvaltest/Prefs.kt');
   const pwa = read('working-test/source/src/pwa.js');
-  assert.ok(/offerApkUpdate/.test(pwa), 'страница не предлагает обновление приложения');
-  assert.ok(/showConfirmModal/.test(pwa), 'предложение обновления не показывается окном');
+  // Состояние проверки хранится целиком: установлено, последнее на сервере,
+  // скачано, ошибка. Иначе раздел показывает «ничего не происходит».
+  assert.ok(/fun snapshot\(ctx: Context\): JSONObject/.test(updater), 'нет snapshot состояния обновления');
+  assert.ok(/put\("installed"/.test(updater), 'snapshot не сообщает установленную версию');
+  assert.ok(/put\("latest"/.test(updater), 'snapshot не сообщает последнюю версию с сервера');
+  assert.ok(/put\("ready"/.test(updater), 'snapshot не сообщает о скачанном обновлении');
+  assert.ok(/STATE_ERROR/.test(updater), 'нет состояния ошибки');
+  assert.ok(/fun beginCheck\(ctx: Context\)/.test(updater), 'нет мгновенной пометки «проверяю»');
+  assert.ok(/fun apkState\(/.test(prefs) && /fun setApkState\(/.test(prefs), 'состояние проверки не хранится');
+  assert.ok(/fun appUpdateStatus\(\): String/.test(bridge), 'мост не отдаёт состояние обновления');
+  assert.ok(/put\("apk", apk\)/.test(bridge), 'info() не отдаёт состояние обновления');
+  // Страница обязана показать и последнюю версию, и ошибку, и отключить
+  // установку, когда ставить нечего.
+  assert.ok(/apk-shell-latest/.test(pwa), 'в разделе нет строки последней версии');
+  assert.ok(/Не удалось проверить/.test(pwa), 'ошибка проверки не показывается');
+  assert.ok(/appBtn\.disabled = play \|\| !ready/.test(pwa), 'кнопка установки не зависит от скачанного файла');
+  assert.ok(/Последняя версия: /.test(pwa), 'не показывается последняя версия с сервера');
+});
+
+check('установка обновления: разрешение на установку из этого источника', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  // Android 8+: без разрешения «Установка неизвестных приложений» системный
+  // экран установки не откроется. Приложение обязано сказать это словами и
+  // открыть нужный экран настроек, а не молчать.
+  assert.ok(/fun canInstall\(ctx: Context\): Boolean/.test(updater), 'нет проверки разрешения на установку');
+  assert.ok(/canRequestPackageInstalls\(\)/.test(updater), 'не проверяется canRequestPackageInstalls');
+  assert.ok(/ACTION_MANAGE_UNKNOWN_APP_SOURCES/.test(updater), 'не открывается экран разрешения установки');
+  assert.ok(/Разрешите установку приложений/.test(updater), 'нет понятного текста про разрешение');
+  assert.ok(/fun install\(ctx: Context\): JSONObject/.test(updater), 'установка не возвращает состояние');
+});
+
+check('уведомление о новой версии ведёт к обновлению', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  const pwa = read('working-test/source/src/pwa.js');
+  // Решение владельца 06.12.2026: «Доступна новая версия такая-то, нажмите для
+  // обновления» — прямо в уведомлении, а нажатие ведёт к установке.
+  assert.ok(/setContentTitle\("Доступна новая версия \$version"\)/.test(updater),
+    'в уведомлении нет заголовка «Доступна новая версия»');
+  assert.ok(/Нажмите, чтобы обновить приложение/.test(updater),
+    'в уведомлении нет приглашения нажать для обновления');
+  assert.ok(/putExtra\("route", "update"\)/.test(updater),
+    'нажатие на уведомление не передаёт маршрут обновления');
+  assert.ok(/"update" -> openAppUpdate\(\)/.test(activity),
+    'оболочка не обрабатывает маршрут обновления');
+  assert.ok(/fun openAppUpdate\(\)/.test(activity),
+    'нет перехода к обновлению из уведомления');
+  assert.ok(/ACTION_MANAGE_UNKNOWN_APP_SOURCES/.test(activity),
+    'оболочка не открывает экран разрешения установки');
+  // Функция, которую зовёт оболочка, обязана существовать в странице.
+  assert.ok(/window\.openAppUpdate = function/.test(pwa),
+    'страница не определяет window.openAppUpdate');
+});
+
+check('публикация APK отдаёт полный адрес файла', () => {
+  const publish = read('tools/publish-test-app.py');
+  // Даже уже установленные старые версии должны суметь скачать обновление:
+  // они берут адрес из version.json как есть, а относительный адрес ломался.
+  assert.ok(/PUBLIC_BASE/.test(publish), 'нет публичного адреса канала');
+  assert.ok(/\{PUBLIC_BASE\}\/apk\//.test(publish), 'в version.json уходит относительный адрес APK');
 });
 
 check('сборка для Google Play: без самообновления и без права ставить APK', () => {
@@ -181,9 +244,9 @@ check('сборка для Google Play: без самообновления и �
   assert.ok(/tools:node="remove"/.test(playManifest), 'в манифесте Play не убрано право установки APK');
   assert.ok(/REQUEST_INSTALL_PACKAGES/.test(playManifest), 'манифест Play не упоминает REQUEST_INSTALL_PACKAGES');
   // И код не пытается обновлять себя в сборке магазина.
-  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return state\("none"\)/.test(updater), 'проверка обновления не выключена в сборке Play');
-  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return null/.test(updater), 'availableUpdate не выключен в сборке Play');
-  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return false/.test(updater), 'install не выключен в сборке Play');
+  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return snapshot\(ctx\)/.test(updater), 'проверка обновления не выключена в сборке Play');
+  assert.ok(/STATE_PLAY/.test(updater), 'сборка Play не сообщает странице, что обновления приносит магазин');
+  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return snapshot\(ctx\)/.test(updater), 'install не выключен в сборке Play');
   assert.ok(/put\("play", BuildConfig\.PLAY_BUILD\)/.test(bridge), 'страница не узнаёт, что это сборка из Play');
   assert.ok(/info\.play === true/.test(pwa), 'страница не скрывает кнопку обновления в сборке Play');
   // Отдельный инструмент сборки AAB: Play принимает только .aab.

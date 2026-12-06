@@ -31,6 +31,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Публичный адрес тестового канала: по нему оболочка качает APK.
+PUBLIC_BASE = os.environ.get("SAMOSVAL_TEST_BASE", "https://samosval-test.iluxa.pro").rstrip("/")
+
 DEST = Path(os.environ.get("SAMOSVAL_TEST_APP_DIR", "/srv/samosval-test-app"))
 DIST_APK = ROOT / "dist" / "apk"
 
@@ -186,7 +189,11 @@ def main() -> int:
             info, apk_path = got
             published["apk"] = {
                 "code": info["code"],
-                "url": f"{'/apk'}/{info['file']}",
+                # Адрес — полный, с доменом. Относительный («/apk/…») уже
+                # ломал обновление: оболочка вызывала URL("/apk/…") и падала
+                # с MalformedURLException (жалоба владельца 06.12.2026).
+                # Полный адрес понимают и старые уже установленные версии.
+                "url": f"{PUBLIC_BASE}/apk/{info['file']}",
                 "sha256": info["sha256"],
             }
     (target / "version.json").write_text(

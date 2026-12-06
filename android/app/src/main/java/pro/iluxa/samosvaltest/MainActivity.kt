@@ -164,6 +164,10 @@ class MainActivity : AppCompatActivity() {
                 val reportId = intent.getStringExtra("reportId") ?: ""
                 js("window.openBugReport&&window.openBugReport(" + JSONObject.quote(reportId) + ")")
             }
+            // Уведомление «Доступна новая версия»: сразу системный экран
+            // установки, если система это разрешает; иначе — раздел
+            // «Приложение» и экран разрешения установки (решение 06.12.2026).
+            "update" -> openAppUpdate()
             "line" -> js("window.switchTab&&window.switchTab('line')")
         }
         intent?.removeExtra("route")
@@ -172,6 +176,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun js(code: String) {
         runCatching { web.evaluateJavascript(code, null) }
+    }
+
+    /**
+     * Переход к обновлению приложения (нажатие на уведомление «Доступна новая
+     * версия»). Если файл скачан и установка разрешена — сразу системный экран
+     * установки. Иначе открываем раздел «Приложение» и, когда нужно, экран
+     * разрешения установки из этого источника.
+     */
+    private fun openAppUpdate() {
+        val result = ApkUpdater.install(this)
+        if (result.optJSONObject("ready") != null) return
+        js("window.openAppUpdate&&window.openAppUpdate()")
+        if (!ApkUpdater.canInstall(this)) {
+            runCatching {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+        }
     }
 
     private fun maybeStartNotifications() {

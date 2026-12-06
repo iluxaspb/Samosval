@@ -94,6 +94,9 @@ jobs:
           # карточку жалобы, а обновление APK — показываться само окном.
           python3 -u tests/global/push-route-browser.py
           python3 -u tests/global/apk-update-offer-browser.py
+          # Раздел «Приложение»: проверка, установка, ошибка, разрешение,
+          # переход из уведомления (замечание владельца 06.12.2026).
+          python3 -u tests/global/apk-settings-browser.py
           # Жалоба №61: масштаб таблицы двумя пальцами (жест, а не только шапка).
           python3 -u tests/global/tabel-pinch-zoom-browser.py
       - name: Upload evidence

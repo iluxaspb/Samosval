@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.90'
+REQUIRED_VERSION = '1.17.91'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -716,6 +716,14 @@ ALLOWED_NEW_FILES = {
     'android/app/src/main/res/values/strings.xml',
     'tools/build-apk.sh',
     'tools/build-play-aab.sh',
+    # 1.17.91 (замечание владельца 06.12.2026): обновление APK не работало —
+    # в version.json относительный адрес, а URL("/apk/…") падает. Правки
+    # оболочки, публикации, новые проверки (юнит-тесты JVM и браузерные).
+    'android/app/src/main/java/pro/iluxa/samosvaltest/Prefs.kt',
+    'android/app/src/test',
+    'android/app/src/test/java/pro/iluxa/samosvaltest/ApkUpdaterUrlTest.kt',
+    'tools/publish-test-app.py',
+    'tests/global/apk-settings-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

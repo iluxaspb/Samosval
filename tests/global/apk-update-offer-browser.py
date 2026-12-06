@@ -12,7 +12,7 @@ SamosvalShell (как в APK):
   1. окно о новой версии появляется само и называет номер;
   2. нажатие «Установить» зовёт мост установки;
   3. «Позже» окно закрывает и ничего не устанавливает;
-  4. в настройках видно «Доступно обновление приложения»;
+  4. в настройках видно скачанное обновление и последнюю версию;
   5. ошибок страницы нет.
 
 Запуск: python3 tests/global/apk-update-offer-browser.py
@@ -38,8 +38,13 @@ BRIDGE = """(() => {
   window.__apkChecks = 0;
   window.SamosvalShell = {
     info: () => JSON.stringify({shell: true, appVersion: '1.0.1256', appCode: 1256,
-      bundleVersion: '1.17.89', bundleBuild: '0000000000000000', notifications: true,
-      android: '14', apkUpdate: {code: 1300, version: '1.0.1300'}}),
+      bundleVersion: '1.17.90', bundleBuild: '0000000000000000', notifications: true,
+      android: '14',
+      apk: {installed: {code: 1256, version: '1.0.1256'},
+            latest: {code: 1300, version: '1.0.1300'},
+            ready: {code: 1300, version: '1.0.1300'},
+            state: 'ready', message: 'Обновление 1.0.1300 скачано', canInstall: true},
+      apkUpdate: {code: 1300, version: '1.0.1300'}}),
     checkAppUpdate: () => { window.__apkChecks += 1; return '{}'; },
     installAppUpdate: () => { window.__apkInstalled += 1; return true; },
     checkUpdates: () => {},
@@ -145,8 +150,10 @@ def main():
         page.evaluate("() => { const m = document.getElementById('settingsModal'); if (m) m.style.display = 'flex'; }")
         page.wait_for_timeout(200)
         state = page.evaluate("() => (document.getElementById('apk-shell-state') || {}).textContent || ''")
-        assert 'Есть новая версия приложения' in state, 'в настройках нет строки обновления: ' + state
-        print('OK   в настройках видно «Есть новая версия приложения»')
+        assert 'Обновление 1.0.1300 скачано' in state, 'в настройках нет строки обновления: ' + state
+        latest = page.evaluate("() => (document.getElementById('apk-shell-latest') || {}).textContent || ''")
+        assert '1.0.1300' in latest, 'в настройках нет последней версии с сервера: ' + latest
+        print('OK   в настройках видно скачанное обновление и последнюю версию')
 
         # 4. Ошибок страницы быть не должно.
         assert not logs['pageErrors'], 'ошибки страницы: ' + json.dumps(logs['pageErrors'], ensure_ascii=False)
