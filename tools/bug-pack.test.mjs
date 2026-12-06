@@ -1183,3 +1183,15 @@ test('failReportsSql: смена статуса только из «в рабо�
   assert.match(sql, /THEN 'checked' ELSE status END/);
   assert.match(sql, /work_session_id=NULL/);
 });
+
+test('итоговый блок 2.0: один объект, reports внутри, published по факту', () => {
+  // Жалобы 90–95 (07.12.2026): агент выдал ответ массивом [{number,status,note}].
+  // Служба прочитала его как «итог без разбивки» и поставила шести исправленным
+  // жалобам «ждёт решения» через минуту после настоящего выпуска. Поэтому в
+  // задании прямо сказано, что блок — объект, а не массив.
+  const text = packTask2([report(90, 'Кнопка чата'), report(91, 'Закрытие смены')], {release: true});
+  assert.match(text, /reports/);
+  assert.match(text, /Блок — ОДИН объект/);
+  assert.match(text, /отдельным массивом ответ не пиши/);
+  assert.match(text, /"published":true ставь только если публикация действительно прошла/);
+});
