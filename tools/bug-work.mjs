@@ -36,6 +36,9 @@ import {readFileSync, appendFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 
 import {detectStage, publishEvent} from './bug-stages.mjs';
+// Общий блок технических данных (жалоба №96): одинаковый текст в задании
+// пачки, в разборе и у помощника.
+import {techLines} from './bug-tech.mjs';
 import {recordBugEvent} from '../server/src/bug-events.mjs';
 import {readBugServiceState} from '../server/src/bug-service-state.mjs';
 import {
@@ -331,6 +334,7 @@ export function attachShot(report, {dir = SHOT_DIR} = {}) {
 // Экспорт для теста: комментарии владельца обязаны попадать в задачу
 // исполнителю (тест tools/bug-work.test.mjs), а не только в промпт службы.
 export function reportBrief(report) {
+  const tech = report.tech || {};
   const lines = [
     `Жалоба №${report.number} (${CATEGORY_WORDS[report.category] || 'категория не определена'}).`,
     `Экран: ${report.screen_title || report.screen || '—'}. Автор: ${report.author_name} (${report.author_role}).`,
@@ -339,9 +343,11 @@ export function reportBrief(report) {
   ];
   if (report.expected) lines.push(`Что ожидалось: ${report.expected}`);
   // Снимок с обводкой: без пути агент видит только текст и не может сказать,
-  // что человек обвёл (жалоба №53, 05.12.2026).
+  // что человек обвёл (жалоба №53, 05.12.2026). Подпись снимка («обведено
+  // вручную») идёт рядом с путём: по ней видно, сам человек отметил место.
   if (report.shotPath) {
-    lines.push(`Скриншот с обводкой: ${report.shotPath} (открой файл — на нём видно, что человек обвёл красным)`);
+    const note = typeof tech.shotNote === 'string' && tech.shotNote.trim() ? ` (${tech.shotNote.trim()})` : '';
+    lines.push(`Скриншот с обводкой: ${report.shotPath}${note} (открой файл — на нём видно, что человек обвёл красным)`);
   }
   // Комментарии владельца (миграция 047): исполнитель обязан их видеть — по ним
   // служба перечитывает жалобу. Пустой список строку не добавляет.
@@ -351,11 +357,8 @@ export function reportBrief(report) {
   if (notes.length) lines.push('Комментарии владельца: ' + notes.join(' | '));
   const diagnosis = report.diagnosis || {};
   if (diagnosis.verdict) lines.push(`Вердикт автопроверки: ${diagnosis.verdict}; причина: ${diagnosis.cause || '—'}; следующий шаг: ${diagnosis.next_step || '—'}`);
-  const tech = report.tech || {};
-  const errors = Array.isArray(tech.console) ? tech.console.filter(row => row.s === 'error').slice(-8) : [];
-  if (errors.length) lines.push('Ошибки в консоли: ' + errors.map(row => `${row.t || ''} ${row.x || ''}`.trim()).join(' | '));
-  const failed = Array.isArray(tech.net) ? tech.net.filter(row => row.s >= 400).slice(-8) : [];
-  if (failed.length) lines.push('Неудачные запросы: ' + failed.map(row => `${row.m} ${row.p} → ${row.s}`).join(' | '));
+  // Технические данные жалобы — всегда (жалоба №96, 07.12.2026).
+  lines.push(...techLines(report));
   return lines.join('\n');
 }
 

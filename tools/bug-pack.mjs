@@ -159,7 +159,9 @@ export function packTitle(count, at = new Date()) {
 // чтобы агент видел общий контекст и не делал по сессии на жалобу.
 export function packTask(reports, {release = false} = {}) {
   const list = Array.isArray(reports) ? reports.filter(Boolean) : [];
-  const briefs = list.map(reportBrief).join('\n\n');
+  // Снимок из жалобы сохраняем файлом и называем путь (жалоба №96, 07.12.2026):
+  // иначе картинка остаётся только строкой base64 в базе и до агента не доходит.
+  const briefs = list.map(report => reportBrief(attachShot(report))).join('\n\n');
   const lines = [
     `Ты исправляешь пачку жалоб пользователя тестового канала «Самосвалы». В работе ${list.length} — это одна задача.`,
     '',
@@ -378,7 +380,7 @@ export function packTask2(reports, {release = false, cap = 3, map = null, sha = 
   // сразу под жалобой — пачка начинает с правки, а не с поиска. Разбор с
   // изменившимся кодом честно помечен как «перепроверь».
   const briefs = list.map(report => {
-    const brief = reportBrief(report);
+    const brief = reportBrief(attachShot(report));
     const pre = analysisBrief(report, sha, hashes);
     return pre ? `${brief}\n${pre}` : brief;
   }).join('\n\n');
@@ -1010,7 +1012,9 @@ export async function runAnalysisPass(pool, workspace, {dry = DRY, api = null} =
     if (!claim.rowCount) continue;
     try {
       const address = reportAddress(report, map) || '';
-      await promptSession(chats[key], preanalysisTask(report, {
+      // Снимок прикладываем и к разбору (жалоба №96): по обводке причина
+      // находится быстрее, чем по одному тексту.
+      await promptSession(chats[key], preanalysisTask(attachShot(report), {
         address, sha, findings: info.findings || '', refresh,
       }), ['systematic-debugging']);
       await analysisEvent(pool, workspace, report, 'Разбор начат',

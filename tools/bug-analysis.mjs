@@ -52,6 +52,8 @@ export const ANALYSIS_NO_QUESTIONS = 'ВАЖНО: не задавай вопро
 //   preanalysisTask — бригадиру (plan): проверить отчёт по коду и выдать итог.
 // Субагентов не запускает никто: новых чатов быть не должно.
 
+import {techLines} from './bug-tech.mjs';
+
 const reportHead = report => {
   const lines = [
     `Экран: ${report.screen_title || report.screen || '—'}. Автор: ${report.author_name || '—'}.`,
@@ -67,6 +69,9 @@ const reportHead = report => {
   if (diagnosis.verdict) {
     lines.push(`Вердикт автопроверки: ${diagnosis.verdict}; причина: ${diagnosis.cause || '—'}`);
   }
+  // Технические данные — всегда (жалоба №96, 07.12.2026): разбор идёт отдельной
+  // задачей, и без маршрута, роли и окна причина ищется вслепую.
+  lines.push(...techLines(report));
   return lines;
 };
 

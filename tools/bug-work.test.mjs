@@ -1045,3 +1045,70 @@ test('№53: негодная строка вместо картинки не р
   assert.equal(briefed.shotPath, undefined, 'битая картинка пропускается без исключения');
   assert.match(reportBrief(briefed), /Что не так: текст/, 'задание собирается как обычно');
 });
+
+// ---------- жалоба №96: технические данные прикладываются всегда ----------
+//
+// Владелец 07.12.2026: «Технические данные тоже должны прикладываться всегда.
+// Надо как-то это нам исправить». В жалобе №96 всё это было в базе — маршрут,
+// роль, окно, телефон, контекст экрана, — но в задании печатались только
+// версия со сборкой. Агент не мог отличить телефон от компьютера, не знал
+// размера окна и не видел, что было на экране, и сделал неверный вывод.
+
+const TECH_REPORT = {
+  number: 96, category: 'bug', screen: 'archive', screen_title: 'Архив',
+  author_name: 'Илья Игоревич', author_role: 'admin',
+  message: 'В архиве в корзине вместо удаления появился замочек',
+  version: '1.17.97', build: '46e7f907e91950a0',
+  tech: {
+    version: '1.17.97', build: '46e7f907e91950a0', channel: 'working-test',
+    screen: 'archive', route: '/index-working-test.html', role: 'admin',
+    online: true, viewport: '393x852',
+    ua: 'Mozilla/5.0 (Linux; Android 17; SM-S938B Build/CP2A.260605.016; wv) AppleWebKit/537.36',
+    context: {shift: 'объект «Тест777», дневная', trucks: 45, online: 1},
+    console: [{t: '01:29', s: 'error', x: 'Не удалось подготовить скриншот'}],
+    net: [{m: 'POST', p: '/api/v1/bugs', s: 200, ms: 41}],
+  },
+};
+
+test('№96: технические данные жалобы всегда попадают в задание', () => {
+  const brief = reportBrief(TECH_REPORT);
+  assert.match(brief, /Версия: 1\.17\.97, сборка: 46e7f907e91950a0/, 'версия и сборка');
+  assert.match(brief, /канал working-test/, 'канал тестовой линии');
+  assert.match(brief, /маршрут \/index-working-test\.html/, 'страница, с которой пришла жалоба');
+  assert.match(brief, /роль admin/, 'роль автора');
+  assert.match(brief, /окно 393x852/, 'размер окна: телефон, а не компьютер');
+  assert.match(brief, /Android 17/, 'телефон автора');
+  assert.match(brief, /объект «Тест777», дневная/, 'что было открыто на экране');
+  assert.match(brief, /машин 45/, 'сколько машин было в линии');
+  assert.match(brief, /людей онлайн 1/, 'сколько человек было онлайн');
+});
+
+test('№96: без ошибок в консоли блок техданных всё равно есть', () => {
+  const quiet = {...TECH_REPORT, tech: {...TECH_REPORT.tech, console: [], net: []}};
+  const brief = reportBrief(quiet);
+  assert.match(brief, /маршрут \/index-working-test\.html/, 'техданные не зависят от ошибок');
+  assert.doesNotMatch(brief, /Ошибки в консоли/, 'пустой журнал не выдумывает ошибок');
+  assert.doesNotMatch(brief, /Неудачные запросы/, 'успешные запросы не выдаются за неудачные');
+});
+
+test('№96: старые жалобы без техданных не ломают задание', () => {
+  const bare = {number: 5, category: 'bug', screen: 'line', screen_title: 'Линия',
+    author_name: 'Иван', author_role: 'worker', message: 'кнопка не нажимается', tech: {}};
+  const brief = reportBrief(bare);
+  assert.match(brief, /Жалоба №5/, 'задание собирается как раньше');
+  assert.match(brief, /Версия: —, сборка: —/, 'пустая версия честно обозначена');
+});
+
+test('№96: приложенный снимок и отменённая попытка не выдаются за «снимка нет»', () => {
+  // Человек сначала снял снимок, потом убрал его и снял заново с обводкой.
+  // В журнале осталась ошибка «Не удалось подготовить скриншот», хотя снимок
+  // есть. Без пояснения агент решает, что картинка не дошла (так и вышло).
+  const dir = '/tmp/opencode/bug-shot-test-96-' + process.pid;
+  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+  const report = {...TECH_REPORT, report_id: 'bug_96shot',
+    tech: {...TECH_REPORT.tech, shot: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+      shotNote: 'обведено вручную'}};
+  const brief = reportBrief(attachShot(report, {dir}));
+  assert.match(brief, /Скриншот с обводкой: .*\(обведено вручную\)/, 'путь и подпись снимка');
+  assert.match(brief, /отменённая попытка снимка/i, 'ошибка про снимок объяснена, а не выдана за отсутствие');
+});

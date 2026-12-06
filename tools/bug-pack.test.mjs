@@ -1195,3 +1195,30 @@ test('итоговый блок 2.0: один объект, reports внутри
   assert.match(text, /отдельным массивом ответ не пиши/);
   assert.match(text, /"published":true ставь только если публикация действительно прошла/);
 });
+
+// ---------- жалоба №96: снимок и техданные доходят до исполнителя ----------
+//
+// Владелец 07.12.2026: «Скриншот я сделал, потом удалил через службу жалоб, а
+// потом вставил обводку тоже через службу жалоб. Поэтому до тебя дошла
+// неправильная информация». Снимок лежал в tech.shot, но пачка 2.0 собирала
+// задание без attachShot — пути к файлу не было, и картинку пришлось искать в
+// базе вручную. Теперь снимок сохраняется файлом на любом пути пачки.
+
+const shotReport = (number, extra = {}) => ({
+  number, report_id: 'bug_' + String(number).repeat(12), category: 'bug',
+  screen: 'archive', screen_title: 'Архив', author_name: 'Илья', author_role: 'admin',
+  message: 'замочек в корзине', version: '1.17.97', build: '46e7f907e91950a0',
+  tech: {shot: 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 7, 7]).toString('base64'),
+    shotNote: 'обведено вручную', route: '/index-working-test.html', role: 'admin'},
+  ...extra,
+});
+
+test('№96: пачка 2.0 прикладывает снимок файлом и называет путь', () => {
+  const text = packTask2([shotReport(96)], {map: null});
+  assert.match(text, /Скриншот с обводкой: \/tmp\/opencode\/bug-shots\/bug-96-[^ ]+\.jpg/, 'путь к файлу снимка');
+});
+
+test('№96: пачка 1.0 тоже прикладывает снимок файлом', () => {
+  const text = packTask([shotReport(97)], {release: false});
+  assert.match(text, /Скриншот с обводкой: \/tmp\/opencode\/bug-shots\/bug-97-[^ ]+\.jpg/, 'путь к файлу снимка');
+});
