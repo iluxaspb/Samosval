@@ -1254,6 +1254,40 @@ test('№73: сводка жалоб стоит ниже последней ка
   assert.ok(summary > lastCard, 'сводка идёт после последней карточки, а не до списка');
 });
 
+// ---------- жалоба №83: итог массового действия — в верхнем блоке ----------
+
+test('№83: итог массового действия рисуется в верхнем блоке, а не в списке жалоб', () => {
+  const result = {
+    results: [
+      { reportId: 'bug_a', outcome: 'accepted' },
+      { reportId: 'bug_b', outcome: 'rejected', code: 'already-released' },
+    ],
+    accepted: ['bug_a'],
+    rejected: ['bug_b'],
+  };
+  const pack = admin.SamosvalBugAdmin.packHtml(
+    { available: true, ready: 0, active: null, paused: false },
+    true,
+    { service: { paused: false, autoRelease: false }, bulkResult: result },
+  );
+  assert.ok(pack.indexOf('data-bug-bulk-result') > 0, 'итог есть в верхнем блоке');
+  assert.match(pack, /Выполнено частично: принято 1, отклонено 1/, 'числа названы точно');
+  assert.ok(pack.indexOf('data-bug-bulk-result') > pack.indexOf('data-bug-pack'), 'итог внутри верхнего блока');
+  // В самом списке жалоб итога больше нет: там только карточки.
+  const reports = [{ report_id: 'bug_a', number: 5, status: 'ready', message: 'Кнопка' }];
+  const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { ready: 1 },
+    { total: 1, archived: 0 }, { admin: true, selected: ['bug_a'] });
+  assert.ok(html.indexOf('data-bug-bulk-result') < 0, 'в списке итога нет');
+  assert.ok(html.indexOf('data-bug-bulk') > 0, 'панель выбора осталась в списке');
+});
+
+test('№83: итог виден и без службы жалоб — крестик скрывает его', () => {
+  const pack = admin.SamosvalBugAdmin.packHtml({ available: false }, true,
+    { bulkResult: { results: [{ reportId: 'bug_a', outcome: 'accepted' }], accepted: ['bug_a'], rejected: [] } });
+  assert.ok(pack.indexOf('data-bug-bulk-result') > 0, 'итог не теряется вместе со службой');
+  assert.match(pack, /data-bug-bulk-result-close/, 'есть кнопка «скрыть»');
+});
+
 test('№73: плашка «Ждут выпуска» остаётся выше списка жалоб', () => {
   const reports = [{ report_id: 'bug_a', number: 5, status: 'ready', message: 'Кнопка' }];
   const html = admin.SamosvalBugAdmin.dashboardHtml(reports, { ready: 1, released: 1 },

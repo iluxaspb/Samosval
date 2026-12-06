@@ -382,23 +382,23 @@
     const count = ids.length;
     // Жалоба №29 (04.12.2026): панель нужна только когда есть выбор. Пустая
     // панель занимала три строки и отодвигала список.
-    if (!count && !bulk.result) return '';
+    if (!count) return '';
     const busy = bulk.pending ? ' disabled' : '';
-    const idle = count ? '' : ' disabled';
     const retry = bulk.result ? retryIds(bulk.result) : [];
     return '<div class="bug-bulk" data-bug-bulk>' +
       '<span class="bug-bulk__count" data-bug-bulk-count>Выбрано: ' + count + '</span>' +
-      '<button type="button" class="btn btn-primary btn-small bug-bulk__run" data-bug-bulk-run="release"' + idle + busy + '>Принять</button>' +
-      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="reject"' + idle + busy + '>Отклонить</button>' +
-      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="rework"' + idle + busy + '>Вернуть</button>' +
-      '<button type="button" class="btn btn-secondary btn-small bug-bulk__clear" data-bug-select-clear="1"' + idle + busy + ' aria-label="Снять выбор">✕</button>' +
+      '<button type="button" class="btn btn-primary btn-small bug-bulk__run" data-bug-bulk-run="release"' + busy + '>Принять</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="reject"' + busy + '>Отклонить</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__run" data-bug-bulk-run="rework"' + busy + '>Вернуть</button>' +
+      '<button type="button" class="btn btn-secondary btn-small bug-bulk__clear" data-bug-select-clear="1"' + busy + ' aria-label="Снять выбор">✕</button>' +
       (retry.length ? '<button type="button" class="btn btn-secondary btn-small bug-bulk__retry" data-bug-bulk-retry="1"' + busy + '>Повторить только отклонённые · ' + retry.length + '</button>' : '') +
-      (bulk.result ? bulkResultHtml(bulk.result) : '') +
       '</div>';
   }
 
-  // Результат пачки по каждой жалобе: что принято, что отклонено и почему.
-  // Отклонённые остаются в выборе, поэтому причина видна прямо в списке.
+  // Итог массового действия. Жалоба №83 (06.12.2026): владелец попросил
+  // уведомления о ходе работы в верхний блок, где вся лента, а не посреди
+  // списка. Раньше итог жил внутри панели выбора и при нулевом выборе
+  // сжимался рядом с кнопками в нечитаемую кашу.
   function bulkResultHtml(result) {
     const rows = Array.isArray(result && result.results) ? result.results : [];
     if (!rows.length) return '';
@@ -407,17 +407,19 @@
       const number = reportNumber(reportById(id)) || id;
       const ok = row && row.outcome === 'accepted';
       const text = ok ? (row.covered ? 'в задаче группы' : 'принято') : bulkCodeLabel(row && row.code);
-      return '<li class="bug-bulk__result-row ' + (ok ? 'is-ok' : 'is-bad') + '">' +
-        '<span class="bug-bulk__result-id">' + esc(number) + '</span>' +
-        '<span class="bug-bulk__result-text">' + esc(text) + '</span></li>';
-    }).join('');
+      return '<span class="bug-pack__bulk-row ' + (ok ? 'is-ok' : 'is-bad') + '">' +
+        esc(number) + ' ' + esc(text) + '</span>';
+    }).join('<span class="bug-pack__bulk-sep"> · </span>');
     const accepted = Array.isArray(result && result.accepted) ? result.accepted.length : 0;
     const rejected = Array.isArray(result && result.rejected) ? result.rejected.length : 0;
-    return '<div class="bug-bulk__result" data-bug-bulk-result role="status">' +
-      '<div class="bug-bulk__result-head">' + (rejected
+    return '<div class="bug-pack__bulk" data-bug-bulk-result role="status">' +
+      '<b>' + (rejected
         ? 'Выполнено частично: принято ' + accepted + ', отклонено ' + rejected
-        : 'Готово: принято ' + accepted) + '</div>' +
-      '<ul class="bug-bulk__result-list">' + items + '</ul></div>';
+        : 'Готово: принято ' + accepted) + '</b>' +
+      '<span class="bug-pack__bulk-list">' + items + '</span>' +
+      '<button type="button" class="bug-pack__bulk-close" data-bug-bulk-result-close="1"' +
+      ' aria-label="Скрыть итог" title="Скрыть">✕</button>' +
+      '</div>';
   }
 
   // Окно причины отказа. Число жалоб и последствие названы точно, причина
@@ -819,8 +821,12 @@
 
   function packHtmlFor(state, admin, extra) {
     const s = state && typeof state === 'object' ? state : {};
-    if (admin !== true || s.available !== true) return '';
+    if (admin !== true) return '';
     const opts = extra && typeof extra === 'object' ? extra : {};
+    // Жалоба №83 (06.12.2026): итог массового действия — часть верхнего блока,
+    // поэтому он виден и тогда, когда сама служба жалоб недоступна.
+    const bulkBlock = opts.bulkResult ? bulkResultHtml(opts.bulkResult) : '';
+    if (s.available !== true) return bulkBlock ? '<div class="bug-pack" data-bug-pack>' + bulkBlock + '</div>' : '';
     const svc = opts.service && typeof opts.service === 'object' ? opts.service : null;
     const active = s.active;
     const next = s.next && typeof s.next === 'object' ? s.next : null;
@@ -889,6 +895,9 @@
       // одной строкой. Длинный текст уезжает бегущей строкой, высота блока
       // остаётся прежней.
       (Array.isArray(opts.live) ? packLiveHtml(opts.live) : '') +
+      // Жалоба №83 (06.12.2026): итог массового действия — в верхнем блоке,
+      // рядом с лентой хода работы, а не посреди списка жалоб.
+      (opts.bulkResult ? bulkResultHtml(opts.bulkResult) : '') +
       (s.paused ? '<div class="bug-admin-note">Служба жалоб на паузе — сначала нажмите ▶ Запустить.</div>' : '') +
       (s.error ? '<div class="bug-admin-note is-bad">' + esc(s.error) + '</div>' : '') +
       // Жалоба №75 (06.12.2026): выпуск — постоянная настройка в шестерёнке.
@@ -2928,7 +2937,7 @@
     // один блок. Жалобы №35 и №38: итог «всё обработано» и строка «Ход работы
     // сейчас» живут в этом же верхнем блоке.
     const info = activeInfo(data.stats, data.counts);
-    const packBlock = packHtml({ live: data.events, allDone: info.allDone, analysis: analysisCounts(data.reports) });
+    const packBlock = packHtml({ live: data.events, allDone: info.allDone, analysis: analysisCounts(data.reports), bulkResult: bulk.result });
     const focus = captureEditorFocus();
     host.innerHTML = '<div class="bug-admin">' +
       '<div class="bug-admin-worker' + (worker.down ? ' is-down' : '') + '">' + esc(worker.text) + '</div>' +
@@ -3011,7 +3020,7 @@
     const reports = visibleReports(Array.isArray(data.reports) ? data.reports : []);
     // Жалоба №77: таймлайн «Ход работы» есть и в полном списке — иначе при
     // открытом списке ссылка «вся история» оставалась бы недоступной.
-    const packBlock = packHtml({ live: data.events });
+    const packBlock = packHtml({ live: data.events, bulkResult: bulk.result });
     const focus = captureEditorFocus();
     host.innerHTML = '<div class="bug-admin">' +
       '<button type="button" class="btn btn-secondary btn-small" data-bug-dashboard-back="1">← Сводка жалоб</button>' +
@@ -3444,6 +3453,9 @@
       if (target.closest('[data-bug-bulk-retry]')) { void retryBulk(); return; }
       if (target.closest('[data-bug-release-all]')) { void releaseAllReady(); return; }
       if (target.closest('[data-bug-select-clear]')) { selected = new Set(); paint(); return; }
+      // Итог массового действия (жалоба №83): скрывается крестиком, чтобы
+      // строка не занимала верхний блок после того, как её прочитали.
+      if (target.closest('[data-bug-bulk-result-close]')) { bulk.result = null; paint(); return; }
       // Пауза службы: кнопка только у админа; pending/ошибка не меняют
       // видимое состояние, после ответа статус перечитывается с сервера.
       if (target.closest('[data-bug-service-pause]')) { void toggleService('pause'); return; }

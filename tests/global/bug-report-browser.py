@@ -697,6 +697,26 @@ def main():
         page.wait_for_function("() => document.querySelector('[data-bug-bulk-count]').textContent === 'Выбрано: 1'")
         assert page.is_checked('[data-bug-select="%s"]' % NEW['report_id']), 'отклонённая жалоба снята с выбора'
         assert not page.is_checked('[data-bug-select="%s"]' % REPORT['report_id']), 'принятая жалоба осталась выбрана'
+        # Жалоба №83 (06.12.2026): итог стоит в верхнем блоке, над списком жалоб,
+        # а не внутри панели выбора. Владелец просил уведомления о ходе работы
+        # именно туда.
+        place = page.evaluate("""() => {
+          const r = document.querySelector('[data-bug-bulk-result]');
+          const pack = document.querySelector('[data-bug-pack]');
+          const card = document.querySelector('.bug-admin-item');
+          const box = r && r.getBoundingClientRect();
+          return {
+            inPack: !!(r && pack && pack.contains(r)),
+            beforeCard: !!(r && card && r.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+            inBulkBar: !!(r && r.closest('[data-bug-bulk]')),
+            width: box ? Math.round(box.width) : 0,
+          };
+        }""")
+        assert place['inPack'], 'итог не в верхнем блоке: %s' % place
+        assert not place['inBulkBar'], 'итог остался в панели выбора: %s' % place
+        assert place['beforeCard'], 'итог ниже списка жалоб: %s' % place
+        assert place['width'] >= 300, 'итог сжался до нечитаемой полосы: %s' % place
+        page.locator('[data-bug-pack]').screenshot(path=str(SHOTS / 'bug-83-bulk-result-top.png'))
         page.screenshot(path=str(SHOTS / 'bug-dashboard-bulk-result.png'), full_page=True)
         first_id = first.get('id')
         retry.click()

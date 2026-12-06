@@ -121,6 +121,10 @@ function packPool({run = null, publish = null, paused = false, lease = null, rep
       }
       if (sql.includes('FROM bug_service_state')) return {rows: [{paused, note: null}], rowCount: 1};
       if (sql.includes('FROM bug_task_lease')) return {rows: lease ? [lease] : [], rowCount: lease ? 1 : 0};
+      // Владелец слота выпуска читается по report_id=$2 (жалобы №80–82).
+      if (sql.includes('FROM bug_reports b') && sql.includes('report_id=$2')) {
+        return {rows: publish ? [publish] : [], rowCount: publish ? 1 : 0};
+      }
       if (sql.includes("(b.decision->'publish'->>'requested')='true'")) {
         return {rows: publish ? [publish] : [], rowCount: publish ? 1 : 0};
       }
@@ -180,6 +184,67 @@ test('сессия выпуска уже идёт — вторую не подн
   const pool = packPool({publish: releaseRequest({work_state: 'running', work_session_id: 'ses_pub'})});
   const result = await runPass(pool, 'ws', {dry: true});
   assert.notEqual(result.state, 'would-start-publish', 'повторная сессия выпуска не нужна');
+});
+
+// Жалобы №80–82 (06.12.2026): выпуск по №82 держал слот 3 часа. Проход брал
+// самый старый запрос выпуска (№81), видел занятый слот и ждал вечно, а слот
+// держал выпуск по №82. Теперь при занятом слоте выпуска опрашивается именно
+// его владелец, а застой закрывается провалом с причиной.
+import {publishStale, PUBLISH_STALE_MS, runPublishPass} from './bug-pack.mjs';
+
+function publishPool({lease = null, holder = null, publish = null} = {}) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      if (sql.includes('FROM bug_task_lease')) return {rows: lease ? [lease] : [], rowCount: lease ? 1 : 0};
+      if (sql.includes('FROM bug_reports b') && sql.includes('report_id=$2')) {
+        return {rows: holder ? [holder] : [], rowCount: holder ? 1 : 0};
+      }
+      if (sql.includes("(b.decision->'publish'->>'requested')='true'")) {
+        return {rows: publish ? [publish] : [], rowCount: publish ? 1 : 0};
+      }
+      return {rows: [], rowCount: 0};
+    },
+  };
+}
+
+const publishLease = (reportId) => ({
+  workspace_id: 'ws', task_key: 'publish:' + reportId, kind: 'publish', report_ids: [reportId],
+  state: 'running', session_id: 'ses_pub', fencing_token: 7,
+});
+
+test('зависший выпуск: слот держит №82, проход опрашивает его, а не чужой запрос', async () => {
+  const holder = releaseRequest({report_id: 'bug_' + 'b'.repeat(32), number: 82,
+    work_state: 'running', work_session_id: 'ses_pub',
+    decision: {publish: {requested: true, done: false, state: 'building', at: new Date().toISOString()}}});
+  const pool = publishPool({lease: publishLease(holder.report_id), holder, publish: releaseRequest()});
+  const result = await runPublishPass(pool, 'ws', {dry: true});
+  const holderQuery = pool.calls.find(call => call.sql.includes('report_id=$2'));
+  assert.ok(holderQuery, 'владелец слота прочитан');
+  assert.equal(holderQuery.params[1], holder.report_id, 'опрашивается именно жалоба из слота');
+  assert.notEqual(result.state, 'idle', 'проход не простаивает, пока слот занят выпуском');
+});
+
+test('застойный выпуск закрывается провалом с причиной и слот освобождается', async () => {
+  const at = new Date(Date.now() - PUBLISH_STALE_MS - 60000).toISOString();
+  const holder = releaseRequest({report_id: 'bug_' + 'c'.repeat(32), number: 82,
+    work_state: 'running', work_session_id: 'ses_pub',
+    decision: {publish: {requested: true, done: false, state: 'building', at}}});
+  const pool = publishPool({lease: publishLease(holder.report_id), holder});
+  const result = await runPublishPass(pool, 'ws', {dry: true});
+  assert.equal(result.state, 'would-fail-stale');
+  assert.equal(publishStale(holder), true);
+});
+
+test('publishStale: свежий запрос не трогаем, старый — закрываем', () => {
+  const fresh = releaseRequest({decision: {publish: {requested: true, done: false, state: 'building', at: new Date().toISOString()}}});
+  const old = releaseRequest({decision: {publish: {requested: true, done: false, state: 'building',
+    at: new Date(Date.now() - PUBLISH_STALE_MS - 1000).toISOString()}}});
+  assert.equal(publishStale(fresh), false);
+  assert.equal(publishStale(old), true);
+  assert.equal(publishStale(releaseRequest()), false, 'без времени запроса не гадаем');
 });
 
 test('publishTitle: номер жалобы и время в подписи', () => {

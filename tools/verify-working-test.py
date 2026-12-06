@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.85'
+REQUIRED_VERSION = '1.17.86'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -668,6 +668,12 @@ ALLOWED_NEW_FILES = {
     'android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt',
     'android/app/src/main/java/pro/iluxa/samosvaltest/ShellSession.kt',
     'tests/android/shell.cjs',
+    # 1.17.86 (жалобы №83–84, 06.12.2026): итог массового действия — в верхнем
+    # блоке; выпуск не зависает (служба доводит владельца слота выпуска и
+    # закрывает застой с причиной); миграция 063 доведена до живой базы, чтобы
+    # галочка «выпускать сразу» сохранялась.
+    'tools/bug-pack.mjs',
+    'tools/bug-pack.test.mjs',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

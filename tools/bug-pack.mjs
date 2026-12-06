@@ -1499,9 +1499,65 @@ async function pollPublish(pool, workspace, report, {dry = DRY, api = null} = {}
   return {state: outcome, reportId: report.report_id};
 }
 
+// Жалоба, которая держит слот выпуска. Нужна, когда запросов выпуска
+// несколько: слот один, и опрашивать надо именно его владельца, а не самую
+// старую заявку. Иначе проход смотрел на чужой запрос, видел занятый слот и
+// ждал вечно (жалобы №80–82, 06.12.2026: выпуск по №82 висел 3 часа).
+async function readPublishHolder(pool, workspace, lease) {
+  const ids = Array.isArray(lease?.report_ids) ? lease.report_ids : [];
+  const reportId = ids.length ? String(ids[0]) : '';
+  if (!reportId) return null;
+  const {rows} = await pool.query(
+    `SELECT b.report_id, b.status, b.message, b.expected, b.notes, b.tech, b.version, b.build,
+            b.diagnosis, b.candidate, b.decision, b.work_state, b.work_session_id,
+            (SELECT count(*) FROM bug_reports n WHERE n.workspace_id=b.workspace_id
+               AND (n.created_at,n.report_id)<=(b.created_at,b.report_id)) AS number
+       FROM bug_reports b WHERE b.workspace_id=$1 AND b.report_id=$2`,
+    [workspace, reportId],
+  );
+  return rows[0] || null;
+}
+
+// Выпуск, который так и не дал исхода, не должен держать слот сутками. Предел
+// щедрый: сборка, проверки и публикация занимают минуты, а не часы. По истечении
+// срока запрос закрывается честным провалом с причиной — владелец повторит
+// кнопкой «Выпустить», а слот освободится для следующей задачи.
+export const PUBLISH_STALE_MS = 45 * 60 * 1000;
+
+export function publishStale(report, now = Date.now()) {
+  const publish = report && report.decision && typeof report.decision === 'object'
+    ? report.decision.publish : null;
+  if (!publish || typeof publish !== 'object') return false;
+  const at = Date.parse(String(publish.at || ''));
+  if (!Number.isFinite(at)) return false;
+  return now - at > PUBLISH_STALE_MS;
+}
+
 // Проход без пачки: если владелец нажимал «Выпустить», запрос исполняется,
 // а не ждёт выключенной службы.
 export async function runPublishPass(pool, workspace, {dry = DRY, api = null} = {}) {
+  // Слот занят выпуском — сначала доводим именно его. Слот один, и его
+  // владелец должен освободить его сам; начинать второй выпуск бессмысленно.
+  const lease = await readTaskLease(pool, workspace).catch(() => null);
+  if (isLeaseActive(lease) && String(lease.kind) === 'publish') {
+    const holder = await readPublishHolder(pool, workspace, lease);
+    if (!holder) {
+      if (!dry) await releasePublishLease(pool, workspace);
+      return {state: dry ? 'would-release-orphan' : 'released-orphan'};
+    }
+    if (publishStale(holder) && holder.work_state === 'running') {
+      const reason = 'выпуск не завершился за 45 минут — проверьте канал и повторите «Выпустить»';
+      if (dry) {
+        log(`[dry] закрыл бы провалом застойный выпуск по жалобе №${holder.number}`);
+        return {state: 'would-fail-stale', reportId: holder.report_id};
+      }
+      await failReport(pool, workspace, holder, reason, 'publish');
+      await releasePublishLease(pool, workspace);
+      log(`выпуск по жалобе №${holder.number}: ${reason}`);
+      return {state: 'failed', reportId: holder.report_id, reason};
+    }
+    return pollPublish(pool, workspace, holder, {dry, api});
+  }
   const request = await readPublishRequest(pool, workspace);
   if (!request || !publishRequestDue(request)) return {state: 'idle'};
   if (request.work_state === 'running' && request.work_session_id) {
