@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Самосвал Тест</string>
     <string name="notify_channel_name">События «Самосвал»</string>
     <string name="notify_channel_desc">Сообщения чата, жалобы и события линии</string>
     <string name="notify_service_title">Самосвал работает</string>

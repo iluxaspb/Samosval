@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.89'
+REQUIRED_VERSION = '1.17.90'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -703,6 +703,19 @@ ALLOWED_NEW_FILES = {
     'tools/bug-work.test.mjs',
     'tests/global/push-route-browser.py',
     'tests/global/apk-update-offer-browser.py',
+    # 1.17.90 (решение владельца 06.12.2026): закрытый тестовый трек Google
+    # Play. Сборка магазина собирается отдельным flavor "play": другой
+    # applicationId, без права на установку APK и без самообновления (правило
+    # Play «Device and network abuse»), targetSdk 36. Сборка AAB — отдельным
+    # инструментом; тестовая сборка канала не меняется.
+    'android/app/build.gradle.kts',
+    'android/build.gradle.kts',
+    'android/gradle/wrapper/gradle-wrapper.properties',
+    'android/app/src/play',
+    'android/app/src/play/AndroidManifest.xml',
+    'android/app/src/main/res/values/strings.xml',
+    'tools/build-apk.sh',
+    'tools/build-play-aab.sh',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

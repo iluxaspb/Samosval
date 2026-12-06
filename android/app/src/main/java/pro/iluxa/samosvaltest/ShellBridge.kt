@@ -93,6 +93,9 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
             .put("bundleBuild", build)
             .put("notifications", Prefs.notificationsEnabled(ctx))
             .put("android", Build.VERSION.RELEASE)
+            // Сборка из Google Play: обновление самой оболочки приносит магазин,
+            // поэтому страница не показывает кнопку «Обновить приложение».
+            .put("play", BuildConfig.PLAY_BUILD)
         // Скачанное обновление оболочки: страница показывает окно с кнопкой
         // «Установить», даже если системное уведомление не показалось.
         ApkUpdater.availableUpdate(ctx)?.let { out.put("apkUpdate", it) }

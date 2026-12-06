@@ -5,16 +5,43 @@ plugins {
 
 android {
     namespace = "pro.iluxa.samosvaltest"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "pro.iluxa.samosvaltest"
         minSdk = 26
-        targetSdk = 34
+        // Google Play с 31.08.2026 не принимает новые приложения и обновления
+        // ниже API 36 (Android 16). Для APK тестового канала это же значение:
+        // один код, одно поведение.
+        targetSdk = 36
         // Номер сборки оболочки задаёт tools/build-apk.sh: он монотонно растёт
         // с каждым коммитом, поэтому обновление поверх установленного проходит.
         versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("VERSION_NAME") as String?) ?: "1.0.0"
+    }
+
+    // Две сборки из одного кода:
+    //  - direct — APK тестового канала со своим сервером: обновляет и
+    //    содержимое, и сам себя (страница /apk/); имя не «test»: Gradle
+    //    запрещает имена flavor, начинающиеся с test (это androidTest);
+    //  - play — сборка для Google Play: обновления приходят только из Play,
+    //    поэтому права на установку APK и самообновление в ней выключены
+    //    (правило Play «Device and network abuse»). Свой applicationId, чтобы
+    //    обе сборки могли стоять на телефоне рядом.
+    flavorDimensions += "channel"
+    productFlavors {
+        create("direct") {
+            dimension = "channel"
+            applicationId = "pro.iluxa.samosvaltest"
+            buildConfigField("boolean", "PLAY_BUILD", "false")
+            resValue("string", "app_name", "Самосвал Тест")
+        }
+        create("play") {
+            dimension = "channel"
+            applicationId = "pro.iluxa.samosval"
+            buildConfigField("boolean", "PLAY_BUILD", "true")
+            resValue("string", "app_name", "Самосвал")
+        }
     }
 
     signingConfigs {

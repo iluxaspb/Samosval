@@ -41,6 +41,10 @@ object ApkUpdater {
      */
     @Synchronized
     fun checkAndOffer(ctx: Context): JSONObject {
+        // Сборка для Google Play не обновляет себя: Play запрещает
+        // самообновление вне магазина. Обновления такой сборки приходят
+        // только через Play (BuildConfig.PLAY_BUILD, flavor "play").
+        if (BuildConfig.PLAY_BUILD) return state("none")
         return try {
             val json = JSONObject(httpGet(Config.VERSION_URL))
             val apk = json.optJSONObject("apk") ?: return state("none")
@@ -76,6 +80,8 @@ object ApkUpdater {
 
     /** Есть ли уже скачанное обновление оболочки — для окна в приложении. */
     fun availableUpdate(ctx: Context): JSONObject? {
+        // В сборке Play обновлений APK не бывает: их приносит магазин.
+        if (BuildConfig.PLAY_BUILD) return null
         val code = Prefs.apkCodeSeen(ctx)
         if (code <= BuildConfig.VERSION_CODE) return null
         if (!apkFile(ctx, code).isFile) return null
@@ -87,6 +93,7 @@ object ApkUpdater {
      * Возвращает false, если файла нет — тогда страница предложит проверить.
      */
     fun install(ctx: Context): Boolean {
+        if (BuildConfig.PLAY_BUILD) return false
         val code = Prefs.apkCodeSeen(ctx)
         if (code <= BuildConfig.VERSION_CODE) return false
         val file = apkFile(ctx, code)

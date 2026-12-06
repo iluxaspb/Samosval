@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Сборка для Google Play.
+
+     Правило Play «Device and network abuse» запрещает приложению обновлять
+     само себя иначе как через Play. Поэтому право на установку APK
+     (REQUEST_INSTALL_PACKAGES) из сборки для Play убирается: обновления
+     приходят только из магазина. Самообновление выключено и в коде
+     (BuildConfig.PLAY_BUILD → ApkUpdater и UpdateScheduler молчат).
+
+     Обновление веб-содержимого внутри WebView правило не нарушает: Play прямо
+     разрешает код, исполняемый в интерпретаторе без прямого доступа к Android
+     API (JavaScript в WebView). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:node="remove" />
+
+</manifest>

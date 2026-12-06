@@ -47,7 +47,7 @@ CODE="$(git -C "$ROOT" rev-list --count HEAD)"
 NAME="1.0.$CODE"
 
 cd "$ANDROID"
-./gradlew assembleRelease --no-daemon -q \
+./gradlew assembleDirectRelease --no-daemon -q \
   -PVERSION_CODE="$CODE" \
   -PVERSION_NAME="$NAME" \
   -PSAMOSVAL_KEYSTORE="$SAMOSVAL_KEYSTORE" \
@@ -55,7 +55,7 @@ cd "$ANDROID"
   -PSAMOSVAL_KEY_ALIAS="$SAMOSVAL_KEY_ALIAS" \
   -PSAMOSVAL_KEY_PASSWORD="$SAMOSVAL_KEY_PASSWORD"
 
-APK="$ANDROID/app/build/outputs/apk/release/app-release.apk"
+APK="$ANDROID/app/build/outputs/apk/direct/release/app-direct-release.apk"
 if [ ! -f "$APK" ]; then
   echo "сборка не дала APK: $APK" >&2
   exit 1

@@ -162,4 +162,34 @@ check('обновление APK видно: предложение не глуш
   assert.ok(/showConfirmModal/.test(pwa), 'предложение обновления не показывается окном');
 });
 
+check('сборка для Google Play: без самообновления и без права ставить APK', () => {
+  const gradle = read('android/app/build.gradle.kts');
+  const playManifest = read('android/app/src/play/AndroidManifest.xml');
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  const pwa = read('working-test/source/src/pwa.js');
+  const aab = read('tools/build-play-aab.sh');
+
+  // Правило Play «Device and network abuse»: приложение из магазина не может
+  // обновлять само себя иначе как через Play (решение владельца 06.12.2026).
+  assert.ok(/create\("play"\)/.test(gradle), 'нет flavor play для магазина');
+  assert.ok(/applicationId = "pro\.iluxa\.samosval"/.test(gradle), 'у сборки Play свой applicationId');
+  assert.ok(/buildConfigField\("boolean", "PLAY_BUILD", "true"\)/.test(gradle), 'сборка Play не помечена PLAY_BUILD');
+  assert.ok(/targetSdk = 36/.test(gradle), 'targetSdk не 36: Play не примет сборку с 31.08.2026');
+  assert.ok(/compileSdk = 36/.test(gradle), 'compileSdk не 36');
+  // Право на установку APK убирается именно в сборке магазина.
+  assert.ok(/tools:node="remove"/.test(playManifest), 'в манифесте Play не убрано право установки APK');
+  assert.ok(/REQUEST_INSTALL_PACKAGES/.test(playManifest), 'манифест Play не упоминает REQUEST_INSTALL_PACKAGES');
+  // И код не пытается обновлять себя в сборке магазина.
+  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return state\("none"\)/.test(updater), 'проверка обновления не выключена в сборке Play');
+  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return null/.test(updater), 'availableUpdate не выключен в сборке Play');
+  assert.ok(/if \(BuildConfig\.PLAY_BUILD\) return false/.test(updater), 'install не выключен в сборке Play');
+  assert.ok(/put\("play", BuildConfig\.PLAY_BUILD\)/.test(bridge), 'страница не узнаёт, что это сборка из Play');
+  assert.ok(/info\.play === true/.test(pwa), 'страница не скрывает кнопку обновления в сборке Play');
+  // Отдельный инструмент сборки AAB: Play принимает только .aab.
+  assert.ok(/bundlePlayRelease/.test(aab), 'build-play-aab.sh не собирает bundlePlayRelease');
+  assert.ok(/REQUEST_INSTALL_PACKAGES/.test(aab), 'build-play-aab.sh не проверяет отсутствие права установки APK');
+  assert.ok(/jarsigner/.test(aab), 'build-play-aab.sh не проверяет подпись');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

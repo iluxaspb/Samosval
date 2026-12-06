@@ -428,7 +428,11 @@
       if (!info) { versionEl.textContent = 'Оболочка не ответила.'; return; }
       versionEl.textContent = 'Версия ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
         + ' · оболочка ' + (info.appVersion || '?') + ' · Android ' + (info.android || '?');
-      const update = info.apkUpdate;
+      // Сборка из Google Play: оболочку обновляет магазин, кнопка установки
+      // здесь не нужна и только сбивала бы с толку.
+      const fromPlay = info.play === true;
+      if (appBtn) appBtn.style.display = fromPlay ? 'none' : '';
+      const update = fromPlay ? null : info.apkUpdate;
       if (update && update.code) {
         // Скачанное обновление оболочки видно и в настройках, и отдельным окном
         // при запуске (решение владельца 06.12.2026: «обязательно показывается»).
@@ -451,6 +455,7 @@
     // уведомление терялось без разрешения на уведомления.
     let offeredApk = 0;
     function offerApkUpdate(info) {
+      if (info && info.play === true) return;
       const update = info && info.apkUpdate;
       const code = Number(update && update.code) || 0;
       if (!code || code === offeredApk) return;
@@ -474,11 +479,14 @@
     function pollApkUpdate() {
       const info = shellInfo();
       offerApkUpdate(info);
-      if (info && info.apkUpdate) { renderShell(); return; }
+      if (info && (info.apkUpdate || info.play === true)) { renderShell(); return; }
       if (++apkTries > 24) return;
       setTimeout(pollApkUpdate, 5000);
     }
-    try { bridge.checkAppUpdate(); } catch (_) {}
+    const bootInfo = shellInfo();
+    if (!(bootInfo && bootInfo.play === true)) {
+      try { bridge.checkAppUpdate(); } catch (_) {}
+    }
     checkBtn.onclick = () => {
       stateEl.textContent = 'Проверяю обновление…';
       try { bridge.checkUpdates(); } catch (_) {}
