@@ -361,7 +361,7 @@
       const old=state.truckStatus[id];offlineProjectState();signalLineTransition(id,old,state.truckStatus[id]);refreshLineViews();
       const label=type==='reset'?'🔄 Сброс таймера':type==='load'?'⚡ Погрузка':type==='ttn'?(op.collect?'📄 Забрал ТТН':'↩️ Снял ТТН'):type==='no-return'?'🚫 Больше не приедет':type==='direction'?'🧭 Направление':(op.wantArrived?'🚛 Приехал':'↩️ Снял прибытие');
       showToastEl(label+' · '+truckLabelHtml(id),false);
-      if(navigator.onLine)offlineReplayJournal();
+      if(!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)))offlineReplayJournal();
       return true;
     }catch(e){
       if((e&&e.storageQuota)||offlineQuotaError(e))offlineShowQuotaPanel(e);
@@ -518,7 +518,7 @@
     if(isNasRuntime())return replayNasOfflineJournal();
     const sessionGeneration = authSessionGeneration;
     const sessionIsCurrent = () => sessionGeneration === authSessionGeneration;
-    if(offlineReplayRunning||!navigator.onLine||!currentUid||!permissionsLoaded||currentUserStatus!=='active'||!profileServerConfirmed||!permissionsServerConfirmed||Date.now()<offlineServerRetryAt||syncState.pendingWrites.status||syncState.pendingWrites.shift)return;
+    if(offlineReplayRunning||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||!currentUid||!permissionsLoaded||currentUserStatus!=='active'||!profileServerConfirmed||!permissionsServerConfirmed||Date.now()<offlineServerRetryAt||syncState.pendingWrites.status||syncState.pendingWrites.shift)return;
     offlineReplayRunning=true;
     try{
       for(const op of offlineJournalRead().filter(x=>x.status==='confirmed'&&!x.effectsDelivered)) {
@@ -536,7 +536,7 @@
         // смены и её счётчик относятся ровно к её записям.
         let op=offlineShiftPending(state.shift?.id||'')[0]||offlinePendingOps()[0];
         if(!op)break;
-        if(!sessionIsCurrent()||!navigator.onLine||currentUserStatus!=='active')break;
+        if(!sessionIsCurrent()||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||currentUserStatus!=='active')break;
         if(!offlineJournalRead().some(x=>x.id===op.id&&x.status==='pending'))continue;
         if(op.dependencyId){
           const previous=offlineJournalRead().find(x=>x.id===op.dependencyId);
@@ -648,7 +648,7 @@
         }catch(e){
           if(e.code==='auth-session-stale')break;
           if(offlineTransportError(e)){offlineTransportFailed(e);break;}
-          if(!navigator.onLine||['aborted','cancelled'].includes(e.code)){offlineServerRetryAt=Date.now()+1500;break;}
+          if((typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||['aborted','cancelled'].includes(e.code)){offlineServerRetryAt=Date.now()+1500;break;}
           const verdict=offlineReplayVerdict(e.code||e.message||'error',e.serverDetails||e.details||{});
           offlineResolve(op.id,'rejected',verdict.code,{deadLetter:verdict.deadLetter,details:verdict.details});offlineProjectState();refreshLineViews();
           const label=e.message||offlineReasonLabel(verdict.code);
@@ -661,7 +661,7 @@
       // A second action can be queued while this replay is in flight. The
       // enqueue call coalesces while the lock is held, so drain the durable
       // journal once the lock is released instead of waiting for reload/reconnect.
-      if (navigator.onLine && offlinePendingCount() > 0) queueMicrotask(() => offlineReplayJournal());
+      if (!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)) && offlinePendingCount() > 0) queueMicrotask(() => offlineReplayJournal());
     }
   }
   // Offline-first operations. The UI moves immediately; the journal replays

@@ -156,9 +156,22 @@
     console.error('[sync:' + source + ']', error);
     updateSyncUI();
   }
+  // «Нет сети» от браузера — подсказка, а не приговор (жалоба №97, 07.12.2026).
+  // Android WebView после обновления оболочки или смены Wi-Fi иногда держит
+  // navigator.onLine === false, хотя запросы к серверу проходят: приложение
+  // навсегда оставалось «Работа локально», а все пробуждения были закрыты той
+  // же подсказкой. Правило доверия живёт в 33-link-hint.js, здесь — привязка к
+  // времени последнего успешного ответа сервера.
+  function linkHintOffline() {
+    const api=typeof WorkingTestLinkHint!=='undefined'?WorkingTestLinkHint:null;
+    const onLine=typeof navigator!=='undefined'?navigator.onLine:true;
+    const last=(typeof syncState!=='undefined'&&syncState.lastSuccessAt)||0;
+    if(api)return api.hintOffline({onLine,lastSuccessAt:last});
+    return onLine===false&&!last;
+  }
   function getSyncStatus() {
     const queued=offlinePendingCount();
-    let showOffline=offlineServerUnreachable||!navigator.onLine;
+    let showOffline=offlineServerUnreachable||(typeof linkHintOffline==='function'&&linkHintOffline());
     if(showOffline&&offlineStatusSince&&Date.now()-offlineStatusSince<OFFLINE_UI_GRACE_MS)showOffline=false;
     if(showOffline)return{ state: 'offline', text: 'Работа локально' + (queued ? ` · действий к отправке: ${queued}` : '') };
     if (Object.keys(syncState.errors || {}).length) {

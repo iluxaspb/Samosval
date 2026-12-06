@@ -153,8 +153,8 @@
     if(!nasChangeFeedEnabled())return false;
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
     if(!client||epoch!==nasRuntimeEpoch||currentUserStatus!=='active')return false;
-    if(typeof document!=='undefined'&&document.visibilityState!=='visible')return false;
-    if(typeof navigator!=='undefined'&&navigator.onLine===false)return false;
+    if(typeof nasScreenVisible==='function'&&!nasScreenVisible())return false;
+    if(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))return false;
     let module;
     try{module=await nasFeedLoad();}catch(_){return false;}
     if(epoch!==nasRuntimeEpoch||client!==nasRuntimeClient)return false;

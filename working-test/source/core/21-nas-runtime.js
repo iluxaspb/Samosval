@@ -9,7 +9,7 @@
   function isNasRuntime() { return nasProvider() !== 'firebase'; }
   function nasApiBase() { return UBUNTU_API_BASE; }
   function nasStorageScope() { const base=nasApiBase();let datasetEpoch=0;try{datasetEpoch=Number(localStorage.getItem('samosval-working-test-nas-epoch:'+JSON.stringify([base,WORKSPACE_ID,currentUid]))||0)||0;}catch{}return JSON.stringify([nasProvider(),base,WORKSPACE_ID,currentUid,...(datasetEpoch?[datasetEpoch]:[])]); }
-  let nasRuntimeClient = null, nasRuntimeStop = null, nasRuntimeEpoch = 0, nasResumePolling=null, nasPollHolds=0, nasReadGeneration=0, nasPresenceTimer=null, nasGamesTimer=null;
+  let nasRuntimeClient = null, nasRuntimeStop = null, nasRuntimeEpoch = 0, nasResumePolling=null, nasPollHolds=0, nasReadGeneration=0, nasPresenceTimer=null, nasGamesTimer=null, nasLinkTimer=null;
   // Мост параллельных смен v2 (40-shift-contexts.js + 41-v2-transport.js).
   let nasV2Bridge = null;
   // Сбой моста до первого успешного ответа пишется в консоль один раз.
@@ -92,6 +92,7 @@
     nasSyncTimer=null;nasSyncRetry=nasSyncNewState();nasLastSessionAt=0;nasHiddenAt=0;
     if(nasPresenceTimer&&typeof clearInterval==='function'){clearInterval(nasPresenceTimer);nasPresenceTimer=null;}
     if(nasGamesTimer&&typeof clearInterval==='function'){clearInterval(nasGamesTimer);nasGamesTimer=null;}
+    if(nasLinkTimer&&typeof clearInterval==='function'){clearInterval(nasLinkTimer);nasLinkTimer=null;}
     nasRuntimeStop?.(); nasRuntimeStop = null;
     nasRuntimeClient?.stop(); nasRuntimeClient = null;
     nasReceiptFloors.clear();
@@ -237,7 +238,8 @@
   // очередь. Отдельного цикла нет — только существующая подписка.
   async function nasNetworkWake(epoch,client,{force=false}={}){
     if(!client||epoch!==nasRuntimeEpoch||client!==nasRuntimeClient||nasWakeInFlight)return;
-    if(typeof navigator!=='undefined'&&!navigator.onLine)return;
+    // Подсказка браузера здесь не запрещает проверку (жалоба №97): решение
+    // принимает сам запрос probe, у него есть короткий дедлайн.
     const now=Date.now();
     if(!force&&now-nasWakeAt<2500)return;
     nasWakeAt=now;nasWakeInFlight=true;
@@ -260,6 +262,9 @@
       nasResumePolling?.();
       await nasRefreshLine().catch(()=>{});
       if(live())void replayNasOfflineJournal().catch(()=>{});
+      // Связь восстановлена — поднимаем и живой поток изменений, если он
+      // уснул по старому событию «нет сети» (жалоба №97).
+      if(live()&&typeof nasFeedStart==='function')void nasFeedStart().catch(()=>{});
     }catch(_){
       // Краткий обрыв связи: подписка повторит попытку сама. Без уведомлений.
     }finally{nasWakeInFlight=false;}
@@ -321,14 +326,24 @@
   // не дожидаясь полной серии nasActiveRefresh и её reads.
   function nasFastLinkCheck(epoch,client){
     if(!client||epoch!==nasRuntimeEpoch||client!==nasRuntimeClient)return;
-    if(typeof navigator!=='undefined'&&navigator.onLine===false)return;
-    if(typeof document!=='undefined'&&document.hidden)return;
+    if(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))return;
+    if(!nasScreenVisible())return;
     try{client.abortInflight?.();}catch(_){}
     Promise.resolve(client.probe()).then(()=>{if(epoch===nasRuntimeEpoch&&client===nasRuntimeClient){offlineTransportRecovered();nasConnection?.reportSuccess?.();}},()=>{if(epoch===nasRuntimeEpoch&&client===nasRuntimeClient)nasConnection?.reportFailure?.('transport');});
   }
   function nasActivityGateState(){if(!nasActivityGate){const api=nasActivityApi();nasActivityGate=api?api.createGate({minGap:4000}):{lastAt:0,minGap:4000,pending:false};}return nasActivityGate;}
-  // Приложение активно на экране: вкладка видима и сеть есть.
-  function nasScreenActive(){if(typeof document!=='undefined'&&document.hidden)return false;if(typeof navigator!=='undefined'&&navigator.onLine===false)return false;return true;}
+  // Человек коснулся экрана — значит приложение на экране, даже если WebView
+  // считает вкладку скрытой (жалоба №97: после обновления APK visibility
+  // застревала, и данные переставали обновляться).
+  let nasUserSeenAt=0;
+  function nasScreenVisible(){
+    if(typeof document==='undefined')return true;
+    if(!document.hidden)return true;
+    return nasUserSeenAt>0&&Date.now()-nasUserSeenAt<60000;
+  }
+  // Приложение активно на экране: вкладка видима и связь не признана потерянной.
+  // Подсказка браузера о сети — только через общее правило доверия (33-link-hint).
+  function nasScreenActive(){return nasScreenVisible()&&!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false));}
   // Полное обновление всех данных, пока приложение активно. Ничего не экономим:
   // линия, справочники, игры, настройки, архив и админка перечитываются при
   // каждом возврате на экран и по таймеру. Порядок важен: линия первой, потому
@@ -397,8 +412,8 @@
   // паузой. Ничего не делает, когда приложение свёрнуто, сети нет или связь
   // потеряна по решению единого супервизора (повторы делает только он).
   function nasSyncSupervisorTick(){
-    if(typeof document!=='undefined'&&document.hidden)return;
-    if(typeof navigator!=='undefined'&&!navigator.onLine)return;
+    if(!nasScreenVisible())return;
+    if(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))return;
     if(!nasConnectionOnline())return;
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
     if(!client||epoch!==nasRuntimeEpoch||currentUserStatus!=='active')return;
@@ -833,7 +848,7 @@
       nasSeedRestoredContexts();
       // Pulse: proves this phone is alive and tells the servers how many phones
       // still see the primary. Failover needs many phones, not one.
-      const pulse=()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||!navigator.onLine)return;if(typeof client.writeAuthorityPresence!=='function')return;try{client.writeAuthorityPresence({}).catch(()=>{});}catch(_){}};
+      const pulse=()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)))return;if(typeof client.writeAuthorityPresence!=='function')return;try{client.writeAuthorityPresence({}).catch(()=>{});}catch(_){}};
       if(nasPresenceTimer&&typeof clearInterval==='function')clearInterval(nasPresenceTimer);
       nasPresenceTimer=typeof setInterval==='function'?setInterval(pulse,30000):null;pulse();
       for(const name of ['plugins','patches','audit','notifications'])refs[name]=nasAuxCollection(name,client,epoch);
@@ -879,8 +894,11 @@
       // После смены сети браузер часто НЕ присылает 'online', а старые сокеты
       // висят до собственного таймаута. Любой возврат на экран — это полное
       // обновление данных: видимость, фокус, сеть, pageshow, разблокировка.
+      // Приложение только что открылось — считаем его на экране, даже если
+      // WebView ошибочно сообщает «вкладка скрыта» (жалоба №97).
+      nasUserSeenAt=Date.now();
       nasWakeStop?.();
-      const wakeOnline=()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||!navigator.onLine)return;
+      const wakeOnline=()=>{if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)))return;
         nasResumePolling?.();void nasActiveRefresh('online',{force:true});};
       const wakeVisible=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden'){nasHiddenAt=Date.now();return;}
         nasDropHungReads();nasFastLinkCheck(epoch,client);void nasActiveRefresh('visibilitychange',{force:true});};
@@ -894,9 +912,15 @@
       // и данные после пробуждения не обновлялись.
       const wakeResume=()=>{nasDropHungReads();nasFastLinkCheck(epoch,client);void nasActiveRefresh('resume',{force:true});};
       const wakeFreeze=()=>{nasHiddenAt=Date.now();};
+      // Касание и клавиатура доказывают, что приложение на экране: этим
+      // признаком пользуется nasScreenVisible, когда WebView застрял на
+      // «вкладка скрыта» (жалоба №97).
+      const nasUserSeen=()=>{nasUserSeenAt=Date.now();};
       if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
         window.addEventListener('online',wakeOnline);window.addEventListener('focus',wakeFocus);
         window.addEventListener('pageshow',wakePageShow);window.addEventListener('resume',wakeResume);
+        window.addEventListener('pointerdown',nasUserSeen,{passive:true});
+        window.addEventListener('keydown',nasUserSeen,{passive:true});
         if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
           document.addEventListener('visibilitychange',wakeVisible);
           document.addEventListener('resume',wakeResume);
@@ -904,6 +928,7 @@
         }
         nasWakeStop=()=>{window.removeEventListener('online',wakeOnline);window.removeEventListener('focus',wakeFocus);
           window.removeEventListener('pageshow',wakePageShow);window.removeEventListener('resume',wakeResume);
+          window.removeEventListener('pointerdown',nasUserSeen);window.removeEventListener('keydown',nasUserSeen);
           if(typeof document!=='undefined'&&typeof document.removeEventListener==='function'){
             document.removeEventListener('visibilitychange',wakeVisible);
             document.removeEventListener('resume',wakeResume);
@@ -917,6 +942,23 @@
       // (30 с) означает, что приложение спало — обновляем всё принудительно.
       let nasActivityTickAt=Date.now();
       nasActivityTimer=typeof setInterval==='function'?setInterval(()=>{const now=Date.now(),gap=now-nasActivityTickAt;nasActivityTickAt=now;if(!nasScreenActive())return;void nasActiveRefresh(gap>45000?'resume':'poll',{force:gap>45000});},15000):null;
+      // Самолечение связи (жалоба №97, 07.12.2026). В APK нет обновления
+      // страницы свайпом, поэтому застрявшее состояние обязано лечиться само:
+      // раз в 30 секунд, пока приложение на экране, спрашиваем сервер лёгким
+      // запросом. Успех снимает «Работа локально» и перечитывает данные; это
+      // работает даже если все события (online, visibilitychange, focus) не
+      // пришли и подсказка браузера застряла на «нет сети».
+      if(nasLinkTimer&&typeof clearInterval==='function')clearInterval(nasLinkTimer);
+      nasLinkTimer=typeof setInterval==='function'?setInterval(()=>{
+        if(epoch!==nasRuntimeEpoch||nasRuntimeClient!==client||currentUserStatus!=='active')return;
+        if(!nasScreenVisible())return;
+        // Связь подтверждена и браузер не спорит — проверять нечего.
+        if(!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))&&nasConnectionOnline())return;
+        // Прошлое пробуждение зависло на мёртвом сокете: рвём его, следующий
+        // тик проверит связь заново.
+        if(nasWakeInFlight){if(Date.now()-nasWakeAt>40000){nasDropHungReads();try{client.abortInflight?.();}catch(_){}}return;}
+        void nasNetworkWake(epoch,client,{force:true});
+      },30000):null;
       // Если игровая книга не загрузилась при входе (сбой сети), без повтора
       // кнопки игр оставались вечно неактивными. Пробуем снова каждые 30 секунд.
       if(nasGamesTimer&&typeof clearInterval==='function')clearInterval(nasGamesTimer);
@@ -1157,7 +1199,7 @@
   function nasIdentityJournalKey(){return 'samosval_working_test_nas_identity_v1:'+nasStorageScope();}
   async function nasAdminAction(type,payload) {
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
-    if(!client||!canAdmin()||!navigator.onLine)throw Error('Для изменения доступа нужен администратор и соединение с Ubuntu');
+    if(!client||!canAdmin()||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)))throw Error('Для изменения доступа нужен администратор и соединение с Ubuntu');
     if(!nasAdministration)await refreshNasAdministration();
     if(epoch!==nasRuntimeEpoch||client!==nasRuntimeClient||!canAdmin())throw Error('Сеанс администратора изменился');
     const key=nasIdentityJournalKey(),intent=JSON.stringify({type,...payload});
@@ -1198,7 +1240,7 @@
   }
   async function replayNasOfflineJournal() {
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
-    if(!client||offlineReplayRunning||!navigator.onLine||!permissionsLoaded||currentUserStatus!=='active'||Date.now()<offlineServerRetryAt)return;
+    if(!client||offlineReplayRunning||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||!permissionsLoaded||currentUserStatus!=='active'||Date.now()<offlineServerRetryAt)return;
     // Never replay into a server that is not the declared authority.
     if(!nasCanWrite())return;
     const live=()=>epoch===nasRuntimeEpoch&&nasRuntimeClient===client&&client.uid===currentUid;
@@ -1211,7 +1253,7 @@
     let gamesChanged=false;
     try{
       for(const op of offlinePendingOps()){
-        if(!live()||!navigator.onLine||currentUserStatus!=='active')break;
+        if(!live()||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||currentUserStatus!=='active')break;
         // Админ в чужой смене: очередь не отправляется, пока он не вошёл
         // (решение владельца 01.12.2026). Иначе действие ушло бы на сервер
         // «исподтишка», без окна и без его участия в списке участников.
@@ -1287,7 +1329,7 @@
   // Persist the complete immutable intent before sending. Lost replies reuse IDs.
   async function nasBusinessCommand(channel,target,fields) {
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;
-    if(!client||currentUserStatus!=='active'||!navigator.onLine)throw Error('Нужно соединение с Ubuntu');
+    if(!client||currentUserStatus!=='active'||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)))throw Error('Нужно соединение с Ubuntu');
     if(!nasCanWrite())throw nasAuthorityError();
     const captured=JSON.parse(JSON.stringify(fields));
     const key='samosval_working_test_nas_commands_v1:'+client.scope,slot=channel+':'+target;

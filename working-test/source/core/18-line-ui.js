@@ -652,7 +652,7 @@
   }
   function showError(msg, options) {
     console.error(msg);
-    if (!navigator.onLine) { showToastEl(`📴 Нет сети`, true); return; }
+    if (typeof linkHintOffline==='function'?linkHintOffline():!navigator.onLine) { showToastEl(`📴 Нет сети`, true); return; }
     // Обычное предупреждение жалобы не создаёт. Длинный текст уходит в панель и
     // получает opt-in только от конкретного технического обработчика; короткое
     // сообщение остаётся toast без кнопки (договор §1.1).
@@ -833,7 +833,7 @@
   function updateHoldSetting(t,v) { let f=parseFloat(v); f = isNaN(f)?0.5:Math.max(0,Math.min(5,f)); if(t==='load') settings.holdLoad=f; else if(t==='arrive') settings.holdArrive=f; else settings.holdTtn=f; localStorage.setItem('working-test-settings', JSON.stringify(settings)); }
   async function updateCycleMinutes(v) {
     if(!canAdmin()){showError('Время ходки задаёт администратор');return;}
-    if(!navigator.onLine){showError('Для изменения общего времени ходки требуется связь');return;}
+    if(typeof linkHintOffline==='function'?linkHintOffline():!navigator.onLine){showError('Для изменения общего времени ходки требуется связь');return;}
     const n=Math.max(15,parseInt(v)||15);
     try{await saveLineEvent(()=>nasSaveSettings({cycleMinutes:n}));settings.cycleMinutes=n;localStorage.setItem('working-test-settings',JSON.stringify(settings));renderAll();}
     catch(e){showError('Время ходки не сохранено: '+e.message);}
