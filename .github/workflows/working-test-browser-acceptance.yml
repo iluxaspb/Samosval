@@ -18,6 +18,14 @@ on:
       - 'version.json'
       - 'tools/build-working-test.py'
       - 'tools/verify-working-test.py'
+      # Android-оболочка собирается из той же сборки, а её проверки стерегут
+      # ловушки, на которые уже наступали (pwa.js вне source, служебные файлы
+      # публикации, подпись APK). Без этих путей правка в android/ не проверялась.
+      - 'android/**'
+      - 'tools/build-apk.sh'
+      - 'tools/pack-android-assets.py'
+      - 'tools/publish-test-app.py'
+      - 'tests/android/**'
       - '.github/workflows/working-test-browser-acceptance.yml'
   workflow_dispatch:
 permissions:
@@ -66,6 +74,8 @@ jobs:
         run: node --test working-test/source/core/35-push-badge-icon.test.mjs
       - name: Release source and asset hashes
         run: python3 tools/verify-working-test.py
+      - name: Android shell static checks
+        run: node tests/android/shell.cjs
       - name: Chromium acceptance (mobile 393x852, sandbox enabled)
         run: |
           BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
