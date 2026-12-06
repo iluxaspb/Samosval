@@ -39,6 +39,7 @@
         "core/21-nas-runtime.js",
         "core/26-nas-resume.js",
         "core/28-nas-activity.js",
+        "core/29-keyboard-dock.js",
         "core/31-nas-connection.js",
         "core/36-truck-phone.js",
         "core/35-line-icons.js",

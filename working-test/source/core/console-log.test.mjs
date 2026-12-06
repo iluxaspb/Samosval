@@ -329,9 +329,8 @@ test('таймаут в фоне и таймаут отметки присутс
 // нет ответа» с кодом api-unreachable и временем 9–30 мс. По журналу Caddy
 // эти запросы до сервера не дошли: браузер оборвал их сам, когда телефон
 // ушёл в фон (net::ERR_ABORTED приходит как «Failed to fetch»). Это тот же
-// случай, что таймаут в фоне, — авто-жалобы быть не должно. На экране
-// недоступность сервера по-прежнему остаётся поводом.
-test('обрыв связи в фоне (api-unreachable) не заводит авто-жалобу, а на экране заводит', () => {
+// случай, что таймаут в фоне, — авто-жалобы быть не должно.
+test('обрыв связи в фоне (api-unreachable) не заводит авто-жалобу', () => {
   const background = createApp({ hidden: true });
   const bgComplaints = [];
   background.context.window.__wtAutoError = (kind, text) => bgComplaints.push(text);
@@ -343,12 +342,39 @@ test('обрыв связи в фоне (api-unreachable) не заводит а
   assert.match(bgLogs[0].text, /GET \/api\/v1\/games → нет ответа/);
   assert.match(bgLogs[0].text, /код api-unreachable/);
   assert.deepEqual(bgComplaints, [], 'телефон в фоне — не сбой приложения');
+});
 
-  const visible = createApp();
+// Жалобы №86–88 (06.12.2026): «GET /api/v1/archive/snapshot → нет ответа»,
+// «POST /api/v2/presence/heartbeat → нет ответа» и «GET /api/v1/games → нет
+// ответа» пришли пачкой сразу после возврата APK из фона. Приложение само
+// обрывает зависшие чтения (api-aborted) и тут же повторяет их, а сеть WebView
+// просыпается мгновением позже — повтор падает с «Failed to fetch»
+// (api-unreachable). Связь возвращается сама через секунды, сервер и адреса
+// исправны. Поэтому одиночный обрыв — не сбой приложения: жалоба только когда
+// тот же адрес не отвечает повторно, не раньше чем через две секунды.
+test('одиночный обрыв не заводит жалобу, повтор того же адреса через 2 с — заводит', () => {
+  const app = createApp();
   const complaints = [];
-  visible.context.window.__wtAutoError = (kind, text) => complaints.push(text);
-  visible.run(`__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 18, code: 'api-unreachable' })`);
-  assert.equal(complaints.length, 1, 'на экране недоступность сервера по-прежнему видна');
+  app.context.window.__wtAutoError = (kind, text) => complaints.push({kind, text});
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/archive/snapshot', status: 0, ms: 93, code: 'api-unreachable', at: 1000 })");
+  assert.equal(app.logs().length, 1, 'журнал всё равно пишет строку');
+  assert.deepEqual(complaints, [], 'одиночный перебой — не сбой приложения');
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/archive/snapshot', status: 0, ms: 40, code: 'api-unreachable', at: 1500 })");
+  assert.deepEqual(complaints, [], 'повтор внутри той же серии — всё ещё один перебой');
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/archive/snapshot', status: 0, ms: 40, code: 'api-unreachable', at: 3100 })");
+  assert.equal(complaints.length, 1, 'адрес молчит больше двух секунд — это сбой');
+  assert.equal(complaints[0].kind, 'net');
+  assert.match(complaints[0].text, /GET \/api\/v1\/archive\/snapshot → нет ответа/);
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/archive/snapshot', status: 200, ms: 30, at: 4000 })");
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/archive/snapshot', status: 0, ms: 20, code: 'api-unreachable', at: 9000 })");
+  assert.equal(complaints.length, 1, 'после успешного ответа нужен новый повтор');
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 3, code: 'api-unreachable', at: 9000 })");
+  assert.equal(complaints.length, 1, 'у каждого адреса свой счёт: чужой перебой не в счёт');
 });
 
 // Браузер отвергает fetch с «signal is aborted without reason», когда клиент

@@ -179,7 +179,29 @@ const firebaseConfig = {
       const quiet = deliberate ||
         (background && (code === 'api-timeout' || code === 'api-unreachable')) ||
         (code === 'api-timeout' && presence);
-      if ((!status || status >= 500) && !quiet) {
+      // Жалобы №86–88 (06.12.2026): при возврате APK из фона приложение само
+      // обрывает зависшие чтения и тут же повторяет их, а сеть WebView
+      // просыпается мгновением позже — повтор падает с «Failed to fetch»
+      // (api-unreachable). Связь возвращается сама за секунды, адреса и сервер
+      // исправны. Поэтому «нет ответа» — ещё не сбой приложения: жалоба
+      // заводится, только если тот же адрес молчит уже больше двух секунд
+      // (серия обрывов не реже раза в 30 секунд). Любой ответ сервера счёт
+      // сбрасывает. Состояние серий живёт в window: оно общее для всех
+      // запросов и переживает повторную загрузку модуля при обновлении сборки.
+      const key = path || '—';
+      const fails = window.__wtTransportFails || (window.__wtTransportFails = Object.create(null));
+      const at = Number.isFinite(Number(info.at)) ? Number(info.at) : Date.now();
+      if (status >= 100 && status < 500) delete fails[key];
+      const transient = !status && (!code || code === 'api-unreachable');
+      let persistent = true;
+      if (transient) {
+        const previous = fails[key];
+        const fresh = !previous || at - previous.at > 30000;
+        const firstAt = fresh ? at : previous.firstAt;
+        fails[key] = { at: at, firstAt: firstAt, count: fresh ? 1 : previous.count + 1 };
+        persistent = at - firstAt >= 2000;
+      }
+      if ((!status || status >= 500) && !quiet && persistent) {
         try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }
       }
     } catch(e) {}

@@ -275,22 +275,27 @@ test('явный opt-in панели запускает ровно один ав
   assert.equal(panel.dataset.autoStatus, 'pending');
 });
 
-test('сетевой слой сообщает о 5xx и отсутствии ответа по одному разу, 4xx и штатный abort — молча', () => {
+test('сетевой слой: 5xx сразу, одиночное «нет ответа» молча, серия — жалоба', () => {
   const start = configState.indexOf('function __wtLogRequest(info)');
   const end = configState.indexOf('window.__wtLogRequest = __wtLogRequest;');
   assert.ok(start >= 0 && end > start, 'в 00-config-state.js есть __wtLogRequest');
   const calls = [];
   const context = vm.createContext({ window: { __wtAutoError: (...args) => { calls.push(args); } }, appLog: () => {} });
   vm.runInContext(configState.slice(start, end) + '\nthis.logRequest = __wtLogRequest;', context);
-  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 500, ms: 10 });
-  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 0, ms: 10 });
-  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 403, ms: 10 });
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 500, ms: 10, at: 1000 });
+  // Один запрос без ответа — ещё не сбой: так выглядит перебой при
+  // пробуждении телефона (жалобы №86–88, 06.12.2026).
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 0, ms: 10, at: 2000 });
+  // Тот же адрес молчит больше двух секунд — это уже сбой связи.
+  context.logRequest({ method: 'POST', path: '/api/v1/admin/settings', status: 0, ms: 10, at: 4200 });
+  // Отказ по правам — ответ сервера, а не сбой связи.
+  context.logRequest({ method: 'GET', path: '/api/v1/admin/access', status: 403, ms: 10, at: 2500 });
   // Штатный abort (api-aborted) приходит с status=0, но это не сбой сети:
   // жалоба на него была бы ложной.
-  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-aborted' });
-  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-timeout' });
+  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-aborted', at: 3000 });
+  context.logRequest({ method: 'GET', path: '/api/v1/line/snapshot', status: 0, ms: 10, code: 'api-timeout', at: 3500 });
   assert.deepEqual(calls.map(call => call[0]), ['net', 'net', 'net'],
-    '5xx, «нет ответа» и таймаут — по одной жалобе; 403 и штатный abort — без жалобы');
+    '5xx, серия «нет ответа» и таймаут — по одной жалобе; 403, одиночный обрыв и штатный abort — без жалобы');
   // Тот же 5xx попадает в catch сохранения настроек, но там opt-in нет:
   // второго вызова на один сбой не появляется.
   assert.doesNotMatch(readFileSync(join(here, '06-app-settings.js'), 'utf8'), /autoReport/);

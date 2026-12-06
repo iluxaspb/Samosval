@@ -572,6 +572,12 @@
     .nav-btn.active .nav-text { font-weight: 700; }
     .nav-badge-dot { position: absolute; top: 4px; right: 16px; width: 8px; height: 8px; background: var(--danger); border-radius: 50%; box-shadow: 0 0 0 2px var(--card); }
 
+    /* Жалоба №89 (06.12.2026): в APK клавиатура уменьшает окно и поднимала
+       нижнее меню вместе с собой — занята половина экрана. Пока клавиатура
+       открыта, меню прячется, а полноэкранный табель занимает её место. */
+    body.kb-open nav { display: none !important; }
+    body.kb-open .tn-app { bottom: 0 !important; height: 100dvh !important; }
+
     .toast {
       position: fixed; top: 0; left: 50%;
       transform: translate(-50%, -100%);

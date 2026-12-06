@@ -1582,6 +1582,11 @@
     setTimeout(runMaxQueue, 2000);
     preloadTabelV2Modules();
   });
+  // Жалоба №89 (06.12.2026): в APK клавиатура поднимала нижнее меню и
+  // закрывала пол-экрана. Пока клавиатура открыта, меню прячется.
+  window.addEventListener('DOMContentLoaded', () => {
+    try { if (typeof WorkingTestKeyboardDock !== 'undefined') WorkingTestKeyboardDock.attach(window, document); } catch (_) { /* меню просто останется на месте */ }
+  });
   setInterval(updateSyncUI, 3000);
   setInterval(offlineReplayJournal, 8000);
   setInterval(() => { if (maxQueue.length && !maxSenderRunning) runMaxQueue(); }, 20000);

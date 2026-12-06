@@ -87,6 +87,9 @@ jobs:
           python3 -u tests/tabel-v2/formula-guide-browser.py --chromium "$BROWSER_PATH"
           python3 -u tests/backend-mode/browser.py --chromium "$BROWSER_PATH"
           python3 -u tests/global/bug-admin-transparency-browser.py
+          # Жалоба №89: в APK клавиатура поднимала нижнее меню и закрывала
+          # пол-экрана. Проверка прятания меню при клавиатуре.
+          python3 -u tests/global/keyboard-dock-browser.py
           # Жалоба №61: масштаб таблицы двумя пальцами (жест, а не только шапка).
           python3 -u tests/global/tabel-pinch-zoom-browser.py
       - name: Upload evidence

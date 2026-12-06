@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.87'
+REQUIRED_VERSION = '1.17.88'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -100,6 +100,10 @@ ALLOWED_NEW_FILES = {
     # состояния, объединённый значок связи и онлайна, две строки вместо трёх).
     # Проверки шапки и версии описывают именно старую разметку, поэтому они
     # обновлены вместе с кодом — это видно в diff и не скрывает регрессию.
+    # 1.17.88 (жалоба №89, 06.12.2026): в APK клавиатура поднимала нижнее
+    # меню и закрывала пол-экрана. Браузерная проверка собранной страницы:
+    # при клавиатуре меню прячется, после неё возвращается.
+    'tests/global/keyboard-dock-browser.py',
     'tests/global/header-compact-browser.py',
     # 1.17.1: шестерёнка «Настройки линии» больше не открывает Табель —
     # браузерная проверка именно этого сценария (замечание владельца 01.12.2026).

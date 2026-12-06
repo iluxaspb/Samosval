@@ -162,7 +162,7 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
       clearTimeout(timer);controllers.delete(controller);
       // Журнал админки: метод, путь без query, код ответа и время. Ни тел,
       // ни заголовков, ни токенов — только метаданные запроса.
-      try{globalThis.__wtLogRequest?.({method:httpMethod,path,status:httpStatus,ms:Date.now()-startedAt,...(logCode?{code:logCode}:{})});}catch{}
+      try{globalThis.__wtLogRequest?.({method:httpMethod,path,status:httpStatus,ms:Date.now()-startedAt,at:startedAt,...(logCode?{code:logCode}:{})});}catch{}
     }
   }
   function applyAuthority(session){
