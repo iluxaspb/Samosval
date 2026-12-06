@@ -12,6 +12,12 @@
   const buildVersion = document.currentScript?.src?.match(/\/working-test\/build\/([a-f0-9]{16})\/pwa\.js(?:[?#]|$)/)?.[1]
     || document.querySelector('meta[name="working-test-build"]')?.content || '';
   const releaseVersion = window.WORKING_TEST_RELEASE?.version || document.querySelector('meta[name="working-test-version"]')?.content || '';
+  // Внутри APK файлы приложения лежат на телефоне, офлайн и обновления делает
+  // оболочка. Service worker здесь не регистрируется: два механизма офлайна
+  // конфликтовали бы. Страница показывает состояние и просит оболочку проверить
+  // обновления (решение владельца 06.12.2026).
+  const shellMode = typeof window !== 'undefined' && window.SAMOSVAL_SHELL === 'apk';
+  if (shellMode) { initShellMode(); return; }
   let registration, installPrompt, shellReady = false, registrationError = '', statusError = '', installed = false;
   let latestPublished = null, publishedCheck = null;
   // Сообщения об обновлении показываются в третьей (нулевой) строке шапки —
@@ -389,6 +395,59 @@
     return '<!DOCTYPE html>\n'+doc.documentElement.outerHTML;
   }
   let pageHadController=!!navigator.serviceWorker?.controller;
+  // ===== Режим Android-оболочки (APK) =====
+  // Никакого service worker: копия приложения уже на телефоне, обновления
+  // скачивает и переключает оболочка. Здесь только состояние и кнопки.
+  function initShellMode() {
+    const bridge = window.SamosvalShell;
+    const group = document.createElement('div');
+    group.id = 'test-pwa-settings';
+    group.className = 'form-group';
+    group.style.cssText = 'border-top:1px solid var(--border);padding-top:12px;margin-top:12px';
+    group.innerHTML = '<label>📲 Приложение на телефоне</label>'
+      + '<p id="apk-shell-version" class="release-diagnostics" style="font-size:12px;line-height:1.5;overflow-wrap:anywhere"></p>'
+      + '<p id="apk-shell-state" role="status" style="font-size:13px;line-height:1.5"></p>'
+      + '<button type="button" class="btn btn-secondary btn-small" id="apk-check">🔄 Проверить обновление</button>'
+      + '<button type="button" class="btn btn-secondary btn-small" id="apk-app-update" style="margin-left:6px">Обновить приложение</button>'
+      + '<label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px"><input type="checkbox" id="apk-notify"> Уведомления в фоне</label>'
+      + '<p style="font-size:12px;color:var(--muted);line-height:1.5;margin:8px 0">Приложение работает без интернета: копия сохранена на телефоне. Обновления содержимого приходят сами. Фоновые уведомления требуют постоянного уведомления «Самосвал работает».</p>';
+    document.querySelector('#settingsModal .modal-body')?.append(group);
+
+    const versionEl = group.querySelector('#apk-shell-version');
+    const stateEl = group.querySelector('#apk-shell-state');
+    const checkBtn = group.querySelector('#apk-check');
+    const appBtn = group.querySelector('#apk-app-update');
+    const notifyBox = group.querySelector('#apk-notify');
+
+    function shellInfo() {
+      if (!bridge || typeof bridge.info !== 'function') return null;
+      try { return JSON.parse(bridge.info()); } catch (_) { return null; }
+    }
+    function renderShell() {
+      const info = shellInfo();
+      if (!info) { versionEl.textContent = 'Оболочка не ответила.'; return; }
+      versionEl.textContent = 'Версия ' + (info.bundleVersion || '?') + ' · сборка ' + (info.bundleBuild || '?')
+        + ' · оболочка ' + (info.appVersion || '?') + ' · Android ' + (info.android || '?');
+      stateEl.textContent = navigator.onLine
+        ? 'Есть связь с интернетом.'
+        : 'Нет интернета — работаем на сохранённой копии.';
+      notifyBox.checked = info.notifications === true;
+    }
+    checkBtn.onclick = () => {
+      stateEl.textContent = 'Проверяю обновление…';
+      try { bridge.checkUpdates(); } catch (_) {}
+      setTimeout(renderShell, 4000);
+    };
+    appBtn.onclick = () => { try { bridge.checkAppUpdate(); } catch (_) {} };
+    notifyBox.onchange = () => { try { bridge.setNotificationsEnabled(notifyBox.checked); } catch (_) {} };
+    window.addEventListener('online', renderShell);
+    window.addEventListener('offline', renderShell);
+    window.addEventListener('samosval-shell-resume', renderShell);
+    // Команда «обновить приложение» из серверного пульта тоже работает в APK.
+    window.TestPWA = { snapshot: shellInfo, render: renderShell, checkForUpdates: () => { try { bridge.checkUpdates(); } catch (_) {} } };
+    window.__apkShell = window.TestPWA;
+    renderShell();
+  }
   window.TestPWA={snapshot:state,inlineHtml,checkForUpdates:discoverPublishedUpdate,__autoUpdate:autoUpdate};
   checkForUpdates();discoverPublishedUpdate().then(()=>autoUpdate());render();
 })();

@@ -1,0 +1,11 @@
+# Android-оболочка: служебные файлы сборки не коммитим.
+local.properties
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+captures/
+# Вшитый комплект собирается скриптом tools/pack-android-assets.py
+# из одной и той же сборки сайта — в репозитории он не хранится.
+app/src/main/assets/www/

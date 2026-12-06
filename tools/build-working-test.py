@@ -18,7 +18,17 @@ def body(module):
         return ''.join(out)
     return ''.join((SOURCE/p).read_text() for p in module['sources'])
 
+def sync_pwa():
+    # src/pwa.js канала — это source/src/pwa.js с префиксом WORKING_TEST_PWA_
+    # (сообщения service worker'а). Раньше файл правили вручную и забывали,
+    # из-за чего на сайте оставалась старая версия (см. опыт ошибок, п. 2).
+    # Теперь он собирается из источника при каждой сборке.
+    src=(SOURCE/'src'/'pwa.js').read_text()
+    out=re.sub(r'(?:WORKING_)?TEST_PWA_','WORKING_TEST_PWA_',src)
+    (APP/'src'/'pwa.js').write_text(out)
+
 def build():
+    sync_pwa()
     spec=json.loads((APP/'modules.json').read_text())
     inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
     inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']

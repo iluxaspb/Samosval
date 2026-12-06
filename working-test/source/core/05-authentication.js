@@ -116,6 +116,24 @@
     const expiresAt = wtSession ? Number(wtSession.expiresAt) || 0 : 0;
     return !expiresAt || expiresAt - Date.now() <= WT_AUTH_REFRESH_MARGIN_MS;
   }
+  // Мост к Android-оболочке: служба фоновых уведомлений берёт сеанс отсюда.
+  // В браузере моста нет — функция ничего не делает.
+  function wtSyncShellSession() {
+    const shell = typeof window !== 'undefined' ? window.SamosvalShell : null;
+    if (!shell || typeof shell.setSession !== 'function') return;
+    try {
+      if (wtSession && wtValidProfile(wtSession.profile)) {
+        shell.setSession(JSON.stringify({
+          accessToken: wtSession.accessToken,
+          refreshToken: wtSession.refreshToken,
+          expiresAt: Number(wtSession.expiresAt) || 0,
+          uid: wtSession.profile.uid,
+          name: wtSession.profile.nickname || '',
+          admin: typeof canAdmin === 'function' && canAdmin() === true
+        }));
+      } else if (typeof shell.clearSession === 'function') shell.clearSession();
+    } catch (_) {}
+  }
   function wtStoreSession(data) {
     const profile = wtValidProfile(data && data.profile) ? data.profile : null;
     if (!profile) throw Object.assign(Error('Сервер не вернул профиль пользователя.'), { code: 'invalid-profile' });
@@ -133,6 +151,7 @@
       localStorage.setItem(WT_AUTH_PROFILE_KEY, JSON.stringify(profile));
     } catch (_) {}
     wtScheduleRefresh();
+    wtSyncShellSession();
     return wtSession;
   }
   function wtClearSession() {
@@ -143,6 +162,7 @@
       localStorage.removeItem(WT_AUTH_REFRESH_KEY);
       localStorage.removeItem(WT_AUTH_PROFILE_KEY);
     } catch (_) {}
+    wtSyncShellSession();
   }
   function wtScheduleRefresh() {
     if (wtRefreshTimer) { try { clearTimeout(wtRefreshTimer); } catch (_) {} wtRefreshTimer = null; }

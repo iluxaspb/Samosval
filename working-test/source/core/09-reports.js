@@ -179,8 +179,10 @@
       csv += '№;Самосвал;Всего рейсов;Всего м3;'; for(let i=1; i<=mT; i++) csv+=`Рейс ${i};`; csv+='\n';
       rT.forEach((t, i)=>{ let tL = targetLogs.filter(l=>l.truckId===t.id).slice().reverse(), s = tL.reduce((x,l)=>x+l.volume,0); csv += `${i+1};"${t.brand} ${t.number}";${tL.length};${s};`; for(let j=0; j<mT; j++) csv += tL[j] ? `${tL[j].timeStr}/${j+1}${tL[j].comment?'('+tL[j].comment+')':''};` : '-;'; csv += '\n'; });
     }
-    let b = new Blob([csv], {type:'text/csv;charset=utf-8;'}), u=URL.createObjectURL(b), aE=document.createElement('a');
-    aE.href=u; aE.download= showGAITable ? 'report_gai.csv' : 'report.csv'; aE.click(); URL.revokeObjectURL(u);
+    const csvBlob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+    const csvName = showGAITable ? 'report_gai.csv' : 'report.csv';
+    if (typeof window.__saveBlobFile === 'function') window.__saveBlobFile(csvBlob, csvName);
+    else { const u=URL.createObjectURL(csvBlob), aE=document.createElement('a'); aE.href=u; aE.download=csvName; aE.click(); URL.revokeObjectURL(u); }
     showToastEl('Скачан Excel', false);
   }
 

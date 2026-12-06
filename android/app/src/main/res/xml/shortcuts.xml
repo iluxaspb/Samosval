@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="line"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_line"
+        android:shortcutLongLabel="@string/shortcut_line">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="pro.iluxa.samosvaltest"
+            android:targetClass="pro.iluxa.samosvaltest.MainActivity">
+            <extra android:name="route" android:value="line" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="chat"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_chat"
+        android:shortcutLongLabel="@string/shortcut_chat">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="pro.iluxa.samosvaltest"
+            android:targetClass="pro.iluxa.samosvaltest.MainActivity">
+            <extra android:name="route" android:value="chat" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -19,3 +19,6 @@ test-results/
 
 releases/backups/
 downloads/
+
+# Собранные APK (10 МБ) в репозитории не храним — они на сервере и в dist
+/dist/

@@ -407,9 +407,13 @@
         if(!canvas || canvas.width<width*scale*.97 || canvas.height<height*scale*.97)throw new Error('PNG получился обрезанным');
         const blob=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(new Error('Браузер не смог создать PNG')),'image/png'));
         const clean=value=>String(value||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_');
-        const url=URL.createObjectURL(blob),link=document.createElement('a');
-        link.href=url;link.download='samosval_working_test_archive_'+clean(selected.date)+(gai?'_gai':'')+'.png';
-        document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        const pngName='samosval_working_test_archive_'+clean(selected.date)+(gai?'_gai':'')+'.png';
+        if (typeof window.__saveBlobFile === 'function') window.__saveBlobFile(blob,pngName);
+        else {
+          const url=URL.createObjectURL(blob),link=document.createElement('a');
+          link.href=url;link.download=pngName;
+          document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        }
         showToastEl('Отчёт PNG сохранён',false);
       } catch(error) {
         // Сбой отрисовки PNG (canvas/html2pdf) — технический: сетевого слоя

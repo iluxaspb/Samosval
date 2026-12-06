@@ -26,11 +26,29 @@
       if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
     }
   }
-  function downloadReportPNG(blob, filename) {
+  // Сохранение файла на устройство. В браузере — обычная ссылка-скачивание,
+  // в APK — через мост оболочки: blob:-ссылки внутри WebView не скачиваются.
+  // Поведение сайта и PWA не меняется: моста там нет.
+  function saveBlobFile(blob, filename) {
+    const bridge = typeof window !== 'undefined' ? window.SamosvalShell : null;
+    if (bridge && typeof bridge.saveFile === 'function') {
+      try {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const base64 = String(reader.result || '').split(',')[1] || '';
+          bridge.saveFile(filename, base64, blob.type || 'application/octet-stream');
+          if (typeof showToastEl === 'function') showToastEl('✅ Сохранено в «Самосвал»', false);
+        };
+        reader.readAsDataURL(blob);
+        return;
+      } catch (_) { /* мост не ответил — сохраняем обычным способом */ }
+    }
     const url = URL.createObjectURL(blob), link = document.createElement('a');
     link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  window.__saveBlobFile = saveBlobFile;
+  function downloadReportPNG(blob, filename) { saveBlobFile(blob, filename); }
 
   // === STYLUS ===
   // Ручное рисование отключено; маркер раздела сохранён для проверки PNG.
