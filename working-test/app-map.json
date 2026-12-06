@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-05T16:44:05.345Z",
-  "baseline_commit": "22bf02c6cde4bbe386e89c7cf0fb4b899121861e",
+  "generated_at": "2026-12-06T22:44:09.219Z",
+  "baseline_commit": "084137a34b125421fd366c442939545e7f0b3d7e",
   "tabs": [
     "line",
     "report",
@@ -332,29 +332,6 @@
       "note": "Сама отправка жалобы, окно «Что не так», раздел «Жалобы» в админке. Ошибки отправки жалобы — здесь."
     },
     {
-      "id": "error-panel",
-      "name": "Окно ошибки с подсказкой «Сообщить о проблеме»",
-      "screens": [
-        "line",
-        "report",
-        "archive",
-        "trucks",
-        "analytics",
-        "admin",
-        "backup",
-        "tabel"
-      ],
-      "modules": [
-        "core"
-      ],
-      "files": [
-        "working-test/source/core/18-line-ui.js",
-        "working-test/source/styles/style-04.css"
-      ],
-      "data_source": "текст ошибки и технические подробности сбоя",
-      "note": "Всплывающее окно длинной ошибки и отказа действия: текст, подсказка «Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему», кнопки «Подробнее», «Сообщить о проблеме» и «Понятно» в один ряд. Неверная подпись, кнопки разъезжаются, подсказки нет, окно не закрывается — здесь. Тест: working-test/source/core/error-panel.test.mjs, tests/global/bug-report-browser.py."
-    },
-    {
       "id": "release-history",
       "name": "Журнал изменений (История релизов)",
       "screens": [
@@ -618,6 +595,45 @@
       ],
       "data_source": "bug_reports kind='plan' и растущий список пунктов bug_plan_items",
       "note": "Галочка «Это не жалоба, а план на будущее» в окне 🐞: сообщение уходит видом kind='plan' без журнала, в админке — одна растущая карточка пунктов с «Приступить». Галочка не переключает окно, план не появляется в админке — здесь. Тест: tests/global/bug-plan-browser.py."
+    },
+    {
+      "id": "error-panel",
+      "name": "Окно ошибки с подсказкой «Сообщить о проблеме»",
+      "screens": [
+        "line",
+        "report",
+        "archive",
+        "trucks",
+        "analytics",
+        "admin",
+        "backup",
+        "tabel"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/18-line-ui.js",
+        "working-test/source/styles/style-04.css"
+      ],
+      "data_source": "текст ошибки и технические подробности сбоя",
+      "note": "Всплывающее окно длинной ошибки и отказа действия. Внутри: текст ошибки, подсказка «Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему», кнопки «Подробнее», «Сообщить о проблеме» и «Понятно» стоят в один ряд и делят ширину. Жалоба №79 (05.12.2026): раньше кнопка называлась «Отправить разработчику» и кнопки разъезжались по строкам. Неверная подпись, кнопки в два ряда, нет подсказки, окно не закрывается — здесь. Тест: working-test/source/core/error-panel.test.mjs, tests/global/bug-report-browser.py."
+    },
+    {
+      "id": "archive-trash",
+      "name": "Корзина архива и удаление смен",
+      "screens": [
+        "archive"
+      ],
+      "modules": [
+        "core"
+      ],
+      "files": [
+        "working-test/source/core/10-archive.js",
+        "server/src/archive-store.mjs"
+      ],
+      "data_source": "GET /api/v1/archive/snapshot (архив и корзина), операция archive.trash.purge",
+      "note": "Нижний блок вкладки «Архив» с удалёнными сменами и кнопкой удаления навсегда. Жалоба №96 (07.12.2026): вместо крестика стоял замочек, и смены не удалялись из корзины — искать здесь, а не в управлении сменами. Замок остаётся только без права удаления архива; удаление убирает смену из каталога, а ревизии и аудит сохраняются. Тесты: working-test/source/core/45-restored-archive.test.mjs, server/tests/archive-consumers-latest.test.mjs."
     }
   ],
   "modules": [
@@ -631,6 +647,7 @@
         "working-test/source/core/21-nas-runtime.js",
         "working-test/source/core/26-nas-resume.js",
         "working-test/source/core/28-nas-activity.js",
+        "working-test/source/core/29-keyboard-dock.js",
         "working-test/source/core/31-nas-connection.js",
         "working-test/source/core/36-truck-phone.js",
         "working-test/source/core/35-line-icons.js",
@@ -828,6 +845,12 @@
       "name": "road-season-effects-v1",
       "files": [
         "working-test/source/features/road-season-effects-v1.js"
+      ]
+    },
+    {
+      "name": "road-arcade-sound",
+      "files": [
+        "working-test/source/features/road-arcade-sound.js"
       ]
     },
     {

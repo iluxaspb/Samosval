@@ -328,3 +328,12 @@ modules: core
 files: working-test/source/core/18-line-ui.js, working-test/source/styles/style-04.css
 data_source: текст ошибки и технические подробности сбоя
 note: Всплывающее окно длинной ошибки и отказа действия. Внутри: текст ошибки, подсказка «Нажмите кнопку «Сообщить о проблеме», и разработчик исправит эту проблему», кнопки «Подробнее», «Сообщить о проблеме» и «Понятно» стоят в один ряд и делят ширину. Жалоба №79 (05.12.2026): раньше кнопка называлась «Отправить разработчику» и кнопки разъезжались по строкам. Неверная подпись, кнопки в два ряда, нет подсказки, окно не закрывается — здесь. Тест: working-test/source/core/error-panel.test.mjs, tests/global/bug-report-browser.py.
+
+## Элемент archive-trash
+
+name: Корзина архива и удаление смен
+screens: archive
+modules: core
+files: working-test/source/core/10-archive.js, server/src/archive-store.mjs
+data_source: GET /api/v1/archive/snapshot (архив и корзина), операция archive.trash.purge
+note: Нижний блок вкладки «Архив» с удалёнными сменами и кнопкой удаления навсегда. Жалоба №96 (07.12.2026): вместо крестика стоял замочек, и смены не удалялись из корзины — искать здесь, а не в управлении сменами. Замок остаётся только без права удаления архива; удаление убирает смену из каталога, а ревизии и аудит сохраняются. Тесты: working-test/source/core/45-restored-archive.test.mjs, server/tests/archive-consumers-latest.test.mjs.

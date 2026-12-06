@@ -107,6 +107,9 @@ jobs:
           # 06.12.2026: музыка и звуки мини-игр «как в Mario» — ползунки,
           # выключатели, реально сыгранные ноты, тишина после закрытия.
           python3 -u tests/global/arcade-sound-browser.py
+          # Жалоба №96 (07.12.2026): смена в корзине архива удаляется по праву
+          # archive_delete, а без права стоит замок с причиной.
+          python3 -u tests/global/archive-trash-browser.py
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

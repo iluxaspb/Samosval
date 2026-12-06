@@ -87,11 +87,18 @@ export function submitArchive(pool,uid,input,ws=WS){
       location='archive';payload=next;
       result={id:op.recordId,location,revision:op.expectedRevision+1,removedGaiTrips:removed};
     }else if(op.type==='trash.purge'){
-      // Purge запрещён при живой цепочке (design §4.6): он не удаляет данные, а
-      // лишь скрывает запись из каталога, оставляя ревизии/контексты/
-      // публикации/audit. Legacy-запись без провенанса purgeable как раньше.
-      if(await revisionsExist(client,ws,op.recordId))throw fail('archive-purge-blocked',409);
-      location='purged';payload=before;result={id:op.recordId,location,revision:op.expectedRevision+1};
+      // Жалоба №96 (07.12.2026): «смены должны удаляться из корзины». Удаление
+      // здесь — уход записи из каталога (архив/корзина), а не стирание данных:
+      // ревизии, указатель latest_finalized_*, публикации, контексты и audit
+      // остаются нетронутыми, поэтому история и аудит не теряются. Раньше purge
+      // серии отвергался целиком, и корзину нельзя было очистить ничем.
+      // Отчёт о серии называет настоящую ревизию архива, а не выдуманную
+      // «следующую»: иначе следующий CAS ловил бы archive-changed (урок 26).
+      const series=await revisionsExist(client,ws,op.recordId);
+      location='purged';payload=before;
+      result=series
+        ?{id:op.recordId,location,revision:before.revision}
+        :{id:op.recordId,location,revision:op.expectedRevision+1};
     }else{
       // Решение владельца 23.11.2026: архивную смену можно восстановить для
       // редактирования параллельно с активной сменой линии. Классический путь

@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.97'
+REQUIRED_VERSION = '1.17.98'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -738,6 +738,12 @@ ALLOWED_NEW_FILES = {
     # Пояснение для людей о правиле «новый APK — только при правке оболочки».
     # В отпечаток оболочки .md не входит, нового APK не требует.
     'android/README.md',
+    # 1.17.98 (жалоба №96, 07.12.2026): смены должны удаляться из корзины архива.
+    # Сервер: purge серии перестал быть отказом и сдвигает размещение каталога,
+    # не стирая ревизии и аудит. Тест сервера и браузерная проверка корзины.
+    'server/src/archive-store.mjs',
+    'server/tests/archive-consumers-latest.test.mjs',
+    'tests/global/archive-trash-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

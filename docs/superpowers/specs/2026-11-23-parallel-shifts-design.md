@@ -244,6 +244,8 @@ PostgreSQL authority boundary основана только на ownership/grant
 
 Повторная restore exact `(archive_id,archive_revision,archive_sha256)` возвращает существующий open context по receipt либо `archive-changed`; одновременно допускается максимум один open context на archive series, а restore неявно выбирает latest finalized только если revision не указана. Purge запрещён при revision/context/evidence/audit/receipt FK; retention может удалить finalized context только отдельной owner-approved policy после доказательства, что immutable published revision, migration evidence, publication/audit/receipt и full-backup closure сохраняются.
 
+**Решение владельца 07.12.2026 (жалоба №96): «смены должны удаляться из корзины».** Удаление из корзины — это смена `current_location` каталога (`archive_overrides.location='purged'`), а не удаление данных: `shift_archive_revisions`, `latest_finalized_*`, publications, contexts, evidence и `archive_audit` остаются нетронутыми, поэтому аудит и служебное восстановление не теряются. Отчёт `trash.purge` по серии называет настоящую `archive_revision` (а не выдуманную следующую), чтобы не повторять ошибку «фальшивой ревизии» (опыт ошибок №26). Запрет выше относится к физическому удалению; каталоговая запись «purged» ему не противоречит.
+
 Exact classification старых восстановленных данных:
 
 | Вход | Original opener/type | Restore actor/time | Результат |

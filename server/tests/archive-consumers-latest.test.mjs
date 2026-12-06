@@ -193,7 +193,8 @@ test.before(async()=>{
     await seedSeries(client,{archiveId:ARCHIVE_D,sourceShiftId:SHIFT_D,revisions:[1],pointer:1});
     // G: серия с листом ГАИ — payload-правка обязана быть отвергнута.
     await seedSeries(client,{archiveId:ARCHIVE_G,sourceShiftId:SHIFT_G,revisions:[1],pointer:1,payloadFor:gaiArchivePayload});
-    // P: серия с живой цепочкой ревизий — purge обязан быть отвергнут.
+    // P: серия с живой цепочкой ревизий — purge убирает её из каталога,
+    // не стирая цепочку (жалоба №96).
     await seedSeries(client,{archiveId:ARCHIVE_P,sourceShiftId:SHIFT_P,revisions:[1],pointer:1});
     // R: latest=2, а контекст восстановлен из ревизии 1 (база ≠ latest).
     await seedSeries(client,{archiveId:ARCHIVE_R,sourceShiftId:SHIFT_R,revisions:[1,2],pointer:2});
@@ -398,29 +399,27 @@ test('series-backed archives keep the legacy trash shape and refuse payload over
     assert.deepEqual((await withClient(client=>readArchiveHistory(client,WS,ARCHIVE_G))).revisions.map(row=>row.revision),[1]);
   });
 
-  await t.test('purge of a series with a live revision chain is refused',async()=>{
+  await t.test('purge of a series removes it from the catalog and keeps the immutable chain',async()=>{
     await submitArchive(pool,ADMIN,{id:'p10_purge_trash',type:'archive.trash',recordId:ARCHIVE_P,expectedRevision:1},WS);
     const before=(await entries()).trash.find(row=>row.id===ARCHIVE_P);
     assert.equal(before.revision,1,'a series entry names its archive revision, not the placement counter');
-    await assert.rejects(
-      submitArchive(pool,ADMIN,{id:'p10_purge_p',type:'trash.purge',recordId:ARCHIVE_P,expectedRevision:before.revision},WS),
-      error=>{
-        assert.equal(error.code,'archive-purge-blocked');
-        assert.equal(error.status,409);
-        return true;
-      },
-    );
+    // Жалоба №96 (07.12.2026): «смены должны удаляться из корзины». Удаление —
+    // это уход записи из каталога (архив/корзина), а не стирание цепочки:
+    // ревизии, указатель и аудит остаются, поэтому история не теряется.
+    const purged=await submitArchive(pool,ADMIN,{id:'p10_purge_p',type:'trash.purge',recordId:ARCHIVE_P,expectedRevision:before.revision},WS);
+    assert.equal(purged.result.location,'purged');
+    assert.equal(purged.result.revision,1,'the receipt names the real archive revision, not a made-up next one');
     const after=await entries();
-    assert.equal(after.trash.some(row=>row.id===ARCHIVE_P),true,'the archive stays visible in the trash list');
-    assert.equal(after.trash.find(row=>row.id===ARCHIVE_P).revision,1);
-    // Ни одной новой строки и ни одного сдвига: цепочка и placement те же.
-    assert.deepEqual(await overrideRows(ARCHIVE_P),[{location:'trash',revision:'2'}]);
+    assert.equal(after.trash.some(row=>row.id===ARCHIVE_P),false,'the entry left the trash list');
+    assert.equal(after.archives.some(row=>row.id===ARCHIVE_P),false,'and it did not fall back into the archive');
+    // Размещение меняется одной строкой override: байты и цепочка не тронуты.
+    assert.deepEqual(await overrideRows(ARCHIVE_P),[{location:'purged',revision:'2'}]);
     const counts=await withClient(client=>client.query(
       `SELECT (SELECT count(*)::int FROM shift_archive_revisions WHERE workspace_id=$1 AND archive_id=$2) revisions,
-              (SELECT count(*)::int FROM archive_audit WHERE workspace_id=$1 AND archive_id=$2) audits`,
+              (SELECT count(*)::int FROM shift_archive_series WHERE workspace_id=$1 AND archive_id=$2) series`,
       [WS,ARCHIVE_P],
     ).then(result=>result.rows[0]));
-    assert.deepEqual(counts,{revisions:1,audits:0});
+    assert.deepEqual(counts,{revisions:1,series:1},'the immutable chain is kept for audit');
     assert.equal((await withClient(client=>readLatestFinalizedArchive(client,WS,ARCHIVE_P))).revision,1);
   });
 
