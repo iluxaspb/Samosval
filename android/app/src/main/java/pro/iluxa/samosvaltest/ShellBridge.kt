@@ -124,6 +124,24 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
         if (Prefs.notificationsEnabled(ctx)) NotifyService.start(ctx)
     }
 
+    /**
+     * Страница забирает сеанс, который служба уведомлений продлила в фоне.
+     * Без этого два продления одной пары отзывают друг друга, и после возврата
+     * из фона страница остаётся с мёртвым токеном (жалоба №85, 06.12.2026).
+     */
+    @JavascriptInterface
+    fun getSession(): String {
+        if (!ShellSession.hasSession(ctx)) return "{}"
+        return JSONObject()
+            .put("accessToken", ShellSession.access(ctx))
+            .put("refreshToken", ShellSession.refresh(ctx))
+            .put("expiresAt", ShellSession.expiresAt(ctx))
+            .put("uid", ShellSession.uid(ctx))
+            .put("name", ShellSession.name(ctx))
+            .put("admin", ShellSession.isAdmin(ctx))
+            .toString()
+    }
+
     @JavascriptInterface
     fun clearSession() {
         ShellSession.clear(ctx)

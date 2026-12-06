@@ -263,6 +263,10 @@ const consumersByFile = {
   ],
   "identity-rules": [],
   "identity-store": [
+    "scripts/apply-migrations.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg",
     "tests/identity-store.test.mjs:db-env",
     "tests/identity-store.test.mjs:pg"
   ],
@@ -741,6 +745,8 @@ const bootstrapEnvByFile = {
   'archive-revisions': ['bootstrap-url'],
   'archive-schema-025': ['bootstrap-url'],
   'change-feed-db': ['bootstrap-url'],
+  // 064 добавляет rotated_at: цель клонируется из S24, тест доводит схему сам.
+  'identity-store': ['bootstrap-url'],
   // 049 создаёт таблицы чата; на стенде цель клонируется из шаблона S24,
   // поэтому тесты доводят схему привилегированным bootstrap-соединением.
   'chat-http': ['bootstrap-url'],
@@ -845,7 +851,7 @@ const dbEntries = dbFiles.map(name => ({
   // `v2-shift-close-db` also starts from S25 and applies 026–029 itself: the
   // close gate needs the 028 detached table and its own 029 marker/token schema.
   baseline: ['v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'v2-presence-db', 'v2-lobby-sections-db', 'v2-shift-member-rights-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
-migrationsThrough: name === 'v2-shift-members-db' ? 44 : name === 'v2-shift-member-rights-db' ? 37 : name === 'v2-lobby-sections-db' ? 36 : name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : null,
+migrationsThrough: name === 'v2-shift-members-db' ? 44 : name === 'v2-shift-member-rights-db' ? 37 : name === 'v2-lobby-sections-db' ? 36 : name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : name === 'identity-store' ? 64 : null,
   customSchema: [],
   importTables: importTablesByFile[name] ?? [],
   fixtures: fixturesByFile[name] ?? [],

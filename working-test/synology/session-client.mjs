@@ -268,22 +268,29 @@ export function createNasClient({baseUrl='https://samosval-test.iluxa.pro:18443'
     const timer=setTimeout(()=>controller.abort(abortReason('сервер не ответил вовремя','TimeoutError')),deadline);
     let phase='credentials';
     try {
-      guard();phase='credentials';
-      let token;
-      try {token=await abortable(owner.getIdToken(false),controller.signal);}
-      catch(error){guard();if(controller.signal.aborted)throw error;throw new NasClientError('authentication-unavailable',{retryable:true});}
-      guard();
-      if(typeof token!=='string'||!token)throw new NasClientError('authentication-required');
-      phase='response-headers';
-      const response=await abortable(fetchImpl(apiRoot+'/api/v1/session',{method:'GET',
-        headers:{Authorization:'Bearer '+token},signal:controller.signal,redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}),controller.signal);
-      guard();checkEpoch(response);
-      if(!response.ok)throw new NasClientError('api-http-'+response.status,{status:response.status,retryable:[408,425,429].includes(response.status)||response.status>=500,uncertain:false});
-      phase='response-body';
-      const data=await abortable(response.json(),controller.signal);
-      guard();phase='response-schema';
-      if(!validateSession(data))throw new NasClientError('invalid-api-response',{status:response.status,retryable:true,uncertain:false});
-      applyAuthority(data);return data;
+      // 401 значит «токен отозван или истёк»: один повтор с принудительным
+      // продлением сеанса (жалоба №85). Второй 401 — окончательный отказ,
+      // без шторма повторов.
+      for(let attempt=0;attempt<2;attempt++) {
+        guard();phase='credentials';
+        let token;
+        try {token=await abortable(owner.getIdToken(attempt===1),controller.signal);}
+        catch(error){guard();if(controller.signal.aborted)throw error;throw new NasClientError('authentication-unavailable',{retryable:true});}
+        guard();
+        if(typeof token!=='string'||!token)throw new NasClientError('authentication-required');
+        phase='response-headers';
+        const response=await abortable(fetchImpl(apiRoot+'/api/v1/session',{method:'GET',
+          headers:{Authorization:'Bearer '+token},signal:controller.signal,redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'}),controller.signal);
+        guard();checkEpoch(response);
+        if(response.status===401&&attempt===0)continue;
+        if(!response.ok)throw new NasClientError('api-http-'+response.status,{status:response.status,retryable:[408,425,429].includes(response.status)||response.status>=500,uncertain:false});
+        phase='response-body';
+        const data=await abortable(response.json(),controller.signal);
+        guard();phase='response-schema';
+        if(!validateSession(data))throw new NasClientError('invalid-api-response',{status:response.status,retryable:true,uncertain:false});
+        applyAuthority(data);return data;
+      }
+      throw new NasClientError('api-http-401',{status:401,retryable:false,uncertain:false});
     }catch(error){
       guard();
       if(controller.signal.aborted){

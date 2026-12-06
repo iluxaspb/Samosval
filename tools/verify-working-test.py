@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.86'
+REQUIRED_VERSION = '1.17.87'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -674,6 +674,15 @@ ALLOWED_NEW_FILES = {
     # галочка «выпускать сразу» сохранялась.
     'tools/bug-pack.mjs',
     'tools/bug-pack.test.mjs',
+    # 1.17.87 (жалоба №85, 06.12.2026): после возврата APK из фона «нет связи»,
+    # 401 на все запросы. Причины: страница и служба уведомлений продлевали
+    # один сеанс и отзывали пару друг у друга; 401 при продлении молча
+    # проглатывался. Миграция 064 (rotated_at), окно повторного продления,
+    # принятие пары оболочки, повтор probe с продлением, мост getSession.
+    'server/sql/064_session_refresh_grace.sql',
+    'server/tests/identity-store.test.mjs',
+    'android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt',
+    'tests/global/session-refresh-browser.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

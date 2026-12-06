@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
-import {registerPending,readSession,readAdministration,identityOperation,readMembers} from '../src/identity-store.mjs';
+import {registerPending,readSession,readAdministration,identityOperation,readMembers,refreshSession,logoutSession} from '../src/identity-store.mjs';
+import {generateToken,hashToken} from '../src/auth-local.mjs';
+import {applyMigrationsThrough} from './helpers/isolated-db.mjs';
 import {submitLineOperation} from '../src/line-store.mjs';
 test('PostgreSQL identity lifecycle validates verified UID, decisions, admin protection and revocations',{skip:!process.env.TEST_DATABASE_URL},async t=>{
   const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:6}),prefix='ident_'+randomUUID().replaceAll('-','');
@@ -118,6 +120,58 @@ test('PostgreSQL identity lifecycle validates verified UID, decisions, admin pro
       for(const row of oldPerms)await pool.query("INSERT INTO role_permissions(role,action,allowed) VALUES ('viewer',$1,$2)",[row.action,row.allowed]);
       await pool.query("UPDATE role_permission_versions SET revision=$1 WHERE role='viewer'",[oldVersion.revision]);
     }
+    await pool.end();
+  }
+});
+
+// Жалоба №85 (06.12.2026): страница приложения и служба фоновых уведомлений
+// APK продлевают один и тот же сеанс. Раньше каждое продление сразу отзывало
+// пару, поэтому сторона, продлившая второй, получала 401 на все запросы до
+// повторного входа. Сервер разрешает повторное продление повёрнутой пары в
+// коротком окне 120 секунд, но не после выхода и не после истечения окна.
+test('refresh: повёрнутая пара продлевается в окне 120 секунд, после окна и после выхода — нет',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+  // rotated_at появляется миграцией 064: цель изолированного стенда клонируется
+  // из шаблона S24, поэтому доводим схему до актуальной привилегированным
+  // bootstrap-соединением, как это делают остальные db-корни.
+  await applyMigrationsThrough(64);
+  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:2});
+  const uid='refresh_'+randomUUID().replaceAll('-','');
+  const addSession=async(token,expiresAt=new Date(Date.now()+86400000))=>{
+    await pool.query('INSERT INTO user_sessions(id,uid,token_hash,expires_at) VALUES ($1,$2,$3,$4)',
+      ['sess_'+randomUUID(),uid,await hashToken(token),expiresAt]);
+  };
+  try{
+    await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,'Refresh','viewer','active')",[uid,uid+'@example.test']);
+    const first=await generateToken();
+    await addSession(first);
+    const rotated=await refreshSession(pool,first);
+    assert.ok(rotated.accessToken&&rotated.refreshToken&&rotated.refreshToken!==first,'первое продление выдаёт новую пару');
+    // Вторая сторона (страница после возврата из фона) пришла со старой парой.
+    const again=await refreshSession(pool,first);
+    assert.ok(again.accessToken&&again.refreshToken,'повторное продление в окне не отказывает');
+    // Окно истекло: старая пара больше не годится.
+    await pool.query("UPDATE user_sessions SET revoked_at=now(), rotated_at=now() - interval '10 minutes' WHERE token_hash=$1",[await hashToken(rotated.refreshToken)]);
+    await assert.rejects(refreshSession(pool,rotated.refreshToken),{code:'invalid-session',status:401});
+    // Выход — это не поворот: даже свежий отзыв не даёт продлить пару.
+    const loggedOut=await generateToken();
+    await addSession(loggedOut);
+    await logoutSession(pool,loggedOut);
+    await assert.rejects(refreshSession(pool,loggedOut),{code:'invalid-session',status:401});
+    // Выход закрывает и окно повёрнутой пары: после выхода старая пара мертва.
+    const rotatedThenOut=await generateToken();
+    await addSession(rotatedThenOut);
+    const rotatedPair=await refreshSession(pool,rotatedThenOut);
+    await logoutSession(pool,rotatedThenOut);
+    await assert.rejects(refreshSession(pool,rotatedThenOut),{code:'invalid-session',status:401});
+    // А выход текущей парой гасит и её саму.
+    await logoutSession(pool,rotatedPair.refreshToken);
+    await assert.rejects(refreshSession(pool,rotatedPair.refreshToken),{code:'invalid-session',status:401});
+    // Истёкшая сессия не продлевается никогда.
+    const expired=await generateToken();
+    await addSession(expired,new Date(Date.now()-1000));
+    await assert.rejects(refreshSession(pool,expired),{code:'invalid-session',status:401});
+  }finally{
+    await pool.query('DELETE FROM app_users WHERE uid=$1',[uid]);
     await pool.end();
   }
 });

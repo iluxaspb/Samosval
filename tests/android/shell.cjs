@@ -72,6 +72,18 @@ check('сеанс для фоновых уведомлений передаёт�
   assert.ok(clear > 0, 'сеанс не очищается при выходе');
 });
 
+check('сеанс, продлённый службой уведомлений, возвращается странице', () => {
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  assert.ok(/@JavascriptInterface\s+fun getSession\(\): String/.test(bridge), 'нет getSession в мосте');
+  assert.ok(/ShellSession\.expiresAt\(ctx\)/.test(bridge), 'мост не отдаёт срок действия сеанса');
+  const auth = read('working-test/source/core/05-authentication.js');
+  assert.ok(/function wtAdoptShellSession\(\)/.test(auth), 'страница не принимает сеанс оболочки');
+  assert.ok(/typeof shell\.getSession !== 'function'/.test(auth), 'getSession не проверяется');
+  // 401 при продлении больше не проглатывается: сеанс чистится, виден вход.
+  assert.ok(/if \(wtSessionExpired\(error\)\) \{ wtEndSession\(\); return ''; \}/.test(auth),
+    '401 при продлении снова проглатывается');
+});
+
 check('публикация на сервер кладёт служебные файлы вне манифеста', () => {
   const script = read('tools/publish-test-app.py');
   for (const name of ['sw-working-test.js', 'working-test/build-manifest.json',

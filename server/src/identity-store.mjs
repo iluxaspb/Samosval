@@ -118,6 +118,10 @@ export async function loginWithPassword(pool,email,password,deviceInfo){
     return result;
   });
 }
+// Жалоба №85 (06.12.2026): страница и служба уведомлений APK продлевают один
+// и тот же сеанс. Поворот пары внутри короткого окна не должен превращать
+// проигравшую сторону в «нет связи» до повторного входа.
+const REFRESH_GRACE_MS=120000;
 export async function refreshSession(pool,refreshToken,deviceInfo){
   if(typeof refreshToken!=='string'||!refreshToken||refreshToken.length>4096)throw fail('invalid-session',401);
   const tokenHash=await hashToken(refreshToken);
@@ -125,14 +129,20 @@ export async function refreshSession(pool,refreshToken,deviceInfo){
     const candidate=(await client.query('SELECT uid FROM user_sessions WHERE token_hash=$1',[tokenHash])).rows[0];
     if(!candidate)throw fail('invalid-session',401);
     const row=await profile(client,candidate.uid,'FOR UPDATE');
-    const session=(await client.query('SELECT id,revoked_at,expires_at,device_info FROM user_sessions WHERE token_hash=$1 FOR UPDATE',[tokenHash])).rows[0];
-    if(!active(row)||!session||session.revoked_at||new Date(session.expires_at).getTime()<=Date.now())throw fail('invalid-session',401);
-    await client.query('UPDATE user_sessions SET revoked_at=now() WHERE id=$1',[session.id]);
+    const session=(await client.query('SELECT id,revoked_at,rotated_at,expires_at,device_info FROM user_sessions WHERE token_hash=$1 FOR UPDATE',[tokenHash])).rows[0];
+    if(!active(row)||!session||new Date(session.expires_at).getTime()<=Date.now())throw fail('invalid-session',401);
+    const rotatedAt=session.rotated_at?new Date(session.rotated_at).getTime():0;
+    // Повёрнутая пара принимается только в окне. Выход и принудительный отзыв
+    // rotated_at не ставят, поэтому такие пары не оживают никогда.
+    if(session.revoked_at&&!(rotatedAt&&Date.now()-rotatedAt<=REFRESH_GRACE_MS))throw fail('invalid-session',401);
+    await client.query('UPDATE user_sessions SET revoked_at=COALESCE(revoked_at,now()), rotated_at=COALESCE(rotated_at,now()) WHERE id=$1',[session.id]);
     return createPasswordSession(client,row,deviceInfo??session.device_info);
   });
 }
 export async function logoutSession(pool,refreshToken){
-  if(typeof refreshToken==='string'&&refreshToken)await pool.query('UPDATE user_sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL',[await hashToken(refreshToken)]);
+  // Выход гасит пару насовсем: даже если её только что повернули, окно
+  // повторного продления закрывается (жалоба №85).
+  if(typeof refreshToken==='string'&&refreshToken)await pool.query('UPDATE user_sessions SET revoked_at=COALESCE(revoked_at,now()), rotated_at=NULL WHERE token_hash=$1',[await hashToken(refreshToken)]);
   return {outcome:'revoked'};
 }
 export async function revokeAllSessions(pool,uid){

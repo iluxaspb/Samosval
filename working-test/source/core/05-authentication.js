@@ -3,6 +3,7 @@
   // подключённым для данных, но не используется для входа, ролей и заявок.
   const WT_AUTH_ACCESS_KEY = 'wt_access_token';
   const WT_AUTH_REFRESH_KEY = 'wt_refresh_token';
+  const WT_AUTH_EXPIRES_KEY = 'wt_access_expires';
   const WT_AUTH_PROFILE_KEY = 'wt_user_profile';
   const WT_AUTH_EMAIL_KEY = 'working-test-saved-email';
   const WT_AUTH_REFRESH_MARGIN_MS = 120000;
@@ -93,6 +94,12 @@
   function wtStoredRefreshToken() {
     try { const value = localStorage.getItem(WT_AUTH_REFRESH_KEY); return typeof value === 'string' ? value : ''; } catch (_) { return ''; }
   }
+  function wtStoredAccessToken() {
+    try { const value = localStorage.getItem(WT_AUTH_ACCESS_KEY); return typeof value === 'string' ? value : ''; } catch (_) { return ''; }
+  }
+  function wtStoredExpiresAt() {
+    try { const value = Number(localStorage.getItem(WT_AUTH_EXPIRES_KEY)); return Number.isFinite(value) && value > 0 ? value : 0; } catch (_) { return 0; }
+  }
   function wtAccessToken() { return wtSession ? wtSession.accessToken : ''; }
   // Тот же объект-владелец нужен клиенту данных Ubuntu: подпись сессии одна.
   function wtAuthUser() {
@@ -106,11 +113,35 @@
       localSession: true,
       getIdToken: async force => {
         if (!wtSession || wtSession.profile.uid !== profile.uid) return '';
-        if (force === true || wtTokenExpiring()) { try { await wtRefreshSession(); } catch (_) {} }
+        if (force === true || wtTokenExpiring()) {
+          // Служба уведомлений APK продлевает тот же сеанс в фоне: её пара
+          // может быть свежее страницы (жалоба №85). Сначала берём её.
+          if (wtAdoptShellSession() && !wtTokenExpiring()) return wtSession.accessToken;
+          if (force !== true && !wtTokenExpiring()) return wtSession.accessToken;
+          try { await wtRefreshSession(); }
+          catch (error) {
+            // 401 от /auth/refresh — сеанс действительно кончился. Раньше
+            // ошибка проглатывалась, и приложение вечно слало мёртвый токен,
+            // выглядя «офлайн». Показываем вход с понятным текстом.
+            if (wtSessionExpired(error)) { wtEndSession(); return ''; }
+            // Сеть недоступна: сеанс сохраняется, работаем офлайн.
+          }
+        }
         return wtSession && wtSession.profile.uid === profile.uid ? wtSession.accessToken : '';
       }
     };
     return wtSessionUser;
+  }
+  // 401 и invalid-session означают конец сеанса; сетевой сбой — нет.
+  function wtSessionExpired(error) {
+    return !!error && (error.code === 'invalid-session' || error.status === 401);
+  }
+  // Конец сеанса: чистим токены, показываем вход и объясняем причину.
+  function wtEndSession(message) {
+    wtClearSession();
+    wtShowAuthScreens('signed-out');
+    wtNotifySession(null);
+    wtAuthError(document.getElementById('authError'), message || wtAuthMessage('invalid-session'), true);
   }
   function wtTokenExpiring() {
     const expiresAt = wtSession ? Number(wtSession.expiresAt) || 0 : 0;
@@ -134,6 +165,38 @@
       } else if (typeof shell.clearSession === 'function') shell.clearSession();
     } catch (_) {}
   }
+  // Сеанс, который оболочка APK (служба фоновых уведомлений) продлила сама.
+  // Токены не покидают телефон: мост отдаёт их только странице приложения.
+  function wtShellStoredSession() {
+    const shell = typeof window !== 'undefined' ? window.SamosvalShell : null;
+    if (!shell || typeof shell.getSession !== 'function') return null;
+    try {
+      const raw = shell.getSession();
+      const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return data && typeof data === 'object' ? data : null;
+    } catch (_) { return null; }
+  }
+  // Берём пару оболочки, только если это тот же пользователь и срок действия
+  // больше: иначе чужая учётка или протухшая пара подменит вход.
+  function wtAdoptShellSession() {
+    if (!wtSession || !wtValidProfile(wtSession.profile)) return false;
+    const data = wtShellStoredSession();
+    if (!data) return false;
+    if (String(data.uid || '') !== wtSession.profile.uid) return false;
+    const accessToken = typeof data.accessToken === 'string' ? data.accessToken : '';
+    const refreshToken = typeof data.refreshToken === 'string' ? data.refreshToken : '';
+    const expiresAt = Number(data.expiresAt) || 0;
+    if (!accessToken || !refreshToken) return false;
+    if (expiresAt <= (Number(wtSession.expiresAt) || 0)) return false;
+    wtSession = Object.assign({}, wtSession, { accessToken, refreshToken, expiresAt });
+    try {
+      localStorage.setItem(WT_AUTH_ACCESS_KEY, accessToken);
+      localStorage.setItem(WT_AUTH_REFRESH_KEY, refreshToken);
+      localStorage.setItem(WT_AUTH_EXPIRES_KEY, String(expiresAt));
+    } catch (_) {}
+    wtScheduleRefresh();
+    return true;
+  }
   function wtStoreSession(data) {
     const profile = wtValidProfile(data && data.profile) ? data.profile : null;
     if (!profile) throw Object.assign(Error('Сервер не вернул профиль пользователя.'), { code: 'invalid-profile' });
@@ -148,6 +211,7 @@
     try {
       localStorage.setItem(WT_AUTH_ACCESS_KEY, accessToken);
       localStorage.setItem(WT_AUTH_REFRESH_KEY, refreshToken);
+      localStorage.setItem(WT_AUTH_EXPIRES_KEY, String(Number(data.expiresAt) || 0));
       localStorage.setItem(WT_AUTH_PROFILE_KEY, JSON.stringify(profile));
     } catch (_) {}
     wtScheduleRefresh();
@@ -160,6 +224,7 @@
     try {
       localStorage.removeItem(WT_AUTH_ACCESS_KEY);
       localStorage.removeItem(WT_AUTH_REFRESH_KEY);
+      localStorage.removeItem(WT_AUTH_EXPIRES_KEY);
       localStorage.removeItem(WT_AUTH_PROFILE_KEY);
     } catch (_) {}
     wtSyncShellSession();
@@ -168,8 +233,12 @@
     if (wtRefreshTimer) { try { clearTimeout(wtRefreshTimer); } catch (_) {} wtRefreshTimer = null; }
     const expiresAt = wtSession ? Number(wtSession.expiresAt) || 0 : 0;
     if (!expiresAt || typeof setTimeout !== 'function') return;
-    const delay = Math.max(5000, expiresAt - Date.now() - WT_AUTH_REFRESH_MARGIN_MS);
-    wtRefreshTimer = setTimeout(() => { wtRefreshSession().catch(() => {}); }, delay);
+    // setTimeout не умеет ждать больше 24,8 суток: больший срок он считает
+    // нулевым и запускает продление немедленно. Ограничиваем задержку.
+    const delay = Math.min(2147483647, Math.max(5000, expiresAt - Date.now() - WT_AUTH_REFRESH_MARGIN_MS));
+    wtRefreshTimer = setTimeout(() => {
+      wtRefreshSession().catch(error => { if (wtSessionExpired(error)) wtEndSession(); });
+    }, delay);
   }
   // Продление сеанса. Ошибка означает конец сеанса: токены очищаются, экран
   // входа показывается заново. Молча продолжать работу нельзя.
@@ -265,13 +334,26 @@
   // возвращает экран входа — приложение не остаётся в подвешенном состоянии.
   function wtResumeStoredSession() {
     if (wtResumeStarted) return; wtResumeStarted = true;
-    const refreshToken = wtStoredRefreshToken();
     const stored = wtStoredProfile();
-    if (!refreshToken) { wtShowAuthScreens('signed-out'); wtNotifySession(null); return; }
-    if (stored) wtShowAuthScreens(wtProfileStatus(stored), stored);
+    const refreshToken = wtStoredRefreshToken();
+    const accessToken = wtStoredAccessToken();
+    if (!stored || (!refreshToken && !accessToken)) { wtShowAuthScreens('signed-out'); wtNotifySession(null); return; }
+    wtSession = { profile: stored, accessToken, refreshToken, expiresAt: wtStoredExpiresAt() };
+    wtShowAuthScreens(wtProfileStatus(stored), stored);
+    // Оболочка APK могла продлить сеанс в фоне, пока приложение было закрыто:
+    // её пара свежее, и сеть для входа не нужна (жалоба №85).
+    wtAdoptShellSession();
+    if (wtSession.accessToken && !wtTokenExpiring()) {
+      wtApplyLocalSession(stored);
+      wtScheduleRefresh();
+      return;
+    }
     wtRefreshSession().then(session => {
       wtApplyLocalSession(session.profile);
-    }).catch(() => {
+    }).catch(error => {
+      // Отозванный сеанс объясняем человеку понятным текстом; сетевой сбой
+      // остаётся прежним сценарием «нет связи».
+      if (wtSessionExpired(error)) { wtEndSession(); return; }
       wtClearSession();
       wtShowAuthScreens('signed-out');
       wtNotifySession(null);
