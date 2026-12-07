@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.100'
+REQUIRED_VERSION = '1.17.101'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -749,6 +749,14 @@ ALLOWED_NEW_FILES = {
     # проверка собранной страницы и её подключение к обязательному приёму CI.
     'tests/global/link-self-heal-browser.py',
     '.github/workflows/working-test-browser-acceptance.yml',
+    # 1.17.101 (07.12.2026): приложение само восстанавливается после падения
+    # движка страницы. Правило восстановления вынесено в отдельный файл, чтобы
+    # его проверяли обычные JVM-тесты без телефона: пороги автоматического
+    # повтора, экран ручного восстановления, запрет очистки данных. Само
+    # восстановление проверено на настоящем телефоне (настоящее падение
+    # renderer через Chrome DevTools Protocol).
+    'android/app/src/main/java/pro/iluxa/samosvaltest/WebViewRecoveryPolicy.kt',
+    'android/app/src/test/java/pro/iluxa/samosvaltest/WebViewRecoveryPolicyTest.kt',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

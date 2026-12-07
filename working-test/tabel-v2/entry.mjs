@@ -139,6 +139,7 @@ async function openInner(
     ensureDay: (request) => runtime.ensureDay(request),
     syncLineMaterials: (request) => runtime.syncLineMaterials(request),
     refreshRemote: () => runtime.refreshRemote(),
+    objectId: () => runtime.selectedObjectId(),
     setPollMs: (ms) => runtime.setPollMs(ms),
     hide(){container.hidden=true;},
     async dispose() {

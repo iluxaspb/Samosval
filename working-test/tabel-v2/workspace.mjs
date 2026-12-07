@@ -682,6 +682,7 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
     },
     // Событие сервера «записи этого объекта изменились»: будим живой
     // watch-цикл, он перечитывает записи и обновляет экран прежним путём.
+    selectedObjectId() { return s.object?.id || ""; },
     refreshRemote() {
       const handle = s.unwatch;
       if (handle && typeof handle.wake === "function") { handle.wake(); return true; }

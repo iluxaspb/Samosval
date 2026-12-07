@@ -209,6 +209,20 @@ test("grid.refresh перекрашивает ячейки даже без за�
   );
 });
 
+test("change-feed принимает событие B, когда на линии активен A, но в табеле открыт B", () => {
+  const feed = readFileSync(path.join(here, "49-change-feed.js"), "utf8");
+  const entry = readFileSync(path.join(here, "../../tabel-v2/entry.mjs"), "utf8");
+  const workspace = readFileSync(path.join(here, "../../tabel-v2/workspace.mjs"), "utf8");
+  assert.match(workspace, /selectedObjectId\s*\(\)\s*\{\s*return\s+s\.object\?\.id/,
+    "runtime табеля раскрывает фактически выбранный объект");
+  assert.match(entry, /objectId\s*:\s*\(\)\s*=>\s*runtime\.selectedObjectId\(\)/,
+    "entry предоставляет выбранный ID открытому экземпляру");
+  assert.match(feed, /__tabelV2Instance\?\.objectId\?\.\(\)/,
+    "фильтр события использует объект открытого табеля, а не сессию активной смены");
+  assert.match(feed, /id\.startsWith\('_'\)/,
+    "общие записи сохраняют широкую доставку");
+});
+
 test("интервал опроса табеля снижен с 10 до 5 секунд", () => {
   const source = readFileSync(
     path.join(here, "../../synology/tabel-remote.mjs"),

@@ -6,6 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -13,6 +16,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -32,32 +36,46 @@ class MainActivity : AppCompatActivity() {
     private lateinit var splashText: TextView
     private lateinit var progress: ProgressBar
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
-
-    private val assetLoader by lazy {
-        WebViewAssetLoader.Builder()
-            .setDomain(Config.HOST)
-            .addPathHandler("/", BundlePathHandler())
-            .build()
+    private var webGeneration = 0
+    private lateinit var root: FrameLayout
+    private lateinit var manualRetry: TextView
+    private val generations = java.util.WeakHashMap<WebView, Int>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val recoveryPolicy = WebViewRecoveryPolicy()
+    private var pageLoaded = false
+    private var activityResumed = false
+    private var lastHeartbeatMillis: Long? = null
+    private var lastAutomaticRecoveryMillis: Long? = null
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!activityResumed || !pageLoaded) return
+            when (recoveryPolicy.evaluate(
+                SystemClock.elapsedRealtime(), pageLoaded, activityResumed,
+                lastHeartbeatMillis, lastAutomaticRecoveryMillis
+            )) {
+                WebViewRecoveryPolicy.Decision.WAIT -> Unit
+                WebViewRecoveryPolicy.Decision.RELOAD -> {
+                    lastAutomaticRecoveryMillis = SystemClock.elapsedRealtime()
+                    lastHeartbeatMillis = null
+                    pageLoaded = false
+                    splash.visibility = View.VISIBLE
+                    splashText.text = "Перезапускаем приложение…"
+                    web.loadUrl(Config.BASE + Config.START_PATH)
+                }
+                WebViewRecoveryPolicy.Decision.SHOW_RECOVERY -> {
+                    pageLoaded = false
+                    splash.visibility = View.VISIBLE
+                    splashText.text = "Приложение не отвечает. Перезапустите его вручную."
+                }
+            }
+            if (activityResumed && pageLoaded) mainHandler.postDelayed(this, WATCHDOG_INTERVAL_MILLIS)
+        }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        val root = FrameLayout(this)
-        web = WebView(this)
-        root.addView(web, FrameLayout.LayoutParams(-1, -1))
-
-        splash = layoutInflater.inflate(R.layout.splash, root, false)
-        splashText = splash.findViewById(R.id.splash_text)
-        progress = splash.findViewById(R.id.splash_progress)
-        root.addView(splash)
-        setContentView(root)
-
+    private fun configureWebView(view: WebView) {
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-
-        web.settings.apply {
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+        view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -70,36 +88,65 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = userAgentString + " SamosvalAPK/${BuildConfig.VERSION_NAME}"
         }
-        web.setBackgroundColor(0xFF0F172A.toInt())
-        web.addJavascriptInterface(ShellBridge(this, web), "SamosvalShell")
+        view.setBackgroundColor(0xFF0F172A.toInt())
+        view.addJavascriptInterface(ShellBridge(this, view), "SamosvalShell")
+    }
 
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView,
-                request: WebResourceRequest
-            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+    private fun generationOf(view: WebView): Int = generations[view] ?: -1
+
+    private fun createWebView(): WebView {
+        val view = WebView(this)
+        webGeneration += 1
+        generations[view] = webGeneration
+        configureWebView(view)
+        bindWebView(view)
+        return view
+    }
+
+    private fun bindWebView(view: WebView) {
+        val generation = webGeneration
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                assetLoader.shouldInterceptRequest(request.url)
 
             override fun onPageFinished(view: WebView, url: String?) {
+                if (view !== web || generation != webGeneration) return
+                pageLoaded = true
+                // Признак жизни здесь НЕ подставляем: его даёт только сама
+                // страница. Комплект, собранный до появления heartbeat (или
+                // страница без скриптов), иначе считался бы зависшим через
+                // 30 секунд, хотя с ним всё в порядке. Пока страница ни разу не
+                // отозвалась, сторожевой таймер молчит; настоящий обрыв ловит
+                // onRenderProcessGone.
+                lastHeartbeatMillis = null
                 splash.visibility = View.GONE
+                manualRetry.visibility = View.GONE
                 handleRoute(intent)
+                scheduleWatchdog()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view !== web || generation != webGeneration) return true
+                recoverRenderer(view)
+                return true
             }
         }
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                android.util.Log.d("WebConsole", "${msg.message()} @${msg.lineNumber()}")
+                return true
+            }
 
-        web.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(
-                view: WebView,
-                callback: ValueCallback<Array<Uri>>,
-                params: FileChooserParams
-            ): Boolean {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 filePathCallback?.onReceiveValue(null)
                 filePathCallback = callback
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                val chooser = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
                 return try {
-                    startActivityForResult(Intent.createChooser(intent, "Выбрать файл"), REQ_FILE)
+                    startActivityForResult(Intent.createChooser(chooser, "Выбрать файл"), REQ_FILE)
                     true
                 } catch (e: ActivityNotFoundException) {
                     filePathCallback = null
@@ -107,36 +154,146 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
-                android.util.Log.d("WebConsole", "${msg.message()} @${msg.lineNumber()}")
-                return true
-            }
-
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                if (view !== web || generation != webGeneration) return
                 progress.progress = newProgress
                 if (newProgress > 20) splashText.text = "Открываем приложение…"
             }
         }
-
-        web.setDownloadListener { url, _, _, _, _ ->
-            // Файлы из приложения сохраняет мост SamosvalShell.saveFile.
-            // Здесь — только обычные ссылки: отдаём системному браузеру.
-            if (url.startsWith("http")) {
+        view.setDownloadListener { url, _, _, _, _ ->
+            if (view === web && generation == webGeneration && url.startsWith("http")) {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             }
         }
+    }
+
+    private fun recoverRenderer(dead: WebView) {
+        mainHandler.removeCallbacks(watchdog)
+        pageLoaded = false
+        lastHeartbeatMillis = null
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        val decision = recoveryPolicy.evaluateRendererCrash(
+            SystemClock.elapsedRealtime(), lastAutomaticRecoveryMillis
+        )
+        val parent = dead.parent as? android.view.ViewGroup
+        parent?.removeView(dead)
+        runCatching { dead.stopLoading() }
+        runCatching { dead.removeJavascriptInterface("SamosvalShell") }
+        runCatching { dead.destroy() }
+        generations[dead] = -1
+        // Никогда не оставляем web указывающим на уничтоженный экземпляр:
+        // даже экран ручного восстановления получает свой пустой WebView,
+        // иначе onResume/onPause и мост трогают мёртвый объект.
+        val replacement = createWebView()
+        web = replacement
+        root.addView(replacement, 0, FrameLayout.LayoutParams(-1, -1))
+        splash.visibility = View.VISIBLE
+        if (decision == WebViewRecoveryPolicy.Decision.SHOW_RECOVERY) {
+            showManualRecovery("Приложение остановилось. Нажмите, чтобы запустить его снова.")
+            return
+        }
+        lastAutomaticRecoveryMillis = SystemClock.elapsedRealtime()
+        splashText.text = "Восстанавливаем приложение…"
+        replacement.loadUrl(Config.BASE + Config.START_PATH)
+    }
+
+    private fun showManualRecovery(message: String) {
+        splash.visibility = View.VISIBLE
+        splashText.text = message
+        manualRetry.visibility = View.VISIBLE
+    }
+
+    private fun recoverManually() {
+        // Ручной повтор не запускает циклический таймер: watchdog снимается,
+        // состояние загрузки сбрасывается, и только потом создаётся новый экран.
+        mainHandler.removeCallbacks(watchdog)
+        pageLoaded = false
+        lastHeartbeatMillis = null
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        manualRetry.visibility = View.GONE
+        splash.visibility = View.VISIBLE
+        splashText.text = "Запускаем приложение…"
+        val previous = web
+        val parent = previous.parent as? android.view.ViewGroup
+        parent?.removeView(previous)
+        runCatching { previous.destroy() }
+        generations[previous] = -1
+        val replacement = createWebView()
+        web = replacement
+        root.addView(replacement, 0, FrameLayout.LayoutParams(-1, -1))
+        replacement.loadUrl(Config.BASE + Config.START_PATH)
+    }
+
+    private val assetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .setDomain(Config.HOST)
+            .addPathHandler("/", BundlePathHandler())
+            .build()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Отладка WebView — только в debug-сборке: нужна, чтобы проверять
+        // восстановление после падения renderer через Chrome DevTools Protocol
+        // (Page.crash). В тестовой и рабочей сборке отладка выключена.
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+
+        root = FrameLayout(this)
+        web = WebView(this)
+        webGeneration += 1
+        generations[web] = webGeneration
+        // Стартовый экземпляр обязан пройти ту же настройку, что и созданные
+        // при восстановлении: иначе у него нет JavaScript и моста SamosvalShell,
+        // страница показывает только статическую разметку, heartbeat не приходит
+        // и сторожевой таймер ложно объявляет зависание.
+        configureWebView(web)
+        root.addView(web, FrameLayout.LayoutParams(-1, -1))
+
+        splash = layoutInflater.inflate(R.layout.splash, root, false)
+        splashText = splash.findViewById(R.id.splash_text)
+        progress = splash.findViewById(R.id.splash_progress)
+        root.addView(splash)
+        manualRetry = TextView(this).apply {
+            text = "Повторить запуск"
+            visibility = View.GONE
+            setPadding(32, 20, 32, 20)
+            setOnClickListener { recoverManually() }
+        }
+        root.addView(manualRetry, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
+        setContentView(root)
+
+        bindWebView(web)
 
         // Комплект из APK распаковывается при первом запуске — это быстро,
         // но показываем заглушку, чтобы не было чёрного экрана.
         splashText.text = "Готовим приложение…"
+        val startupWebView = web
         web.post {
             BundleManager.currentBuild(this)
-            web.loadUrl(Config.BASE + Config.START_PATH)
+            if (web === startupWebView && generationOf(startupWebView) == webGeneration) {
+                startupWebView.loadUrl(Config.BASE + Config.START_PATH)
+            }
         }
 
         UpdateScheduler.schedule(this)
         requestNotificationPermission()
         maybeStartNotifications()
+    }
+
+    internal fun currentWebView(): WebView = web
+
+    internal fun onPageHeartbeat(source: WebView) {
+        if (source !== web || !pageLoaded) return
+        lastHeartbeatMillis = SystemClock.elapsedRealtime()
+    }
+
+    private fun scheduleWatchdog() {
+        mainHandler.removeCallbacks(watchdog)
+        if (activityResumed && pageLoaded) mainHandler.postDelayed(watchdog, WATCHDOG_INTERVAL_MILLIS)
     }
 
     private fun requestNotificationPermission() {
@@ -229,13 +386,24 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         web.onResume()
+        scheduleWatchdog()
         web.evaluateJavascript("window.SamosvalShell&&window.dispatchEvent(new Event('samosval-shell-resume'))", null)
     }
 
     override fun onPause() {
+        activityResumed = false
+        mainHandler.removeCallbacks(watchdog)
         web.onPause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(watchdog)
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        super.onDestroy()
     }
 
     /** Отдаёт файлы комплекта и подмешивает метку «это APK» в HTML. */
@@ -279,5 +447,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_FILE = 4711
         private const val REQ_NOTIFY = 4712
+        private const val WATCHDOG_INTERVAL_MILLIS = 10_000L
     }
 }

@@ -36,6 +36,137 @@ check('pwa.js: режим оболочки по флагу, до регистр�
   assert.ok(/function initShellMode\(\)/.test(src), 'нет initShellMode');
 });
 
+check('heartbeat существует только в APK bridge-ветке', () => {
+  const src = read('working-test/source/src/pwa.js');
+  const shellBranch = src.indexOf("if (shellMode) { initShellMode(); return; }");
+  const init = src.indexOf('function initShellMode()');
+  assert.ok(src.includes('bridge.heartbeat()'), 'APK shell mode не отправляет heartbeat через bridge');
+  assert.ok(shellBranch >= 0 && init > shellBranch, 'нет раннего выхода в APK-only ветку');
+  assert.ok(src.indexOf('bridge.heartbeat()') > init, 'heartbeat вызван вне APK-only ветки');
+  assert.ok(!/localStorage\\.clear|sessionStorage\\.clear|indexedDB\\.deleteDatabase|caches\\.delete/.test(src.slice(init)),
+    'APK shell mode очищает локальные данные');
+});
+
+check('heartbeat bridge ограничен текущим загруженным WebView; watchdog безопасен', () => {
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  assert.ok(/fun heartbeat\(\)/.test(bridge), 'нет heartbeat в ShellBridge');
+  assert.ok(/runOnUiThread/.test(bridge), 'callback bridge не переводится на UI thread');
+  assert.ok(/web === \(ctx as\? MainActivity\)\?\.currentWebView\(\)/.test(bridge)
+    && /source !== web/.test(activity), 'не проверяется identity WebView');
+  assert.ok(/pageLoaded/.test(activity), 'heartbeat/watchdog не ограничены завершённой загрузкой');
+  assert.ok(/WebViewRecoveryPolicy/.test(activity), 'watchdog обходит политику восстановления');
+  assert.ok(/onPause\(\)/.test(activity) && /removeCallbacks/.test(activity), 'таймер watchdog не отменяется при pause');
+  assert.ok(/onResume\(\)/.test(activity) && /postDelayed/.test(activity), 'watchdog не запускается при resume');
+  assert.ok(/Config\.BASE \+ Config\.START_PATH/.test(activity), 'reload использует не фиксированный адрес');
+  assert.ok(!/clearCache\(|clearHistory\(|clearFormData\(|deleteDatabase\(|clear\(\)/.test(activity), 'reload очищает данные WebView');
+  assert.ok(!/loadUrl\(url|loadUrl\(.*heartbeat/.test(activity), 'bridge/watchdog допускает произвольную навигацию');
+});
+
+check('renderer crash восстанавливает только текущий WebView, без устаревших callback-ов', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  assert.ok(/onRenderProcessGone/.test(activity), 'нет обработки падения renderer');
+  assert.ok(/view !== web/.test(activity), 'renderer crash не ограничен текущим WebView');
+  assert.ok(/filePathCallback\?\.onReceiveValue\(null\)/.test(activity), 'file chooser callback не отменяется');
+  assert.ok(/removeView\(/.test(activity) && /\.destroy\(\)/.test(activity), 'старый WebView не удаляется и не уничтожается');
+  assert.ok(/createWebView\(/.test(activity), 'нет безопасного создания нового WebView');
+  assert.ok(/generation/.test(activity), 'callback-и не защищены поколением WebView');
+  assert.ok(/WebViewRecoveryPolicy\.Decision/.test(activity), 'renderer crash не ограничен политикой восстановления');
+  assert.ok(/Повторить запуск/.test(activity), 'нет кнопки ручного восстановления');
+  assert.ok(/dead\.parent as\? android\.view\.ViewGroup/.test(activity), 'мертвый WebView не удаляется из родителя');
+  assert.ok(/filePathCallback = null/.test(activity), 'callback отменяется, но ссылка на него остаётся');
+  assert.ok(!/postDelayed\(.*recovery/i.test(activity), 'ручное восстановление запускает таймерный цикл');
+});
+
+check('ручное восстановление не оставляет web на уничтоженном WebView; onDestroy снимает watchdog', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  // Дефект: после dead.destroy() поле web оставалось указывать на мёртвый
+  // экземпляр, и onResume/onPause/mост/recoverManually трогали уничтоженный
+  // WebView — Activity падала вместо экрана ручного восстановления.
+  assert.ok(!/web\s*=\s*dead/.test(activity), 'web присваивается уничтоженному WebView');
+  const recover = activity.slice(
+    activity.indexOf('private fun recoverRenderer'),
+    activity.indexOf('private fun showManualRecovery')
+  );
+  // К моменту решения о ручном восстановлении web уже обязан указывать на
+  // свежий пустой экземпляр, а не на уничтоженный.
+  const created = recover.indexOf('createWebView()');
+  const assigned = recover.indexOf('web = replacement');
+  const branch = recover.indexOf('Decision.SHOW_RECOVERY');
+  assert.ok(created >= 0 && assigned > created, 'нет нового WebView для экрана ручного восстановления');
+  assert.ok(branch > assigned, 'ветка ручного восстановления работает до создания нового WebView');
+  const manualBranch = recover.slice(branch, recover.indexOf('lastAutomaticRecoveryMillis = SystemClock'));
+  assert.ok(!/loadUrl/.test(manualBranch), 'ветка ручного восстановления сразу загружает URL');
+  const manual = activity.slice(
+    activity.indexOf('private fun recoverManually'),
+    activity.indexOf('private val assetLoader')
+  );
+  assert.ok(/removeCallbacks\(watchdog\)/.test(manual), 'ручной повтор не снимает watchdog');
+  assert.ok(/pageLoaded = false/.test(manual) && /lastHeartbeatMillis = null/.test(manual),
+    'ручной повтор не сбрасывает состояние загрузки');
+  assert.ok(/filePathCallback\?\.onReceiveValue\(null\)/.test(manual), 'ручной повтор не отменяет file chooser callback');
+  assert.ok(/override fun onDestroy\(\)/.test(activity), 'нет onDestroy');
+  const destroy = activity.slice(activity.indexOf('override fun onDestroy()'), activity.indexOf('override fun onDestroy()') + 600);
+  assert.ok(/mainHandler\.removeCallbacks\(watchdog\)/.test(destroy), 'onDestroy не снимает watchdog');
+  assert.ok(/filePathCallback\?\.onReceiveValue\(null\)/.test(destroy), 'onDestroy не отменяет file chooser callback');
+});
+
+check('каждый экземпляр WebView получает настройку JavaScript и мост SamosvalShell', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  // Дефект, найденный на телефоне 07.12.2026: при разбиении onCreate на
+  // configureWebView/bindWebView стартовый экземпляр создавался и
+  // привязывался, но настройку не проходил. У него не было JavaScript и моста,
+  // страница рисовала только статическую разметку, heartbeat не приходил, и
+  // сторожевой таймер показывал «Приложение не отвечает» на живой программе.
+  const onCreate = activity.slice(activity.indexOf('override fun onCreate'), activity.indexOf('internal fun currentWebView'));
+  assert.ok(/configureWebView\(web\)/.test(onCreate),
+    'стартовый WebView в onCreate не проходит configureWebView');
+  // Настройка одна и та же для всех экземпляров: настройки и мост только в ней.
+  assert.strictEqual((activity.match(/addJavascriptInterface/g) || []).length, 1,
+    'мост SamosvalShell добавляется не в единственном месте настройки');
+  const configure = activity.slice(activity.indexOf('private fun configureWebView'), activity.indexOf('private fun generationOf'));
+  assert.ok(/javaScriptEnabled = true/.test(configure), 'настройка WebView не включает JavaScript');
+  assert.ok(/addJavascriptInterface\(ShellBridge/.test(configure), 'настройка WebView не добавляет мост');
+  // Ни одно создание WebView не должно обходить настройку.
+  for (const match of activity.matchAll(/WebView\(this\)/g)) {
+    const after = activity.slice(match.index, match.index + 700);
+    assert.ok(/configureWebView\(|createWebView\(\)/.test(after),
+      'найден WebView, созданный в обход configureWebView');
+  }
+});
+
+check('страница не получает ложный признак жизни при загрузке', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  // Дефект, найденный на телефоне 07.12.2026: onPageFinished сам ставил
+  // отметку heartbeat. Комплект, собранный до появления heartbeat (и любая
+  // страница без скриптов), через 30 секунд объявлялся зависшим — на живом
+  // приложении появлялся экран «Приложение не отвечает».
+  const finished = activity.slice(activity.indexOf('override fun onPageFinished'),
+    activity.indexOf('override fun onRenderProcessGone'));
+  assert.ok(!/lastHeartbeatMillis\s*=\s*SystemClock\.elapsedRealtime\(\)/.test(finished),
+    'onPageFinished подставляет признак жизни вместо страницы');
+  assert.ok(/lastHeartbeatMillis\s*=\s*null/.test(finished),
+    'onPageFinished не сбрасывает прошлый признак жизни');
+  // Отметку ставит только обработчик heartbeat от самой страницы.
+  const onHeartbeat = activity.slice(activity.indexOf('internal fun onPageHeartbeat'),
+    activity.indexOf('private fun scheduleWatchdog'));
+  assert.ok(/lastHeartbeatMillis\s*=\s*SystemClock\.elapsedRealtime\(\)/.test(onHeartbeat),
+    'обработчик heartbeat не обновляет признак жизни');
+});
+
+check('отладка WebView включается только в debug-сборке', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  // Отладка нужна, чтобы ронять renderer через Chrome DevTools Protocol и
+  // проверять настоящее восстановление. В тестовой и рабочей сборке она
+  // обязана быть выключена: открытый порт отладки — доступ к данным приложения.
+  const call = activity.indexOf('WebView.setWebContentsDebuggingEnabled(true)');
+  assert.ok(call >= 0, 'нет включения отладки WebView для debug-сборки');
+  const guard = activity.lastIndexOf('if (BuildConfig.DEBUG)', call);
+  assert.ok(guard >= 0 && call - guard < 120, 'отладка WebView включается без проверки BuildConfig.DEBUG');
+  assert.strictEqual((activity.match(/setWebContentsDebuggingEnabled/g) || []).length, 1,
+    'отладка WebView включается в нескольких местах');
+});
+
 check('pwa.js канала собирается из source (ручная копия не разъезжается)', () => {
   const source = read('working-test/source/src/pwa.js');
   const built = read('working-test/src/pwa.js');
