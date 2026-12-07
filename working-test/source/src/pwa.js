@@ -400,6 +400,11 @@
   // скачивает и переключает оболочка. Здесь только состояние и кнопки.
   function initShellMode() {
     const bridge = window.SamosvalShell;
+    // Сигнал только для установленной APK-оболочки; сайт без этого bridge не затронут.
+    const heartbeatTimer = setInterval(() => {
+      try { if (typeof bridge?.heartbeat === 'function') bridge.heartbeat(); } catch (_) {}
+    }, 5000);
+    window.addEventListener('pagehide', () => clearInterval(heartbeatTimer), {once: true});
     const group = document.createElement('div');
     group.id = 'test-pwa-settings';
     group.className = 'form-group';

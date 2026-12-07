@@ -79,7 +79,7 @@
   // объект, будить незачем; общие настройки (`_catalog`, `_defaults`) важны всем.
   function nasFeedTabelRelevant(objectIds){
     if(!Array.isArray(objectIds)||!objectIds.length)return true;
-    let current='';try{current=nasTabelHost().session().objectId||'';}catch(_){}
+    let current='';try{current=globalThis.__tabelV2Instance?.objectId?.()||'';}catch(_){}
     return objectIds.some(id=>!id||id.startsWith('_')||id===current);
   }
   async function nasFeedTabel(objectIds){

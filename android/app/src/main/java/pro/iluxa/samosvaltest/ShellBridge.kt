@@ -81,6 +81,16 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
         }
     }
 
+    /** Heartbeat страницы; обработчик обязательно сверяет актуальный экземпляр WebView на UI-потоке. */
+    @JavascriptInterface
+    fun heartbeat() {
+        (ctx as? Activity)?.runOnUiThread {
+            if (web === (ctx as? MainActivity)?.currentWebView()) {
+                (ctx as? MainActivity)?.onPageHeartbeat(web)
+            }
+        }
+    }
+
     /** Сведения об оболочке и комплекте — для экрана настроек. */
     @JavascriptInterface
     fun info(): String {
