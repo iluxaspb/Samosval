@@ -140,6 +140,25 @@ def test_publish_decision(root):
           pub.decide_apk(None, newer, base) == {
               "code": 1264, "url": base + "/apk/samosval-test-1264.apk", "sha256": "bb"})
 
+    # Выпуск 1.17.101: в dist/apk оказался сам .apk без apk-info.json. Скрипт
+    # молча решил, что нового APK нет, и опубликовал только содержимое, хотя
+    # отчитался «выпуск готов». Такое дерево — незаконченный комплект.
+    dist = root / "dist" / "apk"
+    dist.mkdir(parents=True, exist_ok=True)
+    (dist / "samosval-test-1273.apk").write_bytes(b"apk")
+    pub.DIST_APK = dist
+    try:
+        pub.apk_info()
+    except SystemExit as exc:
+        check("APK без описания останавливает публикацию",
+              "apk-info.json" in str(exc) and "samosval-test-1273.apk" in str(exc))
+    else:
+        check("APK без описания останавливает публикацию", False)
+
+    # Намеренный отказ от APK выражается флагом --no-apk: без файлов apk_info молчит.
+    (dist / "samosval-test-1273.apk").unlink()
+    check("пустой dist/apk не мешает публикации содержимого", pub.apk_info() is None)
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:

@@ -90,6 +90,18 @@ def write_gzip(path: Path) -> None:
 def apk_info():
     path = DIST_APK / "apk-info.json"
     if not path.is_file():
+        # Сборка без описания APK — незаконченный комплект, а не «APK не нужен».
+        # Выпуск 1.17.101 (07.12.2026): в дерево выпуска скопировали сам .apk, но
+        # не apk-info.json. Скрипт молча решил, что нового APK нет, опубликовал
+        # содержимое и отчитался «выпуск готов», а телефон так и остался на
+        # прежней оболочке. Намеренный отказ от APK выражается флагом --no-apk,
+        # поэтому лежащий в dist/apk APK без описания — всегда ошибка.
+        stray = sorted(p.name for p in DIST_APK.glob("*.apk")) if DIST_APK.is_dir() else []
+        if stray:
+            raise SystemExit(
+                "в dist/apk лежит APK без apk-info.json: " + ", ".join(stray) +
+                ". Комплект сборки неполный: новый APK не был бы опубликован. "
+                "Пересоберите APK (tools/build-apk.sh) или используйте --no-apk.")
         return None
     info = json.loads(path.read_text())
     apk = DIST_APK / info["file"]
