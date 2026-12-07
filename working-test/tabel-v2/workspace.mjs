@@ -401,6 +401,7 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
   s.status = () => {
     const target = root.querySelector("[data-status]");
     if (!target) return;
+    if (s.store.lastNetworkSuccessAt && Date.now() - s.store.lastNetworkSuccessAt > 30000) s.store.lastNetworkSuccessAt = 0;
     const jobs = s.store.state.jobs;
     const provider = providerLabel(session.provider);
     const queued = jobs.filter((j) => j.status === "queued").length;
@@ -412,7 +413,8 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
     // подключён) — это штатная работа табеля, о нём не сообщаем.
     if (s.remote) {
       if (problem) notes.push("Ошибка " + (s.store.uploadError ? "отправки" : "синхронизации") + " · " + provider + ": " + problem);
-      if (!navigator.onLine) notes.push("Нет сети — данные сохраняются на устройстве");
+      const recentNetworkSuccess = Date.now() - (s.store.lastNetworkSuccessAt || 0) < 30000;
+      if (navigator.onLine === false && !recentNetworkSuccess) notes.push("Нет сети — данные сохраняются на устройстве");
       if (conflicts) notes.push("Конфликтов: " + conflicts);
       if (queued) notes.push("Ждёт отправки: " + queued);
     }
@@ -478,6 +480,19 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
     await refreshIncoming();
   }
   if (s.remote) void synchronize();
+  const connectivityChanged = () => {
+    if (s.store.closed || !s.remote) return;
+    s.status();
+    void s.store.flush();
+    // Probe real transport periodically; a false navigator.onLine is only a hint.
+    void s.store.pull('_catalog/config').then(() => {
+      s.store.lastNetworkSuccessAt = Date.now();
+      s.status();
+      void s.store.flush();
+    }, () => s.status());
+  };
+  globalThis.addEventListener('online', connectivityChanged);
+  const connectivityTimer = setInterval(connectivityChanged, 30000);
   async function refreshIncoming() {
     if (!s.incoming || s.root.hidden) return;
     const active = document.activeElement;
@@ -708,6 +723,8 @@ export async function mount(ctx, container, { remoteEnabled = false } = {}) {
       s.foreignWriteConsents.clear();
       globalThis.removeEventListener('line-equipment-change', updateEquipmentCounts);
       globalThis.removeEventListener('samosval-objects-changed', refreshRenamedObject);
+      globalThis.removeEventListener('online', connectivityChanged);
+      clearInterval(connectivityTimer);
       clearTimeout(s.renameTimer);
       s.unwatch?.();
       observer.disconnect();

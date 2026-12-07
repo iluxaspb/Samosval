@@ -25,30 +25,57 @@ export function createTabelRemote({baseUrl,getIdToken,fetchImpl=globalThis.fetch
   const watchers=new Set();
   async function request(query,job) {
     guard(job);
+    const startedAt=Date.now();
+    let httpStatus=0,logCode='';
+    const method=job===undefined?'GET':'POST';
+    let logged=false;
+    const logRequest=info=>{if(logged)return;logged=true;try{globalThis.__wtLogRequest?.(info);}catch{}};
     const body=job===undefined?undefined:JSON.stringify({id:job.id,key:job.key,data:job.data,before:{revision:job.before.revision,data:job.before.data},label:job.label});
     const url=endpoint+(query?'?'+new URLSearchParams(query):'');
     for (let attempt=0;attempt<2;attempt++) {
-      const token=await getIdToken(attempt===1);
-      if (!token) throw Object.assign(Error('Требуется вход'),{code:'unauthenticated'});
+      let token;
+      try {token=await getIdToken(attempt===1);} catch(error) {
+        logCode=typeof error?.code==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(error.code)?error.code:'credentials-unavailable';
+        logRequest({method,path:'/api/v1/tabel/records',status:0,ms:Date.now()-startedAt,code:logCode});
+        throw error;
+      }
+      if (!token) {
+        logCode='unauthenticated';
+        logRequest({method,path:'/api/v1/tabel/records',status:0,ms:Date.now()-startedAt,code:logCode});
+        throw Object.assign(Error('Требуется вход'),{code:'unauthenticated'});
+      }
       guard(job);
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
       try {
-        const response=await fetchImpl(url,{method:body===undefined?'GET':'POST',body,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json','X-Samosval-Epoch':String(datasetEpoch)})},signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+        let response;
+        try {response=await fetchImpl(url,{method,body,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json','X-Samosval-Epoch':String(datasetEpoch)})},signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});} catch(error) {
+          logCode='api-unreachable';
+          logRequest({method,path:'/api/v1/tabel/records',status:0,ms:Date.now()-startedAt,code:logCode});
+          throw error;
+        }
+        httpStatus=response.status||0;
         const epoch=response.headers?.get?.('X-Samosval-Epoch');if(epoch!=null&&Number(epoch)!==datasetEpoch)throw Object.assign(Error('Данные восстановлены: перезагрузите программу'),{code:'dataset-restored-reload',status:409});
-        if (response.status===401 && attempt===0)continue;
+        if (response.status===401 && attempt===0) {logCode='unauthorized';continue;}
         if(!response.ok){
           // Тело отказа несёт короткий код сервера (tabel-not-ready и т.п.):
           // без него причина отказа неотличима от сетевой ошибки, и закрытие
           // смены упирается в непонятное «Ubuntu HTTP 409».
           const failure=await response.json().catch(()=>null);
           const code=typeof failure?.error==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(failure.error)?failure.error:'api-http-'+response.status;
+          logCode=code;
           throw Object.assign(Error(tabelErrorText(code,response.status)),{code,status:response.status});
         }
         const value=await response.json();
         guard(job);
         if(!value || typeof value!=='object' || Array.isArray(value))throw Error('Некорректный ответ сервера табеля');
         return value;
-      } finally {clearTimeout(timer);}
+      } catch(error) {
+        if (!logCode) logCode=typeof error?.code==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(error.code)?error.code:(httpStatus?'invalid-api-response':'api-unreachable');
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        logRequest({method,path:'/api/v1/tabel/records',status:httpStatus,ms:Date.now()-startedAt,...(logCode?{code:logCode}:{})});
+      }
     }
   }
   function validRecord(row) {return row && Number.isSafeInteger(row.revision) && row.revision>=0 && (row.data===null || row.data && typeof row.data==='object' && !Array.isArray(row.data));}

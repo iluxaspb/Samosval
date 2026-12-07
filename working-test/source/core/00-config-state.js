@@ -139,8 +139,8 @@ const firebaseConfig = {
   console.error = function(...args) { _addConsoleEntry('error', args, 'error'); _origConsoleError.apply(console, args); };
   console.info = function(...args) { _addConsoleEntry('info', args, 'app'); _origConsoleInfo.apply(console, args); };
 
-  // Запросы к серверу: session-client.mjs зовёт это после каждого ответа или
-  // ошибки. Только метод, путь без query, код и время — ни тел, ни токенов.
+  // Запросы к серверу: клиенты зовут это после каждого ответа или ошибки.
+  // Только метод, путь без query, код и время — ни тел, ни токенов.
   function __wtLogRequest(info) {
     try {
       if (!info || typeof info !== 'object') return;

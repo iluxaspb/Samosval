@@ -222,9 +222,41 @@ test('очистка консоли стирает и сохранённый ж�
   assert.equal(app.storage.has('wt_console_v1'), false);
 });
 
+// Жалоба №97 (07.12.2026): в присланном журнале нельзя показывать параметры
+// запроса — там бывают ключи табеля и идентификаторы объектов.
+test('журнал запроса обрезает параметры адреса и не пишет данные', () => {
+  const app = createApp();
+  app.run('__wtLogRequest({method:"POST",path:"/api/v1/tabel/records?key=secret&objectId=private",status:503,ms:12,code:"api-http-503"})');
+  const entry = app.logs().find(item => item.src === 'net');
+  assert.ok(entry, 'запрос попал в журнал');
+  assert.match(entry.text, /POST \/api\/v1\/tabel\/records → 503 · 12 мс/);
+  assert.doesNotMatch(entry.text, /secret|private/);
+});
+
 // Слой запросов к серверу (synology/session-client.mjs) обязан отдавать в
 // журнал метод, путь, код ответа и время — иначе по присланному логу нельзя
 // понять, что именно ответил сервер.
+test('табельный HTTP-клиент пишет безопасные метаданные в консоль админки', async () => {
+  const { createTabelRemote } = await import('../../synology/tabel-remote.mjs');
+  const calls=[];
+  const previous=globalThis.__wtLogRequest;
+  globalThis.__wtLogRequest=info=>calls.push(info);
+  try {
+    const remote=createTabelRemote({baseUrl:'https://samosval-test.iluxa.pro',getIdToken:async()=> 'private-token',fetchImpl:async(url,options)=>({
+      ok:true,status:200,headers:{get:()=>null},json:async()=>({record:{revision:2,data:null}})
+    })});
+    await remote.read('_catalog/config');
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].method,'GET');
+    assert.equal(calls[0].path,'/api/v1/tabel/records');
+    assert.equal(calls[0].status,200);
+    assert.equal(typeof calls[0].ms,'number');
+    assert.doesNotMatch(JSON.stringify(calls),/private-token|catalog|Authorization/);
+  } finally {
+    if(previous===undefined)delete globalThis.__wtLogRequest;else globalThis.__wtLogRequest=previous;
+  }
+});
+
 test('session-client пишет каждый запрос в журнал: метод, путь, код, время', async () => {
   const { createNasClient } = await import('../../synology/session-client.mjs');
   const calls = [];

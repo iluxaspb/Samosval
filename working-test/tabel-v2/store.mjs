@@ -16,6 +16,7 @@ export class Store {
     this.chain = Promise.resolve();
     this.error = "";
     this.uploadError = "";
+    this.lastNetworkSuccessAt = 0;
     this.closed = false;
   }
   async open() {
@@ -256,8 +257,7 @@ export class Store {
     if (
       this.busy ||
       this.closed ||
-      !this.remote ||
-      globalThis.navigator?.onLine === false
+      !this.remote
     )
       return;
     this.busy = true;
@@ -273,7 +273,7 @@ export class Store {
         this.state.jobs.filter(j => j.status === "queued").map(j => j.id)
       );
       for (const id of ids) {
-        if (this.closed || globalThis.navigator?.onLine === false) break;
+        if (this.closed) break;
         const job = await this.serialize(async () => {
           const candidate = this.state.jobs.find(j => j.id === id);
           if (!candidate || candidate.status !== "queued" ||
@@ -366,8 +366,11 @@ export class Store {
             await this.persist();
           });
           this.error = "";
+          this.lastNetworkSuccessAt = Date.now();
+          this.emit();
         } catch (e) {
-          failure = pending.key + ": " + (e.code ? e.code + " · " : "") + e.message;
+          const safeCode=typeof e?.code==='string'&&/^[a-z][a-z0-9-]{1,40}$/.test(e.code)?e.code:'request-failed';
+          failure = pending.key + ": " + safeCode;
           this.uploadError = failure;
           this.error = failure;
           blocked.add(pending.key);

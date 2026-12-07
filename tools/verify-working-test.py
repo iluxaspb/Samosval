@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.99'
+REQUIRED_VERSION = '1.17.100'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -744,7 +744,7 @@ ALLOWED_NEW_FILES = {
     'server/src/archive-store.mjs',
     'server/tests/archive-consumers-latest.test.mjs',
     'tests/global/archive-trash-browser.py',
-    # 1.17.99 (жалоба №97, 07.12.2026): «Работа локально» не должна залипать,
+    # 1.17.100 (жалоба №97, 07.12.2026): «Работа локально» не должна залипать,
     # когда WebView ошибочно сообщает «нет сети», а сервер отвечает. Браузерная
     # проверка собранной страницы и её подключение к обязательному приёму CI.
     'tests/global/link-self-heal-browser.py',

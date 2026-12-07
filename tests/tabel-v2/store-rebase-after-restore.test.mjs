@@ -51,6 +51,43 @@ test("отставший сервер: материал переносится �
   assert.equal(store.state.records[KEY].revision, 1, "запись показывает подтверждённую сервером ревизию");
 });
 
+test("ложный navigator.onLine не блокирует отправку и сохраняет job до серверного подтверждения", async () => {
+  const prior = globalThis.navigator;
+  Object.defineProperty(globalThis, 'navigator', { configurable:true, value:{onLine:false} });
+  try {
+    let calls=0;
+    const store=makeStore(async incoming=>{
+      calls++;
+      return {recordId:"site-a~day~2026-12-01~night",key:incoming.key,revision:8,data:incoming.data,operationId:incoming.id};
+    },[job()]);
+    await store.flush();
+    assert.equal(calls,1,"проверяем реальную отправку, несмотря на флаг браузера");
+    assert.equal(store.state.jobs.length,0,"очередь снимается только после подтверждения");
+    assert.equal(store.state.records[KEY].revision,8);
+  } finally {
+    if(prior===undefined)delete globalThis.navigator;
+    else Object.defineProperty(globalThis,'navigator',{configurable:true,value:prior});
+  }
+});
+
+test("при реальной сетевой ошибке job остаётся queued и можно повторить приём", async () => {
+  const prior=globalThis.navigator;
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{onLine:false}});
+  try {
+    let calls=0;
+    const store=makeStore(async()=>{calls++;throw Error('network temporarily unavailable');},[job()]);
+    const error=console.error;console.error=()=>{};
+    try { await store.flush(); } finally { console.error=error; }
+    assert.equal(calls,1,"проверка доходит до реального сетевого запроса");
+    assert.equal(store.state.jobs.length,1,"неподтверждённая запись остаётся сохранённой");
+    assert.equal(store.state.jobs[0].status,'queued');
+    assert.equal(store.uploadError,KEY+": request-failed");
+  } finally {
+    if(prior===undefined)delete globalThis.navigator;
+    else Object.defineProperty(globalThis,'navigator',{configurable:true,value:prior});
+  }
+});
+
 test("настоящий конфликт содержимого остаётся видимым и не переписывает сервер молча", async () => {
   const calls = [];
   const commit = async (incoming) => {
