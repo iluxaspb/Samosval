@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {mkdtemp,readdir,rm} from 'node:fs/promises';
+import {mkdtemp,readdir,rm,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,dirname,basename} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -55,5 +55,25 @@ test('chat-files: запись, дедупликация, чтение и уда
   if(previous===undefined)delete process.env.CHAT_FILES_DIR;
   else process.env.CHAT_FILES_DIR=previous;
   await rm(root,{recursive:true,force:true});
+ }
+});
+
+// Жалоба №98 (07.12.2026): том Docker смонтирован root:root, процесс node
+// (uid 1000) не может создать .tmp и получал EACCES, а человек — безликий
+// server-error. Теперь это код chat-files-unavailable и 503, временный
+// каталог не создаётся.
+test('chat-files: каталог недоступен на запись — chat-files-unavailable и 503',async t=>{
+ if(typeof process.getuid==='function'&&process.getuid()===0)return t.skip('root обходит права каталога');
+ const parent=await mkdtemp(join(tmpdir(),'samosval-chat-ro-')),root=join(parent,'files'),previous=process.env.CHAT_FILES_DIR;
+ process.env.CHAT_FILES_DIR=root;
+ try{
+  await chmod(parent,0o555);
+  await assert.rejects(()=>writeChatFile(Readable.from([Buffer.alloc(4)]),{bytes:4}),error=>error.code==='chat-files-unavailable'&&error.status===503);
+  assert.deepEqual(await readdir(parent),[],'ни .tmp, ни файлов не появилось');
+ }finally{
+  await chmod(parent,0o755).catch(()=>{});
+  if(previous===undefined)delete process.env.CHAT_FILES_DIR;
+  else process.env.CHAT_FILES_DIR=previous;
+  await rm(parent,{recursive:true,force:true});
  }
 });

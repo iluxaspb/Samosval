@@ -642,6 +642,9 @@
     if (code === 'invalid-chat-text') return 'Слишком длинное сообщение';
     if (code === 'invalid-chat-attachments') return 'Слишком много вложений';
     if (code === 'invalid-chat-empty') return 'Пустое сообщение';
+    // Жалоба №98: сервер не смог записать файл (права тома Docker). Без этой
+    // строки человек видел безликое «server-error» и не знал, что делать.
+    if (code === 'chat-files-unavailable') return 'Хранилище файлов недоступно — сообщите администратору';
     return 'Сообщение не отправлено: ' + (error && error.message ? error.message : 'ошибка');
   }
 

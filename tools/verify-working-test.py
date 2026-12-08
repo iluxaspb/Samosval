@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.101'
+REQUIRED_VERSION = '1.17.102'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -757,6 +757,21 @@ ALLOWED_NEW_FILES = {
     # renderer через Chrome DevTools Protocol).
     'android/app/src/main/java/pro/iluxa/samosvaltest/WebViewRecoveryPolicy.kt',
     'android/app/src/test/java/pro/iluxa/samosvaltest/WebViewRecoveryPolicyTest.kt',
+    # 1.17.102 (жалобы №97 и №98, 08.12.2026): редкий 502 на heartbeat —
+    # таймауты сервера согласованы с keepalive Caddy; загрузка файла в чат при
+    # недоступном каталоге отвечает 503 chat-files-unavailable и понятной
+    # фразой, а образ сам назначает владельца тома файлов.
+    'server/src/http-timeouts.mjs',
+    'server/tests/http-timeouts.test.mjs',
+    'server/src/chat-files.mjs',
+    'server/src/index.mjs',
+    'server/tests/chat-files.test.mjs',
+    'server/tests/chat-http.test.mjs',
+    'server/tests/db-test-manifest.mjs',
+    'server/tests/db-test-discovery.test.mjs',
+    'server/Dockerfile',
+    'docs/opyt-oshibok.md',
+    'tools/verify-working-test.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.

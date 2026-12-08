@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';import http from 'node:http';import {once} from 'node:events';
-import {createHash} from 'node:crypto';import {mkdtemp,readdir,rm} from 'node:fs/promises';
+import {createHash} from 'node:crypto';import {mkdtemp,readdir,rm,chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath} from 'node:url';
 import pg from 'pg';import {signSession} from '../src/auth-local.mjs';
 import {CHAT_MAX_FILE_BYTES} from '../src/chat-rules.mjs';
@@ -165,6 +165,23 @@ test('chat HTTP: права, загрузка и отдача файла, соо
   assert.deepEqual(await removed.json(),{outcome:'confirmed',deleted:true});
   assert.equal((await api('master','GET','/api/v1/chat/files/'+attachmentId)).status,404);
   assert.equal((await api('master','GET','/api/v1/chat')).status,200);
+
+  // 9. Хранилище недоступно на запись (жалоба №98: том Docker смонтирован
+  // root:root). Человек должен получить 503 с понятным кодом, а не безликий
+  // server-error, и файл не должен остаться на диске.
+  if(typeof process.getuid!=='function'||process.getuid()!==0){
+   const tmpDir=join(filesRoot,'.tmp');
+   const beforeDenied=await filesSnapshot(filesRoot);
+   await chmod(tmpDir,0o555);
+   try{
+    const storage=await upload('master',{'X-Chat-File-Id':'att_http_no_store','X-Chat-File-Name':'no-store.bin','X-Chat-File-Mime':'application/octet-stream','X-Chat-File-Bytes':'5'},[Buffer.from('данные')]);
+    assert.equal(storage.status,503,storage.text);
+    assert.deepEqual(JSON.parse(storage.text),{error:'chat-files-unavailable'});
+    assert.deepEqual(await filesSnapshot(filesRoot),beforeDenied,'недоступное хранилище не оставляет файл');
+   }finally{
+    await chmod(tmpDir,0o755);
+   }
+  }
  }finally{
   if(child){child.kill();await once(child,'exit');}
   await pool.query('DELETE FROM chat_messages WHERE workspace_id=$1 AND message_id=ANY($2::text[])',['main_workspace',[messageId,'msg_http_2','msg_http_denied']]);

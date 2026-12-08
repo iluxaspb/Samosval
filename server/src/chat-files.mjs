@@ -13,6 +13,16 @@ export function chatFilesRoot(){
   return process.env.CHAT_FILES_DIR||'/data/chat-files';
 }
 
+// Права на каталог задаёт том Docker, а не код: если том смонтирован root:root,
+// процесс node (uid 1000) не может создать .tmp. 07.12.2026 это дало EACCES и
+// безликий server-error (жалоба №98). Явный код и 503 говорят человеку
+// «хранилище недоступно», а журнал — что чинить права тома.
+const STORAGE_ERRORS=new Set(['EACCES','EPERM','EROFS','ENOSPC']);
+function storageFailure(error){
+  if(error&&STORAGE_ERRORS.has(error.code))return fail('chat-files-unavailable',503);
+  return error;
+}
+
 // Временный файл пишется в <root>/.tmp: пока загрузка не завершена и sha256 не
 // посчитан, в каталоге файлов ничего не появляется. Обрыв соединения оставляет
 // только временный файл, и его убирает finally.
@@ -20,10 +30,10 @@ export async function writeChatFile(stream,{bytes}={}){
   if(!Number.isSafeInteger(bytes)||bytes<0)throw fail('invalid-chat-file');
   if(bytes>CHAT_MAX_FILE_BYTES)throw fail('invalid-chat-file',413);
   const root=chatFilesRoot(),tmpDir=join(root,'.tmp'),tmp=join(tmpDir,randomUUID());
-  await mkdir(tmpDir,{recursive:true});
   const hash=createHash('sha256');
   let size=0;
   try{
+    await mkdir(tmpDir,{recursive:true});
     const out=createWriteStream(tmp);
     try{
       for await(const chunk of stream){
@@ -44,7 +54,7 @@ export async function writeChatFile(stream,{bytes}={}){
     if(await exists(path))await rm(tmp,{force:true});
     else await rename(tmp,path);
     return {sha256,size,path};
-  }catch(error){await rm(tmp,{force:true}).catch(()=>{});throw error;}
+  }catch(error){await rm(tmp,{force:true}).catch(()=>{});throw storageFailure(error);}
 }
 
 export async function openChatFile(sha256){

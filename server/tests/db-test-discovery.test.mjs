@@ -91,7 +91,9 @@ test('discovered_equals_manifest_including_existing_replica_root', async () => {
   // db root (одна активная заявка, пауза, права, отмена — миграция 056).
   // 149 = 148 + the release rollback unit root (заявка на откат тестовой
   // версии: правила тела, вид ответа; миграция 059).
-  assert.equal(discovery.roots.length, 149);
+  // 150 = 149 + the HTTP keep-alive timeout unit root (жалоба №97: таймауты
+  // сервера согласованы с Caddy, иначе прокси отдаёт 502 на POST).
+  assert.equal(discovery.roots.length, 150);
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-rules.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-store.test.mjs'));
   assert.ok(discovery.roots.some(item => item.file === 'tests/chat-files.test.mjs'));

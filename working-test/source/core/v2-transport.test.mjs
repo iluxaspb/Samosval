@@ -252,6 +252,23 @@ test('таймаут повторяется ровно один раз с тем
   assert.deepEqual(calls[0].body, calls[1].body, 'повтор идёт с тем же телом и тем же operationId');
 });
 
+test('502 от прокси повторяется ровно один раз, и heartbeat не теряется', async () => {
+  // Жалоба №97: Caddy отдал 502 на POST /api/v2/presence/heartbeat, потому что
+  // переиспользовал соединение, которое сервер уже закрыл. GET прокси повторяет
+  // сам, POST — нет, поэтому повтор делает транспорт. Без этой проверки повтор
+  // однажды уберут и отметка «я онлайн» начнёт пропадать.
+  const { transport, calls } = harness((call, index) => {
+    if (index === 1) throw nasError('api-http-502', { status: 502, retryable: true });
+    return { ok: true };
+  });
+  const result = await transport.presenceHeartbeat();
+  assert.equal(result.ok, true);
+  assert.equal(result.retried, true);
+  assert.equal(calls.length, 2, 'ровно один повтор');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].path, '/api/v2/presence/heartbeat');
+});
+
 test('доменный конфликт не повторяется и сохраняет стабильный код', async () => {
   const { transport, calls } = harness(() => {
     throw nasError('api-http-409', { status: 409, retryable: false, serverCode: 'shift-changed', serverDetails: { expectedRevision: 3, currentRevision: 5 } });

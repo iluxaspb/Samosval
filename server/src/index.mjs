@@ -1,5 +1,6 @@
 import {truckPhones} from './truck-phone.mjs';
 import http from 'node:http';
+import {configureHttpServer} from './http-timeouts.mjs';
 import {readServerControl,submitServerCommand,observeServerRequest} from './server-control.mjs';
 import {sendJson as send} from './json-response.mjs';
 import {dataVersion,sharedValue,sendVersioned} from './snapshot-cache.mjs';
@@ -621,8 +622,10 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
       return send(res,200,file);
     }catch(e){
       if(['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET','ERR_STREAM_DESTROYED'].includes(e?.code))return send(res,400,{error:'incomplete-upload'});
-      const status=[400,403,404,409,413,429].includes(e.status)?e.status:500;
-      if(status===500){console.error('[chat-api] upload failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}
+      // 503 — хранилище файлов недоступно на запись (жалоба №98). Человек
+      // должен увидеть «сообщите администратору», а не безликий server-error.
+      const status=[400,403,404,409,413,429,503].includes(e.status)?e.status:500;
+      if(status>=500){console.error('[chat-api] upload failed',e?.code||e?.name||'unknown');void serverError(pool,'chat-api',e,{route:path});}
       return send(res,status,{error:status===500?'server-error':e.code||e.message});
     }
   }
@@ -864,6 +867,7 @@ const server=http.createServer((req,res)=>datasetRequest(pool,req,res,async()=>{
   }
   return send(res,404,{error:'not-found'});
 }));
+configureHttpServer(server);
 const port=Number(process.env.PORT||8080);
 server.listen(port,'0.0.0.0',()=>console.info(`Samosval TEST API listening on ${port}`));
 let notificationBusy=false;const notificationTimer=setInterval(async()=>{if(notificationBusy)return;notificationBusy=true;try{await deliverNotification(pool);}catch(e){console.error('[notification-worker] failed',e?.code||e?.name||'unknown');}finally{notificationBusy=false;}},2000);
