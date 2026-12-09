@@ -117,12 +117,27 @@
   // теряются. Повторная проверка в rAF закрывает случай, когда удержание
   // началось уже после того, как 50-мс таймер был запущен.
   let renderLineDeferredByHold = false;
+  // Жалоба №101 (10.12.2026): «работают два оператора — полоса «последнее
+  // действие» обновляется, а карточки самосвалов нет». У полосы свой путь
+  // чтения (refreshNasAuxiliary), а карточки обновляет только это расписание.
+  // Замок `renderLinePending` снимался ПОСЛЕ успешного renderLine(): любая
+  // ошибка внутри перерисовки (карточки собираются innerHTML, затем идёт
+  // анимация) оставляла его поднятым навсегда, и дальше каждое чужое действие
+  // молча отбрасывалось первой же строкой. Своё действие при этом дорисовывалось
+  // другим путём (acceptLineResult → refreshLineViews → renderLine напрямую),
+  // поэтому «у меня видно, у второго оператора нет». Теперь замок снимается в
+  // finally, а ошибка пишется в журнал один раз — следующее событие снова
+  // доходит до карточек.
+  let renderLineErrorLogged = false;
   function scheduleRenderLine() {
     if (typeof window.__lineHoldActive === 'function' && window.__lineHoldActive()) { renderLineDeferredByHold = true; return; }
     if (renderLinePending) return; renderLinePending = true;
     setTimeout(() => { requestAnimationFrame(() => {
       if (typeof window.__lineHoldActive === 'function' && window.__lineHoldActive()) { renderLineDeferredByHold = true; renderLinePending = false; return; }
-      renderLine(); renderLinePending = false;
+      try { renderLine(); renderLineErrorLogged = false; }
+      catch (error) {
+        if (!renderLineErrorLogged) { renderLineErrorLogged = true; console.error('[line] перерисовка карточек не удалась:', error); }
+      } finally { renderLinePending = false; }
     }); }, 50);
   }
   window.__lineFlushDeferred = function() {
