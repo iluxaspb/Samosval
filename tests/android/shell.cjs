@@ -372,6 +372,20 @@ check('публикация APK отдаёт полный адрес файла'
     'в version.json уходит относительный адрес APK: ' + url);
 });
 
+check('оболочка просит право на вибрацию: иначе WebView глотает navigator.vibrate()', () => {
+  // Жалоба №99 (09.12.2026): на «Линии» при удержании кнопок пропала длинная
+  // вибрация. Код удержания (core/17-trip-actions.js) вибрирует через
+  // navigator.vibrate, но Android WebView без android.permission.VIBRATE
+  // возвращает true и молчит. В Chrome (PWA) право есть — потому там работало.
+  const main = read('android/app/src/main/AndroidManifest.xml');
+  assert.ok(/<uses-permission\s+android:name="android\.permission\.VIBRATE"\s*\/>/.test(main),
+    'в основном манифесте нет android.permission.VIBRATE: вибрация в APK не работает');
+  // Сборка Play не должна вырезать это право: вибрация — не самообновление.
+  const play = read('android/app/src/play/AndroidManifest.xml');
+  assert.ok(!/android\.permission\.VIBRATE[\s\S]{0,120}tools:node="remove"/.test(play),
+    'сборка Play вырезает право на вибрацию');
+});
+
 check('сборка для Google Play: без самообновления и без права ставить APK', () => {
   const gradle = read('android/app/build.gradle.kts');
   const playManifest = read('android/app/src/play/AndroidManifest.xml');

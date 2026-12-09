@@ -46,6 +46,11 @@
 
   // === УДЕРЖАНИЕ ===
   let holdTimer = null, vibInt = null;
+  // Длинная вибрация удержания (жалоба №99, 09.12.2026): серия импульсов, пока
+  // кнопка нажата. Длительность импульса настраивается в шестерёнке в разделе
+  // «Вибрация» ползунком «Удержание кнопок» (settings.holdVib, 0 — выключено).
+  function holdVibMs() { const ms = Number(settings.holdVib); return Number.isFinite(ms) && ms > 0 ? Math.min(80, ms) : 0; }
+  function vibHoldPulse() { if (settings.hapticHold === false) return; const ms = holdVibMs(); if (ms > 0) vibrate(ms); }
   document.addEventListener('touchstart', e=>{ if(e.touches?.length) { touchStartY = e.touches[0].clientY; touchStartX = e.touches[0].clientX; isScrolling = false; } }, {passive:true});
   document.addEventListener('touchmove', e=>{ if(e.touches?.length) { if(Math.abs(e.touches[0].clientY - touchStartY) > 10 || Math.abs(e.touches[0].clientX - touchStartX) > 10) { isScrolling = true; let b=document.querySelector('.holding'); if(b) cancelHold(b); } } }, {passive:true});
   function cancelHold(b) { if(holdTimer) clearTimeout(holdTimer); if(vibInt) clearInterval(vibInt); if(b) b.classList.remove('holding'); }
@@ -63,7 +68,7 @@
     if(hs<=0) { executeAction(type, id); return; }
     b.style.setProperty('--hold-duration', hs+'s'); b.classList.add('holding');
     let haptic = type==='load'?settings.hapticLoad:(type==='arrive'?settings.hapticArrive:settings.hapticTtn);
-    if(haptic) { vibrate(20); vibInt = setInterval(()=>vibrate(25), 120); }
+    if(haptic && settings.hapticHold!==false && holdVibMs()>0) { vibHoldPulse(); vibInt = setInterval(vibHoldPulse, 120); }
     holdTimer = setTimeout(()=>{ if(!isScrolling) { cancelHold(b); executeAction(type, id); } else cancelHold(b); }, hs*1000);
   }
   function executeAction(type, id) { if(type==='arrive') { vibArrive(); toggleArrive(id); } else if(type==='load') { vibLoad(); performLoad(id); } else if(type==='no-return') { vibTtn(); toggleNoReturn(id); } else { vibTtn(); toggleTtn(id); } }

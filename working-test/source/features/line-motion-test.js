@@ -318,7 +318,7 @@ function upgrade(){
     }
     const work=section('Смена','Время ходки общее для всех. Менять его может администратор при наличии связи.');
     const hold=section('Удержание кнопок','Сколько держать кнопку до действия. 0 секунд — действие сразу. Сохраняется на этом устройстве.');
-    const haptic=section('Виброотдача','Длительность отклика после действия. 0 мс — выключено. Поддержка зависит от устройства и браузера.');
+    const haptic=section('Виброотдача','Длительность отклика после действия и вибрации удержания кнопок. 0 мс — выключено. Поддержка зависит от устройства и браузера.');
     const motion=section('Движение карточек','Темп движения, амплитуда и скорость пружины настраиваются отдельно. Кнопка ниже покажет движение снизу вверх.');
     function move(el,parent) {
       if (!el || el.parentElement===parent) return;
@@ -365,6 +365,8 @@ function upgrade(){
         const input=document.getElementById('soft-vib-'+key);
         if(input)input.value=settings['haptic'+key] ? (prefs['vib'+key]??({Arrive:12,Load:30,Ttn:25}[key])) : 0;
       }
+      const holdInput=document.getElementById('soft-vib-Hold');
+      if(holdInput)holdInput.value=settings.hapticHold===false ? 0 : (Number(settings.holdVib)||25);
       for(const item of converted)item.refresh();
     }
     function newRange(parent,id,title,value,min,max,step,format,left,right,onChange) {
@@ -385,6 +387,15 @@ function upgrade(){
         if(settings['haptic'+key] && prefs[name]>0) vibrate(prefs[name]);
       };
     }
+    // Жалоба №99: длинная вибрация удержания кнопок Линии. Отдельный ползунок,
+    // чтобы её можно было включить, выключить и настроить по силе независимо
+    // от отклика после действия. 0 — выключено. Длительность хранится в общих
+    // настройках (settings.holdVib), её читает core/17-trip-actions.js.
+    newRange(haptic,'soft-vib-Hold','Удержание кнопок',settings.hapticHold===false?0:(Number(settings.holdVib)||25),0,80,1,n=>n?n+' мс':'Выключено','Выкл.','80 мс',value=>{
+      settings.holdVib=value;
+      settings.hapticHold=value>0;
+      toggleSetting('hapticHold',value>0);
+    });
     // Slider has a smooth wide calm range but retains the original fastest endpoint (0.7x).
     // Normal (1x) is at 70%, giving useful control near regular/fast speeds.
     function paceForSlider(position) {

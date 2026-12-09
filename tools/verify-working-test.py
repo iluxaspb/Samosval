@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.102'
+REQUIRED_VERSION = '1.17.103'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -771,6 +771,11 @@ ALLOWED_NEW_FILES = {
     'server/tests/db-test-discovery.test.mjs',
     'server/Dockerfile',
     'docs/opyt-oshibok.md',
+    # 1.17.103 (жалоба №99, 09.12.2026): в APK пропала длинная вибрация при
+    # удержании кнопок Линии. Причина — оболочка не просила право VIBRATE, и
+    # Android WebView молча глотал navigator.vibrate(). Право добавлено в
+    # манифест, длительность импульса удержания — в настройках «Вибрация».
+    'android/app/src/main/AndroidManifest.xml',
     'tools/verify-working-test.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются

@@ -445,7 +445,7 @@ const firebaseConfig = {
   const MS_PER_DAY = 24 * 60 * 60 * 1000;
   const MIN_CYCLE_MINUTES = 15;
 
-  let settings = Object.assign({ hapticArrive: true, hapticLoad: true, hapticTtn: true, cycleMinutes: MIN_CYCLE_MINUTES, holdLoad: 0.5, holdArrive: 0.5, holdTtn: 0.5 }, JSON.parse(localStorage.getItem('working-test-settings') || '{}'));
+  let settings = Object.assign({ hapticArrive: true, hapticLoad: true, hapticTtn: true, hapticHold: true, holdVib: 25, cycleMinutes: MIN_CYCLE_MINUTES, holdLoad: 0.5, holdArrive: 0.5, holdTtn: 0.5 }, JSON.parse(localStorage.getItem('working-test-settings') || '{}'));
 
   let state = { trucks: [], objects: [], logs: [], truckStatus: {}, shift: null, restoredShifts: [], archive: [], trash: [], audit: [], notifications: [], users: [], requests: [], plugins: [], patches: [] };
   // Object IDs are stable across rename; snapshot names are only fallback.
