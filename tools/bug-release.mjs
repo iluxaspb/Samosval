@@ -5,13 +5,20 @@
 // Что делает по порядку:
 //   1. (если не --skip-checks) python3 tools/verify-working-test.py и юнит-тесты
 //      tools/*.test.mjs tests/tabel-v2/*.test.mjs на Node 22;
-//   2. git push origin release/working-test;
+//   2. git push origin <источник>:release/working-test — источником может быть
+//      отдельная ветка задачи (release/working-test-1.17.104), см. ниже;
 //   3. ждёт зелёный CI «Working-test browser acceptance» по отправленному HEAD;
 //   4. публикует собранную линию в оба канала: GitHub Pages (зеркало и путь
 //      отката) и свой сервер — источник обновлений APK;
 //   5. сверяет живой version.json и sha256 всех ассетов build-manifest на
 //      GitHub Pages и версию/сборку на своём сервере;
 //   6. печатает JSON-сводку {version, build, ci, published, liveOk}.
+//
+// Канал один (release/working-test), а веток задач может быть несколько. Если
+// ровно одна ветка release/working-test-* новее текущей копии, выпускается она
+// (проверки и публикация — в её отдельной копии, общая копия службы не
+// переключается). Так работа жалобы не теряется (жалоба №100, 10.12.2026).
+// Перед push версия сверяется с origin: откатить канал назад нельзя.
 //
 // Режимы: --dry (показать план, ничего не выполнять), --skip-checks,
 // --json (только итоговая сводка), --help.
@@ -21,7 +28,7 @@
 // не трогает ни сеть, ни git, ни публикацию.
 
 import {spawn} from 'node:child_process';
-import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, rmSync, statSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -98,21 +105,29 @@ function testFiles(root = REPO) {
 }
 
 // Шаг 1: проверки. verify-working-test.py сам запускает локальные node-проверки,
-// поэтому Node 22 передаём ему через SAMOSVAL_NODE_BIN.
-export async function verify() {
+// поэтому Node 22 передаём ему через SAMOSVAL_NODE_BIN. root — копия, которую
+// выпускаем: при выпуске из ветки задачи проверки идут в её отдельной копии, а
+// не в общей (иначе проверили бы не то, что публикуем).
+export async function verify(root = REPO) {
   const node = nodeBinary();
   log(`проверки: verify-working-test.py (Node ${node})`);
-  await run('python3', ['tools/verify-working-test.py'], {env: {...process.env, SAMOSVAL_NODE_BIN: node}});
-  const files = testFiles();
+  await run('python3', ['tools/verify-working-test.py'],
+    {cwd: root, env: {...process.env, SAMOSVAL_NODE_BIN: node}});
+  const files = testFiles(root);
   log(`проверки: юнит-тесты, файлов ${files.length}`);
-  await run(node, ['--test', ...files]);
+  await run(node, ['--test', ...files], {cwd: root});
   return {ok: true};
 }
 
 // Шаг 2: отправка ветки. Возвращаем HEAD — по нему ищем прогон CI.
-export async function push() {
-  await run('git', ['push', 'origin', BRANCH]);
-  const {stdout} = await run('git', ['rev-parse', 'HEAD']);
+// Отправляется ровно тот коммит, который собран: по умолчанию HEAD текущей
+// копии, а при выпуске из ветки задачи (--from) — её вершина. Ветка канала
+// одна (release/working-test), поэтому работа из отдельной ветки не теряется:
+// push без --force сам откажет, если выпуск не продолжает канал.
+export async function push(ref = '') {
+  const source = ref || 'HEAD';
+  await run('git', ['push', 'origin', `${source}:refs/heads/${BRANCH}`]);
+  const {stdout} = await run('git', ['rev-parse', `${source}^{commit}`]);
   return stdout.trim();
 }
 
@@ -151,14 +166,14 @@ export async function waitCi(ciRun) {
 //   GitHub Pages — зеркало и путь отката (iluxaspb/samosval-working-test);
 //   свой сервер   — источник обновлений приложения (Caddy + /srv/samosval-test-app).
 // Раньше публиковался только Pages, и правки не доезжали до APK.
-export async function publishChannels({version, build}, runCmd = run) {
-  await runCmd('python3', [path.join('tools', 'publish-working-test.py'), REPO, CHANNEL_DIR, version, build]);
-  await runCmd('python3', [path.join('tools', 'publish-test-app.py')]);
+export async function publishChannels({version, build}, runCmd = run, root = REPO) {
+  await runCmd('python3', [path.join(root, 'tools', 'publish-working-test.py'), root, CHANNEL_DIR, version, build]);
+  await runCmd('python3', [path.join(root, 'tools', 'publish-test-app.py')]);
   return {ok: true};
 }
 
-export async function publish({version, build}) {
-  return publishChannels({version, build});
+export async function publish({version, build}, root = REPO, runCmd = run) {
+  return publishChannels({version, build}, runCmd, root);
 }
 
 // Свой сервер отдаёт ровно то, что лежит в /srv/samosval-test-app/current
@@ -305,16 +320,129 @@ function readRelease(root = REPO) {
   return {version: String(data.version), build: String(data.build)};
 }
 
+// Версии сравниваются по числам, а не по строкам: «1.17.99» старше «1.17.100».
+export function compareVersions(a, b) {
+  const left = String(a || '').split('.').map(part => Number(part) || 0);
+  const right = String(b || '').split('.').map(part => Number(part) || 0);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const diff = (left[i] || 0) - (right[i] || 0);
+    if (diff) return diff;
+  }
+  return 0;
+}
+
+async function versionOfRef(ref) {
+  try {
+    const {stdout} = await run('git', ['show', `${ref}:version.json`]);
+    const data = JSON.parse(stdout);
+    return data && data.version && data.build
+      ? {version: String(data.version), build: String(data.build)} : null;
+  } catch {
+    return null;
+  }
+}
+
+// Выбор источника выпуска из списка кандидатов. Чистая функция: ветки и их
+// версии приносит resolveSource, поэтому правило проверяется без git.
+// Ровно одна более новая ветка — выпускаем её; ни одной — выпускаем текущую
+// копию; две и больше — отказ, чтобы не угадывать.
+export function pickNewer(candidates, current) {
+  const newer = (candidates || []).filter(item => item
+    && item.ref && item.version
+    && compareVersions(item.version, current && current.version) > 0);
+  if (newer.length > 1) {
+    const list = newer.map(item => `${item.ref} (${item.version})`).join(', ');
+    return {source: null, error: `несколько веток с более новой версией: ${list} — выберите одну через --from`};
+  }
+  return {source: newer[0] || null, error: null};
+}
+
+// Готовая работа могла остаться на отдельной ветке (release/working-test-1.17.104):
+// сессия задачи вправе держать свою ветку, но канал у нас один. Если такая
+// ветка одна и версия в ней новее — выпускаем её, иначе push отправил бы старую
+// версию молча (жалоба №100, 10.12.2026). Две и больше — честный отказ.
+export async function resolveSource(current) {
+  const {stdout} = await run('git', ['for-each-ref', '--format=%(refname:short)',
+    `refs/heads/${BRANCH}-*`]);
+  const names = String(stdout || '').split('\n').map(name => name.trim()).filter(Boolean);
+  const candidates = [];
+  for (const ref of names) {
+    const info = await versionOfRef(ref);
+    if (info) candidates.push({ref, ...info});
+  }
+  const picked = pickNewer(candidates, current);
+  if (picked.error) throw new Error(picked.error);
+  return picked.source;
+}
+
+// Версия, которая уже лежит в канале (origin). Копия службы может отстать от
+// origin: тогда выпуск из неё молча откатил бы канал назад (1.17.104 → 1.17.103).
+// Поэтому перед выпуском сверяемся с origin, а не только с рабочей копией.
+async function channelVersion() {
+  try {
+    await run('git', ['fetch', '--quiet', 'origin', `${BRANCH}:refs/remotes/origin/${BRANCH}`]);
+  } catch {
+    // Без сети сверять не с чем: push ниже всё равно откажет честно.
+    return null;
+  }
+  return versionOfRef(`origin/${BRANCH}`);
+}
+
+// После успешного выпуска общая копия службы должна стоять на выпущенном
+// коммите. Иначе следующая задача начнёт с устаревшего кода и создаст ветку,
+// которую нельзя выпустить (жалоба №100). Чужие правки и чужую ветку не трогаем.
+export async function syncLocalChannel(sha, root = REPO) {
+  if (!sha) return {ok: false, reason: 'нет коммита выпуска'};
+  try {
+    const {stdout: head} = await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {cwd: root});
+    if (head.trim() !== BRANCH) {
+      log(`копия службы не на ${BRANCH} (${head.trim()}) — не переключаю`);
+      return {ok: false, reason: 'другая ветка'};
+    }
+    const {stdout: dirty} = await run('git', ['status', '--porcelain'], {cwd: root});
+    if (String(dirty).trim()) {
+      log('в копии службы есть несохранённые правки — не переключаю на выпущенный коммит');
+      return {ok: false, reason: 'грязная копия'};
+    }
+    await run('git', ['merge', '--ff-only', sha], {cwd: root});
+    log(`копия службы обновлена до выпущенного ${String(sha).slice(0, 8)}`);
+    return {ok: true};
+  } catch (error) {
+    log(`копию службы не обновил: ${firstLine(error)}`);
+    return {ok: false, reason: firstLine(error)};
+  }
+}
+
+// Выпуск из ветки задачи идёт в её отдельной копии: общая рабочая копия службы
+// не переключается, поэтому идущая работа соседней жалобы не страдает.
+async function withSource(source, action) {
+  if (!source) return action(REPO, '');
+  const {stdout} = await run('git', ['rev-parse', `${source.ref}^{commit}`]);
+  const sha = stdout.trim();
+  const dir = path.join('/tmp/opencode', `wt-release-${sha.slice(0, 8)}`);
+  rmSync(dir, {recursive: true, force: true});
+  await run('git', ['worktree', 'prune']);
+  await run('git', ['worktree', 'add', '--detach', dir, sha]);
+  try {
+    return await action(dir, source.ref);
+  } finally {
+    await run('git', ['worktree', 'remove', '--force', dir]).catch(() => {});
+  }
+}
+
 function usage() {
   console.log([
-    'Использование: node tools/bug-release.mjs [--dry] [--skip-checks] [--json]',
+    'Использование: node tools/bug-release.mjs [--dry] [--skip-checks] [--json] [--from <ветка>]',
     '',
     'Один хвост выпуска тестовой линии: проверки → push → CI → публикация → живая сверка.',
     '  --dry          показать план, ничего не выполнять;',
     '  --skip-checks  пропустить проверку сборки и юнит-тесты;',
     '  --json         напечатать только итоговую JSON-сводку;',
+    '  --from <ref>   выпустить работу из этой ветки/коммита (проверки и публикация —',
+    '                 в её отдельной копии, общая копия не переключается);',
     '  --help         эта справка.',
-    'Версию и build скрипт берёт из version.json корня репозитория.',
+    'Версию и build скрипт берёт из version.json выпускаемой копии. Без --from сам',
+    'находит одну ветку release/working-test-* с более новой версией и выпускает её.',
   ].join('\n'));
 }
 
@@ -325,14 +453,53 @@ async function main() {
     return;
   }
 
-  const release = readRelease();
-  const result = await releaseSteps({
+  const fromAt = args.indexOf('--from');
+  const explicit = fromAt >= 0 ? String(args[fromAt + 1] || '').trim() : '';
+  if (fromAt >= 0 && !explicit) throw new Error('--from требует имя ветки или коммита');
+
+  const current = readRelease();
+  let source = null;
+  if (explicit) {
+    const info = await versionOfRef(explicit);
+    if (!info) throw new Error(`в ${explicit} нет version.json с version и build`);
+    source = {ref: explicit, ...info};
+  } else {
+    source = await resolveSource(current);
+    if (source) {
+      log(`работа лежит в ветке ${source.ref} (${source.version}): выпускаю её, а не ${current.version}`);
+    }
+  }
+  const release = source ? {version: source.version, build: source.build} : current;
+
+  const dry = args.includes('--dry');
+  if (!dry) {
+    const channel = await channelVersion();
+    if (channel && compareVersions(release.version, channel.version) < 0) {
+      throw new Error(`в канале уже ${channel.version} (${channel.build}), а выпускаем `
+        + `${release.version} — копия службы отстала, сначала git pull`);
+    }
+  }
+
+  let pushedSha = '';
+  const result = await withSource(source, (root, ref) => releaseSteps({
     ...release,
-    dry: args.includes('--dry'),
+    dry,
     skipChecks: args.includes('--skip-checks'),
-    verify, push, findCi, waitCi, publish, liveCheck,
+    verify: () => verify(root),
+    push: async () => {
+      pushedSha = await push(ref);
+      return pushedSha;
+    },
+    findCi,
+    waitCi,
+    publish: payload => publish(payload, root, (cmd, argv) => run(cmd, argv, {cwd: root})),
+    liveCheck,
     log,
-  });
+  }));
+
+  // Канал один: после удачного выпуска подтягиваем общую копию службы к
+  // выпущенному коммиту, чтобы следующая жалоба начинала с актуального кода.
+  const synced = result.ok ? await syncLocalChannel(pushedSha) : null;
 
   const summary = {
     version: result.version,
@@ -340,6 +507,8 @@ async function main() {
     ci: result.ci,
     published: result.published,
     liveOk: result.liveOk,
+    ...(source ? {from: source.ref} : {}),
+    ...(synced ? {localChannel: synced.ok ? 'updated' : `not-updated: ${synced.reason}`} : {}),
     ...(result.dry ? {dry: true} : {}),
     ...(result.error ? {error: result.error} : {}),
   };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {releaseSteps, assetMismatch, publishChannels, ownServerMismatch} from './bug-release.mjs';
+import {releaseSteps, assetMismatch, publishChannels, ownServerMismatch, compareVersions, pickNewer} from './bug-release.mjs';
 
 // Предохранитель: тесты не трогают настоящую службу OpenCode.
 process.env.SAMOSVAL_OPENCODE_URL = 'http://127.0.0.1:9';
@@ -134,4 +134,40 @@ test('ownServerMismatch: свой сервер обязан отдавать т�
   assert.equal(ownServerMismatch(live, '1.17.97', 'abcdef0123456789'), null);
   assert.match(ownServerMismatch({...live, version: '1.17.95'}, '1.17.97', 'abcdef0123456789'), /версию/);
   assert.match(ownServerMismatch({...live, build: 'ffff'}, '1.17.97', 'abcdef0123456789'), /сборку/);
+});
+
+// Жалоба №100 (10.12.2026): работа лежала на ветке задачи
+// release/working-test-1.17.104, а выпуск пушил общую ветку 1.17.103 — правка
+// молча не доезжала до канала. Выбор источника проверяется без git.
+test('compareVersions: версии сравниваются по числам, а не по строкам', () => {
+  assert.equal(compareVersions('1.17.104', '1.17.103') > 0, true);
+  assert.equal(compareVersions('1.17.99', '1.17.100') < 0, true);
+  assert.equal(compareVersions('1.17.104', '1.17.104'), 0);
+  assert.equal(compareVersions('1.17', '1.17.0'), 0);
+  assert.equal(compareVersions('', '1.0.0') < 0, true);
+});
+
+test('pickNewer: одна ветка новее — выпускается она', () => {
+  const current = {version: '1.17.103', build: 'aaaa'};
+  const branch = {ref: 'release/working-test-1.17.104', version: '1.17.104', build: 'bbbb'};
+  const picked = pickNewer([branch, {ref: 'release/working-test-1.17.100', version: '1.17.100', build: 'cccc'}], current);
+  assert.equal(picked.error, null);
+  assert.equal(picked.source.ref, 'release/working-test-1.17.104');
+});
+
+test('pickNewer: веток с новой версией нет — остаётся текущая копия', () => {
+  const picked = pickNewer([{ref: 'release/working-test-1.17.103', version: '1.17.103', build: 'aaaa'}],
+    {version: '1.17.103', build: 'aaaa'});
+  assert.equal(picked.source, null);
+  assert.equal(picked.error, null);
+});
+
+test('pickNewer: две новые ветки — честный отказ, а не догадка', () => {
+  const picked = pickNewer([
+    {ref: 'release/working-test-1.17.104', version: '1.17.104', build: 'bbbb'},
+    {ref: 'release/working-test-1.17.105', version: '1.17.105', build: 'dddd'},
+  ], {version: '1.17.103', build: 'aaaa'});
+  assert.equal(picked.source, null);
+  assert.match(picked.error, /несколько веток/);
+  assert.match(picked.error, /1\.17\.105/);
 });
