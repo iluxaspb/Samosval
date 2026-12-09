@@ -409,6 +409,37 @@ test('одиночный обрыв не заводит жалобу, повто
   assert.equal(complaints.length, 1, 'у каждого адреса свой счёт: чужой перебой не в счёт');
 });
 
+// Жалоба №100 (10.12.2026): «GET /api/v1/tabel/records → нет ответа» с кодом
+// api-unreachable пришла ночью, когда телефон просыпался: два мгновенных
+// отказа «Failed to fetch» (17–20 мс) с промежутком в один страховочный опрос
+// (≈5 с). Между этими двумя моментами адрес никто не спрашивал, поэтому
+// «молчит больше двух секунд» из правила жалоб №86–88 здесь не доказано:
+// двух опросов в разные моменты достаточно, чтобы поймать перебой сети
+// телефона. Настоящая недоступность адреса даёт серию из трёх и больше
+// отказов подряд — тогда жалоба заводится, как и раньше.
+test('два мгновенных обрыва в разные моменты — перебой сети, жалоба на третьем', () => {
+  const app = createApp();
+  const complaints = [];
+  app.context.window.__wtAutoError = (kind, text) => complaints.push({kind, text});
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/tabel/records', status: 0, ms: 18, code: 'api-unreachable', at: 1000 })");
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/tabel/records', status: 0, ms: 15, code: 'api-unreachable', at: 6000 })");
+  assert.equal(app.logs().length, 2, 'журнал всё равно пишет обе строки');
+  assert.deepEqual(complaints, [], 'два отказа в разные моменты — ещё перебой связи, а не сбой адреса');
+
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/tabel/records', status: 0, ms: 17, code: 'api-unreachable', at: 11000 })");
+  assert.equal(complaints.length, 1, 'третий отказ подряд — адрес действительно недоступен');
+  assert.equal(complaints[0].kind, 'net');
+  assert.match(complaints[0].text, /GET \/api\/v1\/tabel\/records → нет ответа/);
+
+  // Три отказа в серии, но без двух секунд между первым и последним (частые
+  // повторы в одном окне) — тоже живой перебой, жалобы нет.
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 9, code: 'api-unreachable', at: 40000 })");
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 8, code: 'api-unreachable', at: 40300 })");
+  app.run("__wtLogRequest({ method: 'GET', path: '/api/v1/games', status: 0, ms: 8, code: 'api-unreachable', at: 40600 })");
+  assert.equal(complaints.length, 1, 'без двух секунд молчания жалобы нет даже у трёх отказов');
+});
+
 // Браузер отвергает fetch с «signal is aborted without reason», когда клиент
 // сам закрывает запрос. Это отмена, а не исключение: в журнале строка остаётся
 // спокойной (info), авто-жалоба не уходит.

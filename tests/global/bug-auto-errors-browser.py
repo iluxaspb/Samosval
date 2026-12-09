@@ -158,12 +158,32 @@ def main():
         assert len(posted) == 4, f'404 создал авто-жалобу: {posted}'
         print('OK   5xx создаёт авто-жалобу, 404 — нет')
 
+        # 4b. Жалоба №100: два мгновенных обрыва одного адреса в разные моменты
+        # (так выглядит пробуждение телефона с ещё не поднятой сетью) — не сбой
+        # адреса, жалобы нет. Третий отказ подряд — устойчивая недоступность.
+        page.evaluate("""() => window.__wtLogRequest({method: 'GET',
+            path: '/api/v1/tabel/records', status: 0, ms: 18, code: 'api-unreachable',
+            at: Date.now() - 6000})""")
+        page.wait_for_timeout(600)
+        page.evaluate("""() => window.__wtLogRequest({method: 'GET',
+            path: '/api/v1/tabel/records', status: 0, ms: 15, code: 'api-unreachable',
+            at: Date.now()})""")
+        page.wait_for_timeout(700)
+        assert len(posted) == 4, f'пара мгновенных обрывов создала авто-жалобу: {posted}'
+        page.evaluate("""() => window.__wtLogRequest({method: 'GET',
+            path: '/api/v1/tabel/records', status: 0, ms: 17, code: 'api-unreachable',
+            at: Date.now() + 6000})""")
+        page.wait_for_timeout(900)
+        assert len(posted) == 5, f'третий обрыв подряд не создал авто-жалобу: {posted}'
+        assert posted[4].get('message', '').startswith('[авто] net: GET /api/v1/tabel/records'), posted[4]
+        print('OK   пара обрывов молчит, третий отказ подряд создаёт авто-жалобу')
+
         # 5. Stop: сервер отвечает 503, авто-жалоба не уходит и не копится.
         service['paused'] = True
         page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
             message: 'QA пауза: сбой при остановке', filename: 'qa-app.js', lineno: 11 }))""")
         page.wait_for_timeout(900)
-        assert len(posted) == 4, f'на паузе ушла авто-жалоба: {posted}'
+        assert len(posted) == 5, f'на паузе ушла авто-жалоба: {posted}'
         paused = page.evaluate("""() => SamosvalBugReport.autoReport('js', 'Uncaught TypeError: paused-case')""")
         assert paused == {'status': 'not_sent', 'reason': 'bug-service-paused'}, paused
         queue = page.evaluate("() => localStorage.getItem('samsval.bugReports.queue.v1')")
@@ -175,7 +195,7 @@ def main():
         page.evaluate("""() => window.dispatchEvent(new ErrorEvent('error', {
             message: 'QA после Play: новый сбой', filename: 'qa-app.js', lineno: 13 }))""")
         page.wait_for_timeout(900)
-        assert len(posted) == 5, f'после Play авто-жалоба не ушла: {posted}'
+        assert len(posted) == 6, f'после Play авто-жалоба не ушла: {posted}'
         print('OK   Play: автоматический сбор снова работает')
 
         # 7. Окно жалобы: у администратора есть «Жалобы» и она ведёт в админку.

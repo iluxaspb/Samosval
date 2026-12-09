@@ -188,6 +188,13 @@ const firebaseConfig = {
       // (серия обрывов не реже раза в 30 секунд). Любой ответ сервера счёт
       // сбрасывает. Состояние серий живёт в window: оно общее для всех
       // запросов и переживает повторную загрузку модуля при обновлении сборки.
+      //
+      // Жалоба №100 (10.12.2026): «GET /api/v1/tabel/records → нет ответа» с
+      // мгновенными отказами (15–20 мс) ночью, когда телефон просыпался.
+      // Опрос идёт раз в 4–5 с, поэтому два отказа «через пять секунд» — это
+      // ещё два разных момента, а не доказанное молчание адреса: между ними
+      // его никто не спрашивал. Жалоба заводится с третьего отказа подряд:
+      // настоящая недоступность адреса даёт именно серию, а не пару.
       const key = path || '—';
       const fails = window.__wtTransportFails || (window.__wtTransportFails = Object.create(null));
       const at = Number.isFinite(Number(info.at)) ? Number(info.at) : Date.now();
@@ -198,8 +205,9 @@ const firebaseConfig = {
         const previous = fails[key];
         const fresh = !previous || at - previous.at > 30000;
         const firstAt = fresh ? at : previous.firstAt;
-        fails[key] = { at: at, firstAt: firstAt, count: fresh ? 1 : previous.count + 1 };
-        persistent = at - firstAt >= 2000;
+        const count = fresh ? 1 : previous.count + 1;
+        fails[key] = { at: at, firstAt: firstAt, count: count };
+        persistent = at - firstAt >= 2000 && count >= 3;
       }
       if ((!status || status >= 500) && !quiet && persistent) {
         try { window.__wtAutoError?.('net', method + ' ' + (path || '—') + ' → ' + (status || 'нет ответа')); } catch (e) { /* автоловля не критична */ }

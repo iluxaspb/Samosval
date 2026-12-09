@@ -50,7 +50,7 @@ RELEASE_MODULE = SOURCE_DIR / 'features' / 'working-test-release.js'
 HISTORY_MODULE = SOURCE_DIR / 'features' / 'release-history.js'
 REFERENCE_MODEL = ROOT / 'test-app' / 'modules.json'
 
-REQUIRED_VERSION = '1.17.103'
+REQUIRED_VERSION = '1.17.104'
 REQUIRED_HEADER = 'Рабочая тестовая версия'
 FIREBASE_PROJECT = 'samosval-test'
 FIREBASE_APP_NAME = 'working-test'
@@ -776,6 +776,11 @@ ALLOWED_NEW_FILES = {
     # Android WebView молча глотал navigator.vibrate(). Право добавлено в
     # манифест, длительность импульса удержания — в настройках «Вибрация».
     'android/app/src/main/AndroidManifest.xml',
+    # 1.17.104 (жалоба №100, 10.12.2026): авто-жалоба «GET /api/v1/tabel/records
+    # → нет ответа» заводилась по паре мгновенных отказов в разные моменты.
+    # Теперь нужен третий отказ подряд. Браузерная проверка собранной страницы
+    # добавляет этот случай к правилам автосбора ошибок.
+    'tests/global/bug-auto-errors-browser.py',
     'tools/verify-working-test.py',
 }
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
