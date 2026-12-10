@@ -128,3 +128,15 @@ test('№101: ошибка анимации снимает __lineAnimating, а �
   );
 });
 
+// Сбой анимации не должен съедать и отложенную перерисовку: пока шла анимация,
+// чужое действие ставило __linePendingRender, и после снятия флага оно обязано
+// дойти до карточек, а не ждать следующего события.
+test('№101: ошибка анимации выполняет отложенную перерисовку карточек', () => {
+  const block = animSrc.slice(animSrc.indexOf('if (animList.length) {'));
+  const catchAt = block.indexOf('} catch (error) {');
+  assert.ok(catchAt > 0, 'блок обработки ошибки анимации найден');
+  const catchBlock = block.slice(catchAt, catchAt + 600);
+  assert.match(catchBlock, /window\.__linePendingRender = false;/, 'отложенная перерисовка снимается с очереди');
+  assert.match(catchBlock, /window\.renderLine\(\)/, 'отложенная перерисовка выполняется, а не теряется');
+});
+

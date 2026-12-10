@@ -651,10 +651,14 @@
           }
         }, totalDur);
         } catch (error) {
-          // Анимация не собралась — карточки важнее: снимаем замок и отдаём
-          // ошибку в журнал, иначе линия «Линии» больше не обновится никогда.
+          // Анимация не собралась — карточки важнее: снимаем замок, отдаём
+          // ошибку в журнал и выполняем отложенную перерисовку.
           window.__lineAnimating = false;
           console.error('[line] анимация карточек не удалась:', error);
+          if (window.__linePendingRender) {
+            window.__linePendingRender = false;
+            setTimeout(() => { try { window.renderLine(); } catch (_) {} }, 0);
+          }
         }
       }
     }
