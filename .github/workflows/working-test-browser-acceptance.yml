@@ -5,7 +5,7 @@ name: Working-test browser acceptance (sandbox required)
 # там падают с «No usable sandbox»; отключать песочницу нельзя.
 on:
   push:
-    branches: [release/working-test]
+    branches: [release/working-test, release/working-test-audit106]
     paths:
       - 'working-test/**'
       - 'tests/tabel-v2/**'
@@ -118,6 +118,16 @@ jobs:
           # собранной страницы: после сбоя чужое действие снова доходит до
           # карточек, а ошибка пишется в журнал один раз.
           python3 -u tests/global/line-refresh-two-operators-browser.py
+          # Аудит 106 (13.12.2026): Enter и пробел нажимают кнопку в фокусе,
+          # Escape отменяет, быстрый Enter до фокуса ничего не подтверждает.
+          python3 -u tests/global/confirm-enter-browser.py
+          # Аудит 106, пункт 2: удержание кнопок карточки («Приехал»,
+          # «Погрузка», ТТН, «Больше не приедет») отменяется прерванным жестом и
+          # прокруткой, а не выполняется после них.
+          python3 -u tests/global/hold-cancel-browser.py
+          # Аудит 106, пункт 3: «Отмена» окна «Войти в смену?» не даёт ложного
+          # успеха при правке и удалении рейса и не теряет черновик.
+          python3 -u tests/global/report-cancel-browser.py
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

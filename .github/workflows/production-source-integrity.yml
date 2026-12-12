@@ -1,7 +1,7 @@
 name: Production source integrity
 on:
   push:
-    branches: [root]
+    branches: [root, release/working-test-audit106]
     paths:
       - 'working-test/**'
       - 'index.html'

@@ -5,6 +5,7 @@ on:
       - "feature/synology-**"
       - "fix/nas-ticker-plate-20261030"
       - "feature/wtest-parallel-shifts-20261123"
+      - "release/working-test-audit106"
     paths:
       - "server/**"
       - "test-app/synology/**"

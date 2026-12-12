@@ -2,7 +2,7 @@ name: Full browser integration audit
 # Independent browser acceptance; coin security is not failed by unrelated UI.
 on:
   push:
-    branches: [root]
+    branches: [root, release/working-test-audit106]
     paths:
       - 'tests/tabel-v2/**'
       - 'test-app/tabel-v2/**'
