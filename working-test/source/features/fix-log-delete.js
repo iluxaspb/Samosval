@@ -55,7 +55,14 @@
     if (!log) { if (typeof showError === 'function') showError('Рейс не найден'); return; }
 
     // Рабочая версия всегда NAS: удаление рейса — серверная команда Ubuntu.
-    try{await nasReportAction('report.delete',log);forceRenderAll();showToastEl('🗑 Рейс удалён: ' + (log.truckName || '') + ' (+' + (log.volume || 0) + ' м³)',false);}catch(e){showError(e.message);}
+    // «Отмена» окна «Войти в смену?» приходит как {outcome:'cancelled'}: рейс не
+    // удалён, поэтому нет ни сообщения об успехе, ни ошибки, ни перерисовки.
+    try{
+      const result = await nasReportAction('report.delete',log);
+      if (result && result.outcome === 'cancelled') return;
+      forceRenderAll();
+      showToastEl('🗑 Рейс удалён: ' + (log.truckName || '') + ' (+' + (log.volume || 0) + ' м³)',false);
+    }catch(e){showError(e.message);}
   };
 
   // ===== Расширяем saveLogEdit (edit) =====
