@@ -76,6 +76,9 @@
     }, true);
     document.addEventListener('pointerup', linePointerEnd, true);
     document.addEventListener('pointercancel', linePointerEnd, true);
+    // lostpointercapture — жест отдан системе (аудит 106, п.2): без него флаг
+    // касания оставался поднятым и перерисовка линии «замерзала» навсегда.
+    document.addEventListener('lostpointercapture', linePointerEnd, true);
   }
 
   // Ключ последнего отрисованного порядка карточек: FLIP-анимация сдвига

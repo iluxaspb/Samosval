@@ -45,7 +45,7 @@
   }
 
   // === УДЕРЖАНИЕ ===
-  let holdTimer = null, vibInt = null;
+  let holdTimer = null, vibInt = null, holdPointerId = null, holdButton = null;
   // Длинная вибрация удержания (жалоба №99, 09.12.2026): серия импульсов, пока
   // кнопка нажата. Длительность импульса настраивается в шестерёнке в разделе
   // «Вибрация» ползунком «Удержание кнопок» (settings.holdVib, 0 — выключено).
@@ -53,8 +53,67 @@
   function vibHoldPulse() { if (settings.hapticHold === false) return; const ms = holdVibMs(); if (ms > 0) vibrate(ms); }
   document.addEventListener('touchstart', e=>{ if(e.touches?.length) { touchStartY = e.touches[0].clientY; touchStartX = e.touches[0].clientX; isScrolling = false; } }, {passive:true});
   document.addEventListener('touchmove', e=>{ if(e.touches?.length) { if(Math.abs(e.touches[0].clientY - touchStartY) > 10 || Math.abs(e.touches[0].clientX - touchStartX) > 10) { isScrolling = true; let b=document.querySelector('.holding'); if(b) cancelHold(b); } } }, {passive:true});
-  function cancelHold(b) { if(holdTimer) clearTimeout(holdTimer); if(vibInt) clearInterval(vibInt); if(b) b.classList.remove('holding'); }
+  // Снятие удержания гасит всё сразу: таймер, серию вибрации и подсветку.
+  function cancelHold(b) {
+    if(holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    if(vibInt) { clearInterval(vibInt); vibInt = null; }
+    const btn = b || holdButton;
+    holdPointerId = null; holdButton = null;
+    if(btn && btn.classList) btn.classList.remove('holding');
+  }
+  // Прерывание жеста (аудит 106, п.2, 13.12.2026). Раньше таймер снимался
+  // только pointerup'ом на самой кнопке, поэтому pointercancel (жест забрала
+  // система или прокрутка), lostpointercapture (браузер снял захват указателя),
+  // уход мыши с кнопки и второй палец оставляли удержание живым — действие
+  // выполнялось уже без пальца на кнопке. Теперь конец «своего» указателя и
+  // второй указатель отменяют удержание; после отмены следующий жест работает
+  // как обычно.
+  //
+  // «Второй палец» определяется самим браузером: у второго касания в жесте
+  // PointerEvent.isPrimary уже false. Поэтому между событиями никакого
+  // состояния не хранится — забытый набор нажатых указателей не может
+  // заблокировать следующее удержание.
+  // Указатель действительно ушёл с кнопки, а не перешёл на её же значок или
+  // подпись: pointerleave приходит и от дочерних элементов, а в перехвате на
+  // document — от любого элемента под курсором.
+  function holdPointerLeftButton(e) {
+    if (!holdButton) return false;
+    const r = (typeof holdButton.getBoundingClientRect === 'function') ? holdButton.getBoundingClientRect() : null;
+    const x = e.clientX, y = e.clientY;
+    if (r && Number.isFinite(x) && Number.isFinite(y)) {
+      return x < r.left - 1 || x > r.right + 1 || y < r.top - 1 || y > r.bottom + 1;
+    }
+    return !(typeof holdButton.contains === 'function' && e.target && holdButton.contains(e.target));
+  }
+  function cancelHoldOnPointerEnd(e) {
+    if (holdTimer === null) return;
+    if (holdPointerId !== null && e.pointerId !== undefined && e.pointerId !== holdPointerId) return;
+    cancelHold(holdButton);
+  }
+  if (typeof document.addEventListener === 'function') {
+    // Второй указатель во время удержания — жест прерван.
+    document.addEventListener('pointerdown', e => {
+      if (holdTimer === null) return;
+      if (e.isPrimary === false || (e.pointerId !== undefined && e.pointerId !== holdPointerId)) cancelHold(holdButton);
+    }, true);
+    document.addEventListener('pointerup', cancelHoldOnPointerEnd, true);
+    document.addEventListener('pointercancel', cancelHoldOnPointerEnd, true);
+    document.addEventListener('lostpointercapture', cancelHoldOnPointerEnd, true);
+    // pointerleave не всплывает, но в фазе перехвата доходит до document.
+    // Касание не считаем: у него границу кнопки держит захват указателя, а
+    // конец касания приходит отдельным pointerup/pointercancel.
+    document.addEventListener('pointerleave', e => {
+      if (e.pointerType === 'touch') return;
+      if (!holdPointerLeftButton(e)) return;
+      cancelHoldOnPointerEnd(e);
+    }, true);
+  }
   function startHold(e, type, id) {
+    // Второе нажатие во время активного удержания не запускает второй таймер:
+    // иначе одно действие выполнилось бы дважды. Второй палец жеста удержание
+    // не начинает вовсе.
+    if (holdTimer !== null) return;
+    if (e && e.isPrimary === false) return;
     let action = type === 'load' ? 'action_load' : (type === 'arrive' ? 'action_arrive' : (type === 'no-return' ? 'action_no_return' : 'action_ttn'));
     if (!requireEdit(action) || !state.shift || isScrolling) return;
     let b = e.currentTarget, hs = 0.5; if(type==='load') hs = settings.holdLoad??0.5; else if(type==='arrive') hs = settings.holdArrive??0.5; else if(type==='no-return') hs = settings.holdNoReturn??0.5; else hs = settings.holdTtn??0.5;
@@ -67,9 +126,10 @@
     if(type==='arrive' && st.noReturn!==true && lastL && (Date.now()-lastL)<gap) { appNotice('Не истекло время'); return; }
     if(hs<=0) { executeAction(type, id); return; }
     b.style.setProperty('--hold-duration', hs+'s'); b.classList.add('holding');
+    holdButton = b; holdPointerId = (e && e.pointerId !== undefined) ? e.pointerId : null;
     let haptic = type==='load'?settings.hapticLoad:(type==='arrive'?settings.hapticArrive:settings.hapticTtn);
     if(haptic && settings.hapticHold!==false && holdVibMs()>0) { vibHoldPulse(); vibInt = setInterval(vibHoldPulse, 120); }
-    holdTimer = setTimeout(()=>{ if(!isScrolling) { cancelHold(b); executeAction(type, id); } else cancelHold(b); }, hs*1000);
+    holdTimer = setTimeout(()=>{ const scrolling=isScrolling; cancelHold(b); if(!scrolling) executeAction(type, id); }, hs*1000);
   }
   function executeAction(type, id) { if(type==='arrive') { vibArrive(); toggleArrive(id); } else if(type==='load') { vibLoad(); performLoad(id); } else if(type==='no-return') { vibTtn(); toggleNoReturn(id); } else { vibTtn(); toggleTtn(id); } }
   function startArriveHold(e, id) { startHold(e, 'arrive', id); }
