@@ -92,7 +92,16 @@ test('интеграция: перевод и оставшиеся рейсы п
 
   // Опасное подтверждение: безопасный default и тексты design §10.2.
   assert.match(confirm, /opts\.focus === 'cancel'/);
-  assert.match(confirm, /opts\.enterConfirms !== false/);
+  // Enter не подтверждает опасное действие: при opts.enterConfirms:false
+  // нажатие Enter на кнопке «Подтвердить» перехватывается (preventDefault),
+  // а не закрывает окно; на «Отмена» и Escape Enter/отмена работают как
+  // обычно. Само поведение в браузере проверяет
+  // tests/global/confirm-enter-browser.py (сценарий H2).
+  assert.match(
+    confirm,
+    /e\.key === 'Enter'[\s\S]{0,200}?opts\.enterConfirms === false[\s\S]{0,200}?confirmBtn[\s\S]{0,200}?preventDefault\(\)/,
+    'при opts.enterConfirms:false Enter на «Подтвердить» обязан перехватываться, а не подтверждать действие',
+  );
   assert.match(transfer, /Перевести самосвал в другую смену\?/);
   assert.match(transfer, /Рейсы, оставшиеся в прежней смене/);
   assert.match(transfer, /Завершить в прежней смене/);

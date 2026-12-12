@@ -14,8 +14,8 @@
   //   variant: 'primary' | 'danger' | 'success' | 'warning',  // альтернатива
   //   icon: '❓' | '⚠️' | ...,
   //   hideCancel: false,    // если нужен только «ОК»
-  //   focus: 'cancel',      // безопасный default: фокус на отмене
-  //   enterConfirms: false  // Enter не подтверждает опасное действие
+  //   focus: 'cancel',      // опасные окна: фокус сразу на отмене
+  //   enterConfirms: false  // Enter не подтверждает даже на кнопке «Подтвердить»
   // }
   window.showConfirmModal = function(title, message, opts) {
     opts = opts || {};
@@ -30,6 +30,10 @@
     if (opts.danger === true && !opts.variant) variant = 'danger';
 
     return new Promise(resolve => {
+      // Кто открыл окно: после закрытия фокус вернём ему, чтобы клавиатура не
+      // уезжала в начало страницы. Берём до вставки окна в DOM.
+      const opener = document.activeElement;
+
       // Уже есть открытый — принудительно закрываем
       if(window.__closeActiveConfirmation)window.__closeActiveConfirmation(false);
 
@@ -62,34 +66,68 @@
       card.querySelector('.pcm-title').textContent = title || '';
       // message разрешаем с HTML
       card.querySelector('.pcm-message').innerHTML = message || '';
-      if (!hideCancel) card.querySelector('.pcm-btn-cancel').textContent = cancelLabel;
-      card.querySelector('.pcm-btn-confirm').textContent = confirmLabel;
+      const confirmBtn = card.querySelector('.pcm-btn-confirm');
+      const cancelBtn = hideCancel ? null : card.querySelector('.pcm-btn-cancel');
+      if (cancelBtn) cancelBtn.textContent = cancelLabel;
+      confirmBtn.textContent = confirmLabel;
 
       overlay.appendChild(card);
       document.body.appendChild(overlay);
 
-      // Анимация открытия
-      requestAnimationFrame(() => {
-        overlay.classList.add('pcm-open');
-      });
+      // Готовность окна. Карточка въезжает (transform 0.38s): пока она не
+      // встала, Enter и пробел не должны нажимать кнопки — иначе клавиша,
+      // удержанная с прошлого экрана или повторённая в момент появления,
+      // подтверждает действие прямо в анимации. Сигнал — transitionend самого
+      // перехода карточки; запасной срок считаем из его длительности в CSS,
+      // без произвольного общего таймера.
+      let ready = false;
+      let closed = false;
+      function markReady() {
+        if (ready || closed) return;
+        ready = true;
+        overlay.classList.add('pcm-ready');
+      }
+      function cssOpenMs() {
+        return getComputedStyle(card).transitionDuration.split(',').reduce(
+          (max, part) => Math.max(max, (parseFloat(part) || 0) * 1000), 0);
+      }
+      function onOpenTransitionEnd(e) {
+        if (e.target !== card || e.propertyName !== 'transform') return;
+        card.removeEventListener('transitionend', onOpenTransitionEnd);
+        markReady();
+      }
+      card.addEventListener('transitionend', onOpenTransitionEnd);
 
       // Хелпер закрытия
-      let closed = false;
       function close(result) {
         if (closed) return;
-        closed = true;document.removeEventListener('keydown',onKey);if(window.__closeActiveConfirmation===close)window.__closeActiveConfirmation=null;
+        closed = true;
+        document.removeEventListener('keydown', onKeyDown, true);
+        document.removeEventListener('keyup', onKeyUp, true);
+        if(window.__closeActiveConfirmation===close)window.__closeActiveConfirmation=null;
         overlay.classList.remove('pcm-open');
+        overlay.classList.remove('pcm-ready');
         setTimeout(() => {
           if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+          restoreFocus();
           resolve(result);
         }, 280);
       }
 
-      // Кнопки
-      if (!hideCancel) {
-        card.querySelector('.pcm-btn-cancel').addEventListener('click', () => close(false));
+      // Фокус возвращаем инициатору, но не отбираем его у следующего окна:
+      // если за время закрытия открылось новое подтверждение, оно и решает,
+      // где стоять фокусу.
+      function restoreFocus() {
+        if (window.__closeActiveConfirmation) return;
+        if (document.querySelector('.pcm-overlay')) return;
+        if (!opener || opener === document.body || opener === document.documentElement) return;
+        if (!opener.isConnected || opener.disabled || typeof opener.focus !== 'function') return;
+        try { opener.focus({ preventScroll: true }); } catch (e) {}
       }
-      card.querySelector('.pcm-btn-confirm').addEventListener('click', () => close(true));
+
+      // Кнопки
+      if (cancelBtn) cancelBtn.addEventListener('click', () => close(false));
+      confirmBtn.addEventListener('click', () => close(true));
 
       window.__closeActiveConfirmation=close;
       // Клик по фону — отмена
@@ -97,24 +135,79 @@
         if (e.target === overlay) close(false);
       });
 
-      // Escape — отмена, Enter — подтверждение (если это не опасный диалог,
-      // для которого Enter должен достаться кнопке в фокусе).
-      function onKey(e) {
-        if (e.key === 'Escape') { document.removeEventListener('keydown', onKey); close(false); }
-        else if (e.key === 'Enter' && opts.enterConfirms !== false) { document.removeEventListener('keydown', onKey); close(true); }
+      // Клавиатура. Escape — всегда отмена. Tab и Shift+Tab не выпускают фокус
+      // из окна, даже когда кнопка одна. Enter и пробел нажимают ту кнопку,
+      // что в фокусе, но только когда карточка уже встала и клавиша не
+      // автоповтор. opts.enterConfirms:false по-прежнему запрещает Enter
+      // на «Подтвердить»: опасное действие подтверждают явным кликом.
+      let spaceBlocked = false;
+      function dialogButtons() {
+        return Array.prototype.filter.call(card.querySelectorAll('.pcm-btn'),
+          b => !b.disabled && b.getClientRects().length > 0);
       }
-      document.addEventListener('keydown', onKey);
+      function trapTab(e) {
+        const list = dialogButtons();
+        e.preventDefault();
+        e.stopPropagation();
+        if (!list.length) return;
+        const at = list.indexOf(document.activeElement);
+        const next = at === -1
+          ? (e.shiftKey ? list[list.length - 1] : list[0])
+          : list[(at + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+        try { next.focus({ preventScroll: true }); } catch (err) {}
+      }
+      function focusDefault() {
+        const target = (opts.focus === 'cancel' && cancelBtn) ? cancelBtn : confirmBtn;
+        try { target.focus({ preventScroll: true }); } catch (e) {}
+      }
+      function onKeyDown(e) {
+        if (closed) return;
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return; }
+        if (e.key === 'Tab') { trapTab(e); return; }
+        if (e.key === 'Enter' && opts.enterConfirms === false && e.target === confirmBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        // Фокус мог оказаться вне окна (программный focus(), возврат из iframe,
+        // пауза до первого кадра). Тогда Enter и пробел по умолчанию нажали бы
+        // элемент фона под открытым подтверждением — перехватываем и уводим
+        // фокус обратно в окно к кнопке по умолчанию.
+        if (!card.contains(document.activeElement)) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key !== 'Enter') spaceBlocked = true;
+          focusDefault();
+          return;
+        }
+        if (!ready || e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key !== 'Enter') spaceBlocked = true;
+        }
+      }
+      function onKeyUp(e) {
+        if (e.key !== ' ' && e.key !== 'Spacebar') return;
+        if (spaceBlocked || !ready || !card.contains(document.activeElement)) {
+          e.preventDefault();
+          e.stopPropagation();
+          spaceBlocked = false;
+        }
+      }
+      document.addEventListener('keydown', onKeyDown, true);
+      document.addEventListener('keyup', onKeyUp, true);
 
-      // Фокус по умолчанию — на подтверждении. Опасные диалоги просят
-      // focus:'cancel', чтобы случайный Enter не выполнил необратимое действие.
-      setTimeout(() => {
-        try {
-          const target = opts.focus === 'cancel'
-            ? card.querySelector('.pcm-btn-cancel')
-            : card.querySelector('.pcm-btn-confirm');
-          target?.focus({ preventScroll: true });
-        } catch(e) {}
-      }, 100);
+      // Открытие: показываем подложку и сразу ставим фокус на кнопку по
+      // умолчанию (опасные окна просят focus:'cancel'), чтобы Tab не уходил
+      // на кнопки фона.
+      requestAnimationFrame(() => {
+        overlay.classList.add('pcm-open');
+        focusDefault();
+        const ms = cssOpenMs();
+        if (ms > 0) setTimeout(markReady, ms + 40);
+        else requestAnimationFrame(markReady);
+      });
     });
   };
 
