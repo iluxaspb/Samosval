@@ -586,8 +586,14 @@ async function responsiveCase(mobile) {
   await step('archive-fullwidth-genuine-png-and-overlay', async () => {
     // Explicit seeded domain fixture: real UI, rasterizer, canvas and download.
     // No rasterizer mock or external message destination is installed.
-    const logs=Array.from({length:40},(_,i)=>({id:'wide-'+i,truckId:'qa-truck',truckName:'Учебный КАМАЗ А123АА78',volume:20,isGAI:false,
-      timestamp:Date.now()+i,timeStr:'12:'+String(i).padStart(2,'0'),createdBy:'qa-active',createdByEmail:'qa-active@example.test',comment:i===0?'Последняя правая ячейка':''}));
+    // Owner limit (audit 106): at most 30 trucks and 20 trips per line at any moment.
+    const TRIPS=20, CH_COUNT=2+TRIPS;
+    const logs=Array.from({length:TRIPS},(_,i)=>({id:'wide-'+i,truckId:'qa-truck',truckName:'Учебный КАМАЗ А123АА78',volume:20,isGAI:false,
+      timestamp:Date.now()+i,timeStr:'12:'+String(i).padStart(2,'0'),createdBy:'qa-active',createdByEmail:'qa-active@example.test',comment:i===TRIPS-1?'Последняя правая ячейка':''}));
+    assert.equal(logs.length,TRIPS,'QA fixture must keep the strict limit of 20 trips');
+    assert(logs.length<=20,'QA fixture exceeds 20 trips on one line');
+    const seededTrucks=await page.evaluate(()=>state.trucks.length);
+    assert.equal(seededTrucks,2,'QA seed must stay at 2 trucks (owner limit 30)');
     await writeDoc('workspaces/main_workspace/archive/qa-wide',{objectName:'Проверка широкого PNG',date:'31.10.2026',closedAt:Date.now(),logs,activeLineIds:['qa-truck'],ttnStatus:{'qa-truck':true}});
     await wait(()=>state.archive.some(item=>item.id==='qa-wide'));
     await nav('archive');
@@ -597,11 +603,11 @@ async function responsiveCase(mobile) {
     if (await group.locator('.archive-group-header').getAttribute('aria-expanded')!=='true') await group.locator('.archive-group-header').click();
     await group.locator('.archive-shift-item').click();
     await page.locator('#archiveModal.open').waitFor({state:'visible'});
-    assert.equal(await page.locator('#archive-paper-wrapper .paper-table th').count(),42);
+    assert.equal(await page.locator('#archive-paper-wrapper .paper-table th').count(),CH_COUNT);
     assert(await page.locator('#archive-paper-wrapper .paper-report-container').isVisible());
     await page.locator('#archive-paper-wrapper .paper-report-container').click({position:{x:40,y:35}});
     await page.locator('#archive-sheet-dialog[open]').waitFor({state:'visible'});
-    assert.equal(await page.locator('#archive-sheet-dialog .paper-table th').count(),42);
+    assert.equal(await page.locator('#archive-sheet-dialog .paper-table th').count(),CH_COUNT);
     const before=await page.locator('#archive-sheet-dialog .sheet-scale').innerText();
     await page.locator('#archive-sheet-dialog [data-action="in"]').click();
     assert.notEqual(await page.locator('#archive-sheet-dialog .sheet-scale').innerText(),before);
@@ -619,7 +625,7 @@ async function responsiveCase(mobile) {
     await page.locator('#archive-sheet-dialog [data-action="close"]').click();
     await page.locator('#archive-sheet-dialog').waitFor({state:'detached'});
     await icon.click({delay:950}); assert.equal(await icon.getAttribute('aria-pressed'),'false');
-    assert.equal(await page.locator('#archive-paper-wrapper .paper-table th').count(),42);
+    assert.equal(await page.locator('#archive-paper-wrapper .paper-table th').count(),CH_COUNT);
     const fullWidth=await page.locator('#archive-paper-wrapper .paper-table').evaluate(table=>table.scrollWidth);
     assert(fullWidth>2000,'Fixture must exceed viewport/A4 width');
     const [download]=await Promise.all([page.waitForEvent('download',{timeout:65000}),page.locator('#archiveModal button[onclick="exportArchivePNG()"]').click()]);
