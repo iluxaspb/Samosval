@@ -25,10 +25,12 @@ API: действия подменены счётчиком, данные — ф
 Режимы:
   * по умолчанию — собранная страница index-working-test.html как есть
     (то, что реально отдаётся тестовой линии);
-  * --source — та же страница, но модуль core подставлен из текущих исходников
-    working-test/source/core/*.js (сборка при этом НЕ выполняется, файлы не
-    пишутся: подмена живёт только в памяти http-ответа). Нужен, чтобы проверить
-    правку до сборки.
+  * --source — та же страница, но модули подставлены из текущих исходников:
+    core (17-trip-actions.js, 18-line-ui.js) и features/anim-speeds.js, который
+    рисует активную разметку карточки с обработчиками удержания. Сборка при
+    этом НЕ выполняется, файлы не пишутся: подмена живёт только в памяти
+    http-ответа. Нужен, чтобы проверить правку до сборки (до исправления M-3
+    подменялся только core, и правки anim-speeds тест не видел).
 
 Сценарии:
   1) штатное одиночное удержание 800 мс — ровно одно действие (контроль);
@@ -72,6 +74,28 @@ APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 HOLD_MODULES = ("core/17-trip-actions.js", "core/18-line-ui.js")
+ANIM_MODULE = "features/anim-speeds.js"
+
+
+def anim_body(bid, built_anim_path):
+    """Тело модуля anim-speeds для --source: текущий исходник, а если сборка
+    отличается — точечная подмена в собранном файле (старый текст из HEAD)."""
+    new = (SOURCE / ANIM_MODULE).read_text()
+    if built_anim_path.exists():
+        built = built_anim_path.read_text()
+        old = git_head_text("working-test/source/" + ANIM_MODULE)
+        if old is not None and old in built:
+            body = built.replace(old, new)
+            print("  anim-speeds: точечная подмена в собранном модуле")
+            return body
+        if new in built:
+            print("  anim-speeds: сборка уже совпадает с исходником")
+            return built
+        print("  anim-speeds: сборка расходится с исходником, взят исходник целиком")
+    if "</script" in new:
+        raise SystemExit("в features/anim-speeds.js есть '</script' — "
+                         "inline-подмена невозможна")
+    return new
 
 HOLD_MS = 500          # settings.holdArrive по умолчанию, 0.5 с
 WAIT_AFTER_MS = 900    # заведомо дольше удержания
@@ -185,21 +209,33 @@ def git_head_text(rel):
 
 def source_page():
     """index-working-test.html, в котором модуль core собран с текущими
-    исходниками двух файлов удержания. В памяти, без сборки и без записи файлов.
+    исходниками двух файлов удержания, а модуль anim-speeds взят из текущего
+    features/anim-speeds.js. В памяти, без сборки и без записи файлов.
 
-    Основной путь — точечная подмена этих двух файлов внутри собранного core.js
-    (старый текст берётся из HEAD, именно он и попал в сборку): остальные файлы
-    модуля остаются ровно такими, какие отдаёт сборка. Если точечная подмена
-    невозможна, модуль пересобирается из всех текущих исходников, и тогда тест
-    печатает, какие ещё файлы отличаются от сборки."""
+    Почему подменяются оба модуля (дефект M-3 аудита 106): активную разметку
+    карточки с обработчиками удержания рисует именно anim-speeds, а не core.
+    Пока --source подменял только core, тест проверял удержание на устаревшей
+    сборке anim-speeds и не видел правок этого файла.
+
+    Основной путь — точечная подмена исходников внутри собранных core.js и
+    anim-speeds.js (старый текст берётся из HEAD, именно он и попал в сборку):
+    остальные файлы модулей остаются ровно такими, какие отдаёт сборка. Если
+    точечная подмена невозможна, модуль пересобирается из всех текущих
+    исходников, и тогда тест печатает, какие ещё файлы отличаются от сборки."""
     html = (ROOT / "index-working-test.html").read_text()
     tag = re.search(
         r'<script[^>]*src="\./working-test/build/[0-9a-f]+/core\.js"[^>]*></script>',
         html)
     if not tag:
         raise SystemExit("в index-working-test.html не найден тег модуля core")
+    anim_tag = re.search(
+        r'<script[^>]*src="\./working-test/build/[0-9a-f]+/anim-speeds\.js"[^>]*></script>',
+        html)
+    if not anim_tag:
+        raise SystemExit("в index-working-test.html не найден тег модуля anim-speeds")
     bid = build_id()
     built_path = APP / "build" / bid / "core.js"
+    built_anim_path = APP / "build" / bid / "anim-speeds.js"
 
     if built_path.exists():
         built = built_path.read_text()
@@ -220,7 +256,10 @@ def source_page():
                 raise SystemExit("в исходниках core есть '</script' — inline-подмена невозможна")
             print("РЕЖИМ: --source, сборка", bid, "(точечная подмена в собранном core.js)")
             print("  из исходников взяты:", done)
-            return html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+            return (html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+                        .replace(anim_tag.group(0),
+                                 "<script>\n" + anim_body(bid, built_anim_path)
+                                 + "\n</script>"))
 
     # Резервный путь: модуль core из всех текущих исходников.
     spec = json.loads((APP / "modules.json").read_text())
@@ -235,7 +274,9 @@ def source_page():
         built = built_path.read_text()
         stale = [p for p in module["sources"] if (SOURCE / p).read_text() not in built]
         print("  отличаются от сборки:", stale or "нет")
-    return html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+    return (html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+                .replace(anim_tag.group(0),
+                         "<script>\n" + anim_body(bid, built_anim_path) + "\n</script>"))
 
 
 def make_handler(page_override=None):

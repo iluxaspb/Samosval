@@ -19,30 +19,33 @@
     if(!active||intent.shiftId!==active)return false;
     return offlineQueueAction(type,id,intent);
   }
+  // Замок действия по машине (аудит 106, п.14). До правки lineActionInFlight и
+  // loadInFlight только читались: присваивания не было ни в одном файле, и
+  // прямой повторный вызов (двойное нажатие, обёртка над обёрткой) ставил в
+  // очередь вторую команду. Замок взводится до первой работы с очередью и
+  // снимается после результата — когда промис действия разрешился. Сама
+  // команда по-прежнему ставится синхронно, поэтому отправка не задерживается,
+  // а следующее штатное удержание замок уже не видит.
+  function runLineAction(action,type,id,capturedIntent){
+    if(!requireEdit(action)||lineActionInFlight[id])return Promise.resolve({outcome:'ignored'});
+    lineActionInFlight[id]=true;
+    let result;
+    try{
+      const intent=capturedIntent||captureLineIntent(id);
+      result=intent?{outcome:queueLineCommand(type,id,intent)?'queued':'failed'}:{outcome:'ignored'};
+    }catch(e){
+      delete lineActionInFlight[id];
+      return Promise.reject(e);
+    }
+    return Promise.resolve(result).finally(()=>{delete lineActionInFlight[id];});
+  }
   async function performLoad(id,capturedIntent){
-    if(!requireEdit('action_load')||loadInFlight[id]||lineActionInFlight[id])return {outcome:'ignored'};
-    const intent=capturedIntent||captureLineIntent(id);
-    if(!intent)return {outcome:'ignored'};
-    return {outcome:queueLineCommand('load',id,intent)?'queued':'failed'};
+    if(loadInFlight[id])return {outcome:'ignored'};
+    return runLineAction('action_load','load',id,capturedIntent);
   }
-  async function toggleArrive(id,capturedIntent){
-    if(!requireEdit('action_arrive')||lineActionInFlight[id])return {outcome:'ignored'};
-    const intent=capturedIntent||captureLineIntent(id);
-    if(!intent)return {outcome:'ignored'};
-    return {outcome:queueLineCommand('arrive',id,intent)?'queued':'failed'};
-  }
-  async function toggleTtn(id,capturedIntent){
-    if(!requireEdit('action_ttn')||lineActionInFlight[id])return {outcome:'ignored'};
-    const intent=capturedIntent||captureLineIntent(id);
-    if(!intent)return {outcome:'ignored'};
-    return {outcome:queueLineCommand('ttn',id,intent)?'queued':'failed'};
-  }
-  async function toggleNoReturn(id,capturedIntent){
-    if(!requireEdit('action_no_return')||lineActionInFlight[id])return {outcome:'ignored'};
-    const intent=capturedIntent||captureLineIntent(id);
-    if(!intent)return {outcome:'ignored'};
-    return {outcome:queueLineCommand('no-return',id,intent)?'queued':'failed'};
-  }
+  async function toggleArrive(id,capturedIntent){ return runLineAction('action_arrive','arrive',id,capturedIntent); }
+  async function toggleTtn(id,capturedIntent){ return runLineAction('action_ttn','ttn',id,capturedIntent); }
+  async function toggleNoReturn(id,capturedIntent){ return runLineAction('action_no_return','no-return',id,capturedIntent); }
 
   // === УДЕРЖАНИЕ ===
   let holdTimer = null, vibInt = null, holdPointerId = null, holdButton = null;

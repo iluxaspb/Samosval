@@ -301,27 +301,42 @@
     });
   }
 
-  // ===== Действия: намерение фиксируется до анимации, движение — после подтверждения =====
+  // ===== Действия: отправка сразу, тряска отдельно и после записи =====
+  //
+  // Аудит 106, п.14. Раньше обёртка ждала тряску ДО вызова оригинала
+  // (`await shakeCard(id)`): при shake = 1 запись отставала на ~0,36 с, при
+  // shake = 4 — на ~1,41 с. Человек видел «сработало», а команда ещё не
+  // встала в очередь, и уход с экрана в этом окне терял действие молча.
+  //
+  // Теперь команда уходит сразу: оригинал вызывается первым и ставит её в
+  // очередь синхронно, а тряска запускается после и не ожидается. Она остаётся
+  // видимой и не задерживает запись; порядок «сначала запись, потом тряска»
+  // показывает её уже на обновлённой карточке. Замок дубля
+  // (lineActionInFlight) взводится в core/17 до первой работы с очередью,
+  // поэтому повторный прямой вызов в том же тике вторую команду не ставит.
   const confirmed_toggleArrive=window.toggleArrive;
   window.toggleArrive=async function(id){
     if(!requireEdit('action_arrive')||lineActionInFlight[id])return {outcome:'ignored'};
     const intent=captureLineIntent(id);if(!intent)return {outcome:'ignored'};
-    await shakeCard(id);
-    return confirmed_toggleArrive.call(this,id,intent);
+    const result=confirmed_toggleArrive.call(this,id,intent);
+    shakeCard(id);
+    return result;
   };
   const confirmed_performLoad=window.performLoad;
   window.performLoad=async function(id){
     if(!requireEdit('action_load')||lineActionInFlight[id])return {outcome:'ignored'};
     const intent=captureLineIntent(id);if(!intent)return {outcome:'ignored'};
-    await shakeCard(id);
-    return confirmed_performLoad.call(this,id,intent);
+    const result=confirmed_performLoad.call(this,id,intent);
+    shakeCard(id);
+    return result;
   };
   const confirmed_toggleTtn=window.toggleTtn;
   window.toggleTtn=async function(id){
     if(!requireEdit('action_ttn')||lineActionInFlight[id])return {outcome:'ignored'};
     const intent=captureLineIntent(id);if(!intent)return {outcome:'ignored'};
-    await shakeCard(id);
-    return confirmed_toggleTtn.call(this,id,intent);
+    const result=confirmed_toggleTtn.call(this,id,intent);
+    shakeCard(id);
+    return result;
   };
 
   // ===== renderLine =====
