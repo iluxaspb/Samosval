@@ -17,10 +17,13 @@ const source = readFileSync(here + '16-offline-replay.js', 'utf8');
 
 const truck = { id: 't1', brand: 'Volvo', number: 'А123', defaultVol: 20, isGAI: false };
 
-function harness({ needsJoin, joined }) {
+function harness({ needsJoin, joined, deferred = false }) {
   const calls = [];
   let journal = [];
   let joinCalls = 0;
+  // Ответ окна входа. При `deferred` он приходит позже — так проверяется
+  // гонка двух нажатий, пока вход ещё в полёте (ревью I2, M-2).
+  let settleJoin = null;
   // Как в жизни: после «Войти» строка смены становится своей, и правило
   // перестаёт требовать вход. Иначе повтор действия спрашивал бы окно снова.
   let member = !needsJoin;
@@ -65,14 +68,24 @@ function harness({ needsJoin, joined }) {
     shiftJoinRequired: () => !member,
     ensureShiftJoined: () => {
       joinCalls += 1;
-      if (joined) member = true;
-      return Promise.resolve(joined);
+      if (!deferred) {
+        if (joined) member = true;
+        return Promise.resolve(joined);
+      }
+      return new Promise((resolve, reject) => {
+        settleJoin = (ok) => {
+          if (ok === 'reject') { reject(new Error('вход отменён')); return; }
+          if (ok) member = true;
+          resolve(ok);
+        };
+      });
     }
   };
   context.window = context;
   vm.createContext(context);
   vm.runInContext(source, context, { filename: '16-offline-replay.js' });
-  return { c: context, calls, journal: () => journal, joinCalls: () => joinCalls };
+  return { c: context, calls, journal: () => journal, joinCalls: () => joinCalls,
+    settleJoin: (ok) => settleJoin && settleJoin(ok) };
 }
 
 const intent = () => ({
@@ -127,4 +140,64 @@ test('старый снимок линии не мешает: окно вход�
   const rows = h.journal();
   assert.equal(rows.length, 1, 'после входа действие выполнено в выбранной смене');
   assert.equal(rows[0].shiftId, 's1');
+});
+
+// Ревью I2, M-2 (аудит 106): два одинаковых нажатия подряд, пока вход в смену
+// ещё в полёте, не должны дать две записи. Прежнее поведение: оба нажатия
+// спрашивали окно, оба ставили одно и то же действие — дубль рейса.
+test('M-2: два нажатия, пока вход в полёте, дают одну запись (отложенный вход)', async () => {
+  const h = harness({ needsJoin: true, joined: true, deferred: true });
+  const first = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(first, false, 'первое нажатие только спрашивает вход');
+  await tick();
+  const second = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(second, false, 'второе нажатие не выполняет действие само');
+  assert.equal(h.joinCalls(), 1, 'окно входа показано один раз, а не дважды');
+  h.settleJoin(true);
+  await tick();
+  await tick();
+  const rows = h.journal();
+  assert.equal(rows.length, 1, 'после входа ровно одна запись, а не дубль');
+  assert.equal(rows[0].type, 'load');
+  assert.equal(rows[0].shiftId, 's1');
+});
+
+test('M-2: после завершённого входа замок снят — новое действие проходит', async () => {
+  const h = harness({ needsJoin: true, joined: true, deferred: true });
+  h.c.offlineQueueAction('load', 't1', intent());
+  await tick();
+  h.settleJoin(true);
+  await tick();
+  await tick();
+  assert.equal(h.journal().length, 1, 'первое действие записано один раз');
+  const again = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(again, true, 'замок входа снят, следующее действие выполняется сразу');
+  assert.equal(h.journal().length, 2, 'вторая уже своя запись проходит');
+});
+
+test('M-2: отказ во входе (joined=false) записи не даёт и замок снимает', async () => {
+  const h = harness({ needsJoin: true, joined: false, deferred: true });
+  h.c.offlineQueueAction('load', 't1', intent());
+  await tick();
+  const second = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(second, false, 'пока вход в полёте, действие не выполняется');
+  assert.equal(h.joinCalls(), 1, 'окно спросили один раз');
+  h.settleJoin(false);
+  await tick();
+  await tick();
+  assert.equal(h.journal().length, 0, 'отказ во входе — записей нет');
+});
+
+test('M-2: ошибка входа (reject) записи не даёт и замок снимает', async () => {
+  const h = harness({ needsJoin: true, joined: true, deferred: true });
+  h.c.offlineQueueAction('load', 't1', intent());
+  await tick();
+  h.settleJoin('reject');
+  await tick();
+  await tick();
+  assert.equal(h.journal().length, 0, 'ошибка входа — записей нет');
+  // Замок снят: следующее нажатие снова спрашивает вход, а не молчит.
+  const again = h.c.offlineQueueAction('load', 't1', intent());
+  assert.equal(again, false, 'после ошибки действие снова идёт через окно входа');
+  assert.equal(h.joinCalls(), 2, 'второе нажатие снова спросило окно (замок не залип)');
 });

@@ -309,6 +309,11 @@
     }
     state.truckStatus=statuses;state.logs=logs.sort((x,y)=>(y.timestamp||0)-(x.timestamp||0));offlineProjectTicker();
   }
+  // Замок входа в чужую смену (ревью I2, M-2): ключ «тип|машина|смена»,
+  // снимается при любом ответе окна — «Войти», отказ и ошибка. Живёт рядом с
+  // очередью, а не внутри вызова: иначе карта создавалась бы заново на каждое
+  // нажатие и ничего не запирала.
+  const shiftJoinInFlight=new Map();
   function offlineQueueAction(type,id,intent){
     // Принудительный перевод и завершение detached trip меняют сразу две смены:
     // их cross-shift CAS нельзя подтвердить из очереди (design §9). Офлайн-
@@ -325,9 +330,20 @@
     // видел ни окна, ни ошибки (замечание владельца 01.12.2026).
     if(typeof window.shiftJoinRequired==='function'&&window.shiftJoinRequired(intent.shiftId)){
       if(typeof window.ensureShiftJoined==='function'){
+        // Замок входа в чужую смену (ревью I2, M-2). Пока окно «Войти в
+        // смену?» открыто, повторное нажатие не спрашивает окно снова и не
+        // выполняет действие само — после ответа выполняется ровно одна
+        // запись. Прежний код повторял очередь из каждого нажатия, и два
+        // нажатия с паузой 50 мс давали две одинаковые записи (дубль рейса).
+        // Ключ включает тип и машину: после входа повторяется именно это
+        // действие, а другое нажатие по другой машине не блокируется.
+        const joinKey=type+'|'+id+'|'+intent.shiftId;
+        if(shiftJoinInFlight.has(joinKey))return false;
+        shiftJoinInFlight.set(joinKey,true);
+        const release=()=>{shiftJoinInFlight.delete(joinKey);};
         Promise.resolve(window.ensureShiftJoined(intent.shiftId))
-          .then(joined=>{if(joined)offlineQueueAction(type,id,intent);})
-          .catch(()=>{});
+          .then(joined=>{release();if(joined)offlineQueueAction(type,id,intent);},
+            ()=>{release();});
         return false;
       }
     }
