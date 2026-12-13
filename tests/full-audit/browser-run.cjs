@@ -588,7 +588,7 @@ async function responsiveCase(mobile) {
     // No rasterizer mock or external message destination is installed.
     // Owner limit (audit 106): at most 30 trucks and 20 trips per line at any moment.
     const TRIPS=20, CH_COUNT=2+TRIPS;
-    const logs=Array.from({length:TRIPS},(_,i)=>({id:'wide-'+i,truckId:'qa-truck',truckName:'Учебный КАМАЗ А123АА78',volume:20,isGAI:false,
+    const logs=Array.from({length:TRIPS},(_,i)=>({id:'wide-'+i,truckId:'qa-truck',truckName:'Учебный КАМАЗ 6520 А123АА78',volume:20,isGAI:false,
       timestamp:Date.now()+i,timeStr:'12:'+String(i).padStart(2,'0'),createdBy:'qa-active',createdByEmail:'qa-active@example.test',comment:i===TRIPS-1?'Последняя правая ячейка':''}));
     assert.equal(logs.length,TRIPS,'QA fixture must keep the strict limit of 20 trips');
     assert(logs.length<=20,'QA fixture exceeds 20 trips on one line');
