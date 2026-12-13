@@ -12,6 +12,8 @@ on:
       - release/working-test-audit106
     paths:
       - 'wincor-android-printer/**'
+      # Журнал приёмки этапа обновляется на каждый SHA кандидата.
+      - 'docs/superpowers/plans/2026-12-13-samosval-modernizaciya.md'
       - '.github/workflows/wincor-printer-tests.yml'
 
 permissions:

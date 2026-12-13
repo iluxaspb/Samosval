@@ -9,6 +9,8 @@ on:
     paths:
       - "server/**"
       - "test-app/synology/**"
+      # Журнал приёмки этапа обновляется на каждый SHA кандидата.
+      - "docs/superpowers/plans/2026-12-13-samosval-modernizaciya.md"
       - ".github/workflows/synology-server-tests.yml"
   pull_request:
     branches:

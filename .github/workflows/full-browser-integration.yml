@@ -6,6 +6,11 @@ on:
     paths:
       - 'tests/tabel-v2/**'
       - 'test-app/tabel-v2/**'
+      # Сквозная приёмка лежит в tests/full-audit/: без этого пути правка
+      # browser-run.cjs не запускала проверку вовсе.
+      - 'tests/full-audit/**'
+      # Журнал приёмки этапа обновляется на каждый SHA кандидата.
+      - 'docs/superpowers/plans/2026-12-13-samosval-modernizaciya.md'
       - '.github/workflows/full-browser-integration.yml'
   pull_request:
     branches: [root]

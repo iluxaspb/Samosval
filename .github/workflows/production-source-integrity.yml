@@ -12,6 +12,8 @@ on:
       - 'manifest-working-test.webmanifest'
       - 'tools/build-working-test.py'
       - 'tools/check-production-integrity.py'
+      # Журнал приёмки этапа обновляется на каждый SHA кандидата.
+      - 'docs/superpowers/plans/2026-12-13-samosval-modernizaciya.md'
       - '.github/workflows/**'
   workflow_dispatch:
 permissions:
