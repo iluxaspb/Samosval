@@ -16,18 +16,23 @@
   4. Игры: кнопка 🎮 на старте есть, но скрыта без доступа; у активного
      пользователя видна, награды начисляются до открытия игр, касание по
      кнопке загружает группу один раз, экран появляется, повтор — без повторов.
-  5. Админка: роль без права админа не грузит и не открывает раздел; у
-     администратора группа поднимается после прав (значок жалоб), вкладка
-     открывается, повторного запроса нет.
+  5. Админка: роль без права админа не грузит и не открывает раздел (полная
+     матрица ролей); вход администратора сам группу НЕ поднимает — значок
+     новых жалоб берёт один короткий ответ, а группа грузится только при
+     открытии защищённой вкладки; повторного запроса нет.
   6. Экспорт: html2pdf не запрашивается на старте; после загрузки группы
      window.html2pdf — функция, библиотека реально рисует узел в canvas,
-     повторная загрузка второй запрос не делает.
+     повторная загрузка второй запрос не делает; время первого открытия
+     считается от вызова.
   7. Офлайн, два разных случая: (а) история уже загружалась страницей —
      после перезагрузки без сети открывается из кэша; (б) игры страница не
      запрашивала ни разу — их положил в кэш service worker при установке,
      и без сети они тоже открываются. Это «уже закэшировано», а не «работает
      офлайн с первого раза».
   8. Ошибки страницы (pageerror) и ошибки загрузки своих ресурсов — отказ.
+  9. Отказ посреди группы: если файл группы не загрузился, повтор не
+     скачивает и не исполняет уже загруженные файлы второй раз (иначе
+     появляются вторые окна, настройки и слушатели).
 
 Запуск:
   python3 tests/global/lazy-sections-browser.py [--root КАТАЛОГ] [--page ФАЙЛ]
@@ -66,6 +71,10 @@ GROUPS = {
     "admin": ["bug-report-admin.js", "bug-events-view.js"],
     "export": ["html2pdf-0.10.1.bundle.min.js"],
 }
+
+# Сколько тегов-заглушек должно стоять в странице: 9 записей modules.json
+# (история 1, игры 6, админка 2) плюс тег экспорта из shell.html — всего 10.
+LAZY_TAGS = {"history": 1, "games": 6, "admin": 2, "export": 1}
 
 # Публичные признаки «группа исполнена». Одинаково верны и для страницы,
 # собранной до пункта 19 (группа грузится сразу), и после него.
@@ -194,6 +203,10 @@ def main():
     def problem(text):
         problems.append(text)
 
+    def stage(text):
+        """Маркер этапа: с PYTHONUNBUFFERED видно, где прогон стоит сейчас."""
+        print(f"[ЭТАП {time.strftime('%H:%M:%S')}] {text}", flush=True)
+
     def count(name):
         return len([u for u in requests if name in u])
 
@@ -207,12 +220,14 @@ def main():
             browser = p.chromium.launch(args=["--no-sandbox"])
 
             # ---------- 1. холодный старт ----------
+            stage("1. холодный старт: страница открыта")
             ctx = browser.new_context(
                 viewport={"width": 393, "height": 852},
                 is_mobile=True,
                 has_touch=True,
             )
             page = ctx.new_page()
+            page.set_default_timeout(args.timeout)
             requests = []
             failures = []
             page.on("request", lambda r: requests.append(r.url))
@@ -269,6 +284,24 @@ def main():
                 if ready:
                     problem(f"{group}: группа исполнена до открытия раздела")
 
+            # Разметка: все отложенные теги на месте и их ровно столько, сколько
+            # ждёт проверка (9 записей modules.json плюс тег экспорта).
+            tags = page.evaluate(
+                "() => { const all = Array.from(document.querySelectorAll("
+                "'script[type=\"text/plain\"][data-wt-lazy]')); const by = {};"
+                " for (const tag of all) { const group = tag.getAttribute('data-wt-lazy');"
+                " by[group] = (by[group] || 0) + 1; }"
+                " return {total: all.length, by}; }"
+            )
+            report["lazy_tags"] = tags
+            if tags["total"] != sum(LAZY_TAGS.values()):
+                problem(f"разметка: тегов-заглушек {tags['total']} вместо "
+                        f"{sum(LAZY_TAGS.values())}")
+            for group, expected in LAZY_TAGS.items():
+                if tags["by"].get(group) != expected:
+                    problem(f"разметка: у группы {group} {tags['by'].get(group)} тегов "
+                            f"вместо {expected}")
+
             if cold["historyDialog"]:
                 problem("история: окно истории уже создано на старте")
             if not cold["coinsEngine"]:
@@ -309,7 +342,8 @@ def main():
                 f"[ЗАМЕР] холодный старт: {len(requests)} запросов, "
                 f"{total_raw} Б (файлы), {total_gz} Б (gzip), "
                 f"DCL {timing['dcl']} мс, load {timing['load']} мс, "
-                f"стена {round(cold_elapsed * 1000)} мс"
+                f"стена {round(cold_elapsed * 1000)} мс",
+                flush=True
             )
             for group in GROUPS:
                 data = report["groups"][group]
@@ -317,10 +351,172 @@ def main():
                     f"[ЗАМЕР] {group}: на старте запросов "
                     f"{len(data['cold_requests'])}, файлы группы "
                     f"{data['cold_bytes_raw']} Б "
-                    f"({data['cold_bytes_gzip']} Б gzip)"
+                    f"({data['cold_bytes_gzip']} Б gzip)",
+                    flush=True
                 )
 
+            # ---------- 1б. холодный старт администратора ----------
+            stage("1б. холодный старт администратора")
+            # Уточнение контроллера 14.12: вход администратора не должен
+            # поднимать всю группу «админка» (243 КБ) ради значка новых жалоб.
+            # Значок берёт один короткий ответ; токен и адрес API — локальная
+            # подмена, настоящая сеть не используется.
+            try:
+                admin_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True
+                )
+                admin_page = admin_ctx.new_page()
+                admin_page.set_default_timeout(args.timeout)
+                admin_requests = []
+                admin_page.on("request", lambda r: admin_requests.append(r.url))
+                admin_page.on("pageerror",
+                              lambda e: problem(f"админ, ошибка страницы: {e}"))
+                admin_page.route(
+                    lambda url: "/api/v1/bugs" in url,
+                    lambda route: route.fulfill(
+                        status=200, content_type="application/json",
+                        body=json.dumps({"counts": {"new": 4}, "reports": []}),
+                    ),
+                )
+                admin_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                admin_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                # Сеанс входа: тот же пользователь, что и в SET_ROLE, с токеном.
+                admin_page.evaluate(
+                    "() => { window.wtAuthUser = () => ({getIdToken: async () => 'local-token'}); }"
+                )
+                admin_page.evaluate(SET_ROLE, "admin")
+                admin_page.wait_for_function(
+                    "() => (document.getElementById('navAdminBadge') || {}).textContent === '4'",
+                    timeout=10000,
+                )
+                admin_hits = sorted({u.rsplit("/", 1)[-1] for u in admin_requests
+                                     if any(n in u for n in GROUPS["admin"])})
+                admin_ready = admin_page.evaluate(JS % f"return ({READY['admin']});")
+                report["admin_cold"] = {
+                    "requests": len(admin_requests),
+                    "admin_hits": admin_hits,
+                    "admin_ready": admin_ready,
+                    "badge": "4",
+                }
+                print(f"[ЗАМЕР] админ после входа: {len(admin_requests)} запросов, "
+                      f"файлов группы админки {len(admin_hits)}", flush=True)
+                if admin_hits:
+                    problem("админ: вход администратора загрузил группу «админка»: "
+                            + ", ".join(admin_hits))
+                if admin_ready:
+                    problem("админ: группа «админка» исполнена ещё до открытия вкладки")
+                # Права снимают ВО ВРЕМЯ загрузки группы: вкладка не должна
+                # остаться открытой. Проверка стоит на свежей странице, где
+                # группа ещё не загружена, иначе гонки нет вовсе. Отдельный
+                # блок: на прежней сборке он обязан сработать, даже если
+                # значок новых жалоб ещё не умеет узкий запрос.
+                try:
+                    role_ctx = browser.new_context(
+                        viewport={"width": 393, "height": 852}, is_mobile=True,
+                        has_touch=True,
+                    )
+                    role_page = role_ctx.new_page()
+                    role_page.set_default_timeout(args.timeout)
+                    role_page.on("pageerror",
+                                 lambda e: problem(f"смена роли, ошибка страницы: {e}"))
+                    role_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                    role_page.wait_for_function(
+                        JS % "return typeof switchTab === 'function'"
+                             " && typeof state === 'object';",
+                        timeout=args.timeout,
+                    )
+                    role_page.evaluate(SET_ROLE, "admin")
+                    # Открытие и снятие роли — одним куском, пока группа грузится.
+                    role_page.evaluate(
+                        "() => { switchTab('admin', document.getElementById('nav-admin'));"
+                        " currentUserRole = 'viewer'; }"
+                    )
+                    role_page.wait_for_timeout(1500)
+                    role_after = role_page.evaluate(
+                        "() => { const t = document.getElementById('tab-admin');"
+                        " const err = document.getElementById('toast') || {};"
+                        " return {active: !!t && t.classList.contains('active'),"
+                        "  navActive: (document.getElementById('nav-admin') || {})"
+                        "   .classList.contains('active') === true,"
+                        "  toast: String(err.textContent || '')}; }"
+                    )
+                    report["admin_cold"]["role_during_load"] = role_after
+                    if role_after["active"] or role_after["navActive"]:
+                        problem("права: снятая во время загрузки роль оставила админку "
+                                f"открытой: {role_after}")
+                    if "Только админ" not in role_after["toast"]:
+                        problem("права: снятая во время загрузки роль не получила отказа: "
+                                f"{role_after}")
+                    role_ctx.close()
+                except Exception as error:  # noqa: BLE001
+                    problem(f"права: смена роли во время загрузки не проверена: {error}")
+                # Права снимают во время ответа: чужой счётчик не показываем.
+                # Заглушка fetch обязана дождаться, пока загрузка реально дойдёт
+                # до запроса: `refresh()` сначала ждёт токен, поэтому `release`
+                # появляется только в следующем такте. Без ожидания промис не
+                # разрешается никогда, и `await` в странице висит вечно —
+                # ровно это остановило прогон 14.12 в 01:47.
+                stale = admin_page.evaluate(
+                    "async () => {"
+                    " const original = window.fetch;"
+                    " let release = null;"
+                    " window.fetch = () => new Promise(r => { release = r; });"
+                    " const waiting = window.__wtAdminBadge.refresh();"
+                    " const startedAt = performance.now();"
+                    " while (!release && performance.now() - startedAt < 2000)"
+                    "  await new Promise(r => setTimeout(r, 20));"
+                    " const reached = !!release;"
+                    " currentUserRole = 'viewer';"
+                    " if (release) release({ok: true, json: async () => ({counts: {new: 9}})});"
+                    " const accepted = await Promise.race([waiting,"
+                    "  new Promise(r => setTimeout(() => r('timeout'), 3000))]);"
+                    " window.fetch = original;"
+                    " const text = document.getElementById('navAdminBadge').textContent;"
+                    " currentUserRole = 'admin';"
+                    " if (typeof applyRoleUI === 'function') applyRoleUI();"
+                    " return {reached: reached, accepted: accepted, text: text};"
+                    "}"
+                )
+                report["admin_cold"]["stale"] = stale
+                if not stale["reached"]:
+                    problem(f"админ: значок не сделал ни одного запроса: {stale}")
+                if stale["accepted"] is not False or stale["text"] == "9":
+                    problem(f"админ: ответ после смены роли принят или показан: {stale}")
+                # Открытие вкладки: время считается от нажатия, а не от входа.
+                admin_page.evaluate("() => { window.__adminOpenAt = performance.now(); }")
+                admin_page.evaluate(
+                    "() => switchTab('admin', document.getElementById('nav-admin'))"
+                )
+                admin_page.wait_for_function(JS % f"return ({READY['admin']});", timeout=25000)
+                admin_open_ms = admin_page.evaluate(
+                    "() => Math.round(performance.now() - window.__adminOpenAt)"
+                )
+                admin_loads = len([u for u in admin_requests if "bug-report-admin.js" in u])
+                admin_page.evaluate("() => switchAdminTab('bugs', null)")
+                admin_page.wait_for_timeout(600)
+                admin_loads_again = len(
+                    [u for u in admin_requests if "bug-report-admin.js" in u]
+                )
+                report["admin_cold"].update(
+                    {"first_open_ms": admin_open_ms, "loads": admin_loads,
+                     "loads_again": admin_loads_again}
+                )
+                if admin_loads != 1 or admin_loads_again != 1:
+                    problem(f"админ: модуль запрошен {admin_loads_again} раз(а) "
+                            f"вместо одного")
+                if admin_page.evaluate(
+                    "() => document.querySelectorAll('#test-bug-report-admin').length"
+                ) != 1:
+                    problem("админ: после загрузки в документе два тега с одним id")
+                admin_ctx.close()
+            except Exception as error:  # noqa: BLE001
+                problem(f"админ: холодный старт администратора не проверен: {error}")
+
             # ---------- 2. матрица ролей для истории ----------
+            stage("2. матрица ролей для истории")
             role_expect = {
                 "admin": True,
                 "foreman": True,
@@ -339,7 +535,19 @@ def main():
                     disabled = page.evaluate(
                         "() => document.querySelector('#mainHeader .version-text').disabled"
                     )
-                    role_results[role] = {"history_disabled": disabled}
+                    # Кнопка версии есть и на экране входа: право одно, поэтому
+                    # оба состояния обязаны совпадать.
+                    auth_disabled = page.evaluate(
+                        "() => { const b = document.getElementById('authVersionText');"
+                        " return b ? b.disabled : null; }"
+                    )
+                    role_results[role] = {"history_disabled": disabled,
+                                          "auth_disabled": auth_disabled}
+                    if auth_disabled is None:
+                        problem("права: кнопки версии на экране входа нет")
+                    elif auth_disabled != disabled:
+                        problem(f"права: роль {role} — кнопки версии расходятся: "
+                                f"шапка {disabled}, экран входа {auth_disabled}")
                     if disabled == allowed:
                         problem(f"права: роль {role} — кнопка версии "
                                 f"{'отключена' if disabled else 'доступна'}, ожидалось "
@@ -407,6 +615,7 @@ def main():
             page.evaluate("() => { const d = document.getElementById('releaseHistoryDialog'); if (d) d.close(); }")
 
             # ---------- 3. игры: видимость, награды до открытия, касание, повтор ----------
+            stage("3. игры: видимость, награда, касание, повтор")
             # Игры не привязаны к роли: их показывает флаг arcade_enabled (в т.ч.
             # наблюдателям — так записано в настройках). Проверяем, что кнопка
             # видна активному пользователю и исчезает, когда игры выключены.
@@ -505,6 +714,13 @@ def main():
                 arcade_dialogs = page.evaluate(
                     "() => document.querySelectorAll('#arcade-dialog').length"
                 )
+                # После загрузки группы видимостью кнопки 🎮 ведёт сам модуль
+                # игр: кнопка не должна пропасть и не должна раздвоиться.
+                arcade_after_load = page.evaluate(
+                    "() => { const b = document.getElementById('arcade-entry');"
+                    " return {hidden: b ? b.hidden === true : null,"
+                    " count: document.querySelectorAll('#arcade-entry').length}; }"
+                )
                 wallet_after = page.evaluate(
                     "() => document.getElementById('game-wallet').textContent"
                 )
@@ -512,12 +728,16 @@ def main():
                     {"loads": game_loads_again, "first_loads": game_loads,
                      "dialogs": arcade_dialogs, "observer_visible": observer_visible,
                      "flag_off_hidden": flag_off_hidden, "reward": reward,
+                     "arcade_after_load": arcade_after_load,
                      "wallet_after": wallet_after, "first_open_ms": games_ms}
                 )
                 if not observer_visible:
                     problem("права: наблюдателю не видна кнопка 🎮 при включённых играх")
                 if not flag_off_hidden:
                     problem("права: при выключенных играх кнопка 🎮 осталась видимой")
+                if arcade_after_load["hidden"] is not False or arcade_after_load["count"] != 1:
+                    problem(f"игры: после загрузки кнопка 🎮 пропала или раздвоилась: "
+                            f"{arcade_after_load}")
                 if game_loads != 1 or game_loads_again != 1:
                     problem(f"игры: модуль запрошен {game_loads_again} раз(а) вместо одного")
                 if arcade_dialogs != 1:
@@ -528,45 +748,71 @@ def main():
             except Exception as error:  # noqa: BLE001
                 problem(f"игры: проверка не выполнена: {error}")
 
-            # ---------- 4. админка: права, значок, открытие, повтор ----------
+            # ---------- 4. админка: полная матрица ролей, значок, открытие ----------
+            stage("4. админка: роли, значок, открытие")
             try:
-                page.evaluate(SET_ROLE, "foreman")
-                before = count("bug-report-admin.js")
-                page.evaluate("() => switchTab('admin', null)")
-                page.wait_for_timeout(600)
-                foreman_admin_loads = count("bug-report-admin.js") - before
-                foreman_admin_visible = page.evaluate(
-                    "() => { const t = document.getElementById('tab-admin');"
-                    " return !!t && t.classList.contains('active'); }"
-                )
+                # Все роли матрицы прав: право админа только у admin.
+                admin_role_results = {}
+                for role in ("foreman", "senior_foreman", "master", "observer", "viewer"):
+                    page.evaluate(SET_ROLE, role)
+                    page.wait_for_timeout(120)
+                    before = count("bug-report-admin.js")
+                    page.evaluate(
+                        "() => switchTab('admin', document.getElementById('nav-admin'))"
+                    )
+                    page.wait_for_timeout(400)
+                    loaded = count("bug-report-admin.js") - before
+                    active = page.evaluate(
+                        "() => { const t = document.getElementById('tab-admin');"
+                        " return !!t && t.classList.contains('active'); }"
+                    )
+                    admin_role_results[role] = {"loads": loaded, "section": active}
+                    if loaded or active:
+                        problem(f"права: роль {role} без права админа загрузила "
+                                f"({loaded}) или открыла админку ({active})")
+                # Администратор: вход сам группу не поднимает, открытие — да.
                 page.evaluate(SET_ROLE, "admin")
-                admin_started = time.monotonic()
+                page.wait_for_timeout(400)
+                lazy_before_open = count("bug-report-admin.js") == 0
+                page.evaluate("() => { window.__adminOpenAt = performance.now(); }")
+                page.evaluate(
+                    "() => switchTab('admin', document.getElementById('nav-admin'))"
+                )
                 page.wait_for_function(JS % f"return ({READY['admin']});", timeout=25000)
-                admin_ms = round((time.monotonic() - admin_started) * 1000)
+                admin_ms = page.evaluate(
+                    "() => Math.round(performance.now() - window.__adminOpenAt)"
+                )
                 admin_loads = count("bug-report-admin.js")
-                page.evaluate("() => switchTab('admin', null)")
-                wait_appeared(page, "admin", 10000)
                 page.evaluate("() => switchTab('line', null)")
                 page.evaluate("() => switchAdminTab('bugs', null)")
                 page.wait_for_timeout(600)
                 admin_loads_again = count("bug-report-admin.js")
                 report["groups"]["admin"].update(
                     {"loads": admin_loads_again, "first_loads": admin_loads,
-                     "foreman_loads": foreman_admin_loads,
-                     "foreman_section": foreman_admin_visible,
+                     "roles": admin_role_results,
+                     "lazy_before_open": lazy_before_open,
                      "first_open_ms": admin_ms}
                 )
-                if foreman_admin_loads != 0 or foreman_admin_visible:
-                    problem("права: прораб без права админа загрузил или открыл админку")
+                if not lazy_before_open:
+                    problem("админка: вход администратора поднял группу до открытия вкладки")
                 if admin_loads != 1 or admin_loads_again != 1:
                     problem(f"админка: модуль запрошен {admin_loads_again} раз(а) вместо одного")
+                if page.evaluate(
+                    "() => document.querySelectorAll('#test-bug-report-admin').length"
+                ) != 1:
+                    problem("админка: после загрузки в документе два тега с одним id")
             except Exception as error:  # noqa: BLE001
                 problem(f"админка: проверка не выполнена: {error}")
 
             # ---------- 5. экспорт: загрузка по требованию и реальная работа ----------
+            stage("5. экспорт: загрузка и отрисовка")
             try:
+                page.evaluate("() => { window.__exportAt = performance.now(); }")
                 page.evaluate("() => window.__wtLazy.load('export')")
                 page.wait_for_function(JS % f"return ({READY['export']});", timeout=25000)
+                export_ms = page.evaluate(
+                    "() => Math.round(performance.now() - window.__exportAt)"
+                )
                 export_loads = count("html2pdf-0.10.1")
                 page.evaluate("() => window.__wtLazy.load('export')")
                 page.wait_for_timeout(300)
@@ -602,7 +848,7 @@ def main():
                 )
                 report["groups"]["export"].update(
                     {"loads": export_loads_again, "first_loads": export_loads,
-                     "render": rendered}
+                     "first_open_ms": export_ms, "render": rendered}
                 )
                 if export_loads != 1 or export_loads_again != 1:
                     problem(f"экспорт: библиотека запрошена {export_loads_again} раз(а) вместо одного")
@@ -619,12 +865,110 @@ def main():
 
             ctx.close()
 
+            # ---------- 5б. отказ посреди группы и повтор без двойного запуска ----------
+            stage("5б. отказ посреди группы и повтор")
+            # Уточнение контроллера 14.12: если файл группы не загрузился, повтор
+            # не должен заново скачивать и исполнять уже загруженные файлы —
+            # иначе модули создают вторые окна, настройки и слушатели.
+            try:
+                retry_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True,
+                    service_workers="block",
+                )
+                retry_page = retry_ctx.new_page()
+                retry_page.set_default_timeout(args.timeout)
+                retry_requests = []
+                retry_page.on("request", lambda r: retry_requests.append(r.url))
+                retry_page.on("pageerror",
+                              lambda e: problem(f"повтор, ошибка страницы: {e}"))
+                broken = {"on": True}
+                retry_page.route(
+                    "**/road-arcade-sound.js",
+                    lambda route: route.abort() if broken["on"] else route.continue_(),
+                )
+                retry_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                retry_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                retry_page.evaluate(SET_ROLE, "foreman")
+                retry_page.evaluate(
+                    "() => { window.__lazyFirst = 'wait'; window.__wtLazy.load('games')"
+                    " .then(() => { window.__lazyFirst = 'ok'; },"
+                    "  error => { window.__lazyFirst = String(error); }); }"
+                )
+                retry_page.wait_for_function(
+                    "() => window.__lazyFirst !== 'wait'", timeout=20000
+                )
+                first = retry_page.evaluate(
+                    "() => ({state: window.__wtLazy.state('games'),"
+                    " result: window.__lazyFirst, ready: window.__wtLazy.ready('games')})"
+                )
+                if first["result"] == "ok" or first["state"] != "failed":
+                    problem(f"повтор: отказ группы не зафиксирован: {first}")
+                first_counts = {
+                    name: len([u for u in retry_requests if name in u])
+                    for name in ("road-jokes-v1.js", "road-season-effects-v1.js",
+                                 "road-arcade-sound.js")
+                }
+                # Сеть в порядке: повтор должен добрать только остаток группы.
+                broken["on"] = False
+                retry_page.evaluate(
+                    "() => { window.__lazySecond = 'wait'; window.__wtLazy.load('games')"
+                    " .then(() => { window.__lazySecond = 'ok'; },"
+                    "  error => { window.__lazySecond = String(error); }); }"
+                )
+                retry_page.wait_for_function(
+                    "() => window.__lazySecond !== 'wait'", timeout=25000
+                )
+                second = retry_page.evaluate(
+                    "() => ({state: window.__wtLazy.state('games'),"
+                    " result: window.__lazySecond, ready: window.__wtLazy.ready('games'),"
+                    " jokes: document.querySelectorAll('#road-joke-toast').length,"
+                    " jokeSettings: document.querySelectorAll('#road-jokes-choice').length,"
+                    " season: document.querySelectorAll('#road-season-enabled').length,"
+                    " soundTag: document.querySelectorAll('#road-arcade-sound').length,"
+                    " cores: [typeof window.__roadJokesCore,"
+                    "  typeof window.__seasonEffectsCore].join('/')})"
+                )
+                after_counts = {name: len([u for u in retry_requests if name in u])
+                                for name in first_counts}
+                report["retry"] = {"first": first, "second": second,
+                                   "requests_first": first_counts,
+                                   "requests_after": after_counts}
+                if second["result"] != "ok" or not second["ready"]:
+                    problem(f"повтор: остаток группы не загрузился: {second}")
+                if after_counts["road-jokes-v1.js"] != 1:
+                    problem(f"повтор: уже исполненный файл группы запрошен снова: "
+                            f"{after_counts}")
+                if after_counts["road-season-effects-v1.js"] != 1:
+                    problem(f"повтор: уже исполненный файл группы запрошен снова: "
+                            f"{after_counts}")
+                # Индикаторы двойного исполнения: то, что модуль создаёт при
+                # загрузке. Слой сезона (#road-season-layer) появляется только
+                # при отрисовке, поэтому его здесь нет; вместо него — галочка
+                # настроек сезона и сами ядра модулей.
+                for key, label in (("jokes", "#road-joke-toast"),
+                                   ("jokeSettings", "#road-jokes-choice"),
+                                   ("season", "#road-season-enabled"),
+                                   ("soundTag", "#road-arcade-sound")):
+                    if second[key] != 1:
+                        problem(f"повтор: элементов {label} {second[key]} вместо одного "
+                                f"(модуль выполнился дважды)")
+                if second["cores"] != "object/object":
+                    problem(f"повтор: ядра модулей группы не на месте: {second['cores']}")
+                retry_ctx.close()
+            except Exception as error:  # noqa: BLE001
+                problem(f"повтор: проверка не выполнена: {error}")
+
             # ---------- 6. планшет и широкий экран: шапка та же, группы не грузятся ----------
+            stage("6. планшет и десктоп")
             for name, viewport in (("tablet", {"width": 820, "height": 1180}),
                                    ("desktop", {"width": 1280, "height": 800})):
                 try:
                     wide_ctx = browser.new_context(viewport=viewport)
                     wide_page = wide_ctx.new_page()
+                    wide_page.set_default_timeout(args.timeout)
                     wide_requests = []
                     wide_page.on("request", lambda r: wide_requests.append(r.url))
                     wide_page.on("pageerror",
@@ -654,11 +998,13 @@ def main():
                     problem(f"{name}: проверка не выполнена: {error}")
 
             # ---------- 7. офлайн: два разных случая ----------
+            stage("7. офлайн: два случая")
             try:
                 ctx2 = browser.new_context(
                     viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True
                 )
                 page2 = ctx2.new_page()
+                page2.set_default_timeout(args.timeout)
                 offline_errors = []
                 page2.on("pageerror", lambda e: offline_errors.append(str(e)))
                 page2.goto(base + page_name, wait_until="load", timeout=args.timeout)

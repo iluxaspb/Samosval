@@ -1528,9 +1528,18 @@
   function switchTab(name, btn) {
     if (name === 'admin' && !canAdmin()) { showError('Только админ'); return; }
     // Пункт 19: админский раздел (жалобы и лента) грузится при открытии, а не
-    // на старте. Для действующего админа группа поднимается раньше — из
-    // applyRoleUI, чтобы значок новых жалоб работал до открытия вкладки.
-    if (name === 'admin' && window.__wtLazy) window.__wtLazy.load('admin');
+    // на старте. Значок новых жалоб работает отдельным узким счётчиком
+    // (shell.html, window.__wtAdminBadge), поэтому группа поднимается здесь —
+    // ровно при открытии защищённой вкладки. После загрузки права проверяются
+    // ещё раз: за время запроса роль могли сменить.
+    if (name === 'admin' && window.__wtLazy) {
+      window.__wtLazy.load('admin').then(function () {
+        if (canAdmin()) return;
+        document.getElementById('tab-admin')?.classList.remove('active');
+        document.getElementById('nav-admin')?.classList.remove('active');
+        showError('Только админ');
+      }, function () { /* группа не поднялась — вкладка покажет свою заглушку */ });
+    }
     // Лобби — базовый экран: без входа в смену остальные разделы не
     // открываются, иначе человек проваливался бы в пустой экран.
     // Жалоба №63 (05.12.2026): «Линия» — исключение. У неё есть собственная

@@ -245,6 +245,10 @@
   }
   function updateAdminBadge() {
     const badge=document.getElementById('navAdminBadge');if(!badge)return;
+    // Пункт 19: пока раздел «Админ» не открыт, значок ведёт узкий счётчик из
+    // shell.html (заявки + новые жалобы по одному короткому ответу). Он же
+    // складывает сюда заявки на вход, поэтому свой счёт не перетирает чужой.
+    if(window.__wtAdminBadge){window.__wtAdminBadge.paint();return;}
     const count=pendingRegistrationRequests().length;
     badge.style.display=count?'block':'none';badge.textContent=count;
   }
@@ -505,17 +509,19 @@
     startTabelBackground();
     const versionAllowed = permissionsLoaded && canAdmin();
     if (versionAllowed) document.body.setAttribute('data-release-admin', '1'); else document.body.removeAttribute('data-release-admin');
-    // Пункт 19 плана: админский раздел (жалобы и лента) отложен до открытия,
-    // но значок новых жалоб — это уведомление администратора, и оно должно
-    // работать до открытия вкладки. Поэтому действующему админу группа
-    // поднимается сразу после загрузки прав; остальным ролям — только при
-    // открытии раздела, они этот код не загружают вовсе.
-    if (versionAllowed && window.__wtLazy) window.__wtLazy.load('admin');
+    // Пункт 19 плана: админский раздел (жалобы и лента) отложен до открытия.
+    // Значок новых жалоб — это уведомление администратора, и оно работает до
+    // открытия вкладки, но не ценой всей группы (243 КБ): узкий счётчик в
+    // shell.html опрашивает один короткий ответ. Сама группа поднимается
+    // только при открытии раздела, остальные роли её не загружают вовсе.
+    window.__wtAdminBadge?.sync();
     // Кнопка 🎮 в шапке на старте — заглушка, её видимость зависит от роли,
     // прав и флагов игр: обновляем её здесь же, где меняются права.
     window.__wtArcadeSync?.();
     const historyAllowed=canViewReleaseHistory();document.body.toggleAttribute('data-release-history',historyAllowed);
-    const releaseButton=document.querySelector('#mainHeader .version-text');if(releaseButton){releaseButton.disabled=!historyAllowed;releaseButton.title=historyAllowed?'История изменений':'Номер сборки';}
+    // Кнопки версии есть и в шапке, и на экране входа (#authVersionText):
+    // право на историю одно, поэтому обновляем все, а не только шапку.
+    document.querySelectorAll('.version-text').forEach(releaseButton=>{releaseButton.disabled=!historyAllowed;releaseButton.title=historyAllowed?'История изменений':'Номер сборки';});
     if (!historyAllowed) document.getElementById('releaseHistoryDialog')?.close();
     const viewBanner = document.getElementById('viewOnlyBanner'); const canDoAnything = hasPermission('start_shift') || hasPermission('edit_line') || hasPermission('action_load');
     if (viewBanner) viewBanner.style.display = (!canDoAnything && state.shift) ? 'block' : 'none';

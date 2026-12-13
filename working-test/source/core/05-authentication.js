@@ -849,6 +849,9 @@
     if (tab === 'bugs') {
       const loading = window.__wtLazy ? window.__wtLazy.load('admin') : Promise.resolve();
       loading.then(function () {
+        // Пока группа грузилась, роль могли сменить или человек вышел: права
+        // проверяются ещё раз на момент готовности, а не только при клике.
+        if (typeof canAdmin === 'function' && !canAdmin()) return;
         if (typeof window.renderBugAdmin === 'function') window.renderBugAdmin();
       }, function () { /* группа не поднялась — вкладка покажет свою заглушку */ });
     }

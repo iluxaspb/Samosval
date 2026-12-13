@@ -1502,3 +1502,23 @@ test('№68: слой просмотра выше окна жалобы и за�
   assert.match(reportSource, /event\.key === 'Escape'/, 'Esc закрывает слой');
   assert.match(reportSource, /className = 'bug-report-shot-view'/, 'слой создаётся в body');
 });
+
+// Пункт 19 плана, исправление по review 14.12: значок «Админ» до открытия
+// раздела — это узкий счётчик, а не вся группа «админка» (243 КБ). Группа
+// поднимается только при открытии защищённой вкладки, а права проверяются
+// ещё раз, когда отложенная загрузка завершилась.
+test('№19: значок админа — узкий счётчик, группа грузится только при открытии', () => {
+  const subscriptions = read('04-subscriptions.js');
+  assert.match(shell, /__wtAdminBadge/, 'узкий счётчик значка живёт в shell.html');
+  assert.ok(shell.includes('/api/v1/bugs?status=all&limit=1'),
+    'счётчик берёт один короткий ответ, а не весь список жалоб');
+  assert.match(shell, /uid !== currentUid/, 'ответ после смены роли или выхода отбрасывается');
+  assert.match(shell, /group !== 'admin'/, 'после загрузки раздела значок ведёт его модуль');
+  assert.doesNotMatch(subscriptions, /versionAllowed && window\.__wtLazy\) window\.__wtLazy\.load\('admin'\)/,
+    'права администратора больше не поднимают всю группу на входе');
+  assert.match(subscriptions, /__wtAdminBadge\?\.sync\(\)/, 'права включают узкий счётчик');
+  assert.match(auth, /loading\.then\(function \(\) \{[\s\S]{0,300}canAdmin\(\)/,
+    'после отложенной загрузки права админа проверяются снова');
+  assert.match(shell, /data-wt-lazy-done/,
+    'повтор после отказа не перезагружает уже исполненные файлы группы');
+});

@@ -723,26 +723,52 @@
     );
   }
 
+  // Уже исполненные теги группы. Если файл 3 из 6 не загрузился, то после
+  // повтора файлы 1–2 не должны скачаться и выполниться второй раз: иначе
+  // модули создали бы вторые окна, слушатели и настройки. Пометка стоит на
+  // самом теге-заглушке и переживает сброс состояния группы.
+  function pendingElements(group) {
+    return placeholders(group).filter(function (element) {
+      return element.getAttribute('data-wt-lazy-done') !== '1';
+    });
+  }
+
   function loadOne(element) {
     return new Promise(function (resolve, reject) {
       var script = document.createElement('script');
       script.src = element.getAttribute('src');
       script.async = false;
-      if (element.id) script.id = element.id;
-      script.onload = function () { resolve(script); };
-      script.onerror = function () { reject(new Error('Не загрузился ' + script.src)); };
+      // id переезжает с тега-заглушки на настоящий тег, поэтому двух
+      // элементов с одним id в документе не остаётся. При повторе id берётся
+      // из data-копии: у заглушки его уже нет.
+      var id = element.getAttribute('id') || element.getAttribute('data-wt-lazy-id') || '';
+      if (id) {
+        element.setAttribute('data-wt-lazy-id', id);
+        element.removeAttribute('id');
+        script.id = id;
+      }
+      script.onload = function () {
+        element.setAttribute('data-wt-lazy-done', '1');
+        resolve(script);
+      };
+      script.onerror = function () {
+        // Неудачный тег убираем: иначе он остался бы в документе и держал id.
+        script.remove();
+        reject(new Error('Не загрузился ' + script.src));
+      };
       element.parentNode.insertBefore(script, element.nextSibling);
     });
   }
 
   // load('игры') — идемпотентно: второй вызов возвращает тот же промис, а не
   // создаёт второй набор тегов. После отказа состояние сбрасывается, чтобы
-  // повторное нажатие могло попробовать снова.
+  // повторное нажатие могло попробовать снова, но уже загруженные файлы
+  // группы повторно не скачиваются и не исполняются.
   function load(group) {
     var entry = groups[group];
     if (entry && entry.state !== 'failed') return entry.promise;
     entry = groups[group] = { state: 'loading', promise: null };
-    entry.promise = placeholders(group).reduce(function (chain, element) {
+    entry.promise = pendingElements(group).reduce(function (chain, element) {
       return chain.then(function () { return loadOne(element); });
     }, Promise.resolve()).then(function () {
       entry.state = 'loaded';
@@ -797,7 +823,10 @@
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'version-text';
-      if (inHeader) button.id = 'hdrVersionLabel';
+      // id прежней подписи переезжает на кнопку: #hdrVersionLabel в шапке и
+      // #authVersionText на экране входа остаются теми же элементами.
+      if (label.id) button.id = label.id;
+      else if (inHeader) button.id = 'hdrVersionLabel';
       button.setAttribute('data-wt-version-shim', '1');
       button.textContent = (inHeader ? '' : 'Версия: ') + metaVersion();
       button.setAttribute('aria-haspopup', 'dialog');
@@ -882,6 +911,120 @@
 
   makeVersionButtons();
   makeArcadeEntry();
+})();
+</script>
+<script>
+// Значок «Админ» до открытия раздела (пункт 19 плана, уточнение контроллера
+// 14.12). Администратору до открытия вкладки нужен только счётчик новых
+// жалоб — а вся группа «админка» стоит 243 КБ. Поэтому страница сама
+// опрашивает узкий ответ GET /api/v1/bugs?status=all&limit=1 (тот же, что
+// берёт раздел для значка) и складывает его с заявками на вход, которые
+// считает 04-subscriptions.js. Опрос идёт только действующему админу и только
+// на видимой вкладке; ответ, пришедший после смены роли или выхода,
+// отбрасывается. Как только раздел открыли и его модуль загрузился, значок
+// ведёт сам модуль, а узкий опрос останавливается.
+(function () {
+  'use strict';
+  var BADGE_MS = 60000;
+  var timer = null, busy = false, fresh = 0, wasAdmin = false, handedOver = false;
+
+  function pending() {
+    try {
+      return typeof pendingRegistrationRequests === 'function' ? pendingRegistrationRequests().length : 0;
+    } catch (error) { return 0; }
+  }
+
+  function paint() {
+    if (handedOver) return;
+    var badge = document.getElementById('navAdminBadge');
+    if (!badge) return;
+    var total = fresh + pending();
+    badge.style.display = total ? 'block' : 'none';
+    badge.textContent = total ? String(total) : '';
+  }
+
+  function canPoll() {
+    try {
+      return typeof canAdmin === 'function' && canAdmin() === true
+        && typeof permissionsLoaded !== 'undefined' && permissionsLoaded === true
+        && !!currentUid;
+    } catch (error) { return false; }
+  }
+
+  // Один узкий запрос. Возвращает промис результата: true — счётчик принят,
+  // false — запрос не делался, отказал или ответ уже не про этого человека.
+  function request() {
+    if (busy || !canPoll()) return Promise.resolve(false);
+    var base = '';
+    try { base = typeof nasApiBase === 'function' ? String(nasApiBase() || '').replace(/\/+$/, '') : ''; } catch (error) { base = ''; }
+    var user = null;
+    try { user = typeof wtAuthUser === 'function' ? wtAuthUser() : null; } catch (error) { user = null; }
+    if (!base || !user || typeof user.getIdToken !== 'function') return Promise.resolve(false);
+    var uid = currentUid;
+    busy = true;
+    return Promise.resolve(user.getIdToken()).then(function (token) {
+      return fetch(base + '/api/v1/bugs?status=all&limit=1', {
+        headers: { Authorization: 'Bearer ' + token },
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer'
+      });
+    }).then(function (response) {
+      if (!response.ok) throw new Error('http-' + response.status);
+      return response.json();
+    }).then(function (payload) {
+      // Пока шёл ответ, человек мог выйти или потерять роль: чужой счётчик не
+      // показываем и в кэш не кладём.
+      if (uid !== currentUid || !canPoll()) return false;
+      fresh = Number(payload && payload.counts && payload.counts.new) || 0;
+      paint();
+      return true;
+    }, function () {
+      /* значок не критичен: молчим, иначе каждый опрос сыпал бы ошибку */
+      return false;
+    }).then(function (result) { busy = false; return result; },
+      function () { busy = false; return false; });
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    wasAdmin = false;
+  }
+
+  function start() {
+    if (timer || handedOver) return;
+    timer = setInterval(function () {
+      if (document.hidden || !canPoll()) { stop(); return; }
+      request();
+    }, BADGE_MS);
+  }
+
+  // sync() зовётся там, где меняются права (applyRoleUI). Админу — опрос и
+  // значок, остальным — пустой значок.
+  function sync() {
+    if (handedOver) return;
+    if (!canPoll()) { stop(); fresh = 0; paint(); return; }
+    paint();
+    if (!wasAdmin) { wasAdmin = true; request(); }
+    start();
+  }
+
+  document.addEventListener('wt-lazy-loaded', function (event) {
+    if (!event || !event.detail || event.detail.group !== 'admin') return;
+    handedOver = true;
+    stop();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (handedOver || !canPoll()) return;
+    if (document.hidden) { stop(); return; }
+    wasAdmin = true;
+    request();
+    start();
+  });
+
+  window.__wtAdminBadge = { sync: sync, paint: paint, refresh: request, stop: stop };
 })();
 </script>
 <!-- TEST-MODULE:core -->
