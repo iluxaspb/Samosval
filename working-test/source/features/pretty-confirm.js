@@ -72,7 +72,15 @@
       confirmBtn.textContent = confirmLabel;
 
       overlay.appendChild(card);
-      document.body.appendChild(overlay);
+      // Куда вставить окно. По умолчанию — в body, как у всех окон. Но экран
+      // ограничения доступа (#disabledScreen) держит свой слой выше окон
+      // (z-index 2147483646 в game-coins-style.css), и обычное подтверждение
+      // под ним не видно и не нажимается. Штатный вопрос этого экрана
+      // передаёт opts.container — окно встаёт внутрь самого экрана, в его
+      // слое: общий слой окон не повышается, ограничение остаётся на месте.
+      const host = opts.container && opts.container.nodeType === 1
+        ? opts.container : document.body;
+      host.appendChild(overlay);
 
       // Готовность окна. Карточка въезжает (transform 0.38s): пока она не
       // встала, Enter и пробел не должны нажимать кнопки — иначе клавиша,
@@ -141,6 +149,16 @@
       // автоповтор. opts.enterConfirms:false по-прежнему запрещает Enter
       // на «Подтвердить»: опасное действие подтверждают явным кликом.
       let spaceBlocked = false;
+      // Кнопка реально под пальцем/курсором: верхний элемент в её центре —
+      // она сама или её содержимое. Нужен, чтобы окно, оставшееся под
+      // перекрывающим экраном, нельзя было подтвердить клавишей.
+      function pointHits(el) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return false;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!hit && (hit === el || el.contains(hit) || hit.contains(el));
+      }
       function dialogButtons() {
         return Array.prototype.filter.call(card.querySelectorAll('.pcm-btn'),
           b => !b.disabled && b.getClientRects().length > 0);
@@ -170,15 +188,17 @@
           return;
         }
         if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
-        // Фокус мог оказаться вне окна (программный focus(), возврат из iframe,
-        // пауза до первого кадра). Тогда Enter и пробел по умолчанию нажали бы
-        // элемент фона под открытым подтверждением — перехватываем и уводим
-        // фокус обратно в окно к кнопке по умолчанию.
-        if (!card.contains(document.activeElement)) {
+        // Окно может остаться под перекрывающим экраном (экран ограничения
+        // доступа держит свой слой). Тогда клавиша не должна ни нажимать
+        // кнопку фона, ни подтверждать невидимое окно за спиной ограничения.
+        // Смотрим фактическое попадание, а не только activeElement: при
+        // касании фокус на кнопке ставит не пользователь.
+        if (!card.contains(document.activeElement) || !pointHits(document.activeElement)) {
           e.preventDefault();
           e.stopPropagation();
           if (e.key !== 'Enter') spaceBlocked = true;
-          focusDefault();
+          // Фокус уводим в окно, только когда окно действительно на виду.
+          if (pointHits(confirmBtn) || (cancelBtn && pointHits(cancelBtn))) focusDefault();
           return;
         }
         if (!ready || e.repeat) {
@@ -189,7 +209,8 @@
       }
       function onKeyUp(e) {
         if (e.key !== ' ' && e.key !== 'Spacebar') return;
-        if (spaceBlocked || !ready || !card.contains(document.activeElement)) {
+        if (spaceBlocked || !ready || !card.contains(document.activeElement)
+            || !pointHits(document.activeElement)) {
           e.preventDefault();
           e.stopPropagation();
           spaceBlocked = false;

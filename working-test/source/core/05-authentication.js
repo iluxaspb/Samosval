@@ -441,12 +441,24 @@
     try { localStorage.removeItem(WT_AUTH_EMAIL_KEY); } catch (_) {}
     wtNotifySession(null);
   }
+  // Экран ограничения доступа (#disabledScreen) держит свой слой выше окон
+  // (z-index 2147483646 в game-coins-style.css), поэтому обычное
+  // подтверждение под ним не видно и не нажимается. Штатный вопрос выхода с
+  // этого экрана вкладывается в сам экран (pretty-confirm, opts.container):
+  // общий слой окон не повышается, ограничение остаётся на месте, обе кнопки
+  // действительно нажимаются.
+  function wtLogoutConfirmOptions() {
+    const restricted = document.getElementById('disabledScreen');
+    if (!restricted) return undefined;
+    if (getComputedStyle(restricted).display === 'none') return undefined;
+    return { container: restricted };
+  }
   // `confirmed: true` — вопрос уже задан вызывающим экраном (кнопка «Выйти» в
   // лобби спрашивает точным текстом). Второго окна тогда нет, а выход
   // остаётся ровно одним путём.
   async function handleLogout(options) {
     const alreadyConfirmed = !!(options && options.confirmed === true);
-    if (!alreadyConfirmed && !(await appConfirm('Выйти?'))) return;
+    if (!alreadyConfirmed && !(await appConfirm('Выйти?', wtLogoutConfirmOptions()))) return;
     await wtEndSessionQuietly();
     wtShowAuthScreens('signed-out');
     // Перезагрузка только после очистки токенов и экранов: если она не

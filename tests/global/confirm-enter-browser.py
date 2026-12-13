@@ -41,6 +41,7 @@
 """
 import argparse
 import http.server
+import json
 import os
 import re
 import sys
@@ -52,13 +53,32 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PAGE = "index-working-test.html"
 SHOT = None
+# Сколько раз загружался документ. Выход заканчивается перезагрузкой, поэтому
+# лишняя загрузка = лишний выход.
+DOCS = {"n": 0}
+
+
+def core_bundle():
+    """core.js из исходников — ровно так же, как его собирает
+    tools/build-working-test.py: склейка core/*.js по порядку modules.json."""
+    spec = json.loads((ROOT / "working-test" / "modules.json").read_text(encoding="utf8"))
+    for module in spec["modules"]:
+        if module["name"] != "core":
+            continue
+        return "".join((ROOT / "working-test" / "source" / part).read_text(encoding="utf8")
+                       for part in module["sources"])
+    raise SystemExit("в modules.json нет модуля core")
+
 
 # Подмена адресов сборки исходниками — только по ключу --source.
 SOURCES = {
     re.compile(r"/working-test/build/[0-9a-f]+/pretty-confirm\.js(\?|$)"):
-        ROOT / "working-test" / "source" / "features" / "pretty-confirm.js",
+        lambda: (ROOT / "working-test/source/features/pretty-confirm.js").read_text(encoding="utf8"),
     re.compile(r"/working-test/build/[0-9a-f]+/confirm-bridge\.js(\?|$)"):
-        ROOT / "working-test" / "source" / "features" / "confirm-bridge.js",
+        lambda: (ROOT / "working-test/source/features/confirm-bridge.js").read_text(encoding="utf8"),
+    # Выход и экраны доступа живут в core.js (05-authentication.js внутри).
+    re.compile(r"/working-test/build/[0-9a-f]+/core\.js(\?|$)"):
+        lambda: core_bundle(),
 }
 
 # Открыть окно и запомнить ответ обещания. opts=None → настоящий appConfirm.
@@ -85,6 +105,38 @@ ACTIVE = """() => {
   return {tag: a.tagName, text: (a.textContent || '').trim().slice(0, 24),
           cls: a.className || '', id: a.id || '',
           inCard: !!(a.closest && a.closest('.pcm-card'))};
+}"""
+
+# Экран ограничения доступа. Приложение показывает его при статусе disabled;
+# без сервера состояние включается вручную — та же разметка, стили и слои,
+# что видит пользователь (z-index 2147483646 из game-coins-style.css).
+SHOW_RESTRICTED = """() => {
+  const d = document.getElementById('disabledScreen');
+  const auth = document.getElementById('authOverlay');
+  if (auth) auth.style.display = 'none';
+  document.getElementById('mainHeader').style.display = 'none';
+  document.querySelector('.container').style.display = 'none';
+  document.querySelector('nav').style.display = 'none';
+  d.style.display = 'flex';
+}"""
+
+HIDE_RESTRICTED = """() => {
+  document.getElementById('disabledScreen').style.display = 'none';
+  document.getElementById('mainHeader').style.display = '';
+  document.querySelector('.container').style.display = '';
+  document.querySelector('nav').style.display = 'flex';
+}"""
+
+# Фактическое попадание: верхний элемент в центре кнопки — она сама.
+HIT = """(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return {hit: false, top: 'zero-size'};
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const top = document.elementFromPoint(x, y);
+  return {x: x, y: y, hit: !!(top && (top === el || el.contains(top))),
+          top: top ? (top.id || top.className || top.tagName) : null};
 }"""
 
 # Счётчик кликов по кнопкам окна: ловит двойной вызов (обработчик клавиши
@@ -140,6 +192,24 @@ class Checker:
         except Exception:
             self.fail("окно не сообщило о готовности (.pcm-ready)")
             return False
+
+    def tap_hit(self, name, selector):
+        """Коснуться центра кнопки, если она реально сверху; иначе — провал."""
+        hit = self.page.evaluate(HIT, selector)
+        if not hit or not hit.get("hit"):
+            self.fail(f"{name}: кнопка не попадает под касание — {hit!r}")
+            return False
+        self.page.touchscreen.tap(hit["x"], hit["y"])
+        return True
+
+    def close_overlays(self):
+        """Убрать застрявшие окна между сценариями (без выхода из аккаунта)."""
+        self.page.evaluate("""() => {
+          if (typeof window.__closeActiveConfirmation === 'function') {
+            window.__closeActiveConfirmation(false);
+          }
+        }""")
+        self.page.wait_for_timeout(400)
 
     def active(self):
         return self.page.evaluate(ACTIVE)
@@ -462,6 +532,7 @@ def run(page, checker):
     checker.expect_confirm("T2. клик по «Установить»", checker.settled())
     checker.open_after()
 
+
     # Общая фоновая кнопка со счётчиком кликов: окно открыто, а фокус
     # программно оказался на ней. Так бывает после внешнего focus() и до
     # первого кадра окна.
@@ -537,6 +608,137 @@ def run(page, checker):
     checker.expect_cancel("V. Escape после Enter до кадра", checker.settled(), max_clicks=0)
     checker.open_after()
 
+    # === Экран ограничения доступа: штатный вопрос выхода ===================
+    # Y. Постороннее окно не поднимается над ограничением, а клавиатура на
+    #    фоне не подтверждает ничего за спиной экрана.
+    page.evaluate(SHOW_RESTRICTED)
+    page.evaluate("""() => {
+      window.__bgRes = 'PENDING';
+      window.appConfirm('Посторонний вопрос').then(v => { window.__bgRes = v; });
+    }""")
+    page.wait_for_timeout(700)
+    hit = page.evaluate(HIT, ".pcm-overlay .pcm-btn-confirm")
+    if not hit or hit["hit"]:
+        checker.fail(f"Y — постороннее окно оказалось поверх ограничения: {hit!r}")
+    page.evaluate("() => document.getElementById('__bg').focus()")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Y. Enter на фоне при ограничении — ответ постороннего окна",
+                   page.evaluate("() => window.__bgRes"), "PENDING")
+    checker.expect("Y. Enter на фоне при ограничении — загрузок страницы", DOCS["n"], 1)
+    page.keyboard.press("Space")
+    page.wait_for_timeout(300)
+    checker.expect("Y. пробел на фоне при ограничении — ответ постороннего окна",
+                   page.evaluate("() => window.__bgRes"), "PENDING")
+    checker.expect("Y. пробел на фоне при ограничении — загрузок страницы", DOCS["n"], 1)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(400)
+    checker.expect("Y. Escape закрыл постороннее окно отменой",
+                   page.evaluate("() => window.__bgRes"), False)
+    checker.open_after()
+
+    # W. Выход с экрана ограничения: вопрос виден, обе кнопки реально
+    #    нажимаются; «Назад» оставляет ограничение и не выходит.
+    page.wait_for_timeout(100)
+    box = page.locator("#disabledScreen .btn").bounding_box()
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    for sel, label in ((".pcm-overlay .pcm-btn-cancel", "«Назад»"),
+                       (".pcm-overlay .pcm-btn-confirm", "«Подтвердить»")):
+        hit = page.evaluate(HIT, sel)
+        if not hit or not hit["hit"]:
+            checker.fail(f"W — {label} не попадает под касание: {hit!r}")
+    state = page.evaluate("""() => {
+      const t = document.getElementById('disabledStatusTitle');
+      const r = t ? t.getBoundingClientRect() : {width: 0, height: 0};
+      return {display: getComputedStyle(document.getElementById('disabledScreen')).display,
+              titleVisible: r.width > 0 && r.height > 0,
+              overlays: document.querySelectorAll('.pcm-overlay').length};
+    }""")
+    if state["display"] == "none" or not state["titleVisible"]:
+        checker.fail(f"W — ограничение пропало при открытом вопросе: {state!r}")
+    if state["overlays"] != 1:
+        checker.fail(f"W — окон на экране {state['overlays']}, ожидалось одно")
+    checker.tap_hit("W. «Назад»", ".pcm-overlay .pcm-btn-cancel")
+    page.wait_for_timeout(600)
+    checker.expect("W. «Назад» — вопрос закрыт",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    checker.expect("W. «Назад» — загрузок страницы (выхода нет)", DOCS["n"], 1)
+    checker.expect("W. «Назад» — ограничение на месте",
+                   page.evaluate("() => getComputedStyle(document.getElementById('disabledScreen')).display"),
+                   "flex")
+
+    checker.close_overlays()
+    # W2. Экран ожидания подтверждения: вопрос тоже виден, обе кнопки
+    #     нажимаются, «Назад» оставляет экран.
+    page.evaluate("""() => {
+      document.getElementById('disabledScreen').style.display = 'none';
+      document.getElementById('authOverlay').style.display = 'none';
+      document.getElementById('pendingScreen').style.display = 'flex';
+    }""")
+    page.wait_for_timeout(100)
+    box = page.locator("#pendingScreen .btn").bounding_box()
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    for sel, label in ((".pcm-overlay .pcm-btn-cancel", "«Назад»"),
+                       (".pcm-overlay .pcm-btn-confirm", "«Подтвердить»")):
+        hit = page.evaluate(HIT, sel)
+        if not hit or not hit["hit"]:
+            checker.fail(f"W2 — {label} не попадает под касание: {hit!r}")
+    checker.tap_hit("W2. «Назад»", ".pcm-overlay .pcm-btn-cancel")
+    page.wait_for_timeout(600)
+    checker.expect("W2. «Назад» — вопрос закрыт",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    checker.expect("W2. «Назад» — экран ожидания на месте",
+                   page.evaluate("() => getComputedStyle(document.getElementById('pendingScreen')).display"),
+                   "flex")
+    checker.expect("W2. «Назад» — загрузок страницы (выхода нет)", DOCS["n"], 1)
+    page.evaluate("() => { document.getElementById('pendingScreen').style.display = 'none'; }")
+
+    checker.close_overlays()
+    # W3. Обычный выход без ограничения: тот же вопрос, кнопки нажимаются,
+    #     «Назад» не выходит.
+    page.evaluate("() => { window.handleLogout(); }")
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    for sel, label in ((".pcm-overlay .pcm-btn-cancel", "«Назад»"),
+                       (".pcm-overlay .pcm-btn-confirm", "«Подтвердить»")):
+        hit = page.evaluate(HIT, sel)
+        if not hit or not hit["hit"]:
+            checker.fail(f"W3 — {label} не попадает под касание: {hit!r}")
+    checker.tap_hit("W3. «Назад»", ".pcm-overlay .pcm-btn-cancel")
+    page.wait_for_timeout(600)
+    checker.expect("W3. «Назад» — вопрос закрыт",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    checker.expect("W3. «Назад» — загрузок страницы (выхода нет)", DOCS["n"], 1)
+
+    checker.close_overlays()
+    # X. Повтор: подтверждение выхода выполняет ровно один выход.
+    page.evaluate("() => { document.getElementById('pendingScreen').style.display = 'none'; }")
+    page.evaluate(SHOW_RESTRICTED)
+    page.wait_for_timeout(100)
+    box = page.locator("#disabledScreen .btn").bounding_box()
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    checker.tap_hit("X. «Подтвердить»", ".pcm-overlay .pcm-btn-confirm")
+    try:
+        page.wait_for_function("() => document.body && document.body.dataset.afterExit === '1'",
+                               timeout=10000)
+        exited = True
+    except Exception:
+        exited = False
+    if not exited:
+        checker.fail("X — подтверждение не выполнило выход")
+    else:
+        page.wait_for_timeout(500)
+        checker.expect("X. подтверждение — выходов ровно один (одна перезагрузка)",
+                       DOCS["n"], 2)
+
+
+
 
 def main():
     global SHOT
@@ -545,8 +747,8 @@ def main():
     parser.add_argument("page", nargs="?", default=DEFAULT_PAGE,
                         help="страница канала (по умолчанию index-working-test.html)")
     parser.add_argument("--source", action="store_true",
-                        help="подменить pretty-confirm.js и confirm-bridge.js исходниками "
-                             "working-test/source/features (прогон до сборки)")
+                        help="подменить pretty-confirm.js, confirm-bridge.js и core.js "
+                             "исходниками working-test/source (прогон до сборки)")
     parser.add_argument("--chromium", default=os.environ.get("PLAYWRIGHT_CHROMIUM"),
                         help="путь к Chromium (по умолчанию PLAYWRIGHT_CHROMIUM или встроенный)")
     parser.add_argument("--shot", default=None,
@@ -555,6 +757,7 @@ def main():
                         help="показать окно браузера (нужен DISPLAY; в CI не используется)")
     args = parser.parse_args()
     SHOT = Path(args.shot) if args.shot else None
+    DOCS["n"] = 0
     sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -584,8 +787,17 @@ def main():
                 page.on("console", lambda m: errors.append("console: " + m.text)
                         if m.type == "error" else None)
 
+                # Выход перезагружает страницу. Второй документ отдаём пустой
+                # страницей с меткой: так видно, что выход состоялся ровно
+                # один раз, и нет сетевых ошибок перезагрузки без сервера.
                 def route(r):
                     url = r.request.url
+                    if r.request.resource_type == "document":
+                        DOCS["n"] += 1
+                        if DOCS["n"] > 1:
+                            r.fulfill(status=200, content_type="text/html",
+                                      body='<!doctype html><body data-after-exit="1"></body>')
+                            return
                     if url.startswith(base) or url.startswith(("data:", "blob:")):
                         path = url[len(base):] if url.startswith(base) else ""
                         if args.source:
@@ -593,7 +805,7 @@ def main():
                                 if pattern.search(path):
                                     r.fulfill(status=200,
                                               content_type="application/javascript",
-                                              body=source.read_text(encoding="utf8"))
+                                              body=source())
                                     return
                         r.continue_()
                     else:
