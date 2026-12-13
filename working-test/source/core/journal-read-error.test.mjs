@@ -24,6 +24,10 @@ const replay = readFileSync(here + '16-offline-replay.js', 'utf8');
 const formatting = readFileSync(here + '03-formatting.js', 'utf8');
 
 const JOURNAL_KEY = 'samosval_working_test_offline_v1_samosval-test_main_workspace_u1';
+// В NAS-режиме ключ журнала другой (см. offlineJournalKey в 15-shifts.js):
+// samosval_working_test_offline_nas_v1:<scope>. Это тот же общий журнал, поэтому
+// защита «не отправлять поверх нечитаемого» обязана работать и здесь.
+const NAS_JOURNAL_KEY = 'samosval_working_test_offline_nas_v1:scope1';
 
 // localStorage в памяти с точкой отказа: canSet(key, value) решает, пройдёт ли
 // запись. Значения хранятся строками, как в браузере.
@@ -297,6 +301,54 @@ test('T11: восстановление — починенные байты сн
   assert.equal(h.submitted().filter(id => id === 'op_good').length, 1, 'второго рейса нет');
 });
 
+test('T12: NAS-повтор не стартует на нечитаемом журнале и не пишет байты', async () => {
+  // NAS-режим: свой повтор replayNasOfflineJournal. Раньше проверка «журнал
+  // нечитаем» стояла ПОСЛЕ раннего возврата в NAS-ветку, поэтому NAS-повтор
+  // шёл поверх нечитаемого журнала. Здесь это видно по счётчику вызовов.
+  for (const bytes of ['{"broken":', '[{"id":"op_bad"']) {
+    const storage = makeStorage({ [NAS_JOURNAL_KEY]: bytes });
+    const h = replayHarness(storage, { nas: true });
+    h.goOnline();
+    await h.sandbox.offlineReplayJournal();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Первое утверждение — сам дефект: на старом коде NAS-повтор уже вызван,
+    // потому что проверка «журнал нечитаем» стояла после раннего возврата.
+    assert.equal(h.nasReplays(), 0, bytes + ': NAS-повтор не запускался');
+    assert.equal(unreadable(h.sandbox), true, bytes + ': журнал помечен нечитаемым');
+    assert.equal(h.submitted().length, 0, bytes + ': ни одна команда не отправлена');
+    assert.equal(storage.getItem(NAS_JOURNAL_KEY), bytes, bytes + ': байты журнала не перезаписаны');
+  }
+});
+
+test('T12b: частично битый NAS-журнал — уцелевшая pending тоже не отправляется', async () => {
+  const good = {
+    id: 'op_good', type: 'load', truckId: 't1', shiftId: 's1', status: 'pending', createdAt: 5000,
+    actor: 'Админ', email: 'u1@example.test', truckName: 'Volvo А123', volume: 20, isGAI: false,
+    expectedRevision: 1, expectedTtnRevision: 0, arrivalTimestamp: 1000, lastLoadTimestamp: 0,
+    commandEnvelope: { operationId: 'op_good', commandType: 'load', shiftId: 's1' },
+    commandHash: 'h'.repeat(64)
+  };
+  const bytes = JSON.stringify([good, { id: 'op_bad', shiftId: 's1' }]);
+  const storage = makeStorage({ [NAS_JOURNAL_KEY]: bytes });
+  const h = replayHarness(storage, { nas: true });
+  h.goOnline();
+  await h.sandbox.offlineReplayJournal();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(h.nasReplays(), 0, 'NAS-повтор не отправляет поверх частично битого журнала');
+  assert.equal(unreadable(h.sandbox), true, 'частично битый NAS-журнал — ошибка чтения');
+  assert.ok(h.sandbox.offlinePendingOps().some(op => op.id === 'op_good'), 'валидная запись видна, а не потеряна');
+  assert.equal(storage.getItem(NAS_JOURNAL_KEY), bytes, 'исходные байты целы — есть что восстанавливать');
+});
+
+test('T12c: читаемый NAS-журнал — обычный повтор не подавляется', async () => {
+  const storage = makeStorage({ [NAS_JOURNAL_KEY]: '[]' });
+  const h = replayHarness(storage, { nas: true });
+  h.goOnline();
+  assert.equal(unreadable(h.sandbox), false, 'пустой журнал — не ошибка');
+  await h.sandbox.offlineReplayJournal();
+  assert.equal(h.nasReplays(), 1, 'при читаемом журнале NAS-повтор вызывается как раньше');
+});
+
 function intent() {
   return {
     shiftId: 's1',
@@ -304,10 +356,15 @@ function intent() {
   };
 }
 
-function replayHarness(storage) {
+function replayHarness(storage, options = {}) {
+  const nas = !!options.nas;
+  const journalKey = nas ? NAS_JOURNAL_KEY : JOURNAL_KEY;
   const errors = [];
   const submitted = [];
   const serverLogs = new Map();
+  // Счётчик вызовов NAS-повтора: в этой песочнице replayNasOfflineJournal живёт
+  // в 21-nas-runtime.js и не загружается, поэтому подменяется шпионом.
+  let nasReplays = 0;
   const truck = { id: 't1', brand: 'Volvo', number: 'А123', defaultVol: 20, isGAI: false };
   const node = () => ({ style: {}, textContent: '', value: '', classList: { add() {}, remove() {} } });
   const status = () => ({ id: 't1', shiftId: 's1', onLine: true, cycleRevision: 1, ttnRevision: 0, arriveStatus: '10:00', arriveTimestamp: 1000, lastLoadTimestamp: 0 });
@@ -317,7 +374,10 @@ function replayHarness(storage) {
   let online = false;
   const sandbox = {
     localStorage: storage,
-    isNasRuntime: () => false,
+    isNasRuntime: () => nas,
+    // В NAS-режиме ключ журнала собирается из области хранилища.
+    nasStorageScope: () => 'scope1',
+    replayNasOfflineJournal: () => { nasReplays += 1; },
     state: {
       shift: { id: 's1', objectId: 'o1', objectName: 'Объект' },
       truckStatus: { t1: status() },
@@ -409,7 +469,7 @@ function replayHarness(storage) {
   let failResultWrite = false;
   const realSetItem = storage.setItem.bind(storage);
   storage.setItem = (key, value) => {
-    if (failResultWrite && key === JOURNAL_KEY && String(value).includes('"savedResult"')) {
+    if (failResultWrite && key === journalKey && String(value).includes('"savedResult"')) {
       failResultWrite = false;
       // Именно НЕ квота: переполнение памяти продукт штатно лечит повторной
       // записью после чистки (это проверяют storage-quota-тесты). Здесь нужен
@@ -423,10 +483,11 @@ function replayHarness(storage) {
   };
 
   const journal = () => {
-    try { return JSON.parse(storage.getItem(JOURNAL_KEY) || '[]'); } catch (_) { return []; }
+    try { return JSON.parse(storage.getItem(journalKey) || '[]'); } catch (_) { return []; }
   };
   return {
-    sandbox, errors, journal,
+    sandbox, errors, journal, journalKey,
+    nasReplays: () => nasReplays,
     submitted: () => submitted.slice(),
     failNextResultWrite() { failResultWrite = true; },
     goOnline() { online = true; },

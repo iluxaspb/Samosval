@@ -527,14 +527,18 @@
     return {prevTtn:b.ttnStatus??null,prevTtnBy:b.ttnBy||null,prevTtnLogId:b.ttnLogId||null};
   }
   async function offlineReplayJournal(){
+    // Ошибка чтения журнала — это не «пустая очередь»: повтор не стартует,
+    // ничего не пишет и не рапортует «всё отправлено». Проверка стоит ДО выбора
+    // пути (NAS или Firebase): у NAS свой повтор replayNasOfflineJournal, и он
+    // тоже не должен отправлять поверх нечитаемого журнала (аудит 106, п.9,
+    // замечание ревью I-1). Ключ журнала в NAS-режиме свой, но читается тем же
+    // offlineJournalRead, поэтому флаг ставится одинаково.
+    offlineJournalRead();
+    if(offlineJournalUnreadableSafe())return;
     if(isNasRuntime())return replayNasOfflineJournal();
     const sessionGeneration = authSessionGeneration;
     const sessionIsCurrent = () => sessionGeneration === authSessionGeneration;
     if(offlineReplayRunning||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||!currentUid||!permissionsLoaded||currentUserStatus!=='active'||!profileServerConfirmed||!permissionsServerConfirmed||Date.now()<offlineServerRetryAt||syncState.pendingWrites.status||syncState.pendingWrites.shift)return;
-    // Ошибка чтения журнала — это не «пустая очередь»: повтор не стартует,
-    // ничего не пишет и не рапортует «всё отправлено».
-    offlineJournalRead();
-    if(offlineJournalUnreadableSafe())return;
     offlineReplayRunning=true;
     try{
       for(const op of offlineJournalRead().filter(x=>x.status==='confirmed'&&!x.effectsDelivered)) {
