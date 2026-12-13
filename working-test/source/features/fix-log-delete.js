@@ -40,10 +40,10 @@
   // ===== Перерисовать всё =====
   function forceRenderAll() {
     if (typeof renderReport === 'function') { try { renderReport(); } catch(e) { console.warn(e); } }
+    else { refreshOverlayIfOpen(); }
     if (typeof renderLine === 'function') { try { renderLine(); } catch(e) { console.warn(e); } }
     if (typeof renderHeaderStats === 'function') { try { renderHeaderStats(); } catch(e) { console.warn(e); } }
     if (typeof renderAnalytics === 'function') { try { renderAnalytics(true); } catch(e) { console.warn(e); } }
-    refreshOverlayIfOpen();
   }
 
   // ===== Переопределяем deleteLog =====
@@ -65,24 +65,22 @@
     }catch(e){showError(e.message);}
   };
 
-  // ===== Расширяем saveLogEdit (edit) =====
-  const origSaveLogEdit = window.saveLogEdit;
-  if (origSaveLogEdit) {
-    window.saveLogEdit = async function() {
-      const result = await origSaveLogEdit.apply(this, arguments);
-      // После сохранения тоже перерисовываем overlay
-      setTimeout(forceRenderAll, 100);
-      setTimeout(forceRenderAll, 400);
-      return result;
-    };
-  }
+  // ===== Правка рейса (edit) =====
+  // Отдельная обёртка saveLogEdit больше не нужна: core/09-reports.js сам зовёт
+  // renderReport() ровно один раз и только при подтверждённом успехе, а отмена
+  // окна «Войти в смену?», отказ и ошибка не рисуют вообще. Прежние
+  // setTimeout(forceRenderAll, 100/400) давали три лишние полные перерисовки
+  // после каждого сохранения (и после отмены тоже) — они удалены.
+  // features/direction-ui.js оборачивает window.saveLogEdit как раньше.
 
   // ===== Обёртка renderReport — обновляет overlay при каждом вызове =====
+  // Overlay обновляется сразу, в том же вызове, без отложенного setTimeout:
+  // один renderReport = одно обновление 📄 Лист, без «догоняющих» перерисовок.
   const origRenderReport = window.renderReport;
   if (origRenderReport) {
     window.renderReport = function() {
       const result = origRenderReport.apply(this, arguments);
-      setTimeout(refreshOverlayIfOpen, 30);
+      refreshOverlayIfOpen();
       return result;
     };
   }
