@@ -675,6 +675,11 @@
             // удалось. Это не отказ сервера: запись остаётся pending, повтор
             // идёт тем же operationId и получает сохранённый результат —
             // второго рейса не будет. Ошибку не прячем от человека.
+            // Пауза обязательна: без неё finally сразу ставит
+            // queueMicrotask(offlineReplayJournal), и при устойчивом сбое
+            // записи транзакция повторяется без остановки (замечание ревью I1).
+            offlineServerRetryDelay=Math.min(60000,offlineServerRetryDelay?offlineServerRetryDelay*2:2000);
+            offlineServerRetryAt=Date.now()+offlineServerRetryDelay;
             showError('Не удалось сохранить результат на устройстве. Очередь сохранена; результат будет проверен повторно: '+(e.message||e));
             break;
           }

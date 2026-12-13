@@ -206,6 +206,10 @@ test('T9: сервер подтвердил, локальная запись у�
   assert.ok(afterFirst.length > 0, 'запись не исчезла из журнала');
   assert.ok(afterFirst.every(row => row.status !== 'rejected'), 'сбой локальной записи не объявлен отказом сервера');
   assert.ok(afterFirst.some(row => row.status === 'pending' || row.status === 'confirmed'), 'намерение не потеряно');
+  // После сбоя записи назначается пауза (см. T13) — иначе повтор крутился бы без
+  // остановки. Здесь «время прошло»: пауза снята, повтор должен пройти.
+  assert.ok(Number(h.sandbox.offlineServerRetryAt || 0) > 0, 'назначена пауза до следующего повтора');
+  h.sandbox.offlineServerRetryAt = 0;
 
   await h.sandbox.offlineReplayJournal();          // попытка 2: запись проходит
   await new Promise(resolve => setTimeout(resolve, 40));
@@ -349,6 +353,34 @@ test('T12c: читаемый NAS-журнал — обычный повтор н
   assert.equal(h.nasReplays(), 1, 'при читаемом журнале NAS-повтор вызывается как раньше');
 });
 
+test('T13: устойчивый сбой локальной записи не крутит повтор без паузы', async () => {
+  // Сервер подтвердил действие, но сохранить результат на устройстве не
+  // удаётся раз за разом (память переполнена не квотой, а, например, запретом
+  // хранилища). Раньше ветка serverDecided делала showError+break, а finally
+  // видел online+pending и сразу ставил queueMicrotask(offlineReplayJournal):
+  // транзакция повторялась без паузы, бесконечно.
+  const h = replayHarness(makeStorage({}));
+  h.enqueueLoad();
+  h.failResultWritesForever();
+  h.stopAfterSubmissions(8);   // предохранитель только для старого кода
+  h.goOnline();
+  await h.sandbox.offlineReplayJournal();
+  await new Promise(resolve => setTimeout(resolve, 150));
+
+  const sent = h.submitted();
+  assert.ok(sent.length <= 1, 'после сбоя записи повтор ждёт паузу, а не повторяет транзакцию сразу (попыток: ' + sent.length + ')');
+  assert.ok(Number(h.sandbox.offlineServerRetryAt || 0) > 0, 'назначена пауза до следующего повтора');
+
+  // Пауза истекла — повтор идёт тем же operationId, второго рейса нет.
+  h.sandbox.offlineServerRetryAt = 0;
+  h.goOnline();
+  await h.sandbox.offlineReplayJournal();
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const later = h.submitted();
+  assert.ok(later.length >= 2, 'после паузы повтор выполняется');
+  assert.equal(new Set(later).size, 1, 'повтор тем же operationId — второго рейса нет');
+});
+
 function intent() {
   return {
     shiftId: 's1',
@@ -459,7 +491,11 @@ function replayHarness(storage, options = {}) {
   const realCommand = sandbox.offlineReplayCommand;
   sandbox.offlineReplayCommand = source => {
     const built = realCommand(source);
-    if (built) submitted.push(built.id);
+    if (built) {
+      submitted.push(built.id);
+      // Предохранитель: срабатывает только если повтор уже крутится.
+      if (stopAfter && submitted.length >= stopAfter) online = false;
+    }
     return built;
   };
 
@@ -467,9 +503,15 @@ function replayHarness(storage, options = {}) {
   // savedResult) упадёт один раз — как переполненная память ровно в этот
   // момент. Всё остальное пишется.
   let failResultWrite = false;
+  // Устойчивый сбой: каждая запись результата падает, сколько бы раз её ни
+  // повторяли (проверка «не крутится бесконечно»).
+  let failResultForever = false;
+  // Предохранитель для старого кода: после N отправок считаем, что связи нет,
+  // иначе бесконечный цикл не дал бы тесту завершиться.
+  let stopAfter = 0;
   const realSetItem = storage.setItem.bind(storage);
   storage.setItem = (key, value) => {
-    if (failResultWrite && key === journalKey && String(value).includes('"savedResult"')) {
+    if ((failResultWrite || failResultForever) && key === journalKey && String(value).includes('"savedResult"')) {
       failResultWrite = false;
       // Именно НЕ квота: переполнение памяти продукт штатно лечит повторной
       // записью после чистки (это проверяют storage-quota-тесты). Здесь нужен
@@ -490,6 +532,8 @@ function replayHarness(storage, options = {}) {
     nasReplays: () => nasReplays,
     submitted: () => submitted.slice(),
     failNextResultWrite() { failResultWrite = true; },
+    failResultWritesForever() { failResultForever = true; },
+    stopAfterSubmissions(n) { stopAfter = n; },
     goOnline() { online = true; },
     enqueueLoad() {
       const before = journal().length;
