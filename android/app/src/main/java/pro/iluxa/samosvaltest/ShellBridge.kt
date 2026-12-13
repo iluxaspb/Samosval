@@ -79,11 +79,14 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
                 ?: return errorJson("io", "не удалось открыть файл для записи")
             stream.use { it.write(bytes); it.flush() }
             // Проверяем, что записано столько же байт: обрезанная запись — не успех.
+            // null здесь значит «размер прочитать не удалось» (openFileDescriptor
+            // вернул null или бросил исключение) — запись не подтверждена, поэтому
+            // это отказ, а не успех.
             val size = runCatching {
                 resolver.openFileDescriptor(target, "r")?.use { it.statSize }
             }.getOrNull()
-            if (size != null && size >= 0 && size != bytes.size.toLong()) {
-                return errorJson("no-space", "файл записан не полностью")
+            if (size == null || size != bytes.size.toLong()) {
+                return errorJson("io", "не удалось подтвердить запись файла")
             }
             saved = true
             return JSONObject()

@@ -448,4 +448,20 @@ check('сборка для Google Play: без самообновления и �
   assert.ok(/jarsigner/.test(aab), 'build-play-aab.sh не проверяет подпись');
 });
 
+// Последняя проверка: при падении check() обрывает прогон, поэтому новая
+// проверка ставится в конец — тогда все прежние 25 выполняются и видно, что
+// сломан именно новый случай, а не соседние.
+check('неизвестный размер записанного файла — отказ, а не «ok»', () => {
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  // Размер читается после записи через runCatching{...}.getOrNull(): null
+  // получается и когда openFileDescriptor вернул null, и когда он бросил
+  // исключение. Оба случая значат «запись не подтверждена», поэтому успех
+  // допустим только при известном и совпавшем размере.
+  assert.ok(/getOrNull\(\)/.test(bridge), 'размер читается через runCatching/getOrNull');
+  assert.ok(
+    /size == null \|\| size != bytes\.size\.toLong\(\)/.test(bridge)
+    || /if \(size == null\)[\s\S]{0,200}errorJson\("io"/.test(bridge),
+    'null или ошибка чтения размера ведёт к ok:true: файл мог не записаться');
+});
+
 console.log(`\nвсего проверок: ${passed}`);
