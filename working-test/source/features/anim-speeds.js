@@ -354,6 +354,15 @@
   const EMPTY_LINE_KEY = '\u0000empty-line';
   let lineRenderKey = null;
 
+  // Три состояния ТТН: 0 — не отмечена, 1 — подтверждена сервером (true),
+  // 2 — 'pending' (офлайн-отметка ещё не подтверждена). Разметка карточки
+  // использует ttn как truthy, поэтому 'pending' уже рисуется активной
+  // кнопкой и блокирует «Больше не приедет» — это отдельное состояние.
+  function ttnKey(value) {
+    if (value === true) return 1;
+    return value ? 2 : 0;
+  }
+
   function lineDataKey(trucks, logsByTruck, ctx) {
     const parts = [ctx.shiftId, ctx.canEditArrive ? 1 : 0, ctx.canEditLoad ? 1 : 0,
       ctx.canEditTtn ? 1 : 0, ctx.canEditNoReturn ? 1 : 0, ctx.showStats ? 1 : 0,
@@ -377,7 +386,12 @@
         Number(st.arriveTimestamp) || 0,
         lastL,
         (lastL > 0 && (ctx.now - lastL) < ctx.cyc) ? 1 : 0,
-        st.ttnStatus === true ? 1 : 0,
+        // ТТН — три состояния, а не два: null (не отмечена), 'pending'
+        // (офлайн-отметка ещё не подтверждена сервером, core/16-offline-replay)
+        // и true. Разметка использует ttn как truthy — у 'pending' уже стоит
+        // active-ttn, подпись «ТТН забрана» и заблокировано «не приедет»,
+        // поэтому 0/1 здесь оставили бы старую карточку.
+        ttnKey(st.ttnStatus),
         st.noReturn === true ? 1 : 0,
         tLogs.length, sum, Math.max(lastL, maxTripTs),
         entry && entry.phone ? entry.phone : ''

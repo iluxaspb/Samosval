@@ -45,8 +45,9 @@ DOM и декораторы-наблюдатели проверяются тол
   P4  пустая линия дважды: заглушка «Нет машин» не переписывается;
   P5  после пропуска живы декораторы (шестерёнка, монетка, офлайн-метка,
       метка удержания) и таймеры тикают без отрисовки;
-  P6  ключ описывает все поля разметки: изменение марки, ТТН, «больше не
-      приедет», приезда, числа рейсов и телефона перестраивает карточку.
+  P6  ключ описывает все поля разметки: изменение марки, ТТН (включая
+      третье состояние 'pending'), «больше не приедет», приезда, числа
+      рейсов и телефона перестраивает карточку.
 
 Критерий п.11: `replaced 0`, `addedOnly 0`, `gone 0`, `structural 0`,
 `records 0`, `focusKept true`, порядок и родитель прежние.
@@ -793,9 +794,36 @@ def main():
                     await window.__lt.render();
                     await window.__lt.settleNow();
                     const after = card();
+                    const d = verify(after);
+                    const detail = (d && typeof d === 'object') ? d : null;
                     out.push({name, replaced: !!before && !!after && after !== before,
-                      verify: !!verify(after)});
+                      verify: !!(d === true || (detail && detail.ok)), detail});
                   };
+                  // Третье состояние ТТН: 'pending' (офлайн-проекция
+                  // core/16-offline-replay.js:203,645 — «отметка ещё не
+                  // подтверждена сервером»). В разметке это не то же самое,
+                  // что null: кнопка ТТН уже активна, подпись «ТТН забрана»,
+                  // а «Больше не приедет» заблокирована (buildCard использует
+                  // ttn как truthy). Ключ обязан различать три состояния.
+                  await step('ttnPending',
+                    () => { state.truckStatus.t1.ttnStatus = 'pending'; },
+                    n => {
+                      if (!n) return {ok: false};
+                      const ttn = n.querySelector('.btn-ttn');
+                      const noRet = n.querySelector('.btn-no-return');
+                      const d = {
+                        active: !!(ttn && ttn.classList.contains('active-ttn')),
+                        aria: !!ttn && ttn.getAttribute('aria-label') === 'ТТН забрана',
+                        noReturnDisabled: !!noRet && noRet.disabled === true,
+                        ttnEnabled: !!ttn && ttn.disabled === false,
+                        // 'pending' — не «ТТН забрана» окончательно: карточка
+                        // не гаснет (faded требует ttnStatus === true).
+                        notFaded: !n.classList.contains('faded')
+                      };
+                      d.ok = d.active && d.aria && d.noReturnDisabled
+                        && d.ttnEnabled && d.notFaded;
+                      return d;
+                    });
                   await step('brand',
                     () => { state.trucks.find(t => t.id === 't1').brand = 'КАМАЗ-Проверка'; },
                     n => n && n.querySelector('.truck-brand')
@@ -905,6 +933,9 @@ def main():
     if "P6" in results:
         print("   P6 =", [(item["name"], item["replaced"], item["verify"])
                           for item in results["P6"]])
+        for item in results["P6"]:
+            if item.get("detail"):
+                print("      %s detail = %r" % (item["name"], item["detail"]))
     return 0 if not failures else 1
 
 
