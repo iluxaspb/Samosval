@@ -56,6 +56,9 @@ SHOT = None
 # Сколько раз загружался документ. Выход заканчивается перезагрузкой, поэтому
 # лишняя загрузка = лишний выход.
 DOCS = {"n": 0}
+# Что именно отдано странице по ключу --source: путь → тело ответа. Нужно,
+# чтобы доказать, что прогон шёл на изменённых исходниках, а не на сборке.
+SERVED = {}
 
 
 def core_bundle():
@@ -147,6 +150,41 @@ WATCH_CLICKS = """() => {
     const btn = e.target && e.target.closest && e.target.closest('.pcm-btn');
     if (btn) window.__clicks++;
   }, true);
+}"""
+
+# Штатный обработчик опроса сеанса: applyNasSession (21-nas-runtime.js) —
+# именно его вызывает NAS-рантайм при GET /api/v1/session. Данные вымышленные,
+# экраны переключает сам код приложения, DOM вручную не прячем.
+APPLY_SESSION = """(status) => {
+  window.applyNasSession({
+    identityReady: true,
+    profile: {uid: 'uid-qa-fiction', status: status, role: 'admin', deleted: false, nickname: 'QA Fiction'},
+    permissions: status === 'active'
+      ? {tabs: ['line'], actions: ['view_header']}
+      : {tabs: [], actions: []},
+    authority: {provider: 'ubuntu', generation: 1},
+  });
+}"""
+
+# Состояние экрана и фокуса после смены статуса.
+STATUS_STATE = """() => {
+  const ov = document.querySelector('.pcm-overlay');
+  const a = document.activeElement;
+  const vis = el => !!el && getComputedStyle(el).display !== 'none'
+    && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0;
+  return {
+    overlayInDom: !!ov,
+    overlayVisible: vis(ov),
+    overlays: document.querySelectorAll('.pcm-overlay').length,
+    disabledDisplay: getComputedStyle(document.getElementById('disabledScreen')).display,
+    pendingDisplay: getComputedStyle(document.getElementById('pendingScreen')).display,
+    activeTag: a ? a.tagName : null,
+    activeCls: a ? (a.className || '') : '',
+    activeInCard: !!(a && a.closest && a.closest('.pcm-card')),
+    activeVisible: vis(a),
+    activeIsControl: !!a && (['BUTTON','A','INPUT','SELECT','TEXTAREA'].includes(a.tagName)
+                             || (a.hasAttribute && a.hasAttribute('tabindex'))),
+  };
 }"""
 
 
@@ -714,6 +752,217 @@ def run(page, checker):
                    page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
     checker.expect("W3. «Назад» — загрузок страницы (выхода нет)", DOCS["n"], 1)
 
+    # === Смена статуса при открытом вопросе (приёмка п.1, A1/B) ============
+    # Путь штатный: applyNasSession — обработчик опроса GET /api/v1/session
+    # (21-nas-runtime.js). Ни функции приложения, ни DOM вручную не подменяем:
+    # экраны переключает сам applyNasSession, вопрос открыт обычным appConfirm.
+    # Если смена скрывает или перекрывает вопрос, старое подтверждение обязано
+    # завершиться отменой, не перехватывая Tab и не исполняя действие. Видимый
+    # вопрос (A2) и повторный тот же статус не трогаются.
+
+    checker.close_overlays()  # убрать остатки прошлого вопроса
+    # Z1 = A1: вопрос открыт в рабочем интерфейсе, статус → «ограничен».
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос о выходе').then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    checker.ready()
+    page.evaluate(APPLY_SESSION, "disabled")
+    page.wait_for_timeout(500)  # 280 мс на уборку окна
+    checker.expect("Z1. A1: вопрос завершён отменой при ограничении",
+                   checker.settled(), False)
+    checker.expect("Z1. A1: окон в DOM после смены",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Z1. A1: Enter не исполняет выход", DOCS["n"], 1)
+    checker.expect("Z1. A1: ответ остался отменой", page.evaluate("() => window.__res"), False)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z1. A1 — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z1. A1 — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    # Z1b: новый вопрос после отмены открывается штатной кнопкой ограничения;
+    # повторный тот же статус (следующий опрос) не закрывает его.
+    box = page.locator("#disabledScreen .btn").bounding_box()
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    hit = page.evaluate(HIT, ".pcm-overlay .pcm-btn-confirm")
+    if not hit or not hit["hit"]:
+        checker.fail(f"Z1b — новый вопрос не попадает под касание: {hit!r}")
+    page.evaluate(APPLY_SESSION, "disabled")  # тот же статус, следующий опрос
+    page.wait_for_timeout(300)
+    st = page.evaluate(STATUS_STATE)
+    if not st["overlayInDom"] or not st["overlayVisible"]:
+        checker.fail(f"Z1b — повторный тот же статус закрыл видимый вопрос: {st!r}")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(500)
+    checker.expect("Z1b. Escape закрыл новый вопрос",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    checker.open_after()
+
+    checker.close_overlays()  # убрать остатки прошлого вопроса
+    # Z2 = B: вопрос открыт на экране ограничения (окно внутри него, как его
+    # открывает handleLogout), статус → «активен»; экран с окном прячется.
+    page.evaluate(APPLY_SESSION, "disabled")
+    page.wait_for_timeout(150)
+    page.evaluate("() => { void window.handleLogout(); }")
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    checker.ready()
+    parent = page.evaluate(
+        "() => document.querySelector('.pcm-overlay')?.parentElement?.id || ''")
+    if parent != "disabledScreen":
+        checker.fail(f"Z2. B — окно не внутри экрана ограничения: {parent!r}")
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(500)
+    checker.expect("Z2. B: вопрос завершён отменой при возврате доступа",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Z2. B: Enter не исполняет выход", DOCS["n"], 1)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z2. B — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z2. B — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    checker.close_overlays()  # убрать остатки прошлого вопроса
+    # Z3 = A2: вопрос открыт, статус → «ожидает подтверждения». Вопрос виден
+    # над экраном заявки (слои 10090 против 999) — договор не меняем, он
+    # остаётся и работает; повторный опрос его тоже не трогает.
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос о выходе').then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    checker.ready()
+    page.evaluate(APPLY_SESSION, "pending")
+    page.wait_for_timeout(300)
+    page.evaluate(APPLY_SESSION, "pending")  # следующий опрос с тем же статусом
+    page.wait_for_timeout(300)
+    st = page.evaluate(STATUS_STATE)
+    if not st["overlayInDom"] or not st["overlayVisible"]:
+        checker.fail(f"Z3. A2 — видимый вопрос пропал при переходе в ожидание: {st!r}")
+    if page.evaluate("() => window.__settled") is not False:
+        checker.fail("Z3. A2 — видимый вопрос не должен был завершиться при переходе в ожидание")
+    hit = page.evaluate(HIT, ".pcm-overlay .pcm-btn-confirm")
+    if not hit or not hit["hit"]:
+        checker.fail(f"Z3. A2 — «Подтвердить» не попадает под касание: {hit!r}")
+    page.evaluate("() => { window.__clicks = 0; }")
+    page.keyboard.press("Enter")
+    checker.expect_confirm("Z3. A2: Enter на видимом вопросе подтверждает", checker.settled())
+    checker.open_after()
+
+    checker.close_overlays()  # убрать остатки прошлого вопроса
+    # Z4: вопрос из ожидания, но вложен в экран ожидания (контейнер скрывается
+    # при возврате доступа) — завершается отменой, Tab не перехвачен.
+    page.evaluate(APPLY_SESSION, "pending")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос', {container: document.getElementById('pendingScreen')})
+        .then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    checker.ready()
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(500)
+    checker.expect("Z4. из ожидания: вопрос завершён отменой при скрытии контейнера",
+                   checker.settled(), False)
+    checker.expect("Z4. из ожидания: окон в DOM после смены",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z4 — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z4 — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    checker.close_overlays()  # убрать остатки прошлого вопроса
+    # Z5: вопрос на экране ограничения, статус → «ожидает подтверждения»;
+    # экран с окном прячется — завершение отменой, Tab не перехвачен.
+    page.evaluate(APPLY_SESSION, "disabled")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос', {container: document.getElementById('disabledScreen')})
+        .then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    checker.ready()
+    page.evaluate(APPLY_SESSION, "pending")
+    page.wait_for_timeout(500)
+    checker.expect("Z5. в ожидание: вопрос завершён отменой при скрытии контейнера",
+                   checker.settled(), False)
+    checker.expect("Z5. в ожидание: окон в DOM после смены",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z5 — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z5 — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    # Z6: инициатор вопроса после смены статуса оказался под экраном
+    # ограничения (кнопка осталась в разметке, но её не видно). Фокус не должен
+    # уезжать в невидимое место: Tab обязан начинать путь с видимого управления.
+    checker.close_overlays()
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      let b = document.getElementById('__opener_hidden');
+      if (!b) {
+        b = document.createElement('button');
+        b.id = '__opener_hidden'; b.textContent = 'ОТКРЫТЬ';
+        b.style.cssText = 'position:fixed;left:8px;top:8px';
+        document.body.appendChild(b);
+      }
+      b.focus();
+    }""")
+    if page.evaluate("() => document.activeElement && document.activeElement.id") != "__opener_hidden":
+        checker.fail("Z6 — не удалось поставить фокус на инициатора")
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос').then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    checker.ready()
+    page.evaluate(APPLY_SESSION, "disabled")
+    page.wait_for_timeout(600)
+    checker.expect("Z6. вопрос завершён отменой, когда его инициатора накрыли",
+                   checker.settled(), False)
+    focused = page.evaluate("""() => {
+      const a = document.activeElement;
+      const vis = el => !!el && getComputedStyle(el).display !== 'none'
+        && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0;
+      const r = a && a.getBoundingClientRect ? a.getBoundingClientRect() : null;
+      const hit = r && r.width ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+      return {id: (a && a.id) || '', tag: a ? a.tagName : null, visible: vis(a),
+              covered: !!(hit && a !== hit && !a.contains(hit) && !hit.contains(a))};
+    }""")
+    if focused["id"] == "__opener_hidden":
+        checker.fail(f"Z6 — фокус отдан невидимому инициатору: {focused!r}")
+    if focused["tag"] not in (None, "BODY") and (not focused["visible"] or focused["covered"]):
+        checker.fail(f"Z6 — фокус на невидимом элементе: {focused!r}")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z6 — Tab не дошёл до видимого управления: {st!r}")
+    checker.open_after()
+
     checker.close_overlays()
     # X. Повтор: подтверждение выхода выполняет ровно один выход.
     page.evaluate("() => { document.getElementById('pendingScreen').style.display = 'none'; }")
@@ -803,9 +1052,11 @@ def main():
                         if args.source:
                             for pattern, source in SOURCES.items():
                                 if pattern.search(path):
+                                    body = source()
+                                    SERVED[path.split("?")[0]] = body
                                     r.fulfill(status=200,
                                               content_type="application/javascript",
-                                              body=source())
+                                              body=body)
                                     return
                         r.continue_()
                     else:
@@ -815,6 +1066,23 @@ def main():
                 context.route("**/*", route)
                 page.goto(f"{base}/{args.page}", wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_function("() => typeof window.appConfirm === 'function'", timeout=30000)
+                if args.source:
+                    # --source обязан грузить именно изменённые исходники.
+                    # Сверяем отданные странице тела с локальными файлами.
+                    served_core = [b for p, b in SERVED.items() if p.endswith("/core.js")]
+                    served_confirm = [b for p, b in SERVED.items()
+                                      if p.endswith("/pretty-confirm.js")]
+                    local_core = core_bundle()
+                    local_confirm = next(src for pat, src in SOURCES.items()
+                                         if "pretty-confirm" in pat.pattern)()
+                    if not served_core or served_core[-1] != local_core:
+                        failures.append("--source: core.js отдан не из исходников "
+                                        "(изменённый core не загружен)")
+                    if not served_confirm or served_confirm[-1] != local_confirm:
+                        failures.append("--source: pretty-confirm.js отдан не из исходников")
+                    if not failures:
+                        print("[OK] (исходники) страница получила core.js и "
+                              "pretty-confirm.js из working-test/source")
                 page.evaluate(WATCH_CLICKS)
 
                 checker = Checker(page)

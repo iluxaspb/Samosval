@@ -161,6 +161,12 @@
     document.getElementById('disabledScreen').style.display=currentUserStatus==='disabled'?'flex':'none';
     document.getElementById('mainHeader').style.display=active?'':'none';
     document.querySelector('.container').style.display=active?'':'none';document.querySelector('nav').style.display=active?'flex':'none';
+    // Смена экрана могла скрыть или перекрыть открытый вопрос подтверждения
+    // (например, статус стал «ограничен», пока спрашивали о выходе). Вопрос
+    // завершается отменой, не перехватывая Tab и не исполняя действие.
+    // Видимый вопрос и повторный тот же статус не трогаются: проверка смотрит
+    // фактическую видимость окна. Работает на каждом опросе сеанса.
+    try{window.__prettyConfirmRecheck?.();}catch(_){}
     if(!active){
       nasSettingsSnapshot=null;appConfig={};nasGameSnapshot=null;nasGameReady=false;nasGameReceiptFloor=0;window.__gameAccessChanged?.();
       state.trucks=[];state.logs=[];state.truckStatus={};state.shift=null;state.restoredShifts=[];state.archive=[];state.trash=[];state.audit=[];state.users=[];

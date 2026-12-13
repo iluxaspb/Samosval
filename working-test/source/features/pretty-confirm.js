@@ -2,6 +2,15 @@
   if (window.__prettyConfirmV1) return;
   window.__prettyConfirmV1 = true;
 
+  // Открытые подтверждения, которые сами проверяют, не скрыла ли их смена
+  // экрана. Штатный обработчик опроса сеанса (applyNasSession в
+  // 21-nas-runtime.js) после переключения экранов зовёт __prettyConfirmRecheck:
+  // скрытый или перекрытый вопрос завершается отменой, видимый не трогается.
+  const visibilityRecheckers = new Set();
+  window.__prettyConfirmRecheck = function () {
+    visibilityRecheckers.forEach(fn => { try { fn(); } catch (e) {} });
+  };
+
   // Внешний вид окна задан один раз в styles/style-04.css (правила .modal /
   // .pcm-card). Здесь только разметка и поведение, чтобы все окна приложения
   // выглядели одинаково (решение владельца 01.12.2026).
@@ -90,10 +99,19 @@
       // без произвольного общего таймера.
       let ready = false;
       let closed = false;
+      // Был ли вопрос хоть раз действительно виден. Только такой вопрос
+      // завершается отменой, когда смена экрана его скрывает или перекрывает.
+      // Окно, открытое сразу под чужим слоем (посторонний вопрос над
+      // ограничением), как и раньше остаётся на месте: клавиша его не
+      // подтверждает, Escape отменяет.
+      let wasVisible = false;
       function markReady() {
         if (ready || closed) return;
         ready = true;
         overlay.classList.add('pcm-ready');
+        // Смена экрана могла спрятать окно ещё до готовности: проверяем сразу,
+        // как только карточка встала, а не ждём следующего опроса.
+        recheckVisibility();
       }
       function cssOpenMs() {
         return getComputedStyle(card).transitionDuration.split(',').reduce(
@@ -110,6 +128,7 @@
       function close(result) {
         if (closed) return;
         closed = true;
+        visibilityRecheckers.delete(recheckVisibility);
         document.removeEventListener('keydown', onKeyDown, true);
         document.removeEventListener('keyup', onKeyUp, true);
         if(window.__closeActiveConfirmation===close)window.__closeActiveConfirmation=null;
@@ -130,6 +149,11 @@
         if (document.querySelector('.pcm-overlay')) return;
         if (!opener || opener === document.body || opener === document.documentElement) return;
         if (!opener.isConnected || opener.disabled || typeof opener.focus !== 'function') return;
+        // Не отдаём фокус скрытому инициатору: смена экрана могла спрятать его
+        // вместе с прежним экраном или накрыть новым экраном. Кнопка остаётся
+        // в разметке, но человек её не видит, и Tab пошёл бы из невидимого
+        // места. Проверяем, что инициатор действительно на виду.
+        if (!pointHits(opener)) return;
         try { opener.focus({ preventScroll: true }); } catch (e) {}
       }
 
@@ -159,6 +183,29 @@
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return !!hit && (hit === el || el.contains(hit) || hit.contains(el));
       }
+      // Окно больше не на виду: его экран спрятан (display:none у контейнера
+      // или у самого окна) либо поверх него лёг другой слой (например, экран
+      // ограничения доступа при смене статуса). В этом случае вопрос нельзя
+      // ни удерживать фокусом, ни подтверждать.
+      function overlayHidden() {
+        if (!overlay.isConnected) return true;
+        if (!overlay.getClientRects().length) return true;
+        const cs = getComputedStyle(overlay);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+        const r = card.getBoundingClientRect();
+        if (!r.width || !r.height) return true;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !hit || !(hit === card || card.contains(hit) || hit.contains(card));
+      }
+      // Проверка видимости окна по сигналу смены экрана: скрытое окно
+      // завершается отменой, видимое остаётся. Вызывается из applyNasSession
+      // после переключения экранов и при готовности карточки.
+      function recheckVisibility() {
+        if (closed || !ready) return;
+        if (!overlayHidden()) { wasVisible = true; return; }
+        if (wasVisible) close(false);
+      }
+      visibilityRecheckers.add(recheckVisibility);
       function dialogButtons() {
         return Array.prototype.filter.call(card.querySelectorAll('.pcm-btn'),
           b => !b.disabled && b.getClientRects().length > 0);
@@ -181,6 +228,18 @@
       function onKeyDown(e) {
         if (closed) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return; }
+        // Смена экрана могла скрыть или перекрыть вопрос. Тогда подтверждение
+        // завершается отменой: Tab не перехватывается и уходит к видимому
+        // управлению, а Enter и пробел не исполняют действие. Видимое окно
+        // сюда не попадает и работает как раньше.
+        if (ready && wasVisible && overlayHidden()) {
+          close(false);
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          return;
+        }
         if (e.key === 'Tab') { trapTab(e); return; }
         if (e.key === 'Enter' && opts.enterConfirms === false && e.target === confirmBtn) {
           e.preventDefault();
