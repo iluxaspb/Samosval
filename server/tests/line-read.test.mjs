@@ -510,46 +510,111 @@ test('снимок смены 30×20: SQL-запросы, байты и чужа
   );
 });
 
-// Транспортный контракт резервного опроса: тик = 1 страница списка + по
-// одному снимку на цель. Отсюда минута = тик × (60000 / интервал). Считаем это
-// из измеренных байт, чтобы стоимость не разъезжалась с фактом.
-test('стоимость резервного опроса в минуту выводится из измеренных байт', async t => {
-  const line = fakeServerPool();
-  const list = fakeServerPool();
-  const snapshot = await readLineSnapshot(line.pool, UID_ADMIN, WS);
-  const page = await listVisibleShifts(list.pool, { uid: UID_FOREMAN, role: 'foreman' }, { workspaceId: WS });
-  const listBytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
-  const snapshotBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+// Транспортный контракт резервного опроса v2: тик — это ОДНА страница списка
+// и снимки целей, и всё это одним и тем же участником в одном и том же
+// рабочем пространстве и смене. Складывать v1-снимок администратора со
+// v2-списком прораба нельзя: это разные ответы разных маршрутов, и «тик» из
+// них не собирается. Поэтому v1-снимок измеряется отдельным тестом выше, а
+// здесь тик строится строго из v2-вызовов одного участника.
+//
+// Минутные числа — РАСЧЁТНЫЕ: тик × (60000 / интервал). Одна цель (активная
+// смена) и две цели (активная + смена с неподтверждёнными квитанциями) — это
+// разные величины, и они названы отдельно.
+test('тик резервного опроса v2: список и снимок одного участника', async t => {
+  const { pool, queries } = fakeServerPool({ role: 'foreman', uid: UID_FOREMAN });
+  const actor = { uid: UID_FOREMAN, role: 'foreman' };
+
+  // Один и тот же участник, одно рабочее пространство, одна смена.
+  const page = await listVisibleShifts(pool, actor, { workspaceId: WS });
+  const snapshot = await readShiftSnapshot(pool, actor, { workspaceId: WS, shiftId: SHIFT });
+
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].shiftId, SHIFT, 'список того же участника ведёт в ту же смену');
+  assert.equal(snapshot.shiftId, SHIFT, 'снимок того же участника — та же смена');
+  assert.equal(snapshot.workspaceId, WS, 'и то же рабочее пространство');
+
+  // Ни один запрос тика не уходит в чужое пространство или чужую смену.
+  assertWorkspaceScoped(queries, WS);
+  assertShiftScoped(queries, SHIFT);
+
+  // Независимый эталон байтов: строки ответа пересобраны из фикстуры по
+  // описанному контракту (payload + границы + идентификаторы), а не взяты из
+  // результата функции. Совпадение по структуре и по размеру означает, что
+  // снимок не добавляет и не теряет ничего сверх контракта.
+  const expectedStatuses = SYNTHETIC.statuses.map(row => ({
+    ...row.payload,
+    workspaceId: WS,
+    shiftId: SHIFT,
+    id: row.truck_id,
+    truckId: row.truck_id,
+    statusRevision: row.status_revision,
+    cycleRevision: row.cycle_revision,
+    ttnRevision: row.ttn_revision,
+  }));
+  const expectedLogs = SYNTHETIC.logs.map(row => ({
+    ...row.payload,
+    workspaceId: WS,
+    shiftId: SHIFT,
+    id: row.log_id,
+    logId: row.log_id,
+    truckId: row.truck_id,
+  }));
+  assert.deepEqual(snapshot.statuses, expectedStatuses, 'статусы снимка совпадают с эталоном из фикстуры');
+  assert.deepEqual(snapshot.logs, expectedLogs, 'журнал снимка совпадает с эталоном из фикстуры');
+  const bytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
+  assert.equal(bytes(snapshot.statuses), bytes(expectedStatuses), 'статусы: байт в байт с эталоном');
+  assert.equal(bytes(snapshot.logs), bytes(expectedLogs), 'журнал: байт в байт с эталоном');
+
+  const listBytes = bytes(page);
+  const snapshotBytes = bytes(snapshot);
   const tickBytes = listBytes + snapshotBytes;
 
-  const tick = (intervalMs, targets) => ({
-    requests: 1 + targets,
-    bytesPerTick: listBytes + snapshotBytes * targets,
-    requestsPerMinute: (1 + targets) * (60_000 / intervalMs),
-    bytesPerMinute: (listBytes + snapshotBytes * targets) * (60_000 / intervalMs),
+  // РАСЧЁТ на минуту: 4 с — резервный темп без потока, 60 с — страховочный при
+  // живом потоке. Числа ниже — произведение измеренного тика на число тиков.
+  const perMinute = (intervalMs, targets) => ({
+    ticks: 60_000 / intervalMs,
+    requests: (1 + targets) * (60_000 / intervalMs),
+    bytes: (listBytes + snapshotBytes * targets) * (60_000 / intervalMs),
   });
+  const oneTargetFallback = perMinute(4_000, 1);
+  const twoTargetsFallback = perMinute(4_000, 2);
+  const oneTargetGuarded = perMinute(60_000, 1);
 
-  // Резервный опрос без потока изменений: 4 с, одна цель (активная смена).
-  const fallback = tick(4_000, 1);
-  // Живой поток: страховочный опрос раз в 60 с, одна цель.
-  const guarded = tick(60_000, 1);
+  t.diagnostic(`тик v2 (прораб, ${WS}/${SHIFT}): ${queries.length} SQL, `
+    + `${tickBytes} Б = список ${listBytes} + снимок ${snapshotBytes}`);
+  t.diagnostic(`расчёт на минуту: 1 цель 4 с — ${oneTargetFallback.requests} запросов, `
+    + `${Math.round(oneTargetFallback.bytes / 1024)} КиБ; 2 цели 4 с — ${twoTargetsFallback.requests} запросов, `
+    + `${Math.round(twoTargetsFallback.bytes / 1024)} КиБ; 1 цель 60 с — ${oneTargetGuarded.requests} запроса, `
+    + `${Math.round(oneTargetGuarded.bytes / 1024)} КиБ`);
 
-  t.diagnostic(`тик: ${tickBytes} байт (список ${listBytes} + снимок ${snapshotBytes}), `
-    + `4 с: ${fallback.requestsPerMinute} запросов/мин и ${Math.round(fallback.bytesPerMinute / 1024)} КиБ/мин, `
-    + `60 с: ${guarded.requestsPerMinute} запросов/мин и ${Math.round(guarded.bytesPerMinute / 1024)} КиБ/мин`);
+  // Измеренное число SQL: страница списка участника и его снимок.
+  assert.equal(queries.filter(item => /SELECT s\.shift_id, s\.object_id/.test(item.sql)).length, 1,
+    'в тике ровно одна страница списка');
+  assert.equal(queries.filter(item => /FROM line_logs\b/.test(item.sql)).length, 1,
+    'в тике ровно один снимок смены (один запрос журнала)');
 
-  assert.equal(fallback.requests, 2, 'тик — это страница списка и один снимок');
-  assert.equal(fallback.requestsPerMinute, 30);
-  assert.equal(guarded.requestsPerMinute, 2);
-  // Бюджет: 4 с и одна цель не должны выходить за ~5 МиБ/мин.
-  assert.ok(fallback.bytesPerMinute <= 5 * 1024 * 1024,
-    `резервный опрос превысил бюджет минуты: ${fallback.bytesPerMinute}`);
-  // Страховочный опрос раз в минуту дешевле резервного в 15 раз.
-  assert.equal(Math.round(fallback.bytesPerMinute / guarded.bytesPerMinute), 15);
-  // Каждая дополнительная цель с неподтверждёнными квитанциями добавляет снимок.
-  const twoTargets = tick(4_000, 2);
-  assert.equal(twoTargets.requests, 3);
-  assert.ok(twoTargets.bytesPerMinute < 2 * fallback.bytesPerMinute);
+  // Одна цель: список + снимок.
+  assert.equal(oneTargetFallback.ticks, 15, '4 с — это 15 тиков в минуту');
+  assert.equal(oneTargetFallback.requests, 30, '1 цель 4 с — 30 расчётных запросов/мин');
+  assert.equal(twoTargetsFallback.requests, 45, '2 цели 4 с — 45 расчётных запросов/мин');
+  assert.equal(oneTargetGuarded.requests, 2, '1 цель 60 с — 2 расчётных запроса/мин');
+  // Вторая цель добавляет ровно один снимок, а не второй список.
+  assert.equal(twoTargetsFallback.bytes - oneTargetFallback.bytes, snapshotBytes * 15,
+    'вторая цель добавляет только снимок');
+  // Точный расчётный объём минуты: тик × 15. Числа зафиксированы, чтобы
+  // «примерно 4,5 МиБ» не подменяло факт.
+  assert.equal(oneTargetFallback.bytes, (listBytes + snapshotBytes) * 15,
+    '1 цель 4 с — расчётный объём минуты');
+  assert.equal(twoTargetsFallback.bytes, (listBytes + snapshotBytes * 2) * 15,
+    '2 цели 4 с — расчётный объём минуты');
+  assert.equal(twoTargetsFallback.bytes > oneTargetFallback.bytes, true,
+    'две цели дороже одной — величины не перепутаны');
+  // Одна цель при 4 с: ~4,9 МиБ/мин (342 638 Б × 15 = 5 139 570 Б), а не 4,5 —
+  // прежняя оценка preflight считалась по снимку 304 КиБ из v1.
+  assert.equal(Math.round(oneTargetFallback.bytes / 1048576 * 100) / 100, 4.9,
+    '1 цель 4 с — 4,9 МиБ/мин расчётно');
+  assert.equal(Math.round(twoTargetsFallback.bytes / 1048576 * 100) / 100, 9.8,
+    '2 цели 4 с — 9,8 МиБ/мин расчётно');
 });
 
 test('снимок смены участником: запросы участия привязаны к своему uid и смене', async t => {

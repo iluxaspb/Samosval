@@ -27,6 +27,19 @@ const transportApi = sandbox.WorkingTestV2Transport || {};
 const WORKSPACE = 'workspace_main';
 const UID = 'uid_alpha';
 
+// Настоящий обработчик состояний потока из 49-change-feed.js: тест подписки
+// проверяет не литералы 4000/60000, а продуктовый код, который решает, когда
+// включать страховочный темп (живой поток → 60 с, три сбоя подряд → 4 с,
+// восстановление → снова 60 с).
+const feedSandbox = {
+  console: { info() {}, log() {}, warn() {}, error() {} },
+  nasV2Bridge: null,
+  resumeCount: 0,
+  nasResumePolling() { feedSandbox.resumeCount += 1; },
+};
+const feedContext = vm.createContext(feedSandbox);
+vm.runInContext(readFileSync(here + '49-change-feed.js', 'utf8'), feedContext, { filename: '49-change-feed.js' });
+
 const shiftA = { shiftId: 'shift_a', state: 'active', objectId: 'object_1', objectName: 'Невский проспект', workDate: '2026-11-23', shiftType: 'day', shiftRevision: 3 };
 const shiftB = { shiftId: 'shift_b', state: 'active', objectId: 'object_2', objectName: 'Пулково', workDate: '2026-11-23', shiftType: 'night', shiftRevision: 5 };
 
@@ -89,12 +102,47 @@ function harness(handler, options = {}) {
     return handler(call, calls.length);
   };
   const store = options.store === undefined ? makeStore() : options.store;
-  const transport = transportApi.createV2Transport({ request, uid: UID, workspaceId: WORKSPACE, store });
-  return { calls, store, transport };
+  // Личность транспорта — тоже часть фикстуры: второй пользователь обязан
+  // получить свой uid и своё рабочее пространство, а не значения по умолчанию.
+  const uid = options.uid === undefined ? UID : options.uid;
+  const workspaceId = options.workspaceId === undefined ? WORKSPACE : options.workspaceId;
+  const transport = transportApi.createV2Transport({ request, uid, workspaceId, store });
+  return { calls, store, transport, uid, workspaceId };
 }
 
 function silentTimers() {
   return { setTimeout: () => 0, clearTimeout: () => {} };
+}
+
+// Ручные таймеры подписки: тест сам решает, когда «пройдёт время», и видит
+// фактическую задержку каждого следующего опроса.
+function manualClock() {
+  let seq = 0;
+  let pending = null;
+  return {
+    setTimeout(fn, delay) { pending = { id: ++seq, fn, delay }; return pending.id; },
+    clearTimeout(id) { if (pending && pending.id === id) pending = null; },
+    get size() { return pending ? 1 : 0; },
+    // Задержка назначенного таймера без его срабатывания.
+    peek() {
+      if (!pending) throw new Error('нет запланированного таймера');
+      return pending.delay;
+    },
+    // Забирает назначенный таймер: задержка видна тесту до срабатывания.
+    take() {
+      const entry = pending;
+      pending = null;
+      if (!entry) throw new Error('нет запланированного таймера');
+      return { delay: entry.delay, fn: entry.fn };
+    },
+    async fire() {
+      const entry = this.take();
+      entry.fn();
+      // Тик асинхронный: даём ему завершиться, не полагаясь на «магические» паузы.
+      for (let index = 0; index < 50; index++) await new Promise(resolve => setImmediate(resolve));
+      return entry.delay;
+    }
+  };
 }
 
 // Ожидание асинхронного состояния без таймеров и без «магических» пауз.
@@ -999,28 +1047,155 @@ test('замер: интервал 60000 даёт один тик в минут�
   handle.close();
 });
 
-test('пользователи не смешиваются: чужой uid не получает список и снимок первого', async () => {
-  const alphaStorage = memoryStorage();
-  const betaStorage = memoryStorage();
-  const alphaStore = contextsApi.createShiftContextStore({ storage: alphaStorage, uid: 'uid_alpha', workspaceId: 'workspace_alpha' });
-  const betaStore = contextsApi.createShiftContextStore({ storage: betaStorage, uid: 'uid_beta', workspaceId: 'workspace_beta' });
-  alphaStore.replaceVisibleShifts([{ ...shiftA, workspaceId: 'workspace_alpha' }]);
-  alphaStore.selectShift('shift_a');
-  assert.equal(alphaStore.activeShiftId(), 'shift_a');
+// Два настоящих синтетических пользователя на ОДНОМ хранилище и в одном
+// рабочем пространстве. Раньше здесь было два отдельных memoryStorage и два
+// разных workspace, поэтому проверялось только «разные хранилища не мешают», а
+// не настоящая изоляция по uid. Ключ выбора у store — `uid/workspaceId`, так
+// что общий storage обязан разделять выбор по uid, а не по объекту хранилища.
+test('два uid на одном хранилище и одном workspace: выбор, список и снимок не смешиваются', async () => {
+  const shared = memoryStorage();
+  const alpha = contextsApi.createShiftContextStore({ storage: shared, uid: 'uid_alpha', workspaceId: WORKSPACE });
+  const beta = contextsApi.createShiftContextStore({ storage: shared, uid: 'uid_beta', workspaceId: WORKSPACE });
 
-  // Список и снимок чужого рабочего пространства в хранилище beta не попадают.
-  const foreignList = harness(() => ({ items: [{ ...shiftA, workspaceId: 'workspace_alpha' }], nextCursor: null }), { store: betaStore });
-  const list = await foreignList.transport.listShifts({});
-  assert.equal(list.ok, false);
-  assert.equal(list.error.details.reason, 'workspace-mismatch');
-  assert.deepEqual(betaStore.visibleShifts(), [], 'beta не получил смену alpha');
-  assert.equal(betaStore.activeShiftId(), null, 'и не выбрал её');
+  // alpha выбирает смену — beta на том же хранилище этот выбор не наследует.
+  alpha.replaceVisibleShifts([shiftA]);
+  alpha.selectShift('shift_a');
+  assert.equal(alpha.activeShiftId(), 'shift_a');
+  assert.equal(beta.activeShiftId(), null, 'выбор чужого uid не наследуется');
+  assert.equal(beta.visibleShifts().length, 0, 'и список чужого uid не виден');
 
-  const foreignSnapshot = harness(() => snapshot('shift_a', { workspaceId: 'workspace_alpha' }), { store: alphaStore });
-  const shot = await foreignSnapshot.transport.readShiftSnapshot({ shiftId: 'shift_a' });
-  assert.equal(shot.ok, false, 'снимок из чужого пространства не публикуется');
-  assert.equal(shot.error.details.reason, 'workspace-mismatch');
-  assert.equal(alphaStore.context('shift_a').loaded, false, 'контекст alpha остался пустым');
+  // Ключи хранилища различаются именно по uid при одном и том же workspace.
+  const prefix = 'samosval:shift-contexts:selection:';
+  assert.equal(shared.getItem(prefix + 'uid_alpha/' + WORKSPACE),
+    JSON.stringify({ uid: 'uid_alpha', workspaceId: WORKSPACE, shiftId: 'shift_a' }));
+  assert.equal(shared.getItem(prefix + 'uid_beta/' + WORKSPACE), null);
+
+  // Свой успешный ответ: beta получает свою смену и публикует её у себя.
+  // Транспорт создаётся с uid_beta — иначе проверялся бы alpha под видом beta.
+  const betaList = harness(() => ({ items: [{ ...shiftB, workspaceId: WORKSPACE }], nextCursor: null }),
+    { store: beta, uid: 'uid_beta' });
+  const ownList = await betaList.transport.listShifts({});
+  assert.equal(betaList.uid, 'uid_beta', 'транспорт beta создан со своим uid');
+  assert.equal(ownList.ok, true, 'свой список приходит успешно');
+  assert.deepEqual(beta.visibleShifts().map(row => row.shiftId), ['shift_b']);
+  beta.selectShift('shift_b');
+  assert.equal(beta.activeShiftId(), 'shift_b');
+  assert.equal(alpha.activeShiftId(), 'shift_a', 'выбор beta не переписал выбор alpha');
+
+  const betaShot = harness(() => snapshot('shift_b', { members: [{ uid: 'uid_beta', shiftId: 'shift_b' }] }),
+    { store: beta, uid: 'uid_beta' });
+  const ownShot = await betaShot.transport.readShiftSnapshot({ shiftId: 'shift_b' });
+  assert.equal(ownShot.ok, true, 'свой снимок приходит успешно');
+  assert.equal(beta.context('shift_b').loaded, true, 'свой контекст загружен');
+  // Участник в успешном снимке — тот же uid, что у транспорта и у store.
+  assert.deepEqual(beta.context('shift_b').snapshot.members, [{ uid: 'uid_beta', shiftId: 'shift_b' }],
+    'members снимка содержат uid beta, а не alpha');
+  assert.equal(alpha.context('shift_b'), null, 'у alpha нет контекста чужой смены');
+
+  // Чужое рабочее пространство в списке: отказ, ничего не публикуется.
+  const beforeAlpha = alpha.visibleShifts().map(row => row.shiftId);
+  const foreignWs = harness(() => ({ items: [{ ...shiftA, workspaceId: 'workspace_foreign' }], nextCursor: null }), { store: alpha });
+  const foreignList = await foreignWs.transport.listShifts({});
+  assert.equal(foreignList.ok, false);
+  assert.equal(foreignList.error.details.reason, 'workspace-mismatch');
+  assert.deepEqual(alpha.visibleShifts().map(row => row.shiftId), beforeAlpha, 'список alpha не изменился');
+
+  // Чужая смена: запрошен shift_a, сервер вернул shift_b — отказ.
+  const foreignShift = harness(() => snapshot('shift_b'), { store: alpha });
+  const wrongShift = await foreignShift.transport.readShiftSnapshot({ shiftId: 'shift_a' });
+  assert.equal(wrongShift.ok, false, 'снимок другой смены не публикуется');
+  assert.equal(wrongShift.error.details.reason, 'shift-mismatch');
+
+  // Чужая строка внутри снимка: статус принадлежит другой смене — отказ.
+  const foreignRow = harness(() => snapshot('shift_a', {
+    statuses: [{ id: 'truck_x', shiftId: 'shift_b', cycleRevision: 2, ttnRevision: 1 }]
+  }), { store: alpha });
+  const wrongRow = await foreignRow.transport.readShiftSnapshot({ shiftId: 'shift_a' });
+  assert.equal(wrongRow.ok, false, 'строка чужой смены не публикуется');
+  assert.equal(wrongRow.error.details.reason, 'entity-shift-mismatch');
+  assert.equal(alpha.context('shift_a').loaded, false, 'отказ не оставил загруженного контекста');
+});
+
+// Переходы интервала подписки при live → потере потока → live. Состояния
+// прогоняются через НАСТОЯЩИЙ nasFeedOnState из 49-change-feed.js: он решает,
+// когда включать страховочные 60 с и когда возвращать резервные 4 с (три сбоя
+// подряд). Проверяются фактические задержки назначенных таймеров.
+//
+// Важное свойство: уже назначенный таймер не переназначается. Новый интервал
+// применяется при следующем планировании — так и в коде, и в тесте.
+test('интервал подписки: live → потеря → live через nasFeedOnState', async () => {
+  const clock = manualClock();
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  const seen = [];
+  const { transport, calls } = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) return { items: [shiftA], nextCursor: null };
+    return snapshot('shift_a');
+  }, { store });
+  const handle = transport.subscribeShifts({
+    intervalMs: 4000,
+    timers: clock,
+    onList: () => seen.push('list'),
+    onSnapshot: result => seen.push('snapshot:' + result.shiftId),
+    onError: error => seen.push('error:' + error.code)
+  });
+  // Приложение связано с подпиской через nasV2Bridge.handle — тот же путь, что
+  // в 49-change-feed.js.
+  feedSandbox.nasV2Bridge = { handle };
+  feedSandbox.resumeCount = 0;
+  const onState = (state, detail) => feedContext.nasFeedOnState(state, detail);
+
+  // Первый тик назначен немедленно.
+  assert.equal(clock.peek(), 0, 'первый опрос — сразу');
+  await clock.fire();
+  assert.equal(calls.length, 2, 'тик — список и один снимок');
+  assert.equal(clock.peek(), 4000, 'без потока опрос каждые 4 с');
+
+  // Поток поднялся: настоящий обработчик ставит страховочные 60 с. Уже
+  // назначенный таймер остаётся 4 с — интервал применяется на следующем шаге.
+  onState('live', {});
+  assert.equal(clock.peek(), 4000, 'назначенный таймер не переназначается');
+  await clock.fire();
+  assert.equal(clock.peek(), 60000, 'со следующего планирования — 60 с');
+
+  // Два сбоя подряд ещё не деградация: порог — три.
+  onState('offline', { failures: 1, reason: 'transport' });
+  onState('offline', { failures: 2, reason: 'transport' });
+  assert.equal(clock.peek(), 60000, 'два сбоя не меняют интервал');
+  await clock.fire();
+  assert.equal(clock.peek(), 60000, 'темп держится');
+
+  // Третий сбой подряд: nasFeedDegrade возвращает резервные 4 с.
+  onState('offline', { failures: 3, reason: 'transport' });
+  assert.equal(clock.peek(), 60000, 'уже назначенный таймер снова не тронут');
+  await clock.fire();
+  assert.equal(clock.peek(), 4000, 'после деградации — 4 с');
+
+  // Поток восстановился: снова 60 с, и темп держится без мигания.
+  onState('live', {});
+  assert.equal(clock.peek(), 4000, 'восстановление тоже ждёт следующего планирования');
+  await clock.fire();
+  assert.equal(clock.peek(), 60000, 'после восстановления снова 60 с');
+  await clock.fire();
+  assert.equal(clock.peek(), 60000, 'и держится на следующем планировании');
+
+  // Пять сработавших тиков: немедленный, 4 с, 60 с, 60 с, 4 с, 60 с.
+  const fired = 6;
+  const snapshots = seen.filter(row => row.startsWith('snapshot:'));
+  assert.equal(snapshots.length, fired, 'по одному снимку за тик, без дублей');
+  assert.deepEqual([...new Set(snapshots)], ['snapshot:shift_a'], 'все снимки — своя смена');
+  assert.equal(seen.filter(row => row.startsWith('error:')).length, 0, 'ошибок нет');
+  // Настоящий обработчик перезапускал общий опрос трижды: live, деградация, live.
+  assert.equal(feedSandbox.resumeCount, 3, 'смена интервала перезапускала общий опрос трижды');
+
+  // Внеочередное пробуждение по событию сервера: нулевая задержка, ровно один тик.
+  handle.wake();
+  assert.equal(clock.peek(), 0, 'wake() будит проверку сразу');
+  await clock.fire();
+  assert.equal(seen.filter(row => row.startsWith('snapshot:')).length, fired + 1,
+    'wake() дал ровно один дополнительный тик');
+  handle.close();
 });
 
 test('подписка не публикует чужую смену и чужую строку смены', async () => {

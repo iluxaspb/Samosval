@@ -22,6 +22,8 @@ function makeClock() {
     setTimer(fn, ms) { const key = ++id; timers.set(key, { fn, at: now + ms }); return key; },
     clearTimer(key) { timers.delete(key); },
     get size() { return timers.size; },
+    // Текущее «время» часов: по нему тест проверяет фактические интервалы.
+    get now() { return now; },
     async advance(ms) {
       const target = now + ms;
       for (;;) {
@@ -345,6 +347,111 @@ test('stop() не теряет уже принятые изменения', asyn
   feed.stop();
   assert.equal(updates.length, 1);
   assert.deepEqual(updates[0].kinds.settings, []);
+});
+
+// Страховочный опрос `GET /api/v1/changes?since=` не чаще safetyMs: он не
+// заменяет поток, а проверяет, не потерялось ли событие. Поэтому на минуту
+// приходится ровно одна проверка, и интервал между ними не сокращается — ни
+// при живом потоке, ни после серии сбоев.
+test('страховочный GET идёт не чаще safetyMs (60 с) и держит интервал', async () => {
+  const clock = makeClock();
+  const requests = [];
+  const feed = createChangeFeed({
+    baseUrl: 'https://api.test',
+    getToken: async () => 'token',
+    fetchImpl: async url => {
+      requests.push({ url: String(url), at: clock.now });
+      return { ok: true, status: 200, json: async () => ({ seq: 0, changes: [] }) };
+    },
+    safetyMs: 60000,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    createStream: () => ({ start() {}, stop() {}, get live() { return true; } }),
+  });
+  assert.equal(feed.start(), true);
+  await flush();
+  assert.equal(requests.length, 1, 'при старте — один догон, не больше');
+  assert.match(requests[0].url, /\/api\/v1\/changes\?since=0$/);
+
+  // Пять минут без событий: только страховочные проверки, по одной в минуту.
+  await clock.advance(5 * 60_000);
+  assert.equal(requests.length, 6, '5 минут = старт + 5 страховочных проверок');
+  const gaps = requests.slice(1).map((row, index) => row.at - requests[index].at);
+  assert.deepEqual(gaps, [60000, 60000, 60000, 60000, 60000], 'интервал ровно 60 с, не чаще');
+  for (const gap of gaps) assert.ok(gap >= 60000, 'проверка не раньше safetyMs');
+
+  // Живой поток событий не отменяет страховку и не учащает её.
+  feed.push({ seq: 7, changes: [{ kind: 'line', objectId: 'o1' }] });
+  feed.flushNow();
+  await clock.advance(60_000);
+  assert.equal(requests.length, 7, 'после события страховка осталась одна в минуту');
+  assert.equal(requests[6].url, 'https://api.test/api/v1/changes?since=7', 'since — принятый номер');
+  feed.stop();
+  await clock.advance(5 * 60_000);
+  assert.equal(requests.length, 7, 'после stop() страховочных запросов нет');
+});
+
+// Живой поток → потеря → восстановление: счётчик сбоев растёт на каждом
+// обрыве, успешная страховка его обнуляет, а восстановление снова даёт live.
+// Это те самые состояния, по которым 49-change-feed.js переключает интервал
+// опроса 60 с ↔ 4 с.
+test('live → потеря → live: состояния, счётчик сбоев и восстановление', async () => {
+  const clock = makeClock();
+  const states = [];
+  let streamHandlers = null;
+  let fetchOk = true;
+  const feed = createChangeFeed({
+    baseUrl: 'https://api.test',
+    getToken: async () => 'token',
+    fetchImpl: async () => {
+      if (!fetchOk) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ seq: 0, changes: [] }) };
+    },
+    safetyMs: 60000,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    onState: (state, detail) => states.push({ state, detail }),
+    createStream: handlers => { streamHandlers = handlers; return { start() {}, stop() {}, get live() { return true; } }; },
+  });
+  assert.equal(feed.start(), true);
+  await flush();
+  assert.equal(states.at(-1).state, 'checked', 'старт даёт успешный догон');
+
+  // Поток поднялся.
+  streamHandlers.onState('online', {});
+  assert.equal(states.at(-1).state, 'live');
+  assert.equal(feed.failures, 0);
+
+  // Три обрыва подряд — счётчик растёт, приложение деградирует на третьем.
+  for (let n = 1; n <= 3; n += 1) {
+    streamHandlers.onState('offline', { reason: 'transport' });
+    assert.equal(states.at(-1).state, 'offline');
+    assert.equal(states.at(-1).detail.failures, n, 'сбои считаются подряд');
+    assert.equal(feed.failures, n);
+  }
+
+  // Страховка прошла успешно — счётчик обнулён, следующий обрыв снова первый.
+  await clock.advance(60_000);
+  assert.equal(feed.failures, 0, 'успешная проверка обнулила счётчик сбоев');
+  streamHandlers.onState('offline', { reason: 'transport' });
+  assert.equal(states.at(-1).detail.failures, 1, 'после восстановления счёт начинается заново');
+
+  // Поток вернулся: live без дублей и без остатка сбоев.
+  streamHandlers.onState('online', {});
+  assert.equal(states.at(-1).state, 'live', 'восстановление даёт live');
+  assert.equal(feed.failures, 0);
+  const liveCount = states.filter(row => row.state === 'live').length;
+  assert.equal(liveCount, 2, 'live ровно дважды: первый подъём и восстановление');
+
+  // Страховочный GET с ошибкой даёт degraded с причиной http — это другой
+  // сигнал, чем обрыв потока, и он тоже считается сбоем.
+  fetchOk = false;
+  await clock.advance(60_000);
+  const degraded = states.at(-1);
+  assert.equal(degraded.state, 'degraded');
+  assert.equal(degraded.detail.reason, 'http');
+  assert.equal(degraded.detail.status, 503);
+  feed.stop();
 });
 
 test('неверные параметры отклоняются без побочных эффектов', () => {
