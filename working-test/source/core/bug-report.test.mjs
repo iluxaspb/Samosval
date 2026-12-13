@@ -650,7 +650,11 @@ test('вкладка «🐞 Жалобы» есть в админке и вкл�
   assert.match(shell, /🐞 Жалобы/, 'подпись вкладки');
   assert.match(shell, /id="admin-sub-bugs"/, 'раздел вкладки');
   assert.match(shell, /id="bugAdminRoot"/, 'место для списка жалоб');
-  assert.match(auth, /tab === 'bugs' && typeof window\.renderBugAdmin === 'function'/, 'переключение вкладки грузит жалобы');
+  // Пункт 19 плана: модуль жалоб отложен до открытия раздела, поэтому вкладка
+  // сначала поднимает группу «админка», а потом просит список. Раньше она звала
+  // renderBugAdmin напрямую — модуль к этому моменту уже был загружен на старте.
+  assert.match(auth, /tab === 'bugs'[\s\S]{0,400}__wtLazy\.load\('admin'\)/, 'переключение вкладки поднимает группу «админка»');
+  assert.match(auth, /tab === 'bugs'[\s\S]{0,600}renderBugAdmin/, 'переключение вкладки грузит жалобы');
   assert.match(adminSource, /root\.renderBugAdmin = function/, 'модуль отдаёт renderBugAdmin');
 });
 

@@ -248,7 +248,7 @@
     {
       "name": "release-history",
       "kind": "script",
-      "attributes": "",
+      "attributes": " type=\"text/plain\" data-wt-lazy=\"history\"",
       "sha256": "4879933fa54122537d5f2fd594e14b81a749d889e19370afcfb89b72184d5a7f",
       "sources": [
         "features/release-history.js"
@@ -327,7 +327,7 @@
     {
       "name": "road-jokes-v1",
       "kind": "script",
-      "attributes": " id=\"road-jokes-v1\"",
+      "attributes": " id=\"road-jokes-v1\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "8034c5a9d0f83742e7007c57e9ed2cc6927054f4666bb5daef88f1fdf0b506ea",
       "sources": [
         "features/road-jokes-v1.js"
@@ -345,7 +345,7 @@
     {
       "name": "road-season-effects-v1",
       "kind": "script",
-      "attributes": " id=\"road-season-effects-v1\"",
+      "attributes": " id=\"road-season-effects-v1\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "280137ae4c6e677516c0d5171b7ec822f8d11150bc26e25afe81a220ec53bd00",
       "sources": [
         "features/road-season-effects-v1.js"
@@ -363,7 +363,7 @@
     {
       "name": "road-arcade-sound",
       "kind": "script",
-      "attributes": " id=\"road-arcade-sound\"",
+      "attributes": " id=\"road-arcade-sound\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "21c6dae9951a477ff734d838b795847bc683cf9b6951a3d85970a21ce46cc6e2",
       "sources": [
         "features/road-arcade-sound.js"
@@ -372,7 +372,7 @@
     {
       "name": "road-arcade-core",
       "kind": "script",
-      "attributes": " id=\"road-arcade-core\"",
+      "attributes": " id=\"road-arcade-core\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "10da96381e9f6662cf571a05a08839a9cc369440a289de656ba4ce1e1bfaee3f",
       "sources": [
         "features/road-arcade-core.js"
@@ -381,7 +381,7 @@
     {
       "name": "road-arcade-runtime",
       "kind": "script",
-      "attributes": " id=\"road-arcade-runtime\"",
+      "attributes": " id=\"road-arcade-runtime\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "991ddcb72f33961973fbf8de908de81c0b03dfc5fea8e019b30e53889edccc82",
       "sources": [
         "features/road-arcade-runtime.js"
@@ -390,7 +390,7 @@
     {
       "name": "road-arcade-ui",
       "kind": "script",
-      "attributes": " id=\"road-arcade-ui\"",
+      "attributes": " id=\"road-arcade-ui\" type=\"text/plain\" data-wt-lazy=\"games\"",
       "sha256": "6437eef1903c213b858c416a8b069da405396e71860777a5fd7b42124e50efba",
       "sources": [
         "features/road-arcade-ui.js"
@@ -465,7 +465,7 @@
     {
       "name": "bug-report-admin",
       "kind": "script",
-      "attributes": " id=\"test-bug-report-admin\"",
+      "attributes": " id=\"test-bug-report-admin\" type=\"text/plain\" data-wt-lazy=\"admin\"",
       "sources": [
         "features/bug-report-admin.js"
       ]
@@ -473,7 +473,7 @@
     {
       "name": "bug-events-view",
       "kind": "script",
-      "attributes": " id=\"test-bug-events-view\"",
+      "attributes": " id=\"test-bug-events-view\" type=\"text/plain\" data-wt-lazy=\"admin\"",
       "sources": [
         "features/bug-events-view.js"
       ]

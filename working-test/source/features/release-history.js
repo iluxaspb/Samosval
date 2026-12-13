@@ -1196,7 +1196,17 @@ window.WORKING_TEST_RELEASE={version:'1.17.107',label:'Рабочая тесто
     const body=document.createElement('div');body.className='release-body';for(const release of releases){const section=document.createElement('section'),h=document.createElement('h3'),ul=document.createElement('ul');h.textContent=release.version+' — '+release.title;for(const item of release.items){const li=document.createElement('li');li.textContent=item;ul.append(li);}section.append(h,ul);body.append(section);}
     const note=document.createElement('p');note.className='release-note';note.textContent='Указаны версии и изменения, подтверждённые сохранённым кодом. История более ранних обновлений неполная.';body.append(note);dialog.append(body);document.body.append(dialog);dialog.addEventListener('close',()=>{dialog.remove();button.focus();},{once:true});dialog.showModal();close.focus();
   };
+  // Пункт 19 плана: модуль истории грузится по нажатию на номер версии.
+  // Кнопки к этому моменту уже создал загрузчик в shell.html (__wtLazy), и его
+  // обработчик зовёт эту функцию — второй набор слушателей не нужен.
+  window.__wtReleaseHistoryOpen=(button)=>{
+    if(!canViewReleaseHistory())return;
+    openHistory(button||document.querySelector('#mainHeader .version-text'));
+  };
   for(const label of labels){
+    // Кнопка-заглушка загрузчика: обработчик уже стоит, данные теперь есть —
+    // заменять её нельзя, иначе на одном номере версии окажется два действия.
+    if(label.tagName==='BUTTON'&&typeof label.hasAttribute==='function'&&label.hasAttribute('data-wt-version-shim'))continue;
     // В шапке номер стоит без слова «Версия» — так он занимает 9 px нулевой
     // строки и не отнимает места у сообщений связи (решение владельца
     // 01.12.2026). На экране входа подпись остаётся полной.

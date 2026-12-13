@@ -832,14 +832,26 @@
     if (tab === 'requests') refreshRegistrationRequests();
     if (tab === 'plugins') renderPluginsList();
     if (tab === 'console') renderConsole();
-    if (tab === 'appsettings') renderAppSettingsIfActive();
+    if (tab === 'appsettings') {
+      renderAppSettingsIfActive();
+      // Пункт 19 плана: блок настроек мини-игр создаёт отложенный модуль игр.
+      // Открыл «Настройки» — поднимаем группу, чтобы настройки были на месте.
+      if (window.__wtLazy) window.__wtLazy.load('games');
+    }
     // Матрица разделов приветственного экрана (52-lobby-settings.js).
     if (tab === 'lobby' && typeof window.renderLobbySectionsAdmin === 'function') window.renderLobbySectionsAdmin();
     // Ссылки и QR-коды «Поделиться приложением» (54-share-app.js).
     if (tab === 'share' && typeof window.renderShareAppAdmin === 'function') window.renderShareAppAdmin();
-    // Жалобы пользователей (features/bug-report-admin.js): список грузим сразу
-    // при открытии вкладки, дальше модуль сам обновляет его, пока раздел открыт.
-    if (tab === 'bugs' && typeof window.renderBugAdmin === 'function') window.renderBugAdmin();
+    // Жалобы пользователей (features/bug-report-admin.js): модуль отложен до
+    // открытия раздела (пункт 19 плана), поэтому сначала поднимаем группу и
+    // только потом просим список — иначе вкладка осталась бы пустой до
+    // повторного входа. Дальше модуль сам обновляет список, пока раздел открыт.
+    if (tab === 'bugs') {
+      const loading = window.__wtLazy ? window.__wtLazy.load('admin') : Promise.resolve();
+      loading.then(function () {
+        if (typeof window.renderBugAdmin === 'function') window.renderBugAdmin();
+      }, function () { /* группа не поднялась — вкладка покажет свою заглушку */ });
+    }
   }
 
   // Регистрация обработчика откладывается до конца загрузки документа:

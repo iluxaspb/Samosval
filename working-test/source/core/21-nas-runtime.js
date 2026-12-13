@@ -143,7 +143,7 @@
         try{if(typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('samosval-working-test-authority-changed',{detail:{previous,current:next}}));}catch(_){}
       }
     }
-    if(currentUserRole&&currentUserRole!==profile?.role){nasReadGeneration++;nasGameSnapshot=null;nasGameReady=false;nasGameReceiptFloor=0;window.__gameAccessChanged?.();}
+    if(currentUserRole&&currentUserRole!==profile?.role){nasReadGeneration++;nasGameSnapshot=null;nasGameReady=false;nasGameReceiptFloor=0;window.__gameAccessChanged?.();window.__wtArcadeSync?.();}
     currentUserRole=profile?.role||null;currentUserStatus=active?'active':profile?.status==='disabled'||profile?.deleted?'disabled':'pending';
     currentUserNickname=profile?.nickname||sanitizeName(currentEmail);
     permissionsConfig=active?{...(currentUserRole==='admin'?permissionsConfig:{}),[currentUserRole]:session.permissions}:{};permissionsLoaded=!!active;
@@ -168,7 +168,7 @@
     // фактическую видимость окна. Работает на каждом опросе сеанса.
     try{window.__prettyConfirmRecheck?.();}catch(_){}
     if(!active){
-      nasSettingsSnapshot=null;appConfig={};nasGameSnapshot=null;nasGameReady=false;nasGameReceiptFloor=0;window.__gameAccessChanged?.();
+      nasSettingsSnapshot=null;appConfig={};nasGameSnapshot=null;nasGameReady=false;nasGameReceiptFloor=0;window.__gameAccessChanged?.();window.__wtArcadeSync?.();
       state.trucks=[];state.logs=[];state.truckStatus={};state.shift=null;state.restoredShifts=[];state.archive=[];state.trash=[];state.audit=[];state.users=[];
       offlineRemoteStatuses={};offlineRemoteLogs=[];initialized=false;cancelHold();
       document.querySelectorAll('dialog[open]').forEach(d=>d.close());
@@ -1064,7 +1064,7 @@
   });
   function acceptNasSettings(snapshot){
     markSync('nas-settings',false,false,1);nasSettingsSnapshot=snapshot;appConfig={...snapshot.data};
-    settings.cycleMinutes=snapshot.data.cycleMinutes;renderAppSettingsIfActive();window.__gameConfigChanged?.();
+    settings.cycleMinutes=snapshot.data.cycleMinutes;renderAppSettingsIfActive();window.__gameConfigChanged?.();window.__wtArcadeSync?.();
     window.dispatchEvent(new Event('review-flags-changed'));
   }
   async function refreshNasSettings(){
@@ -1100,7 +1100,7 @@
     if(nasGameRead)return nasGameRead;
     const work=(async()=>{const snapshot=await client.readGames();if(epoch!==nasRuntimeEpoch||client!==nasRuntimeClient||currentUserStatus!=='active'||generation!==nasReadGeneration)return;
       if(snapshot.head.gameRound<nasGameReceiptFloor)return;
-      markSync('nas-games',false,false,snapshot.records.length);nasGameSnapshot=snapshot;nasGameReady=true;window.__gameAccessChanged?.();window.RoadArcade?.sync();})();
+      markSync('nas-games',false,false,snapshot.records.length);nasGameSnapshot=snapshot;nasGameReady=true;window.__gameAccessChanged?.();window.__wtArcadeSync?.();window.RoadArcade?.sync();})();
     nasGameRead=work;try{return await work;}finally{if(nasGameRead===work)nasGameRead=null;}
   }
   function nasGameReadError(error){
@@ -1110,7 +1110,7 @@
     // Кошелёк уже подтверждён → этот сбой чисто фоновый: жёлтый баннер
     // «Ошибка загрузки» не поднимается (getSyncStatus показывает такое как
     // degraded), ошибка остаётся на точке синхронизации и в диагностике.
-    window.__gameAccessChanged?.();window.RoadArcade?.sync();reportSyncError('nas-games',error);
+    window.__gameAccessChanged?.();window.__wtArcadeSync?.();window.RoadArcade?.sync();reportSyncError('nas-games',error);
   }
   function acceptNasGameReceipt(result){
     const h=result?.confirmedHead;
@@ -1119,7 +1119,7 @@
     const records=nasGameSnapshot.records.filter(r=>r.id!==h.id).concat(h);
     const newer=h.gameRound>=nasGameSnapshot.head.gameRound;
     nasGameSnapshot={...nasGameSnapshot,records,...(newer?{head:h}:{}),players:{...nasGameSnapshot.players,...(h.gameRound>=(nasGameSnapshot.players[currentUid]?._round||0)?{[currentUid]:{...h.player,_round:h.gameRound}}:{})}};
-    nasGameReady=true;window.__gameAccessChanged?.();window.RoadArcade?.sync();return true;
+    nasGameReady=true;window.__gameAccessChanged?.();window.__wtArcadeSync?.();window.RoadArcade?.sync();return true;
   }
   async function nasGameAction(action){
     const client=nasRuntimeClient,epoch=nasRuntimeEpoch;

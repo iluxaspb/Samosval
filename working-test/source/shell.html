@@ -23,7 +23,12 @@
 
   <script src="./working-test/src/storage.js"></script>
   <!-- Firebase SDK удалён в 1.7.10: рабочая версия всегда работает через Ubuntu API -->
-  <script src="./working-test/vendor/html2pdf-0.10.1.bundle.min.js"></script>
+  <!-- Экспорт (пункт 19 плана): html2pdf — 906 КБ, нужен только при выгрузке
+       PNG. Тег остаётся в странице с тем же src (ресурс учтён в манифесте и в
+       RECORDS service worker), но type="text/plain" не даёт браузеру скачать и
+       исполнить его на старте. Настоящий <script> создаёт загрузчик
+       window.__wtLazy по первому требованию (см. ниже). -->
+  <script type="text/plain" data-wt-lazy="export" src="./working-test/vendor/html2pdf-0.10.1.bundle.min.js"></script>
 
   <!-- TEST-MODULE:style-04 -->
   <!-- TEST-MODULE:style-05 -->
@@ -693,6 +698,192 @@
 </nav>
 
 <script id="tabel-plugin" src="./working-test/tabel/plugin.js"></script>
+<!-- Отложенная загрузка (пункт 19 плана). История, игры, админка и экспорт
+     нужны только при открытии раздела, а на старте стоили ≈1,7 МБ разбора JS.
+     Их теги стоят в странице как <script type="text/plain" data-wt-lazy="…">
+     с тем же src: браузер такие теги не скачивает и не исполняет, а загрузчик
+     по первому открытию создаёт настоящий <script>. Файлы остаются в RECORDS
+     service worker, поэтому офлайн они доступны из кэша. Порядок внутри группы
+     сохраняется: теги грузятся по очереди в порядке страницы, повторный вызов
+     второй загрузки не делает.
+
+     Здесь же — маленькие заглушки входов, которые раньше создавали сами
+     отложенные модули: номер версии (история) и кнопка 🎮 (игры). Так человек
+     видит те же кнопки на старте, а тяжёлый код приходит по нажатию. -->
+<script>
+(function () {
+  'use strict';
+  var groups = {};
+
+  function state(group) { return (groups[group] || {}).state || 'idle'; }
+
+  function placeholders(group) {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('script[type="text/plain"][data-wt-lazy="' + group + '"]')
+    );
+  }
+
+  function loadOne(element) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = element.getAttribute('src');
+      script.async = false;
+      if (element.id) script.id = element.id;
+      script.onload = function () { resolve(script); };
+      script.onerror = function () { reject(new Error('Не загрузился ' + script.src)); };
+      element.parentNode.insertBefore(script, element.nextSibling);
+    });
+  }
+
+  // load('игры') — идемпотентно: второй вызов возвращает тот же промис, а не
+  // создаёт второй набор тегов. После отказа состояние сбрасывается, чтобы
+  // повторное нажатие могло попробовать снова.
+  function load(group) {
+    var entry = groups[group];
+    if (entry && entry.state !== 'failed') return entry.promise;
+    entry = groups[group] = { state: 'loading', promise: null };
+    entry.promise = placeholders(group).reduce(function (chain, element) {
+      return chain.then(function () { return loadOne(element); });
+    }, Promise.resolve()).then(function () {
+      entry.state = 'loaded';
+      document.dispatchEvent(new CustomEvent('wt-lazy-loaded', { detail: { group: group } }));
+      return true;
+    }, function (error) {
+      entry.state = 'failed';
+      console.warn('[lazy] группа ' + group + ' не загрузилась', error);
+      document.dispatchEvent(new CustomEvent('wt-lazy-failed', { detail: { group: group, error: error } }));
+      throw error;
+    });
+    return entry.promise;
+  }
+
+  window.__wtLazy = {
+    load: load,
+    state: state,
+    ready: function (group) { return state(group) === 'loaded'; }
+  };
+
+  function canSeeHistory() {
+    return typeof window.canViewReleaseHistory === 'function' && window.canViewReleaseHistory();
+  }
+
+  function metaVersion() {
+    var meta = document.querySelector('meta[name="working-test-version"]');
+    return (meta && meta.content) || '';
+  }
+
+  // ===== История: номер версии — кнопка без данных, данные по нажатию =====
+  var historyBusy = false;
+  function openHistory(button) {
+    if (!canSeeHistory()) return;
+    if (typeof window.__wtReleaseHistoryOpen === 'function') {
+      window.__wtReleaseHistoryOpen(button);
+      return;
+    }
+    if (historyBusy) return;            // быстрые двойные нажатия — одно действие
+    historyBusy = true;
+    load('history').then(function () {
+      historyBusy = false;
+      if (typeof window.__wtReleaseHistoryOpen === 'function') window.__wtReleaseHistoryOpen(button);
+    }, function () { historyBusy = false; });
+  }
+
+  function makeVersionButtons() {
+    var labels = Array.prototype.slice.call(document.querySelectorAll('.version-text'));
+    for (var i = 0; i < labels.length; i++) {
+      var label = labels[i];
+      if (label.tagName === 'BUTTON') continue;
+      var inHeader = !!(label.closest && label.closest('#mainHeader'));
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'version-text';
+      if (inHeader) button.id = 'hdrVersionLabel';
+      button.setAttribute('data-wt-version-shim', '1');
+      button.textContent = (inHeader ? '' : 'Версия: ') + metaVersion();
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.title = canSeeHistory() ? 'История изменений' : 'Номер сборки';
+      button.disabled = !canSeeHistory();
+      (function (target) {
+        target.addEventListener('click', function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+          openHistory(target);
+        });
+      })(button);
+      label.replaceWith(button);
+    }
+  }
+
+  // ===== Игры: кнопка 🎮 есть на старте, экран приходит по нажатию =====
+  var arcadeBusy = false;
+  function openArcade() {
+    if (typeof window.__wtArcadeOpen === 'function') { window.__wtArcadeOpen(); return; }
+    if (arcadeBusy) return;             // одно действие на двойное нажатие
+    arcadeBusy = true;
+    load('games').then(function () {
+      arcadeBusy = false;
+      if (typeof window.__wtArcadeOpen === 'function') window.__wtArcadeOpen();
+    }, function () { arcadeBusy = false; });
+  }
+
+  // Кнопка 🎮 видна ровно там же, где её показывал модуль игр: активный
+  // пользователь, включённая экономика и не выключенные флаги игр. Условия
+  // взяты из существующих функций (permissionsLoaded, currentUserStatus,
+  // appConfig.testReviewFlags, __gameEconomy.snapshot) — новых правил нет.
+  function arcadeVisible() {
+    try {
+      if (typeof permissionsLoaded === 'undefined' || !permissionsLoaded) return false;
+      if (typeof currentUserStatus === 'undefined' || currentUserStatus !== 'active') return false;
+      if (typeof currentUid === 'undefined' || !currentUid) return false;
+      var config = (typeof appConfig !== 'undefined' && appConfig) || {};
+      var flags = config.testReviewFlags || {};
+      if (flags.game_mode === false || flags.arcade_enabled === false) return false;
+      var economy = window.__gameEconomy && window.__gameEconomy.snapshot
+        ? window.__gameEconomy.snapshot() : null;
+      if (economy && economy.enabled === false) return false;
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  var arcadeEntry = null;
+  function syncArcade() {
+    if (!arcadeEntry) return;
+    // После загрузки группы видимостью управляет сам модуль игр.
+    if (typeof window.__wtArcadeOpen === 'function') return;
+    arcadeEntry.hidden = !arcadeVisible();
+  }
+  window.__wtArcadeSync = syncArcade;
+
+  function makeArcadeEntry() {
+    var top = document.querySelector('#mainHeader .top-row');
+    if (!top) return;
+    arcadeEntry = document.getElementById('arcade-entry');
+    if (!arcadeEntry) {
+      arcadeEntry = document.createElement('button');
+      arcadeEntry.id = 'arcade-entry';
+      arcadeEntry.type = 'button';
+      arcadeEntry.title = 'Мини-игры и рейтинг выигрышей';
+      arcadeEntry.setAttribute('aria-label', 'Мини-игры и рейтинг выигрышей');
+      arcadeEntry.textContent = '🎮';
+      var gear = top.querySelector('.gear-btn');
+      if (gear) top.insertBefore(arcadeEntry, gear); else top.appendChild(arcadeEntry);
+    }
+    arcadeEntry.addEventListener('click', function () {
+      // Модуль игр после загрузки ставит свой обработчик — тогда не мешаем.
+      if (typeof window.__wtArcadeOpen === 'function') return;
+      if (!arcadeVisible()) return;     // игры выключены или нет доступа
+      openArcade();
+    });
+    syncArcade();
+  }
+
+  window.addEventListener('review-flags-changed', syncArcade);
+
+  makeVersionButtons();
+  makeArcadeEntry();
+})();
+</script>
 <!-- TEST-MODULE:core -->
 <!-- TEST-MODULE:auto-backup -->
 

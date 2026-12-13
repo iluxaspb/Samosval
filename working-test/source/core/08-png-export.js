@@ -1,5 +1,7 @@
   function blobToBase64(blob) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = reject; reader.readAsDataURL(blob); }); }
   async function generatePNGFromHTML(innerHtml) {
+    // Пункт 19 плана: html2pdf отложен до первой выгрузки PNG.
+    if (window.__wtLazy) { try { await window.__wtLazy.load('export'); } catch (error) { /* ниже сработает обычный отказ */ } }
     const deadline = (task, ms, message) => new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(message)), ms);
       Promise.resolve(task).then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
@@ -175,9 +177,17 @@
     const liveWrapper = modal?.querySelector('#modalArchiveBody #archive-paper-wrapper');
     const livePaper = liveWrapper?.querySelector('.paper-report-container');
     const button = modal?.querySelector('#archiveSavePngBtn, button[onclick="exportArchivePNG()"]');
-    if (!archive || !livePaper || typeof window.html2pdf !== 'function') {
+    if (!archive || !livePaper) {
       showError('Экспорт изображения недоступен');
       return;
+    }
+    if (typeof window.html2pdf !== 'function') {
+      // Пункт 19 плана: библиотека экспорта грузится по требованию.
+      if (window.__wtLazy) { try { await window.__wtLazy.load('export'); } catch (error) { /* отказ ниже */ } }
+      if (typeof window.html2pdf !== 'function') {
+        showError('Экспорт изображения недоступен');
+        return;
+      }
     }
 
     // Snapshot before any await: the user may switch dates or report types while PNG renders.

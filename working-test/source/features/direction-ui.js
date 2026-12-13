@@ -1636,7 +1636,21 @@
   }
 
   function installPngHook() {
-    if (!win || typeof win.html2pdf !== 'function') return false;
+    if (!win || typeof win.html2pdf !== 'function') {
+      // Пункт 19 плана: html2pdf грузится по требованию. Как только группа
+      // «экспорт» поднялась, перехват ставится заново — иначе выгрузка PNG
+      // теряла бы оформление направления (перехват стоит на
+      // Worker.prototype.from, а прототипа до загрузки библиотеки нет).
+      if (!win.__wtDirectionPngWaiting) {
+        win.__wtDirectionPngWaiting = true;
+        document.addEventListener('wt-lazy-loaded', function (event) {
+          if (!event || !event.detail || event.detail.group !== 'export') return;
+          win.__wtDirectionPngWaiting = false;
+          installPngHook();
+        });
+      }
+      return false;
+    }
     var worker = win.html2pdf.Worker;
     var proto = worker && worker.prototype;
     if (!proto || typeof proto.from !== 'function') return false;

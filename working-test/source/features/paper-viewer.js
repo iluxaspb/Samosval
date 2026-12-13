@@ -384,7 +384,12 @@
       if(!archiveSnapshot || !allowed('archive') || (viewingArchiveGAITable&&!gaiAllowed('archive')))return;
       const selected=archiveSnapshot, gai=!!viewingArchiveGAITable;
       const source=host.querySelector('#archive-paper-wrapper .paper-report-container');
-      if(!source || typeof window.html2pdf!=='function') {showError('Экспорт изображения недоступен');return;}
+      if(!source) {showError('Экспорт изображения недоступен');return;}
+      if(typeof window.html2pdf!=='function'){
+        // Пункт 19 плана: библиотека экспорта грузится по требованию.
+        if(window.__wtLazy){try{await window.__wtLazy.load('export');}catch(_){}}
+        if(typeof window.html2pdf!=='function'){showError('Экспорт изображения недоступен');return;}
+      }
       const sheet=clonePaper(source);
       sheet.style.width='max-content';sheet.style.maxWidth='none';
       const holder=document.createElement('div');

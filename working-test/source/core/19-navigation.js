@@ -29,6 +29,8 @@
       lobbyRoutes = WorkingTestLobbyRoutes.createLobbyRoutes({
         handlers: {
           games: function () {
+            // Пункт 19 плана: кнопку 🎮 на старте создаёт заглушка в shell.html,
+            // поэтому она есть всегда; нажатие поднимает отложенную группу игр.
             const entry = document.getElementById('arcade-entry');
             if (!entry) return false;
             entry.click();
@@ -1525,6 +1527,10 @@
 
   function switchTab(name, btn) {
     if (name === 'admin' && !canAdmin()) { showError('Только админ'); return; }
+    // Пункт 19: админский раздел (жалобы и лента) грузится при открытии, а не
+    // на старте. Для действующего админа группа поднимается раньше — из
+    // applyRoleUI, чтобы значок новых жалоб работал до открытия вкладки.
+    if (name === 'admin' && window.__wtLazy) window.__wtLazy.load('admin');
     // Лобби — базовый экран: без входа в смену остальные разделы не
     // открываются, иначе человек проваливался бы в пустой экран.
     // Жалоба №63 (05.12.2026): «Линия» — исключение. У неё есть собственная

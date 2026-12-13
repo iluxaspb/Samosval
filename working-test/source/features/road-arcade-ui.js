@@ -24,7 +24,7 @@ if(typeof matchMedia==='function'){const dinoOrient=matchMedia('(orientation: po
 const keys=new Set(),pointers=new Map(),f=n=>Number(n||0).toLocaleString('ru-RU');
 let joyAxis=0;
 const dialog=document.createElement('dialog');dialog.id='arcade-dialog';dialog.setAttribute('aria-labelledby','arcade-title');document.body.append(dialog);
-const entry=document.createElement('button');entry.id='arcade-entry';entry.type='button';entry.title='Мини-игры и рейтинг выигрышей';entry.setAttribute('aria-label','Мини-игры и рейтинг выигрышей');entry.textContent='🎮';document.querySelector('#mainHeader .top-row')?.insertBefore(entry,document.querySelector('#mainHeader .gear-btn'));
+const entry=document.getElementById('arcade-entry')||document.createElement('button');entry.id='arcade-entry';entry.type='button';entry.title='Мини-игры и рейтинг выигрышей';entry.setAttribute('aria-label','Мини-игры и рейтинг выигрышей');entry.textContent='🎮';const arcadeTop=document.querySelector('#mainHeader .top-row');if(arcadeTop&&entry.parentNode!==arcadeTop)arcadeTop.insertBefore(entry,document.querySelector('#mainHeader .gear-btn'));
 const mascot=()=>'<div class="slot-mascot" aria-hidden="true"><div class="eyes"><i class="eye"></i><i class="eye"></i></div><div class="smirk"></div><div class="belly">🍒 ⭐</div><i class="lever"></i></div>';
 dialog.addEventListener('click',e=>{const b=e.target.closest?.('button');if(b&&!b.closest('#mario-pad'))tone('click');});
 const prefKey=()=>['samosval-working-test-arcade-prefs-v1',firebaseConfig.projectId,WORKSPACE_ID,currentUid].join(':');
@@ -80,6 +80,10 @@ function close(){stopRun();clearInterval(slotTimer);slotTimer=null;stopMatrixIdl
 dialog.addEventListener('close',()=>{stopRun();clearInterval(slotTimer);slotTimer=null;stopMatrixIdle();speechSynthesisSafeCancel();});
 function open(next='home'){if(!A.visible())return;unlockSound();hideInvite();if((next==='mario'&&!A.available('mario'))||(next==='slot'&&!A.available('slot'))||(next==='dino'&&!A.available('dino')))next='home';if(view!==next)stopRun();view=next;viewStamp='';dialogOwner=currentUid;if(!dialog.open)dialog.showModal();render(true);}
 entry.onclick=()=>open();
+// Пункт 19: кнопку 🎮 на старте создаёт заглушка в shell.html, а сам экран
+// приходит по первому нажатию. Заглушка зовёт эту функцию, как только
+// группа загрузилась; повторные вызовы идут уже в обычный обработчик.
+window.__wtArcadeOpen=()=>open();window.__wtArcadeReady=true;
 function render(force=false){
  if(!dialog.open)return;if(dialogOwner!==currentUid||!A.visible()||!A.available()||(view==='slot'&&!A.available('slot'))||(view==='mario'&&!A.available('mario'))||(view==='dino'&&!A.available('dino'))){close();return;}
  syncMusic();

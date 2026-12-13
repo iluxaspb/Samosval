@@ -353,6 +353,8 @@
   let shotReason = '';
   async function captureCanvas() {
     shotReason = '';
+    // Пункт 19 плана: html2pdf отложен до первого снимка/выгрузки.
+    if (root.__wtLazy) { try { await root.__wtLazy.load('export'); } catch (_) { /* ниже вернём причину */ } }
     const factory = root.html2pdf;
     if (typeof factory !== 'function') {
       shotReason = 'средство снимка не загрузилось';

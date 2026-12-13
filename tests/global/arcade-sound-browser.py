@@ -37,7 +37,7 @@ window.__osc = 0;
 })();
 """
 
-SETUP = """() => {
+SETUP = """async () => {
   hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
   currentUserRole = 'admin'; currentUserStatus = 'active'; currentUid = 'debug_admin';
   document.body.setAttribute('data-perms-ready', '1');
@@ -52,6 +52,10 @@ SETUP = """() => {
       arcade_dino: true, arcade_slot: true, game_sound: true });
   document.getElementById('mainHeader').style.display = 'block';
   window.__gameConfigChanged && window.__gameConfigChanged();
+  // Пункт 19 плана: модули игр грузятся по нажатию 🎮. Проверка звука —
+  // проверка игр, поэтому она сама поднимает группу, как это делает человек.
+  if (window.__wtLazy) await window.__wtLazy.load('games');
+  window.__wtArcadeSync && window.__wtArcadeSync();
   return !!(window.RoadArcadeSound && window.RoadArcade);
 }"""
 

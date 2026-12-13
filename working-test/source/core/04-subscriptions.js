@@ -104,7 +104,7 @@
         if (appConfig.maxEnabled && appConfig.maxUrl) runMaxQueue();
       }
       markSync('appConfig', doc.metadata.fromCache, doc.metadata.hasPendingWrites, doc.exists ? 1 : 0);
-      window.__gameConfigChanged?.();
+      window.__gameConfigChanged?.(); window.__wtArcadeSync?.();
     }, e => {
       if (sessionUid !== currentUid || sessionGeneration !== authSessionGeneration) return;
       reportSyncError('appConfig', e);
@@ -442,7 +442,7 @@
         if (currentUserStatus === 'disabled') {
           permissionsLoaded=false; profileServerConfirmed = false; permissionsServerConfirmed = false; appConfigSyncUid = ''; document.body.removeAttribute('data-perms-ready');
           cancelHold();document.querySelectorAll('dialog[open]').forEach(d=>d.close());document.querySelectorAll('.modal.open').forEach(d=>d.classList.remove('open'));
-          window.__gameAccessChanged?.();
+          window.__gameAccessChanged?.(); window.__wtArcadeSync?.();
           document.getElementById('disabledStatusTitle').textContent=data.rejectionReason?'Заявка отклонена':'Доступ временно ограничен';
           document.getElementById('disabledStatusText').textContent=data.rejectionReason||'Доступ ограничен администратором. Обратитесь к администратору, чтобы восстановить доступ, или попробуйте войти позже.';
           activeProfileKey='';stopSync();document.getElementById('pendingScreen').style.display='none';document.getElementById('disabledScreen').style.display='flex';document.getElementById('mainHeader').style.display='none';document.querySelector('.container').style.display='none';document.querySelector('nav').style.display='none';return;
@@ -505,6 +505,15 @@
     startTabelBackground();
     const versionAllowed = permissionsLoaded && canAdmin();
     if (versionAllowed) document.body.setAttribute('data-release-admin', '1'); else document.body.removeAttribute('data-release-admin');
+    // Пункт 19 плана: админский раздел (жалобы и лента) отложен до открытия,
+    // но значок новых жалоб — это уведомление администратора, и оно должно
+    // работать до открытия вкладки. Поэтому действующему админу группа
+    // поднимается сразу после загрузки прав; остальным ролям — только при
+    // открытии раздела, они этот код не загружают вовсе.
+    if (versionAllowed && window.__wtLazy) window.__wtLazy.load('admin');
+    // Кнопка 🎮 в шапке на старте — заглушка, её видимость зависит от роли,
+    // прав и флагов игр: обновляем её здесь же, где меняются права.
+    window.__wtArcadeSync?.();
     const historyAllowed=canViewReleaseHistory();document.body.toggleAttribute('data-release-history',historyAllowed);
     const releaseButton=document.querySelector('#mainHeader .version-text');if(releaseButton){releaseButton.disabled=!historyAllowed;releaseButton.title=historyAllowed?'История изменений':'Номер сборки';}
     if (!historyAllowed) document.getElementById('releaseHistoryDialog')?.close();
