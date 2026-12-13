@@ -1531,16 +1531,35 @@
   // открыт до нажатия, и возвращаем его; если запомнить нечего — «Линию».
   let adminPrevTab = null;
   function rememberTabBeforeAdmin() {
+    // Повторное нажатие по «Админ», пока группа ещё грузится, не должно
+    // затирать запомненный раздел самой админкой: возвращать было бы нечего.
+    if (adminPrevTab) return;
     const active = document.querySelector('.tab-content.active');
+    if (!active || active.id === 'tab-admin') return;
     adminPrevTab = {
-      name: active && active.id && active.id.indexOf('tab-') === 0 ? active.id.slice(4) : '',
+      name: active.id.indexOf('tab-') === 0 ? active.id.slice(4) : '',
       nav: document.querySelector('.nav-btn.active')
     };
+  }
+  // Разрешён ли раздел для возврата: те же правила, что у switchTab, но без
+  // сообщений. Круг 3 ревью: после снятия роли нельзя возвращать «Базу»,
+  // «Аналитику» или архив, которых у новой роли нет, — человек увидел бы
+  // запрещённые данные. Пока права не подтверждены, открыта только «Линия».
+  function canRestoreTab(name) {
+    if (!name || name === 'admin') return false;
+    if (!document.getElementById('tab-' + name)) return false;
+    if (name === 'line') return true; // базовый экран, как в switchTab
+    if (!permissionsLoaded) return false;
+    if (name.startsWith('plugin-')) return true; // плагины вне матрицы прав
+    const screen = currentLobby();
+    const allowedByLobby = !!(screen && typeof screen.allowsTab === 'function'
+      && screen.allowsTab(name));
+    return (typeof hasTabAccess === 'function' && hasTabAccess(name)) || allowedByLobby;
   }
   function restoreTabAfterAdminDenied() {
     const prev = adminPrevTab; adminPrevTab = null;
     let name = prev && prev.name;
-    if (!name || name === 'admin' || !document.getElementById('tab-' + name)) name = 'line';
+    if (!canRestoreTab(name)) name = 'line';
     document.querySelectorAll('.tab-content').forEach(e => e.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(e => e.classList.remove('active'));
     const tab = document.getElementById('tab-' + name); if (tab) tab.classList.add('active');
@@ -1576,8 +1595,10 @@
         denyAdminAccess();
       }, function () {
         // Отказ загрузки раньше был молчаливым, и раздел оставался пустым.
-        // Говорим причину; повторное нажатие вкладки пробует снова — загрузчик
-        // держит состояние failed и берёт только незагруженный остаток группы.
+        // Возвращаем прежний раздел и говорим причину: сообщение не должно
+        // остаться на скрытом экране. Повторное нажатие вкладки пробует снова —
+        // загрузчик держит состояние failed и берёт только незагруженный остаток.
+        restoreTabAfterAdminDenied();
         showError('Админка не загрузилась. Нажмите вкладку ещё раз');
       });
     }

@@ -38,6 +38,11 @@
   10. Отказ загрузки админки: человек видит причину (а не пустой раздел), а
      повторное открытие раздела поднимает группу и не скачивает уже
      исполненные файлы второй раз.
+  11. Отказ по правам во время загрузки админки возвращает только раздел,
+     разрешённый действующей роли: мастеру — «Линию» (у него нет «Базы»),
+     старшему прорабу — прежнюю «Базу», причём повторное нажатие по «Админ»
+     не затирает запомненный раздел. Сообщение об отказе одно на действие,
+     хотя у общего промиса группы несколько обработчиков.
 
 Запуск:
   python3 tests/global/lazy-sections-browser.py [--root КАТАЛОГ] [--page ФАЙЛ]
@@ -594,6 +599,8 @@ def main():
                     " state: window.__wtLazy.state('admin'),"
                     " tabActive: (document.getElementById('tab-admin') || {})"
                     "  .classList.contains('active') === true,"
+                    " tabs: [...document.querySelectorAll('.tab-content.active')]"
+                    "  .map(e => e.id),"
                     " module: typeof window.renderBugAdmin === 'function'})"
                 )
                 # Второй отказ — через подраздел «Жалобы» (switchAdminTab):
@@ -624,6 +631,10 @@ def main():
                                         "third": third, "requests": fail_counts}
                 if "не загрузил" not in first["toast"]:
                     problem(f"отказ админки: нет сообщения о причине: {first}")
+                if first["tabActive"]:
+                    problem(f"отказ админки: пустой раздел остался открытым: {first}")
+                if not first["tabs"]:
+                    problem(f"отказ админки: после отказа ни один раздел не открыт: {first}")
                 if first["module"]:
                     problem(f"отказ админки: модуль исполнен, хотя файл не загрузился: {first}")
                 if "не загрузились" not in second["toast"]:
@@ -638,6 +649,105 @@ def main():
                 fail_ctx.close()
             except Exception as error:  # noqa: BLE001
                 problem(f"отказ админки: проверка не выполнена: {error}")
+
+            # ---------- 1г. отказ по правам: возвращается только разрешённый раздел ----------
+            stage("1г. отказ по правам: возвращается только разрешённый раздел")
+            # Круг 3 ревью: при отказе админки возвращался раздел, открытый до
+            # нажатия, без проверки прав. Мастер, потерявший роль во время
+            # загрузки группы, получал назад «Базу» (trucks), которой у него нет.
+            # Проверяется настоящая матрица ролей: у мастера «Базы» нет —
+            # возвращается «Линия»; у старшего прораба «База» есть — она и
+            # возвращается, а повторное нажатие по «Админ» не затирает прежний
+            # раздел. Сообщение об отказе должно быть одно на действие, хотя
+            # обработчиков у общего промиса группы несколько.
+            READ_STATE = (
+                "() => ({"
+                " tabs: [...document.querySelectorAll('.tab-content.active')].map(e => e.id),"
+                " nav: [...document.querySelectorAll('.nav-btn.active')].map(e => e.id),"
+                " toast: String((document.getElementById('toast') || {}).textContent || ''),"
+                " saved: (() => { try { return localStorage.getItem('wt-last-tab') || ''; }"
+                "  catch (error) { return ''; } })()})"
+            )
+            WAIT_DENIED = (
+                "() => (document.getElementById('tab-admin') || {})"
+                " .classList.contains('active') !== true"
+                " && String((document.getElementById('toast') || {}).textContent || '')"
+                "  .indexOf('Только админ') >= 0"
+            )
+            WAIT_OPEN = (
+                "() => (document.getElementById('tab-%s') || {})"
+                " .classList.contains('active') === true"
+            )
+            try:
+                perm_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True,
+                    has_touch=True, service_workers="block",
+                )
+                perm_page = perm_ctx.new_page()
+                perm_page.set_default_timeout(args.timeout)
+                perm_errors = []
+                perm_page.on(
+                    "console",
+                    lambda message: perm_errors.append(message.text)
+                    if message.type == "error" else None,
+                )
+                perm_page.on("pageerror",
+                             lambda e: problem(f"права и раздел, ошибка страницы: {e}"))
+                perm_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                perm_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                # (а) «База» разрешена прорабу, но не мастеру.
+                perm_page.evaluate(SET_ROLE, "foreman")
+                perm_page.evaluate(
+                    "() => switchTab('trucks', document.getElementById('nav-trucks'))"
+                )
+                perm_page.wait_for_function(WAIT_OPEN % "trucks", timeout=10000)
+                perm_page.evaluate(
+                    "() => { currentUserRole = 'admin';"
+                    " switchTab('admin', document.getElementById('nav-admin'));"
+                    " currentUserRole = 'master'; }"
+                )
+                perm_page.wait_for_function(WAIT_DENIED, timeout=20000)
+                perm_page.wait_for_timeout(200)
+                master_after = perm_page.evaluate(READ_STATE)
+                # (б) Повтор по «Админ» во время загрузки не затирает прежний
+                # раздел: у старшего прораба «База» разрешена, значит именно
+                # она и должна вернуться.
+                perm_page.evaluate(SET_ROLE, "foreman")
+                perm_page.evaluate(
+                    "() => switchTab('trucks', document.getElementById('nav-trucks'))"
+                )
+                perm_page.wait_for_function(WAIT_OPEN % "trucks", timeout=10000)
+                perm_page.evaluate(
+                    "() => { currentUserRole = 'admin';"
+                    " const nav = document.getElementById('nav-admin');"
+                    " switchTab('admin', nav); switchTab('admin', nav);"
+                    " currentUserRole = 'senior_foreman'; }"
+                )
+                perm_page.wait_for_function(WAIT_DENIED, timeout=20000)
+                perm_page.wait_for_timeout(200)
+                repeat_after = perm_page.evaluate(READ_STATE)
+                denials = len([text for text in perm_errors if "Только админ" in text])
+                report["admin_restore"] = {"master": master_after,
+                                           "senior_foreman": repeat_after,
+                                           "denials": denials}
+                if master_after["tabs"] != ["tab-line"] or master_after["nav"] != ["nav-line"]:
+                    problem("права: после отказа мастеру вернули запрещённый раздел: "
+                            f"{master_after}")
+                if master_after["saved"] != "line":
+                    problem("права: после отказа сохранён запрещённый раздел: "
+                            f"{master_after['saved']!r}")
+                if repeat_after["tabs"] != ["tab-trucks"]:
+                    problem("права: повторное нажатие по «Админ» затерло прежний "
+                            f"раздел: {repeat_after['tabs']} вместо ['tab-trucks']")
+                if denials != 2:
+                    problem(f"права: сообщений об отказе {denials} вместо двух "
+                            "(по одному на действие)")
+                perm_ctx.close()
+            except Exception as error:  # noqa: BLE001
+                problem(f"права: возврат раздела после отказа не проверен: {error}")
 
             # ---------- 2. матрица ролей для истории ----------
             stage("2. матрица ролей для истории")
