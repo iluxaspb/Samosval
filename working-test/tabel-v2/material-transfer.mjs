@@ -116,7 +116,12 @@ export function applyVolume(day,source,material,volume) {
     return next;
   }
   const old=next.values[material.id] || {};
-  next.values[material.id]={...old,quantity:Math.round(((old.quantity || 0)+volume)*1000)/1000,direction:material.direction};
+  // Ручная ячейка (manual:true) — цифра прораба, а не объём с Линии: прибавлять
+  // к ней объём архива нельзя (7 м³ + 60 м³ = 67 м³ подменяло бы его значение).
+  // Маркер переноса всё равно пишем: серверу нужно подтверждение объёма смены.
+  next.values[material.id]=old.manual===true
+    ? {...old,direction:material.direction}
+    : {...old,quantity:Math.round(((old.quantity || 0)+volume)*1000)/1000,direction:material.direction};
   next.lineImports[source]={materialId:material.id,volume};
   return next;
 }
@@ -199,19 +204,36 @@ export async function transferClosedLine(host,shift,archive) {
     let stored=storedRaw;
     const liveNow=storedRaw && (storedRaw.lineImports?.[shift.id]?.mode==='live' || hasLiveLineImport(storedRaw,shift.id));
     if(liveNow) {
-      const vol=liveLineVolume(storedRaw,shift.id);
+      const liveCells=liveLineCells(storedRaw,shift.id);
+      const vol=liveCells.reduce((sum,cell)=>sum+cell.volume,0);
       if(vol>0 && Math.abs(vol-total)<=0.0005) {
         // Живой синк уже записал ровно объём архива — не задваиваем. Пишем
         // подтверждение переноса и снимаем live-метку, чтобы сервер принял
         // закрытие.
-        const next=D.copy(storedRaw);next.lineImports ||= {};
+        let next=D.copy(storedRaw);next.lineImports ||= {};
         for(const [k,v] of Object.entries(next.lineImports))
           if((k===shift.id||k.startsWith(shift.id+':'))&&v?.mode==='live') delete next.lineImports[k];
-        for(const cell of liveLineCells(storedRaw,shift.id)) next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
+        // Вклад прежней смены на ту же дату снимаем и здесь, до подтверждения:
+        // иначе день равен работе двух смен, сервер отвечает material-over-import
+        // и закрытие повторяется вечно (случай «Сетевая ул.»).
+        const released=releaseForeignImports(next,shift.id);
+        const replacedManual=released.replaced?released.manual:[];
+        if(released.replaced) next=released.day;
+        // Снятие чужого вклада вычитает объём из общей ячейки, поэтому объём
+        // живой записи этой смены возвращаем на место: день = работа одной смены.
+        // Ручную цифру не переписываем ни при каких условиях: liveLineCells
+        // отбрасывает manual:true, а проверка ниже держит это правило явно.
+        for(const cell of liveCells) {
+          const own=storedRaw.values?.[cell.materialId] || {};
+          next.values ||= {};
+          next.values[cell.materialId]=own.manual===true ? {...own} : {...own,quantity:cell.volume};
+          next.lineImports[shift.id+':'+cell.materialId]={materialId:cell.materialId,volume:cell.volume};
+        }
         const beforeNow=store.get(dayKey);
         if(!await store.save(dayKey,next,beforeNow,'Материал с Линии: подтверждение живого переноса')) throw Error('Конфликт подтверждения материала; обе версии сохранены');
         await confirm();
-        return {confirmed:'live',manual:manualLineMaterials(c,next)};
+        const manual=[...new Set([...replacedManual.map(id=>c.materials?.find(m=>m.id===id)?.name || id),...manualLineMaterials(c,next)])];
+        return {confirmed:'live',replaced:released.replaced,manual};
       }
       // Живой объём не совпал с архивом (рейсы изменились после prepare или
       // остались ячейки прошлого состояния) либо метка есть, а ячеек нет.

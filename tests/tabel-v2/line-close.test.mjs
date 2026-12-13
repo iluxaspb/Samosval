@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transferClosedLine} from '../../working-test/tabel-v2/material-transfer.mjs';
 import * as D from '../../working-test/tabel-v2/table-domain.mjs';
+import {requireMaterialImport} from '../../server/src/shift-archive.mjs';
 
 // Минимальный контекст действующего 15-shifts.js без старого Firebase-фикстура:
 // закрытию нужны только состояние смены, подтверждение, права и серверный вызов.
@@ -126,9 +127,9 @@ function config() {
   c.destinations=['По месту'];
   return c;
 }
-function table(day) {
+function table(day,cfg) {
   const records=new Map([
-    ['site/config',{revision:1,data:config()}],
+    ['site/config',{revision:1,data:cfg || config()}],
     ['site/day:2026-10-27:day',{revision:1,data:day}],
   ]);
   const commits=[];
@@ -221,6 +222,51 @@ test('без живого синка закрытие по-прежнему пе
   assert.deepEqual(saved.lineImports['line-1'],{materialId:'m1',volume:60});
   assert.ok(commits.includes('site/day:2026-10-27:day'));
 });
+// Состояние 2 брифа: живой синк записал ровно объём архива. Закрытие не
+// задваивает объём, снимает live-метку и подтверждает перенос.
+test('живой объём совпал с архивом: объём не задваивается, перенос подтверждён',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1'],
+    values:{m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'}},
+    lineImports:{'line-1':{mode:'live'}}};
+  const {host,records,commits}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{confirmed:'live',replaced:0,manual:[]});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'объём остался работой одной смены');
+  assert.deepEqual(saved.lineImports['line-1:m1'],{materialId:'m1',volume:60},'перенос подтверждён по материалу');
+  assert.ok(commits.includes('site/day:2026-10-27:day'));
+});
+// Состояние 2 + п.9 брифа: на дате уже есть подтверждённый импорт прежней смены
+// (реальный случай «Сетевая ул.»). Совпавшая живая ветка обязана снять чужой
+// вклад, иначе день = 120 при работе 60, сервер отвечает material-over-import и
+// смена не закрывается никогда.
+test('живой объём совпал с архивом, но на дате импорт прежней смены: чужой вклад снят',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1'],
+    values:{m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'}},
+    lineImports:{'line-0':{materialId:'m1',volume:60},'line-1':{mode:'live'}}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{confirmed:'live',replaced:1,manual:[]});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.deepEqual(Object.keys(saved.lineImports),['line-1:m1'],'вклад прежней смены снят');
+  assert.equal(saved.values.m1.quantity,60,'день равен работе одной смены, а не сумме дублей');
+  // Главное доказательство: серверный контракт закрытия принимает такую дату.
+  // До правки день был 120 м³ и сервер отвечал material-over-import.
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}),'сервер принимает подтверждение и закрывает смену');
+});
+// Повтор закрытия с тем же shift.id (ветка «уже перенесено») не удваивает объём
+// и ничего не возвращает: подтверждение уже записано.
+test('повторный перенос той же смены не удваивает объём',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{}};
+  const {host,records}=table(day);
+  await transferClosedLine(host,SHIFT,ARCHIVE);
+  const once=records.get('site/day:2026-10-27:day').data;
+  const again=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.equal(again,undefined,'повтор ничего не переносит повторно');
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'объём не удвоился');
+  assert.deepEqual(saved.lineImports,once.lineImports);
+});
 test('вторая смена на ту же дату заменяет день, а не складывает объёмы',async()=>{
   const day={date:'2026-10-27',shift:'day',materialIds:[],values:{},lineImports:{}};
   const {host,records}=table(day);
@@ -232,4 +278,122 @@ test('вторая смена на ту же дату заменяет день,
   const saved=records.get('site/day:2026-10-27:day').data;
   assert.equal(saved.values.m1.quantity,60,'день равен работе одной смены');
   assert.deepEqual(Object.keys(saved.lineImports),['line-2'],'ключи остались только у второй смены');
+});
+
+// Состояние 6 брифа на сквозном пути: ручная ячейка ТОГО ЖЕ материала, что и в
+// архиве (setLineValue при конфликте делает manual:true), остаётся байт-в-байт,
+// перенос всё равно подтверждается, а позиция попадает в предупреждение.
+test('ручная ячейка того же материала: цифра прораба не меняется и показана в предупреждении',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1'],
+    values:{m1:{quantity:7,direction:'По месту',manual:true}},lineImports:{}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{replaced:0,manual:['Песок']});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,7,'ручная цифра прораба не получила объём архива');
+  assert.equal(saved.values.m1.manual,true);
+  assert.deepEqual(saved.lineImports['line-1'],{materialId:'m1',volume:60},'подтверждение объёма смены записано');
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}),'сервер принимает подтверждение при ручной позиции');
+});
+// Состояние 7 брифа: архив из двух направлений и ручная позиция внутри одного из
+// них. Импортируемое направление переносится своим ключом, ручное остаётся как
+// есть и отделяется в предупреждении.
+test('архив из двух направлений: ручная позиция одного направления не смешивается с импортом',async()=>{
+  const cfg=config();
+  cfg.lineDestination='Пушкин АБЗ-1';
+  cfg.destinations=['Пушкин АБЗ-1','по месту'];
+  const archive={totalTrips:2,totalVolume:90,logs:[
+    {id:'t1',truckId:'t1',volume:60,destination:{mode:'default'},timestamp:1},
+    {id:'t2',truckId:'t2',volume:30,destination:{mode:'local'},timestamp:2},
+  ]};
+  // Ручная позиция — та же пара «Песок / по месту» (материал m1), что и в архиве.
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1'],
+    values:{m1:{quantity:7,direction:'по месту',manual:true}},lineImports:{}};
+  const {host,records}=table(day,cfg);
+  const result=await transferClosedLine(host,SHIFT,archive);
+  assert.deepEqual(result,{replaced:0,manual:['Песок']},'ручная позиция отделена от импорта');
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,7,'ручная цифра направления «по месту» не тронута');
+  assert.equal(saved.values.m1.manual,true);
+  assert.deepEqual(saved.lineImports['line-1:local'],{materialId:'m1',volume:30},'направление «по месту» подтверждено');
+  assert.equal(saved.lineImports['line-1'].volume,60,'основное направление подтверждено');
+  const mainId=saved.lineImports['line-1'].materialId;
+  assert.equal(saved.values[mainId].quantity,60,'основное направление перенесено полностью');
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,archive,{data:saved}),'сервер принимает оба направления');
+});
+// Пересечение живой записи и ручной позиции внутри одного дня: живая ячейка
+// m1 (origin line) и ручная ячейка m2 (manual:true, без origin) — ровно то, что
+// делает setLineValue при ручном вводе поверх импорта. Ручная цифра обязана
+// остаться 7, живая — 60, и обе позиции видны человеку.
+test('совпавший живой объём рядом с ручной ячейкой другого материала: обе цифры сохранены',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1','m2'],
+    values:{
+      m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'},
+      m2:{quantity:7,direction:'По месту',manual:true},
+    },
+    lineImports:{'line-1':{mode:'live'}}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{confirmed:'live',replaced:0,manual:['Щебень']});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'живой объём остался объёмом смены');
+  assert.deepEqual(saved.values.m2,{quantity:7,direction:'По месту',manual:true},'ручная ячейка не переписана ни в чём');
+  assert.deepEqual(saved.lineImports['line-1:m1'],{materialId:'m1',volume:60});
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}),'сервер принимает день с ручной позицией');
+});
+// Живая ячейка и импорт прежней смены по ОДНОМУ материалу: снятие чужого вклада
+// вычитает 60 из общей клетки (60 − 60 = 0), поэтому объём живой записи этой
+// смены возвращается на место, а маркер прежней смены исчезает.
+test('один материал: живая запись и импорт прежней смены не обнуляют клетку',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1'],
+    values:{m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'}},
+    lineImports:{'line-0':{materialId:'m1',volume:60},'line-1':{mode:'live'}}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  assert.deepEqual(result,{confirmed:'live',replaced:1,manual:[]});
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.equal(saved.values.m1.quantity,60,'клетка не обнулилась после вычитания чужого вклада');
+  assert.equal(saved.values.m1.origin,'line');
+  assert.equal(saved.values.m1.sourceId,'line-1','ячейка по-прежнему принадлежит живой записи этой смены');
+  assert.deepEqual(Object.keys(saved.lineImports),['line-1:m1']);
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}));
+});
+// Самый полный случай состояния 2+6+9: живая запись m1, ручная ячейка m2 и
+// подтверждённый импорт прежней смены по m1. До правки ранний return оставлял
+// чужой маркер, день становился 120 м³ при работе 60, и сервер отвечал
+// material-over-import — смена не закрывалась никогда.
+test('живая запись, ручная ячейка и импорт прежней смены вместе: день равен работе смены',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1','m2'],
+    values:{
+      m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'},
+      m2:{quantity:7,direction:'По месту',manual:true},
+    },
+    lineImports:{'line-0':{materialId:'m1',volume:60},'line-1':{mode:'live'}}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.deepEqual(Object.keys(saved.lineImports),['line-1:m1'],'маркер прежней смены снят, свой записан');
+  assert.equal(saved.values.m1.quantity,60,'день равен работе одной смены');
+  assert.deepEqual(saved.values.m2,{quantity:7,direction:'По месту',manual:true},'ручная ячейка не переписана');
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}),'сервер закрывает смену без material-over-import');
+  assert.deepEqual(result,{confirmed:'live',replaced:1,manual:['Щебень']});
+});
+// Ветка equal-live и ручная ячейка как цель чужого импорта: снятие вклада прежней
+// смены не имеет права вычесть 60 из ручных 7. Ячейка остаётся байт-в-байт,
+// маркер прежней смены исчезает, позиция попадает в предупреждение.
+test('equal-live: чужой импорт нацелен на ручную ячейку — вычитания нет, позиция в предупреждении',async()=>{
+  const day={date:'2026-10-27',shift:'day',materialIds:['m1','m2'],
+    values:{
+      m1:{quantity:60,direction:'По месту',origin:'line',sourceId:'line-1'},
+      m2:{quantity:7,direction:'По месту',manual:true},
+    },
+    lineImports:{'line-0':{materialId:'m2',volume:60},'line-1':{mode:'live'}}};
+  const {host,records}=table(day);
+  const result=await transferClosedLine(host,SHIFT,ARCHIVE);
+  const saved=records.get('site/day:2026-10-27:day').data;
+  assert.deepEqual(saved.values.m2,{quantity:7,direction:'По месту',manual:true},'из ручных 7 м³ ничего не вычтено');
+  assert.equal(saved.values.m1.quantity,60);
+  assert.deepEqual(Object.keys(saved.lineImports),['line-1:m1']);
+  assert.doesNotThrow(()=>requireMaterialImport(SHIFT,ARCHIVE,{data:saved}));
+  assert.deepEqual(result,{confirmed:'live',replaced:1,manual:['Щебень']});
 });

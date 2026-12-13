@@ -15,6 +15,18 @@ test('material identity includes destination; retry never doubles; independent s
  d=applyVolume(d,'shift2',m,20);assert.equal(d.values[m.id].quantity,320);assert.throws(()=>applyVolume(d,'shift1',m,310));
  assert.throws(()=>applyVolume(d,'shift3',m,-1));
 });
+// Ручная ячейка того же материала, что и в архиве (setLineValue при конфликте
+// делает {origin:'line',manual:true,quantity:<ручная>}), при закрытии не должна
+// получать объём архива сверху: 7 м³ прораба + 60 м³ архива = 67 м³ — это
+// подмена ручного значения, а не перенос. Маркер переноса при этом пишется.
+test('ручная ячейка того же материала не складывается с объёмом архива',()=>{
+ const c=D.config({id:'o',name:'A'}),m=materialRecord(c,'Песок','По месту');c.materials.push(m);
+ let day={values:{[m.id]:{quantity:7,direction:'По месту',origin:'line',sourceId:'shift1',manual:true}},lineImports:{}};
+ day=applyVolume(day,'shift1',m,60);
+ assert.equal(day.values[m.id].quantity,7,'ручная цифра прораба остаётся байт-в-байт');
+ assert.equal(day.values[m.id].manual,true,'ячейка остаётся ручной');
+ assert.deepEqual(day.lineImports.shift1,{materialId:m.id,volume:60},'перенос всё равно подтверждён серверу');
+});
 test('old closed records remain editable in the hours ledger',()=>{
  const c=D.config({id:'o',name:'A',startDate:'2026-10-01'});c.equipment=[{id:'f',name:'Фреза',ownership:'own'}];c.request.equipment=['f'];
  const d=D.createDay(c,'2026-10-27');d.closed=true;D.setValue({kind:'equipment',entity:'f',field:'hours'},d,'12');assert.equal(d.equipment[0].hours,12);
@@ -72,4 +84,30 @@ test('a live marker of another shift on the same date is not mistaken for our ow
  assert.equal(hasLiveLineImport(other,'my_shift'),false);
  assert.equal(hasLiveLineImport({values:{m:{quantity:207,origin:'line'}},lineImports:{}},'my_shift'),true);
  assert.equal(hasLiveLineImport({values:{},lineImports:{my_shift:{mode:'live'}}},'my_shift'),true);
+});
+// Чужой импорт нацелен на ячейку, помеченную manual:true: вычитать из неё
+// нельзя, маркер чужой смены при этом обязан исчезнуть, а позиция — попасть в
+// список ручных. Проверяются точные данные и ключи, а не только «не упало».
+test('чужой импорт не вычитается из ручной ячейки: данные и маркеры точные',()=>{
+ const c=D.config({id:'o',name:'A'}),m=materialRecord(c,'Песок','По месту');c.materials.push(m);
+ const day={values:{[m.id]:{quantity:7,direction:'По месту',manual:true}},
+   lineImports:{other_shift:{materialId:m.id,volume:60}}};
+ const released=releaseForeignImports(day,'my_shift');
+ assert.equal(released.replaced,1);
+ assert.deepEqual(released.manual,[m.id]);
+ assert.deepEqual(released.day.values[m.id],{quantity:7,direction:'По месту',manual:true},'ручная цифра и флаг не тронуты');
+ assert.deepEqual(released.day.lineImports,{},'маркер чужой смены снят');
+ assert.deepEqual(day.lineImports,{other_shift:{materialId:m.id,volume:60}},'исходный день не изменён');
+});
+// Ячейка без origin:'line', чья цифра совпадает с суммой импортов дня, — это
+// перенос прежней версии, а не ручной ввод: вклад снимается вычитанием.
+test('ячейка прежней версии без origin при совпадении с импортом считается переносом',()=>{
+ const c=D.config({id:'o',name:'A'}),m=materialRecord(c,'Песок','По месту');c.materials.push(m);
+ const day={values:{[m.id]:{quantity:60,direction:'По месту'}},
+   lineImports:{other_shift:{materialId:m.id,volume:60}}};
+ const released=releaseForeignImports(day,'my_shift');
+ assert.equal(released.replaced,1);
+ assert.deepEqual(released.manual,[],'это не ручная позиция');
+ assert.deepEqual(released.day.values,{},'клетка снята вместе с чужим вкладом');
+ assert.deepEqual(released.day.lineImports,{});
 });

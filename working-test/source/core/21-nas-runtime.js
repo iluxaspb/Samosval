@@ -1482,9 +1482,10 @@
       // и предупреждаем (решение владельца 26.11.2026).
       if(module.shiftHasProvenKind(prepared.shift)){
         const transferred=await module.transferClosedLine(nasTabelHost(),prepared.shift,prepared.archive);
-        // Материалы уже пришли в табель живым синком: перенос пропущен, а
-        // позиции, которые прораб ведёт вручную, показываем списком.
-        if(transferred&&transferred.skipped==='live'&&Array.isArray(transferred.manual))manualLineMaterials=transferred.manual;
+        // Формы результата переноса: {confirmed:'live',manual}, {replaced,manual}
+        // либо undefined (уже перенесено). Ручные позиции показываем при любой
+        // форме: их цифры с линией не сверяются, а человек должен их видеть.
+        if(Array.isArray(transferred?.manual)&&transferred.manual.length)manualLineMaterials=transferred.manual;
       }
       else skippedUnresolvedType=true;
       guard();
