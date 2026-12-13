@@ -8,8 +8,6 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
 
 /**
  * Комплект приложения: копия сборки сайта, лежащая на телефоне.
@@ -35,26 +33,37 @@ object BundleManager {
     private const val ASSET_ROOT = "www"
     private const val PARALLEL = 4
 
-    @Volatile private var cachedBuild: String? = null
+    private val activeCache = BundlePlan.ActiveCache()
 
     private fun wwwDir(ctx: Context) = File(ctx.filesDir, "www")
     private fun bundlesDir(ctx: Context) = File(wwwDir(ctx), "b")
     private fun pointerFile(ctx: Context) = File(wwwDir(ctx), "current")
 
     fun currentBuild(ctx: Context): String {
-        cachedBuild?.let { return it }
+        activeCache.build?.let { return it }
         val fromPointer = runCatching { pointerFile(ctx).readText().trim() }.getOrNull()
-        if (!fromPointer.isNullOrEmpty() && File(bundlesDir(ctx), fromPointer).isDirectory) {
-            cachedBuild = fromPointer
-            return fromPointer
+        val active = BundlePlan.resolveActive(
+            pointer = fromPointer,
+            bundleExists = { File(bundlesDir(ctx), it).isDirectory },
+            cache = activeCache,
+            // Указателя нет или папка пропала — ставим комплект из APK.
+            install = { installFromAssets(ctx) }
+        )
+        return when (active) {
+            is BundlePlan.Active.Ready -> active.build
+            // Ни прежнего, ни нового комплекта нет: активным ничего не
+            // объявляем и не запоминаем — иначе отказ выглядел бы установкой.
+            BundlePlan.Active.None -> ""
         }
-        // Указателя нет или папка пропала — ставим комплект из APK.
-        val installed = installFromAssets(ctx)
-        cachedBuild = installed
-        return installed
     }
 
-    fun currentDir(ctx: Context): File = File(bundlesDir(ctx), currentBuild(ctx))
+    fun currentDir(ctx: Context): File {
+        val build = currentBuild(ctx)
+        // Комплект не установлен (например, не удалось распаковать из APK):
+        // каталога нет, запрос уйдёт в сеть, но активным ничего не объявлено.
+        if (build.isEmpty()) return File(wwwDir(ctx), "no-bundle")
+        return File(bundlesDir(ctx), build)
+    }
 
     /** Версия и сборка активного комплекта — для экрана настроек приложения. */
     fun currentVersion(ctx: Context): Pair<String, String> {
@@ -65,7 +74,7 @@ object BundleManager {
         }.getOrDefault("?" to currentBuild(ctx))
     }
 
-    private fun installFromAssets(ctx: Context): String {
+    private fun installFromAssets(ctx: Context): BundlePlan.Install {
         val tmp = File(wwwDir(ctx), "from-apk.tmp")
         tmp.deleteRecursively()
         tmp.mkdirs()
@@ -73,12 +82,22 @@ object BundleManager {
         val build = runCatching {
             JSONObject(File(tmp, "version.json").readText()).optString("build", "")
         }.getOrNull().orEmpty().ifEmpty { "apk" }
+        // Комплект из APK тоже не объявляем активным, пока он не собран целиком:
+        // без входа приложения он даёт пустой экран офлайн.
+        val problems = BundlePlan.verify(tmp, emptyList(), required = listOf(Config.START_PATH))
+        if (problems.isNotEmpty()) {
+            tmp.deleteRecursively()
+            Log.w(TAG, "bundle from APK is incomplete: ${problems.first()}")
+            return BundlePlan.Install.Failed(problems.first())
+        }
         val target = File(bundlesDir(ctx), build)
-        target.deleteRecursively()
-        tmp.renameTo(target)
-        writePointer(ctx, build)
+        val error = BundlePlan.commit(tmp, target, pointerFile(ctx), build)
+        if (error != null) {
+            Log.w(TAG, "bundle from APK not activated: $error")
+            return BundlePlan.Install.Failed(error)
+        }
         Log.i(TAG, "installed bundle from APK: $build")
-        return build
+        return BundlePlan.Install.Installed(build)
     }
 
     private fun copyAssetDir(ctx: Context, assetPath: String, outDir: File) {
@@ -107,11 +126,6 @@ object BundleManager {
         }
     }
 
-    private fun writePointer(ctx: Context, build: String) {
-        pointerFile(ctx).writeText(build)
-        cachedBuild = build
-    }
-
     sealed class Result {
         data class Updated(val build: String, val version: String, val downloaded: Int, val reused: Int) : Result()
         data class UpToDate(val build: String) : Result()
@@ -121,7 +135,12 @@ object BundleManager {
     /**
      * Проверить сервер и, если есть новая сборка, собрать её на телефоне.
      * Вызывать только из фонового потока.
+     *
+     * Одновременные проверки (periodic + «проверить сейчас») выстроены в
+     * очередь: у них общий `incoming.tmp`, иначе один прогон удалял каталог
+     * другого.
      */
+    @Synchronized
     fun checkAndUpdate(ctx: Context): Result {
         return try {
             val current = currentBuild(ctx)
@@ -131,85 +150,55 @@ object BundleManager {
             if (remote == current) return Result.UpToDate(current)
 
             val manifest = JSONObject(httpGet(Config.MANIFEST_URL))
-            val assets = manifest.optJSONArray("assets") ?: return Result.Failed("манифест без файлов")
+            val assetsJson = manifest.optJSONArray("assets") ?: return Result.Failed("манифест без файлов")
+            val manifestBuild = manifest.optString("version")
+            BundlePlan.buildMismatch(remote, manifestBuild)?.let { return Result.Failed(it) }
             val version = remoteJson.optString("version", "")
+
+            val assets = ArrayList<BundlePlan.Asset>(assetsJson.length())
+            for (i in 0 until assetsJson.length()) {
+                val item = assetsJson.getJSONObject(i)
+                assets.add(BundlePlan.Asset(item.optString("url", ""), item.optString("sha256", "")))
+            }
 
             val tmp = File(wwwDir(ctx), "incoming.tmp")
             tmp.deleteRecursively()
             tmp.mkdirs()
             val previous = currentDir(ctx)
 
-            // Список задач: (путь, ожидаемый SHA-256, можно ли взять из текущего комплекта).
-            data class Job(val rel: String, val sha: String, val localCopy: File?)
-            val jobs = ArrayList<Job>()
-            for (i in 0 until assets.length()) {
-                val item = assets.getJSONObject(i)
-                val rel = item.optString("url", "").removePrefix("./")
-                val want = item.optString("sha256", "")
-                if (rel.isEmpty() || want.isEmpty()) continue
-                val existing = File(previous, rel)
-                val reusable = if (existing.isFile && sha256Of(existing).equals(want, true)) existing else null
-                jobs.add(Job(rel, want, reusable))
-            }
-
-            var reused = 0
-            var downloaded = 0
-            val failures = java.util.Collections.synchronizedList(ArrayList<String>())
-            val pool = Executors.newFixedThreadPool(PARALLEL)
-            try {
-                val tasks = jobs.map { job ->
-                    Callable {
-                        val target = File(tmp, job.rel)
-                        target.parentFile?.mkdirs()
-                        if (job.localCopy != null) {
-                            job.localCopy.copyTo(target, overwrite = true)
-                            reused++
-                        } else {
-                            val got = httpDownloadTo(Config.BASE + job.rel, target)
-                            if (!got.equals(job.sha, ignoreCase = true)) {
-                                failures.add("файл ${job.rel} не совпал по SHA-256")
-                                return@Callable
-                            }
-                            downloaded++
-                        }
-                        if (!sha256Of(target).equals(job.sha, ignoreCase = true)) {
-                            failures.add("файл ${job.rel} повреждён при записи")
-                        }
+            val reused = java.util.concurrent.atomic.AtomicInteger(0)
+            val downloaded = java.util.concurrent.atomic.AtomicInteger(0)
+            val error = BundlePlan.apply(
+                remoteBuild = remote,
+                manifestBuild = manifestBuild,
+                assets = assets,
+                tmp = tmp,
+                previous = previous,
+                target = File(bundlesDir(ctx), remote),
+                pointer = pointerFile(ctx),
+                required = listOf(Config.START_PATH),
+                parallel = PARALLEL,
+                postWrite = { dir ->
+                    // version.json в манифест не входит (он меняется на сервере
+                    // при каждой публикации APK), поэтому кладём его сами — из
+                    // того же ответа, по которому узнали номер сборки.
+                    File(dir, "version.json").writeText(remoteJson.toString())
+                },
+                onReuse = { reused.incrementAndGet() },
+                cache = activeCache,
+                fetch = { job, out ->
+                    val got = httpDownloadTo(Config.BASE + job.path, out)
+                    if (!got.equals(job.sha256, ignoreCase = true)) {
+                        error("файл ${job.path} не совпал по SHA-256")
                     }
+                    downloaded.incrementAndGet()
                 }
-                pool.invokeAll(tasks)
-            } finally {
-                pool.shutdown()
-            }
+            )
+            if (error != null) return Result.Failed(error)
 
-            if (failures.isNotEmpty()) {
-                tmp.deleteRecursively()
-                return Result.Failed(failures.first())
-            }
-
-            // version.json в манифест не входит (он меняется на сервере при
-            // каждой публикации APK), поэтому кладём его сами — из того же
-            // ответа, по которому узнали номер сборки.
-            File(tmp, "version.json").writeText(remoteJson.toString())
-
-            // Дополнительно сверяем, что пришёл именно тот комплект.
-            val bundled = runCatching {
-                JSONObject(File(tmp, "version.json").readText()).optString("build", "")
-            }.getOrDefault("")
-            if (bundled != remote) {
-                tmp.deleteRecursively()
-                return Result.Failed("номер сборки в комплекте не совпал")
-            }
-            val target = File(bundlesDir(ctx), remote)
-            target.deleteRecursively()
-            if (!tmp.renameTo(target)) {
-                tmp.deleteRecursively()
-                return Result.Failed("не удалось переключить комплект")
-            }
-            writePointer(ctx, remote)
             prune(ctx, keep = remote)
-            Log.i(TAG, "bundle updated: $remote (скачано $downloaded, взято с телефона $reused)")
-            Result.Updated(remote, version, downloaded, reused)
+            Log.i(TAG, "bundle updated: $remote (скачано ${downloaded.get()}, взято с телефона ${reused.get()})")
+            Result.Updated(remote, version, downloaded.get(), reused.get())
         } catch (e: Exception) {
             Log.w(TAG, "update failed", e)
             Result.Failed(e.message ?: e.javaClass.simpleName)
@@ -226,18 +215,8 @@ object BundleManager {
         }
     }
 
-    fun sha256Of(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                digest.update(buf, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    /** SHA-256 файла — тот же расчёт, что и в проверке комплекта. */
+    fun sha256Of(file: File): String = BundlePlan.sha256(file)
 
     private fun httpGet(url: String): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {

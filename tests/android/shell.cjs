@@ -464,4 +464,63 @@ check('неизвестный размер записанного файла —
     'null или ошибка чтения размера ведёт к ok:true: файл мог не записаться');
 });
 
+// Пункт 7 плана (аудит 106): комплект оболочки переключается только после
+// полной сборки и проверки SHA каждого файла. Gradle в CI не запускается,
+// поэтому здесь закреплено статически, что решения вынесены в чистый
+// BundlePlan (его гоняют JVM-тесты BundlePlanTest) и что обрыв загрузки,
+// неполный манифест или чужая сборка не могут переключить комплект.
+check('комплект: переключение только после проверки полноты', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/BundlePlan\.apply\(/.test(manager), 'BundleManager собирает комплект мимо BundlePlan.apply');
+  const verifyAt = plan.indexOf('fun verify(');
+  const commitAt = plan.indexOf('fun commit(');
+  const applyAt = plan.indexOf('fun apply(');
+  assert.ok(verifyAt > 0 && commitAt > 0 && applyAt > 0, 'в BundlePlan нет plan/verify/commit');
+  const applyBody = plan.slice(applyAt);
+  assert.ok(applyBody.indexOf('verify(') > 0 && applyBody.indexOf('verify(') < applyBody.indexOf('commit('),
+    'полнота комплекта проверяется не до переключения указателя');
+  assert.ok(/REQUIRED_ENTRY\s*=\s*"index-working-test\.html"/.test(plan),
+    'нет обязательного входного файла комплекта');
+});
+
+check('комплект: обрыв загрузки и неполный манифест — отказ', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/invokeAll\(/.test(plan) && /\.get\(\)/.test(plan),
+    'результат фоновых задач не читается: исключение загрузки потеряется');
+  assert.ok(/Rejected\(/.test(plan) && /без SHA-256/.test(plan),
+    'манифест без sha256 принимается как полный');
+  assert.ok(!/if \(rel\.isEmpty\(\) \|\| want\.isEmpty\(\)\) continue/.test(manager),
+    'запись манифеста без url/sha молча пропускается');
+});
+
+check('комплект: номер сборки манифеста сверяется с сервером', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/optString\("version"\)/.test(manager), 'номер сборки манифеста не читается');
+  assert.ok(/fun buildMismatch\(/.test(plan), 'нет сверки сборки манифеста с version.json');
+});
+
+check('комплект: указатель пишется атомарно, через временный файл', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/fun writePointer\(/.test(plan) && /renameTo\(/.test(plan),
+    'указатель пишется без временного файла и rename');
+  assert.ok(!/pointerFile\(ctx\)\.writeText|pointer\.writeText\(/.test(manager),
+    'указатель перезаписывается напрямую (writeText) — обрыв оставит пустой файл');
+});
+
+// Кэш активной сборки: после успешного обновления живой процесс обязан видеть
+// новый комплект, а неудачная первичная установка не должна запоминаться как
+// установленная сборка (иначе currentBuild возвращает несуществующий каталог).
+check('комплект: активная сборка в кэше только после успеха', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/BundlePlan\.ActiveCache/.test(manager), 'менеджер держит свой nullable-кэш вместо ActiveCache');
+  assert.ok(/cache = activeCache/.test(manager), 'успешное обновление не обновляет кэш активной сборки');
+  assert.ok(/BundlePlan\.resolveActive\(/.test(manager), 'первичная установка не идёт через resolveActive');
+  assert.ok(/Install\.Failed -> Active\.None/.test(plan), 'сбой установки объявляется активной сборкой');
+});
+
 console.log(`\nвсего проверок: ${passed}`);
