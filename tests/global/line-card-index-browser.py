@@ -85,12 +85,16 @@ DOM и декораторы-наблюдатели проверяются тол
 
 Окно браузера: на сервере окно важнее скорости, поэтому локально браузер
 запускается ВИДИМЫМ на рабочем столе `:99` (правило сервера: программы с окном
-открываются на `:99`). В CI (`CI=1`/`GITHUB_ACTIONS=1`) окна нет — там headless.
-Флаги `--headed` и `--headless` задают режим явно.
+открываются на `:99`). В CI (`CI`/`GITHUB_ACTIONS` = `1` или `true` — GitHub
+Actions ставит именно `true`) окна нет — там headless. Флаги `--headed` и
+`--headless` задают режим явно. Песочница Chromium включена везде, кроме
+локального изолированного стенда (`PLAYWRIGHT_CHROMIUM_SANDBOX=0`); в CI
+переменная не задаётся.
 
 Запуск (в CI песочница включена, локально — PLAYWRIGHT_CHROMIUM_SANDBOX=0):
-  DISPLAY=:99 python3 tests/global/line-card-index-browser.py
-  DISPLAY=:99 python3 tests/global/line-card-index-browser.py --source
+  DISPLAY=:99 PLAYWRIGHT_CHROMIUM_SANDBOX=0 python3 tests/global/line-card-index-browser.py
+  DISPLAY=:99 PLAYWRIGHT_CHROMIUM_SANDBOX=0 python3 tests/global/line-card-index-browser.py --source
+  env -u DISPLAY CI=true GITHUB_ACTIONS=true python3 tests/global/line-card-index-browser.py --source
 Код возврата: 0 — все сценарии совпали с ожиданием, 1 — есть провалы.
 """
 import argparse
@@ -509,7 +513,8 @@ def main():
     args = parser.parse_args()
     sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
     # Окно: в CI его нет, локально оно обязано быть на видимом рабочем столе.
-    ci = os.environ.get("CI") == "1" or os.environ.get("GITHUB_ACTIONS") == "1"
+    ci = (os.environ.get("CI", "").lower() in ("1", "true")
+          or os.environ.get("GITHUB_ACTIONS", "").lower() in ("1", "true"))
     headless = True if ci else False
     if args.headed:
         headless = False

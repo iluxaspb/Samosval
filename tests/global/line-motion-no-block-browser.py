@@ -73,10 +73,15 @@
     локального сервера.
 
 Окно: локально браузер ВИДИМЫЙ на рабочем столе `:99` (правило сервера), в CI
-(`CI=1`/`GITHUB_ACTIONS=1`) — headless.
+(`CI`/`GITHUB_ACTIONS` = `1` или `true` — GitHub Actions ставит именно `true`) —
+headless. Песочница Chromium включена везде, кроме локального изолированного
+стенда, где её приходится выключать (`PLAYWRIGHT_CHROMIUM_SANDBOX=0`); в CI
+переменная не задаётся, и песочница остаётся включённой.
 
 Запуск:
   DISPLAY=:99 PLAYWRIGHT_CHROMIUM_SANDBOX=0 \
+    python3 tests/global/line-motion-no-block-browser.py --source
+  env -u DISPLAY CI=true GITHUB_ACTIONS=true \
     python3 tests/global/line-motion-no-block-browser.py --source
 Код возврата: 0 — все проверки прошли, 1 — есть провалы.
 """
@@ -640,7 +645,8 @@ def main():
                         help="путь к исполняемому файлу Chromium")
     args = parser.parse_args()
     sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
-    ci = os.environ.get("CI") == "1" or os.environ.get("GITHUB_ACTIONS") == "1"
+    ci = (os.environ.get("CI", "").lower() in ("1", "true")
+          or os.environ.get("GITHUB_ACTIONS", "").lower() in ("1", "true"))
     headless = True if ci else False
     if args.headed:
         headless = False

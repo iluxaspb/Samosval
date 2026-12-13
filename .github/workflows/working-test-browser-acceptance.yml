@@ -129,6 +129,15 @@ jobs:
           # «Погрузка», ТТН, «Больше не приедет») отменяется прерванным жестом и
           # прокруткой, а не выполняется после них.
           python3 -u tests/global/hold-cancel-browser.py
+          # Повтор на исходниках core + anim-speeds, а не только на собранном
+          # anim-speeds: регрессия M-3 должна оставаться закрытой.
+          python3 -u tests/global/hold-cancel-browser.py --source
+          # Аудит 106, пункт 14: команда ставится в локальную очередь сразу по
+          # окончании полного удержания; shake не задерживает и не дублирует её.
+          python3 -u tests/global/hold-action-immediate-browser.py --source
+          # Аудит 106, пункт 13: движение карточек не блокирует действия по
+          # другой машине; модуль anim-speeds берётся из кандидата.
+          python3 -u tests/global/line-motion-no-block-browser.py --source
           # Аудит 106, пункт 3: «Отмена» окна «Войти в смену?» не даёт ложного
           # успеха при правке и удалении рейса и не теряет черновик.
           python3 -u tests/global/report-cancel-browser.py
