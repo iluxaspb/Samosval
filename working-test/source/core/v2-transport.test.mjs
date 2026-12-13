@@ -812,3 +812,335 @@ test('все методы транспорта, которые зовут экр
   const missing = [...used].filter(name => typeof transport[name] !== 'function');
   assert.deepEqual(missing, [], 'экраны зовут методы, которых нет в наборе транспорта');
 });
+
+// ── Пункт 18: замер резервного опроса (запросы и байты) ───────────────────────
+// Стенд тот же: vm + подставной fetch. Ни сети, ни БД, ни сервера. Фикстура
+// строго вымышленная и не больше предела 30 машин × 20 рейсов = 600 логов;
+// превышение предела роняет тест, а не «примерно похоже».
+
+const MAX_TRUCKS = 30;
+const MAX_TRIPS_PER_TRUCK = 20;
+const TICK_MS = 4000;
+const MINUTE_MS = 60000;
+// Эталоны байт фикстуры 30×20 (вымышленные данные, UTF-8), снятые замером на
+// базовой версии транспорта. Держим точные числа, а не «примерно»: любое
+// изменение формата снимка обязано обновить эталон, иначе рост ответа
+// проскочит незамеченным. Разница между снимками — только шапка смены.
+const LIST_BYTES = 376;
+const SNAPSHOT_A_BYTES = 287640;
+const SNAPSHOT_B_BYTES = 287625;
+const TICK_BYTES = 575641;
+const TICK_REQUESTS = 3;
+const MINUTE_REQUESTS = 45;
+const MINUTE_BYTES = 8634615;
+
+function syntheticLine(trucks, tripsPerTruck, shiftId) {
+  if (trucks > MAX_TRUCKS) throw new Error('фикстура превышает предел 30 машин');
+  if (tripsPerTruck > MAX_TRIPS_PER_TRUCK) throw new Error('фикстура превышает предел 20 рейсов у машины');
+  const statuses = [];
+  const logs = [];
+  for (let t = 0; t < trucks; t++) {
+    const truckId = 'truck_' + String(t + 1).padStart(2, '0');
+    // Форма строки взята из server/src/shift-read-v2.mjs: payload развёрнут,
+    // сверху workspaceId/shiftId/id/truckId и ревизии. Только так байты замера
+    // сравнимы с эталоном preflight §3.
+    // Ровно по одной строке статуса на машину и ровно `tripsPerTruck` строк
+    // журнала: дублей нет, каждая строка адресуется своим id.
+    statuses.push({
+      workspaceId: WORKSPACE, shiftId, id: truckId, truckId,
+      statusRevision: 2, cycleRevision: 2, ttnRevision: 1,
+      state: 'loaded', objectId: 'object_1', objectName: 'Невский проспект, участок ' + (t + 1),
+      driverName: 'Водитель ' + (t + 1), driverPhone: '+7999000' + String(t + 1).padStart(4, '0'),
+      truckNumber: 'А' + String(100 + t), volume: 12.5,
+      arrivedAt: 1764000000000 + t * 1000, loadedAt: 1764000060000 + t * 1000,
+      ttnNumber: 'TTN-' + String(t + 1).padStart(5, '0'),
+      comment: 'Рейс принят без замечаний, объект ' + (t + 1)
+    });
+    for (let n = 0; n < tripsPerTruck; n++) {
+      logs.push({
+        workspaceId: WORKSPACE, shiftId,
+        id: truckId + '_trip_' + String(n + 1).padStart(2, '0'),
+        logId: truckId + '_trip_' + String(n + 1).padStart(2, '0'), truckId,
+        type: n % 2 === 0 ? 'arrive' : 'load',
+        createdAt: 1764000000000 + n * 60000, volume: 12.5,
+        cycleRevision: 2, ttnRevision: 1, objectId: 'object_1',
+        objectName: 'Невский проспект, участок ' + (t + 1),
+        driverName: 'Водитель ' + (t + 1), truckNumber: 'А' + String(100 + t),
+        ttnNumber: 'TTN-' + String(t + 1).padStart(5, '0') + '-' + String(n + 1).padStart(2, '0'),
+        comment: 'Рейс ' + (n + 1) + ' машины ' + (t + 1) + ', запись принята'
+      });
+    }
+  }
+  return snapshot(shiftId, { statuses, logs, revisions: { shift: 4, status: 2, ttn: 1 } });
+}
+
+function utf8Bytes(value) {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+// Один тик подписки с точным замером: сколько запросов, сколько байт ушло и
+// сколько пришло. Байты запроса — только тело (GET тела не несёт), байты
+// ответа — сериализованное тело фикстуры.
+async function measureTick(options) {
+  const items = options.items;
+  const intervalMs = options.intervalMs || TICK_MS;
+  const bodies = [];
+  const { transport, store, calls } = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) {
+      bodies.push({ path: call.path, response: { items, nextCursor: null } });
+      return { items, nextCursor: null };
+    }
+    const shiftId = call.path.split('/')[4];
+    const data = options.snapshotFor(shiftId);
+    bodies.push({ path: call.path, response: data });
+    return data;
+  }, { store: options.store || makeStore() });
+  const seen = [];
+  const handle = transport.subscribeShifts({
+    intervalMs,
+    timers: silentTimers(),
+    onList: list => seen.push({ kind: 'list', count: list.items.length }),
+    onSnapshot: result => seen.push({ kind: 'snapshot', shiftId: result.shiftId }),
+    onError: error => seen.push({ kind: 'error', code: error.code })
+  });
+  await handle.tick();
+  handle.close();
+  const requestBytes = calls.reduce((sum, call) => sum + (call.body === undefined ? 0 : utf8Bytes(call.body)), 0);
+  const responseBytes = bodies.reduce((sum, body) => sum + utf8Bytes(body.response), 0);
+  return { calls, seen, requestBytes, responseBytes, bodies, store, transport };
+}
+
+test('замер резервного опроса: 1 список + N снимков за тик, байты за тик и за минуту', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA, { ...shiftB, pendingServerReceipts: 1 }]);
+  store.selectShift('shift_a');
+  const result = await measureTick({
+    items: [shiftA, { ...shiftB, pendingServerReceipts: 1 }],
+    store,
+    snapshotFor: shiftId => syntheticLine(30, 20, shiftId)
+  });
+
+  // Цели опроса: активная смена + смена с неподтверждёнными квитанциями.
+  assert.equal(result.calls.length, TICK_REQUESTS, 'тик = 1 список + 2 снимка, без лишних запросов');
+  assert.match(result.calls[0].path, /^\/api\/v2\/shifts\?/, 'первым идёт список');
+  assert.deepEqual(
+    result.calls.slice(1).map(call => call.path),
+    ['/api/v2/shifts/shift_a/snapshot', '/api/v2/shifts/shift_b/snapshot'],
+    'снимки ровно по целям опроса'
+  );
+  assert.equal(result.seen.filter(row => row.kind === 'error').length, 0, 'ошибок нет');
+  assert.equal(result.requestBytes, 0, 'весь тик — GET без тела, байт запроса ноль');
+
+  // Считаем ОТДЕЛЬНО один снимок и отдельно их сумму: иначе предел на тик
+  // маскирует и объём одного снимка, и число целей.
+  const listBytes = utf8Bytes(result.bodies[0].response);
+  const perSnapshot = result.bodies.slice(1).map(body => utf8Bytes(body.response));
+  const snapshotBytes = perSnapshot.reduce((sum, bytes) => sum + bytes, 0);
+  assert.equal(perSnapshot.length, 2, 'ровно два снимка в тике');
+  assert.equal(listBytes, LIST_BYTES, 'список двух смен — эталон ' + LIST_BYTES + ' байт');
+  // Один снимок 30×20: эталон preflight §3 ≈ 304 КиБ, здесь 280,9 КиБ, потому
+  // что поля фикстуры короче настоящих. Фиксируем фактическое число, а не вилку.
+  assert.equal(perSnapshot[0], SNAPSHOT_A_BYTES, 'снимок shift_a — эталон ' + SNAPSHOT_A_BYTES + ' байт');
+  assert.equal(perSnapshot[1], SNAPSHOT_B_BYTES, 'снимок shift_b — эталон ' + SNAPSHOT_B_BYTES + ' байт');
+  assert.equal(snapshotBytes, SNAPSHOT_A_BYTES + SNAPSHOT_B_BYTES, 'два снимка вместе — сумма эталонов');
+  assert.equal(result.responseBytes, TICK_BYTES, 'байт ответа за тик — эталон ' + TICK_BYTES);
+  assert.equal(result.responseBytes, listBytes + snapshotBytes, 'сумма байт ответа за тик сходится');
+
+  // Ни одна строка не задвоена: 30 машин × 20 рейсов = 600 записей журнала.
+  const sent = result.bodies[1].response;
+  assert.equal(sent.statuses.length, 30, '30 строк статуса, ни одной лишней');
+  assert.equal(sent.logs.length, 600, '600 записей журнала, дублей нет');
+  assert.equal(new Set(sent.logs.map(row => row.id)).size, 600, 'id записей уникальны');
+  assert.equal(new Set(sent.statuses.map(row => row.truckId)).size, 30, 'машины уникальны');
+  for (const row of sent.logs) assert.equal(row.shiftId, sent.shiftId, 'журнал только этой смены');
+  for (const row of sent.statuses) assert.equal(row.workspaceId, WORKSPACE, 'статусы только этого workspace');
+
+  // Пересчёт на минуту при резервном интервале 4 с: 15 тиков.
+  const ticksPerMinute = MINUTE_MS / TICK_MS;
+  assert.equal(ticksPerMinute, 15);
+  assert.equal(result.calls.length * ticksPerMinute, MINUTE_REQUESTS, '45 запросов/мин на телефон при двух целях и 4 с');
+  const bytesPerMinute = result.responseBytes * ticksPerMinute;
+  assert.equal(bytesPerMinute, MINUTE_BYTES, 'байт ответа в минуту — эталон ' + MINUTE_BYTES);
+  // 8,23 МиБ/мин на один телефон: это и есть цена резервного опроса при 4 с.
+  assert.equal(Number((bytesPerMinute / 1048576).toFixed(2)), 8.23, '8,23 МиБ/мин на телефон');
+});
+
+test('фикстура замера не выходит за предел 30 машин × 20 рейсов', () => {
+  const line = syntheticLine(30, 20, 'shift_a');
+  assert.equal(line.statuses.length, 30);
+  assert.equal(line.logs.length, 600);
+  assert.throws(() => syntheticLine(31, 20, 'shift_a'), /предел 30 машин/, '31 машина запрещена');
+  assert.throws(() => syntheticLine(30, 21, 'shift_a'), /предел 20 рейсов/, '21 рейс у машины запрещён');
+});
+
+test('замер: интервал 60000 даёт один тик в минуту, вне диапазона отклоняется', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  const result = await measureTick({
+    items: [shiftA],
+    store,
+    intervalMs: 60000,
+    snapshotFor: shiftId => syntheticLine(30, 20, shiftId)
+  });
+  assert.equal(result.calls.length, 2, '1 список + 1 снимок активной смены');
+  const ticksPerMinute = MINUTE_MS / 60000;
+  assert.equal(ticksPerMinute, 1);
+  assert.equal(result.calls.length * ticksPerMinute, 2, '2 запроса/мин при живом потоке изменений');
+
+  const { transport } = harness(() => ({}));
+  const handle = transport.subscribeShifts({
+    intervalMs: 60000, timers: silentTimers(), onList: () => {}, onSnapshot: () => {}, onError: () => {}
+  });
+  assert.equal(handle.setIntervalMs(4000), true, 'возврат к резервным 4 с разрешён');
+  assert.equal(handle.setIntervalMs(60000), true, 'страховочные 60 с разрешены');
+  assert.equal(handle.setIntervalMs(999), false, 'меньше 1 с отклоняется');
+  assert.equal(handle.setIntervalMs(60001), false, 'больше 60 с отклоняется');
+  handle.close();
+});
+
+test('пользователи не смешиваются: чужой uid не получает список и снимок первого', async () => {
+  const alphaStorage = memoryStorage();
+  const betaStorage = memoryStorage();
+  const alphaStore = contextsApi.createShiftContextStore({ storage: alphaStorage, uid: 'uid_alpha', workspaceId: 'workspace_alpha' });
+  const betaStore = contextsApi.createShiftContextStore({ storage: betaStorage, uid: 'uid_beta', workspaceId: 'workspace_beta' });
+  alphaStore.replaceVisibleShifts([{ ...shiftA, workspaceId: 'workspace_alpha' }]);
+  alphaStore.selectShift('shift_a');
+  assert.equal(alphaStore.activeShiftId(), 'shift_a');
+
+  // Список и снимок чужого рабочего пространства в хранилище beta не попадают.
+  const foreignList = harness(() => ({ items: [{ ...shiftA, workspaceId: 'workspace_alpha' }], nextCursor: null }), { store: betaStore });
+  const list = await foreignList.transport.listShifts({});
+  assert.equal(list.ok, false);
+  assert.equal(list.error.details.reason, 'workspace-mismatch');
+  assert.deepEqual(betaStore.visibleShifts(), [], 'beta не получил смену alpha');
+  assert.equal(betaStore.activeShiftId(), null, 'и не выбрал её');
+
+  const foreignSnapshot = harness(() => snapshot('shift_a', { workspaceId: 'workspace_alpha' }), { store: alphaStore });
+  const shot = await foreignSnapshot.transport.readShiftSnapshot({ shiftId: 'shift_a' });
+  assert.equal(shot.ok, false, 'снимок из чужого пространства не публикуется');
+  assert.equal(shot.error.details.reason, 'workspace-mismatch');
+  assert.equal(alphaStore.context('shift_a').loaded, false, 'контекст alpha остался пустым');
+});
+
+test('подписка не публикует чужую смену и чужую строку смены', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  const seen = [];
+  const wrongShift = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) return { items: [shiftA], nextCursor: null };
+    return snapshot('shift_b');
+  }, { store });
+  const handle = wrongShift.transport.subscribeShifts({
+    timers: silentTimers(),
+    onList: () => seen.push('list'),
+    onSnapshot: result => seen.push('snapshot:' + result.shiftId),
+    onError: error => seen.push('error:' + (error.details && error.details.reason))
+  });
+  await handle.tick();
+  handle.close();
+  assert.deepEqual(seen, ['list', 'error:shift-mismatch'], 'снимок чужой смены ушёл в ошибку, не в экран');
+  assert.equal(store.context('shift_a').loaded, false);
+
+  const foreignRow = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) return { items: [shiftA], nextCursor: null };
+    return snapshot('shift_a', { logs: [{ id: 'log_x', shiftId: 'shift_b', truckId: 'truck_1' }] });
+  }, { store });
+  const seen2 = [];
+  const handle2 = foreignRow.transport.subscribeShifts({
+    timers: silentTimers(),
+    onList: () => seen2.push('list'),
+    onSnapshot: () => seen2.push('snapshot'),
+    onError: error => seen2.push('error:' + (error.details && error.details.reason))
+  });
+  await handle2.tick();
+  handle2.close();
+  assert.deepEqual(seen2, ['list', 'error:entity-shift-mismatch'], 'строка чужой смены не публикуется');
+  assert.equal(store.context('shift_a').loaded, false);
+});
+
+test('обрыв связи: ровно один повтор и восстановление на следующем тике', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  let listCalls = 0;
+  const seen = [];
+  const { transport, calls } = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) {
+      listCalls++;
+      if (listCalls === 1) throw nasError('api-timeout', { retryable: true, uncertain: true, phase: 'response-headers' });
+      return { items: [shiftA], nextCursor: null };
+    }
+    return syntheticLine(30, 20, 'shift_a');
+  }, { store });
+  const handle = transport.subscribeShifts({
+    intervalMs: TICK_MS,
+    timers: silentTimers(),
+    onList: () => seen.push('list'),
+    onSnapshot: () => seen.push('snapshot'),
+    onError: error => seen.push('error:' + error.code)
+  });
+  await handle.tick();
+  assert.deepEqual(seen, ['list', 'snapshot'], 'после одного повтора тик дошёл до экрана');
+  assert.equal(calls.length, 3, '1 неудачный запрос + 1 повтор + 1 снимок');
+  assert.equal(calls[0].path, calls[1].path, 'повтор идёт тем же путём');
+
+  // Восстановление: следующий тик штатный, без добавочных повторов.
+  await handle.tick();
+  handle.close();
+  assert.deepEqual(seen, ['list', 'snapshot', 'list', 'snapshot'], 'второй тик без ошибок');
+  assert.equal(calls.length, 5, 'следующий тик = 2 запроса, повторов больше нет');
+});
+
+test('retryable отказ дважды: один повтор, ошибка в onError, восстановление следующим тиком', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  let listCalls = 0;
+  const seen = [];
+  const { transport, calls } = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) {
+      listCalls++;
+      if (listCalls <= 2) throw nasError('api-timeout', { retryable: true, uncertain: true });
+      return { items: [shiftA], nextCursor: null };
+    }
+    return snapshot('shift_a');
+  }, { store });
+  const handle = transport.subscribeShifts({
+    intervalMs: TICK_MS,
+    timers: silentTimers(),
+    onList: () => seen.push('list'),
+    onSnapshot: () => seen.push('snapshot'),
+    onError: error => seen.push('error:' + error.code)
+  });
+  await handle.tick();
+  assert.deepEqual(seen, ['error:api-timeout'], 'после второго отказа ошибка ушла наверх');
+  assert.equal(calls.length, 2, 'ровно один повтор, третьей попытки нет');
+  await handle.tick();
+  handle.close();
+  assert.deepEqual(seen, ['error:api-timeout', 'list', 'snapshot'], 'следующий тик восстановился');
+  assert.equal(calls.length, 4, 'второй тик: список + снимок');
+});
+
+test('неретраябельный отказ (abort) не повторяется и не считается обрывом связи', async () => {
+  const store = makeStore();
+  store.replaceVisibleShifts([shiftA]);
+  store.selectShift('shift_a');
+  const seen = [];
+  const { transport, calls } = harness(call => {
+    if (call.path.startsWith('/api/v2/shifts?')) throw nasError('api-aborted', { retryable: false });
+    return snapshot('shift_a');
+  }, { store });
+  const handle = transport.subscribeShifts({
+    intervalMs: TICK_MS,
+    timers: silentTimers(),
+    onList: () => seen.push('list'),
+    onSnapshot: () => seen.push('snapshot'),
+    onError: error => seen.push('error:' + error.code + ':' + error.retryable)
+  });
+  await handle.tick();
+  handle.close();
+  assert.deepEqual(seen, ['error:api-aborted:false'], 'отмена дошла как отмена, не как сбой сети');
+  assert.equal(calls.length, 1, 'отмена не повторяется');
+});
