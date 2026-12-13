@@ -120,15 +120,25 @@ def test_publish_decision(root):
     base = "https://samosval-test.iluxa.pro"
     published = {"code": 1263, "url": base + "/apk/samosval-test-1263.apk", "sha256": "aa"}
 
+    def core(record):
+        """Только то, по чему оболочка решает обновляться."""
+        return {k: record.get(k) for k in ("code", "url", "sha256")}
+
     # Содержимое обновили, новый APK не собирали — прежняя запись остаётся.
     check("без нового APK прежняя запись остаётся",
           pub.decide_apk(published, None, base) == published)
 
     newer = {"code": 1264, "version": "1.0.1264", "file": "samosval-test-1264.apk",
              "sha256": "bb", "bytes": 1}
+    # Пункт 8: запись несёт ещё version/file/bytes — по ним берётся подпись
+    # версии и проверяется, что файл лежит в apk/ и совпал по SHA-256.
+    record = pub.decide_apk(published, newer, base)
     check("новый APK заменяет запись",
-          pub.decide_apk(published, newer, base) == {
+          core(record) == {
               "code": 1264, "url": base + "/apk/samosval-test-1264.apk", "sha256": "bb"})
+    check("запись несёт подпись версии и имя файла",
+          record.get("version") == "1.0.1264"
+          and record.get("file") == "samosval-test-1264.apk")
 
     older = {"code": 1260, "version": "1.0.1260", "file": "samosval-test-1260.apk",
              "sha256": "cc", "bytes": 1}
@@ -137,7 +147,7 @@ def test_publish_decision(root):
 
     check("без прежней записи и без APK поля нет", pub.decide_apk(None, None, base) is None)
     check("без прежней записи новый APK публикуется",
-          pub.decide_apk(None, newer, base) == {
+          core(pub.decide_apk(None, newer, base)) == {
               "code": 1264, "url": base + "/apk/samosval-test-1264.apk", "sha256": "bb"})
 
     # Выпуск 1.17.101: в dist/apk оказался сам .apk без apk-info.json. Скрипт

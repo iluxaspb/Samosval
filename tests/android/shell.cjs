@@ -557,4 +557,99 @@ check('комплект: неудачная пересборка возвращ�
     'каталог удаляется до переименования нового комплекта');
 });
 
+// Пункт 8: номер оболочки APK отделён от отката веб-содержимого.
+// Раньше единственным носителем «одобренного APK» был current/version.json,
+// поэтому откат содержимого на прошлый выпуск откатывал и оболочку (номер, URL,
+// SHA). Проверки статические: они идут в CI, где Gradle не запускается.
+check('APK: одобренная запись берётся из отдельного реестра, а не из current', () => {
+  const script = read('tools/publish-test-app.py');
+  assert.ok(/def read_approved\(/.test(script) && /def write_approved\(/.test(script),
+    'нет отдельного реестра одобренного APK');
+  assert.ok(/apk-approved\.json/.test(script),
+    'реестр не хранится отдельным файлом apk-approved.json');
+  assert.ok(/os\.replace\(tmp, target\)/.test(script),
+    'реестр перезаписывается не атомарно (без временного файла и os.replace)');
+  // Решение о записи собирается из обоих источников и подтверждается файлом.
+  assert.ok(/approved_record\(published_apk\(\), read_approved\(DEST\), apk_dir\)/.test(script),
+    'запись об APK по-прежнему берётся только из current/version.json');
+  assert.ok(/def approved_record\(/.test(script) && /got = sha\(path\)/.test(script),
+    'запись об APK не подтверждается файлом в apk/ и его SHA-256');
+});
+
+check('APK: копии в apk/ сверяются по SHA, публикация не рекламирует 404', () => {
+  const script = read('tools/publish-test-app.py');
+  // Обе копии обязаны пройти проверку суммы: ассеты сверялись, а APK — нет.
+  assert.ok(/copy_verified\(apk_path, named, block\["sha256"\]\)/.test(script),
+    'файл с номером копируется без сверки SHA-256');
+  assert.ok(/copy_verified\(named, apk_dir \/ "samosval-test\.apk", block\["sha256"\]\)/.test(script),
+    'общая копия samosval-test.apk не сверяется с записью');
+  assert.ok(!/shutil\.copy2\(apk_path, apk_dir/.test(script),
+    'APK копируется без проверки суммы');
+  assert.ok(/нечем подтвердить/.test(script),
+    'нет отказа, когда запись об APK нечем подтвердить файлом');
+});
+
+check('APK: решение о публикации файла одно, а не два независимых', () => {
+  const script = read('tools/publish-test-app.py');
+  // Раньше use_new_apk и decide_apk повторяли одно условие: расхождение
+  // записывало новую запись в version.json, не обновляя файл в apk/.
+  assert.ok(!/use_new_apk\s*=/.test(script),
+    'признак публикации файла вычисляется отдельно от записи');
+  assert.ok(/block, publish_file = decide_apk_file\(/.test(script),
+    'запись и признак «публиковать файл» не приходят одним решением');
+  assert.ok(/def decide_apk_file\(/.test(script), 'нет единой функции решения');
+  // Тот же номер с другим файлом — отказ, а не молчаливая потеря оболочки.
+  assert.ok(/номер оболочки не вырос/.test(script),
+    'нет отказа на «тот же номер, другой файл»');
+});
+
+check('APK: откат содержимого сохраняет оболочку', () => {
+  const script = read('tools/publish-test-app.py');
+  assert.ok(/def rollback_release\(/.test(script), 'нет переключения current на прошлый выпуск');
+  assert.ok(/--rollback/.test(script), 'у публикатора нет команды отката содержимого');
+  const rollback = script.slice(script.indexOf('def rollback_release('),
+    script.indexOf('def main()'));
+  assert.ok(/approved_record\(published_apk\(dest\), read_approved\(dest\)/.test(rollback),
+    'откат не берёт подтверждённую запись об APK из реестра');
+  assert.ok(/published\["version"\] = data\.get\("version"\)/.test(rollback),
+    'откат не берёт версию контента из откатываемого выпуска');
+  assert.ok(/switch_current\(dest, release\)/.test(rollback),
+    'откат не переключает current атомарно');
+  // Ограничение честное: страница «Прошлые версии» этот путь не вызывает.
+  const pages = read('tools/rollback-release.mjs');
+  assert.ok(!/samosval-test-app/.test(pages),
+    'в rollback-release.mjs появилось управление сервером — обновите запись в опыте ошибок');
+});
+
+check('APK: номер оболочки на телефоне не уменьшается', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkPolicy.kt');
+  assert.ok(/fun approvedCode\(/.test(policy) && /maxOf\(stored, remote\)/.test(policy),
+    'нет монотонности номера оболочки');
+  assert.ok(/Prefs\.setApkLatest\(ctx, ApkPolicy\.approvedCode\(/.test(updater),
+    'последняя версия перезаписывается безусловно (номер может уменьшиться)');
+  assert.ok(!/Prefs\.setApkLatest\(ctx, code\)/.test(updater),
+    'номер оболочки по-прежнему записывается как есть');
+});
+
+check('APK: подпись версии из записи, готовый файл только для одобренного', () => {
+  const updater = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkUpdater.kt');
+  const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/ApkPolicy.kt');
+  const code = updater.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  // «1.0.<код>» синтезировался и в снимке, и в уведомлении.
+  assert.ok(!/"1\.0\.\$/.test(code), 'подпись версии по-прежнему синтезируется как «1.0.<код>»');
+  assert.ok(/fun versionLabel\(/.test(policy) && /ApkPolicy\.versionLabel\(/.test(updater),
+    'подпись версии не берётся из записи об APK');
+  // Скачанный файл принимается только при совпадении номера и SHA.
+  assert.ok(/ready\.code == record\.code/.test(policy) && /ready\.sha256\.equals\(record\.sha256/.test(policy),
+    'готовый файл не сверяется с одобренной записью по номеру и SHA-256');
+  // Устаревший файл удаляется, а не остаётся предлагаться.
+  assert.ok(/decision\.discard\?\.let \{ stale ->/.test(updater)
+    && /apkFile\(ctx, stale\.code\)\.delete\(\)/.test(updater),
+    'скачанный файл прошлой версии не удаляется');
+  // Номер оболочки и версия содержимого — раздельно.
+  assert.ok(/put\("content"/.test(updater) && /contentVersion/.test(policy),
+    'снимок не различает номер оболочки и версию содержимого');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

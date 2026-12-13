@@ -113,9 +113,10 @@ def apk_info():
     return info, apk
 
 
-def published_apk():
+def published_apk(dest=None):
     """Запись об APK из уже опубликованного version.json (если она есть)."""
-    path = DEST / "current" / "version.json"
+    dest = DEST if dest is None else Path(dest)
+    path = dest / "current" / "version.json"
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -124,24 +125,140 @@ def published_apk():
     return apk if isinstance(apk, dict) and apk.get("code") else None
 
 
-def decide_apk(published, dist_info, base=PUBLIC_BASE):
-    """Какая запись об APK попадёт в version.json.
+def apk_file_name(record) -> str:
+    """Имя файла APK: из поля file, иначе из конца URL."""
+    name = str((record or {}).get("file") or "").strip()
+    if name:
+        return name
+    url = str((record or {}).get("url") or "").rstrip("/")
+    return url.rsplit("/", 1)[-1] if url else ""
 
-    Новый файл публикуется, только если он новее уже опубликованного: выпуск
-    содержимого (музыка, экраны, отчёты) не должен ни заново предлагать тот же
-    APK, ни откатывать его на старую версию. Решение владельца 07.12.2026.
+
+def read_approved(dest=None):
+    """Отдельный реестр одобренного APK: переживает смену current.
+
+    Раньше единственным носителем записи был current/version.json, поэтому
+    откат содержимого на releases/1278 откатывал и номер, URL, SHA оболочки.
+    Реестр лежит в apk/ рядом с файлами и от смены current не зависит.
     """
+    dest = DEST if dest is None else Path(dest)
+    path = dest / "apk" / "apk-approved.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("code") else None
+
+
+def write_approved(dest, record) -> None:
+    """Записать реестр атомарно: временный файл + os.replace."""
+    dest = Path(dest)
+    apk_dir = dest / "apk"
+    apk_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "code": int(record["code"]),
+        "url": str(record.get("url") or ""),
+        "sha256": str(record.get("sha256") or ""),
+        "version": str(record.get("version") or ""),
+        "file": apk_file_name(record),
+        "bytes": int(record.get("bytes") or 0),
+    }
+    target = apk_dir / "apk-approved.json"
+    tmp = apk_dir / ".apk-approved.json.tmp"
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+    os.replace(tmp, target)
+
+
+def approved_record(current, registry, apk_dir, sha=sha256):
+    """Самая новая запись об APK, файл которой реально лежит в apk/ и совпал по SHA.
+
+    Берём максимум из current/version.json и отдельного реестра. Запись,
+    которую нельзя подтвердить файлом, не откатывает публикацию на более
+    старую: это значило бы рекламировать 404 или понизить оболочку.
+    """
+    apk_dir = Path(apk_dir)
+    candidates = []
+    problems = []
+    for label, record in (("текущий выпуск", current), ("реестр", registry)):
+        if not isinstance(record, dict):
+            continue
+        try:
+            code = int(record.get("code") or 0)
+        except (TypeError, ValueError):
+            continue
+        if code <= 0:
+            continue
+        name = apk_file_name(record)
+        if not name:
+            problems.append((code, f"{label}: нет имени файла APK"))
+            continue
+        path = apk_dir / name
+        if not path.is_file():
+            problems.append((code, f"{label}: нет файла {name}"))
+            continue
+        want = str(record.get("sha256") or "")
+        if not want:
+            problems.append((code, f"{label}: нет SHA-256 для {name}"))
+            continue
+        got = sha(path)
+        if got != want:
+            problems.append((code, f"{label}: SHA-256 {name} не совпал"))
+            continue
+        candidates.append({
+            "code": code,
+            "url": str(record.get("url") or ""),
+            "sha256": want,
+            "version": str(record.get("version") or ""),
+            "file": name,
+            "bytes": int(record.get("bytes") or path.stat().st_size),
+        })
+    best = max(candidates, key=lambda r: r["code"], default=None)
+    best_code = best["code"] if best else 0
+    # Неподтверждённая запись новее лучшей подтверждённой — это откат, а не успех.
+    blocking = sorted((p for p in problems if p[0] > best_code), key=lambda p: p[0])
+    if blocking:
+        raise SystemExit(
+            "одобренный APK не подтверждён: " + "; ".join(msg for _, msg in blocking)
+            + ". Файл в apk/ обязан совпадать с записью по SHA-256.")
+    return best
+
+
+def decide_apk_file(published, dist_info, base=PUBLIC_BASE):
+    """Одно решение: (запись в version.json, публиковать ли файл).
+
+    Новый файл публикуется, только если он новее уже одобренного: выпуск
+    содержимого не должен ни заново предлагать тот же APK, ни откатывать его.
+    Тот же номер с другим файлом — ошибка: иначе новая оболочка молча терялась
+    бы (номер — счётчик коммитов, а не отпечаток файла).
+    """
+    published = published or None
     newest = int((published or {}).get("code") or 0)
     code = int((dist_info or {}).get("code") or 0)
     if dist_info and code > newest:
-        return {
+        record = {
             "code": code,
             # Адрес — полный, с доменом: относительный («/apk/…») уже ломал
             # обновление (URL("/apk/…") падает с MalformedURLException).
             "url": f"{base.rstrip('/')}/apk/{dist_info['file']}",
             "sha256": dist_info["sha256"],
+            "version": str(dist_info.get("version") or ""),
+            "file": dist_info["file"],
+            "bytes": int(dist_info.get("bytes") or 0),
         }
-    return published or None
+        return record, True
+    if dist_info and code == newest and newest > 0:
+        if str(dist_info.get("sha256") or "") != str((published or {}).get("sha256") or ""):
+            raise SystemExit(
+                f"номер оболочки не вырос ({code}), а файл другой: "
+                f"{dist_info.get('sha256')} != {published.get('sha256')}. "
+                "Пересоберите APK с новым номером или не публикуйте файл.")
+    return published, False
+
+
+def decide_apk(published, dist_info, base=PUBLIC_BASE):
+    """Совместимая обёртка: только запись (для старых проверок и вызовов)."""
+    record, _ = decide_apk_file(published, dist_info, base)
+    return record
 
 
 INSTRUCTION = """<!DOCTYPE html>
@@ -183,11 +300,82 @@ INSTRUCTION = """<!DOCTYPE html>
 """
 
 
+def switch_current(dest: Path, target: Path) -> None:
+    """Атомарно переключить симлинк current на готовый выпуск."""
+    current = dest / "current"
+    tmp_link = dest / f".current.{target.name}.tmp"
+    if tmp_link.is_symlink() or tmp_link.exists():
+        tmp_link.unlink()
+    tmp_link.symlink_to(target)
+    os.replace(tmp_link, current)
+
+
+def write_instruction(dest: Path, record) -> None:
+    """Страница установки говорит ровно то же, что version.json."""
+    if not record:
+        return
+    apk_dir = dest / "apk"
+    apk_dir.mkdir(parents=True, exist_ok=True)
+    (apk_dir / "index.html").write_text(
+        INSTRUCTION.format(
+            code=record["code"],
+            version=record.get("version") or f"1.0.{record['code']}",
+            sha=record["sha256"],
+        ),
+        encoding="utf-8",
+    )
+
+
+def rollback_release(dest, build, base=PUBLIC_BASE):
+    """Переключить содержимое на существующий releases/<build>, сохранив APK.
+
+    Откат веб-содержимого не должен откатывать оболочку: версия и build берутся
+    из откатываемого выпуска, а поле apk — из отдельного реестра одобренного
+    APK (с проверкой файла и SHA-256). Симлинк current переключается атомарно.
+
+    Это ручная команда публикатора. Кнопка «Прошлые версии» в админке попрежнему
+    откатывает только зеркало GitHub Pages (tools/rollback-release.mjs) и этот
+    путь не вызывает — ограничение записано в docs/opyt-oshibok.md.
+    """
+    dest = Path(dest)
+    release = dest / "releases" / build
+    source = release / "version.json"
+    if not source.is_file():
+        raise SystemExit(f"нет выпуска {build}: {source} не найден")
+    data = json.loads(source.read_text())
+    approved = approved_record(published_apk(dest), read_approved(dest), dest / "apk")
+    published = dict(data)
+    published["version"] = data.get("version")
+    published["build"] = data.get("build") or build
+    if approved:
+        published["apk"] = approved
+        write_instruction(dest, approved)
+        write_approved(dest, approved)
+    else:
+        # Подтверждённой записи нет: не рекламируем файл, которого может не быть.
+        published.pop("apk", None)
+        print("внимание: одобренная запись об APK не найдена, откат только содержимого",
+              file=sys.stderr)
+    tmp = release / ".version.json.tmp"
+    tmp.write_text(json.dumps(published, ensure_ascii=False, separators=(",", ":")) + "\n")
+    os.replace(tmp, source)
+    switch_current(dest, release)
+    print(json.dumps({"rolledBack": build, "current": str(dest / "current"),
+                      "apk": approved["code"] if approved else None}, ensure_ascii=False))
+    return build
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-apk", action="store_true")
+    ap.add_argument("--rollback", metavar="BUILD",
+                    help="переключить current на существующий выпуск, сохранив одобренный APK")
     args = ap.parse_args()
+
+    if args.rollback:
+        rollback_release(DEST, args.rollback, PUBLIC_BASE)
+        return 0
 
     version, manifest = load_bundle()
     build = version["build"]
@@ -235,15 +423,20 @@ def main() -> int:
     # сайта, и тогда в version.json остаётся прежняя запись об APK: телефон не
     # показывает «Обновление приложения» без причины (решение владельца
     # 07.12.2026). Старая запись также не даёт откатить APK на прежнюю версию.
-    keep = published_apk()
+    #
+    # Одобренная запись берётся из двух источников: current/version.json и
+    # отдельного реестра apk/apk-approved.json. Реестр переживает смену current,
+    # поэтому откат содержимого на 1278 не откатывает оболочку 1287. Каждая
+    # запись подтверждается фактическим файлом в apk/ и его SHA-256.
+    apk_dir = DEST / "apk"
+    keep = approved_record(published_apk(), read_approved(DEST), apk_dir)
     info = None
     apk_path = None
     if not args.no_apk:
         got = apk_info()
         if got:
             info, apk_path = got
-    use_new_apk = info is not None and int(info["code"]) > int((keep or {}).get("code") or 0)
-    block = decide_apk(keep, info)
+    block, publish_file = decide_apk_file(keep, info, PUBLIC_BASE)
     published = dict(version)
     if block:
         published["apk"] = block
@@ -251,27 +444,27 @@ def main() -> int:
         json.dumps(published, ensure_ascii=False, separators=(",", ":")) + "\n"
     )
 
-    # Атомарное переключение: временный симлинк + rename.
-    current = DEST / "current"
-    tmp_link = DEST / f".current.{build}.tmp"
-    if tmp_link.is_symlink() or tmp_link.exists():
-        tmp_link.unlink()
-    tmp_link.symlink_to(target)
-    os.replace(tmp_link, current)
-
-    if use_new_apk:
-        apk_dir = DEST / "apk"
+    # Копии APK и реестр пишутся до переключения current: страница и version.json
+    # не могут рекламировать файл, которого нет или который не совпал по SHA-256.
+    if block:
         apk_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(apk_path, apk_dir / info["file"])
-        shutil.copy2(apk_path, apk_dir / "samosval-test.apk")
-        (apk_dir / "index.html").write_text(
-            INSTRUCTION.format(code=info["code"], version=info["version"], sha=info["sha256"]),
-            encoding="utf-8",
-        )
+        named = apk_dir / apk_file_name(block)
+        if publish_file:
+            copy_verified(apk_path, named, block["sha256"])
+        elif not named.is_file() or sha256(named) != block["sha256"]:
+            raise SystemExit(
+                f"нет подтверждённого файла APK {named}: запись оболочки "
+                f"{block['code']} нечем подтвердить")
+        copy_verified(named, apk_dir / "samosval-test.apk", block["sha256"])
+        write_instruction(DEST, block)
+        write_approved(DEST, block)
 
-    print(json.dumps({"published": str(target), "current": str(current),
+    # Атомарное переключение: временный симлинк + rename.
+    switch_current(DEST, target)
+
+    print(json.dumps({"published": str(target), "current": str(DEST / "current"),
                       "apk": block["code"] if block else None,
-                      "apkNew": use_new_apk}, ensure_ascii=False))
+                      "apkNew": publish_file}, ensure_ascii=False))
     return 0
 
 

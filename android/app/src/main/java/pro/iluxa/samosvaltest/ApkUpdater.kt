@@ -64,28 +64,57 @@ object ApkUpdater {
      */
     fun snapshot(ctx: Context): JSONObject {
         val out = JSONObject()
-            .put("installed", JSONObject()
-                .put("code", BuildConfig.VERSION_CODE)
-                .put("version", BuildConfig.VERSION_NAME))
+        val (contentVersion, contentBuild) = BundleManager.currentVersion(ctx)
         if (BuildConfig.PLAY_BUILD) {
-            return out.put("state", STATE_PLAY)
+            return out.put("installed", JSONObject()
+                    .put("code", BuildConfig.VERSION_CODE)
+                    .put("version", BuildConfig.VERSION_NAME))
+                .put("content", JSONObject()
+                    .put("version", contentVersion)
+                    .put("build", contentBuild))
+                .put("state", STATE_PLAY)
                 .put("message", "Обновления этой сборки приносит Google Play")
         }
-        val latest = Prefs.apkLatest(ctx)
-        if (latest > 0) {
-            out.put("latest", JSONObject().put("code", latest).put("version", "1.0.$latest"))
+        val readyCode = Prefs.apkReady(ctx)
+        val readyFile = if (readyCode > 0) apkFile(ctx, readyCode) else null
+        val ready = if (readyCode > 0 && readyFile != null) {
+            ApkPolicy.Ready(
+                code = readyCode,
+                sha256 = if (readyFile.isFile) sha256Of(readyFile) else "",
+                fileExists = readyFile.isFile,
+            )
+        } else null
+        val model = ApkPolicy.snapshotModel(
+            installedCode = BuildConfig.VERSION_CODE,
+            installedVersion = BuildConfig.VERSION_NAME,
+            contentVersion = contentVersion,
+            contentBuild = contentBuild,
+            storedLatest = Prefs.apkLatest(ctx),
+            record = approvedForSnapshot(ctx),
+            ready = ready,
+            state = Prefs.apkState(ctx),
+            message = Prefs.apkMessage(ctx),
+        )
+        out.put("installed", JSONObject()
+            .put("code", model.shellCode)
+            .put("version", model.shellVersion))
+        // Номер оболочки и версия содержимого — раздельно: откат содержимого
+        // не должен выглядеть как откат приложения.
+        out.put("content", JSONObject()
+            .put("version", model.contentVersion)
+            .put("build", model.contentBuild))
+        if (model.latestCode > 0) {
+            out.put("latest", JSONObject()
+                .put("code", model.latestCode)
+                .put("version", model.latestVersion ?: ApkPolicy.versionLabel(model.latestCode, "")))
         }
-        val ready = Prefs.apkReady(ctx)
-        val readyFile = if (ready > 0) apkFile(ctx, ready) else null
-        val readyOk = readyFile != null && readyFile.isFile && ready > BuildConfig.VERSION_CODE
-        if (readyOk) {
-            out.put("ready", JSONObject().put("code", ready).put("version", "1.0.$ready"))
+        if (model.readyCode != null) {
+            out.put("ready", JSONObject()
+                .put("code", model.readyCode)
+                .put("version", model.readyVersion))
         }
-        var state = Prefs.apkState(ctx)
-        // «Скачано» без файла — неправда: показываем как обычную проверку.
-        if (state == STATE_READY && !readyOk) state = STATE_IDLE
-        out.put("state", state)
-            .put("message", Prefs.apkMessage(ctx))
+        out.put("state", model.state)
+            .put("message", model.message)
             .put("canInstall", canInstall(ctx))
         return out
     }
@@ -111,30 +140,48 @@ object ApkUpdater {
             val code = apk.optInt("code", 0)
             val url = resolveUrl(apk.optString("url", ""))
             val sha = apk.optString("sha256", "")
-            if (code > 0) Prefs.setApkLatest(ctx, code)
-            if (code <= BuildConfig.VERSION_CODE) {
-                mark(ctx, STATE_NONE, "Установлена последняя версия")
-                return snapshot(ctx)
-            }
-            if (url.isEmpty() || sha.isEmpty()) {
-                mark(ctx, STATE_ERROR, "В version.json нет адреса файла обновления")
-                return snapshot(ctx)
-            }
-            val target = apkFile(ctx, code)
-            // Повторная проверка не качает файл заново: он уже лежит и совпал
-            // по SHA-256 при прошлой загрузке.
-            if (!target.isFile || !sha256Of(target).equals(sha, ignoreCase = true)) {
-                mark(ctx, STATE_DOWNLOADING, "Скачиваю обновление 1.0.$code…")
-                val got = download(url, target)
-                if (!got.equals(sha, ignoreCase = true)) {
-                    target.delete()
-                    mark(ctx, STATE_ERROR, "Скачанный файл не совпал по контрольной сумме")
-                    return snapshot(ctx)
+            val version = apk.optString("version", "")
+            // Номер оболочки только растёт: откат содержимого на сервере не
+            // должен уменьшать «последнюю версию» на телефоне.
+            Prefs.setApkLatest(ctx, ApkPolicy.approvedCode(Prefs.apkLatest(ctx), code))
+            val record = ApkPolicy.Record(code, version, url, sha)
+            when (val decision = ApkPolicy.decide(BuildConfig.VERSION_CODE, record, readyState(ctx))) {
+                is ApkPolicy.Decision.Error -> mark(ctx, STATE_ERROR, decision.message)
+                is ApkPolicy.Decision.None -> mark(ctx, STATE_NONE, decision.message)
+                is ApkPolicy.Decision.Ready -> {
+                    writeApproved(ctx, decision.record)
+                    val label = ApkPolicy.versionLabel(decision.record.code, decision.record.version)
+                    mark(ctx, STATE_READY, "Обновление $label скачано")
+                    offerInstall(ctx, decision.record)
+                }
+                is ApkPolicy.Decision.Download -> {
+                    // Файл прошлой одобренной версии не должен остаться и быть
+                    // предложен как готовый: удаляем его и снимаем отметку.
+                    decision.discard?.let { stale ->
+                        apkFile(ctx, stale.code).delete()
+                        if (Prefs.apkReady(ctx) == stale.code) Prefs.setApkReady(ctx, 0)
+                    }
+                    writeApproved(ctx, decision.record)
+                    val label = ApkPolicy.versionLabel(decision.record.code, decision.record.version)
+                    val target = apkFile(ctx, decision.record.code)
+                    // Повторная проверка не качает файл заново: он уже лежит и
+                    // совпал по SHA-256 при прошлой загрузке.
+                    if (!target.isFile ||
+                        !sha256Of(target).equals(decision.record.sha256, ignoreCase = true)
+                    ) {
+                        mark(ctx, STATE_DOWNLOADING, "Скачиваю обновление $label…")
+                        val got = download(decision.record.url, target)
+                        if (!got.equals(decision.record.sha256, ignoreCase = true)) {
+                            target.delete()
+                            mark(ctx, STATE_ERROR, "Скачанный файл не совпал по контрольной сумме")
+                            return snapshot(ctx)
+                        }
+                    }
+                    Prefs.setApkReady(ctx, decision.record.code)
+                    mark(ctx, STATE_READY, "Обновление $label скачано")
+                    offerInstall(ctx, decision.record)
                 }
             }
-            Prefs.setApkReady(ctx, code)
-            mark(ctx, STATE_READY, "Обновление 1.0.$code скачано")
-            offerInstall(ctx, code)
             snapshot(ctx)
         } catch (e: Exception) {
             Log.w(TAG, "apk check failed: ${e.message}")
@@ -191,8 +238,70 @@ object ApkUpdater {
         Prefs.setApkState(ctx, state, message)
     }
 
+    private fun updatesDir(ctx: Context): File =
+        File(ctx.filesDir, "updates").apply { mkdirs() }
+
     private fun apkFile(ctx: Context, code: Int): File =
-        File(File(ctx.filesDir, "updates").apply { mkdirs() }, "samosval-test-$code.apk")
+        File(updatesDir(ctx), "samosval-test-$code.apk")
+
+    /** Что уже скачано: номер, SHA-256 файла и его наличие. */
+    private fun readyState(ctx: Context): ApkPolicy.Ready? {
+        val code = Prefs.apkReady(ctx)
+        if (code <= 0) return null
+        val file = apkFile(ctx, code)
+        return ApkPolicy.Ready(
+            code = code,
+            sha256 = if (file.isFile) sha256Of(file) else "",
+            fileExists = file.isFile,
+        )
+    }
+
+    /**
+     * Одобренная запись об APK. Хранится отдельным файлом рядом со скачанными
+     * APK и переживает перезапуск. Старые установки, где файла ещё нет,
+     * продолжают работать по прежним настройкам (номер + скачанный файл).
+     */
+    private fun approvedForSnapshot(ctx: Context): ApkPolicy.Record? {
+        readApproved(ctx)?.let { return it }
+        val ready = Prefs.apkReady(ctx)
+        if (ready <= 0) return null
+        val file = apkFile(ctx, ready)
+        if (!file.isFile) return null
+        // Старая оболочка не знала URL/SHA одобренной записи: для показа
+        // «скачано» достаточно номера и фактического SHA файла.
+        return ApkPolicy.Record(ready, "", "legacy", sha256Of(file))
+    }
+
+    private fun approvedFile(ctx: Context): File = File(updatesDir(ctx), "approved.json")
+
+    private fun readApproved(ctx: Context): ApkPolicy.Record? = runCatching {
+        val o = JSONObject(approvedFile(ctx).readText())
+        val code = o.optInt("code", 0)
+        if (code <= 0) return@runCatching null
+        ApkPolicy.Record(
+            code = code,
+            version = o.optString("version", ""),
+            url = o.optString("url", ""),
+            sha256 = o.optString("sha256", ""),
+        )
+    }.getOrNull()
+
+    /** Записать одобренную запись атомарно: временный файл + переименование. */
+    private fun writeApproved(ctx: Context, record: ApkPolicy.Record) {
+        val target = approvedFile(ctx)
+        val tmp = File(target.parentFile, ".approved.json.tmp")
+        val json = JSONObject()
+            .put("code", record.code)
+            .put("version", record.version)
+            .put("url", record.url)
+            .put("sha256", record.sha256)
+            .put("file", "samosval-test-${record.code}.apk")
+        tmp.writeText(json.toString())
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            Log.w(TAG, "не удалось сохранить одобренную запись APK")
+        }
+    }
 
     private fun installIntent(ctx: Context, apk: File): Intent {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
@@ -205,7 +314,7 @@ object ApkUpdater {
     private fun unknownSourcesIntent(ctx: Context): Intent =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
 
-    private fun offerInstall(ctx: Context, code: Int) {
+    private fun offerInstall(ctx: Context, record: ApkPolicy.Record) {
         // Нажатие на уведомление ведёт прямо к обновлению: приложение откроет
         // системный экран установки, а если система ещё не разрешает установку
         // из этого источника — раздел «Приложение» и экран разрешения
@@ -218,7 +327,7 @@ object ApkUpdater {
             ctx, 1, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val version = "1.0.$code"
+        val version = ApkPolicy.versionLabel(record.code, record.version)
         val notification = NotificationCompat.Builder(ctx, SamosvalApp.CHANNEL_EVENTS)
             .setSmallIcon(R.mipmap.ic_launcher)
             // Решение владельца 06.12.2026: в уведомлении прямо сказано, что
