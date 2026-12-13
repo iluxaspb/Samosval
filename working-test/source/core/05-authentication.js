@@ -815,6 +815,13 @@
   }
 
   // === АДМИН ===
+  // Отказ после загрузки отложенной группы: роль могли снять, пока группа
+  // поднималась. Закрываем админку, возвращаем прежний раздел и говорим
+  // причину тем же путём, что switchTab (19-navigation.js).
+  function wtDenyAdminAfterLoad() {
+    if (typeof window.__wtDenyAdminAccess === 'function') window.__wtDenyAdminAccess();
+    else if (typeof showError === 'function') showError('Только админ');
+  }
   function switchAdminTab(tab, btn) {
     document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.admin-section').forEach(s => s.classList.remove('active'));
@@ -849,11 +856,13 @@
     if (tab === 'bugs') {
       const loading = window.__wtLazy ? window.__wtLazy.load('admin') : Promise.resolve();
       loading.then(function () {
-        // Пока группа грузилась, роль могли сменить или человек вышел: права
-        // проверяются ещё раз на момент готовности, а не только при клике.
-        if (typeof canAdmin === 'function' && !canAdmin()) return;
+        // Права проверяются ещё раз на момент готовности: роль могли снять.
+        if (typeof canAdmin === 'function' && !canAdmin()) return wtDenyAdminAfterLoad();
         if (typeof window.renderBugAdmin === 'function') window.renderBugAdmin();
-      }, function () { /* группа не поднялась — вкладка покажет свою заглушку */ });
+      }, function () {
+        // Отказ группы не молчаливый: человек видит причину и может повторить.
+        if (typeof showError === 'function') showError('Жалобы не загрузились. Откройте раздел ещё раз');
+      });
     }
   }
 

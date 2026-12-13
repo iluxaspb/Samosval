@@ -7,7 +7,9 @@
   * «уехавшие» рейсы переезжают в нижние строки таблицы: разделитель,
     номер рейса в своей клетке, направление под госномером;
   * выгрузка PNG получает уже размеченный узел листка через реальный hook
-    html2pdf.Worker.prototype.from (core.js не правится).
+    html2pdf.Worker.prototype.from (core.js не правится). Библиотека отложена
+    до первого экспорта (пункт 19 плана), поэтому хук проверяется после
+    загрузки группы «экспорт», а не по таймеру на старте.
 """
 import argparse
 import http.server
@@ -74,7 +76,12 @@ SHEET = """() => {
 PROBE = """() => {
   window.__from=[]; window.__err=[];
   const showErr=window.showError; window.showError=(m)=>{window.__err.push(String(m));};
-  const proto=window.html2pdf.Worker.prototype, original=proto.from;
+  const lib=window.html2pdf;
+  if(!lib || !lib.Worker || !lib.Worker.prototype || typeof lib.Worker.prototype.from!=='function'){
+    window.__err.push('html2pdf.Worker.prototype.from недоступен');
+    return false;
+  }
+  const proto=lib.Worker.prototype, original=proto.from;
   proto.from=function(src){
     const result=original.apply(this,arguments);
     const node=src&&src.querySelector?src:null;
@@ -86,6 +93,7 @@ PROBE = """() => {
     });
     return result;
   };
+  return true;
 }"""
 
 
@@ -127,8 +135,25 @@ def main():
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/index-working-test.html", wait_until="domcontentloaded")
                 page.wait_for_timeout(2500)
-                if not page.evaluate("() => !!(window.html2pdf && window.html2pdf.Worker && window.html2pdf.Worker.prototype.from.__directionWrapped)"):
-                    failures.append("hook html2pdf.Worker.prototype.from не установлен")
+                # Пункт 19 плана: html2pdf грузится по требованию. На старте
+                # библиотеки в странице нет — это отложенность, а не потеря
+                # хука. Хук ставится на прототип Worker сразу после загрузки
+                # группы «экспорт» (событие wt-lazy-loaded), поэтому проверка
+                # хука идёт после первого требования экспорта.
+                lazy = page.evaluate(
+                    "() => ({lazy: !!(window.__wtLazy && typeof window.__wtLazy.load === 'function'),"
+                    " loaded: typeof window.html2pdf === 'function',"
+                    " state: window.__wtLazy ? window.__wtLazy.state('export') : 'none'})")
+                if not lazy["lazy"]:
+                    failures.append("нет загрузчика отложенных групп (window.__wtLazy)")
+                if lazy["loaded"] or lazy["state"] == "loaded":
+                    failures.append("html2pdf загружен до первого экспорта: отложенность потеряна")
+                if lazy["lazy"]:
+                    page.evaluate("async () => { await window.__wtLazy.load('export'); return true; }")
+                    page.wait_for_function(
+                        "() => !!(window.html2pdf && window.html2pdf.Worker"
+                        " && window.html2pdf.Worker.prototype.from.__directionWrapped)",
+                        timeout=15000)
                 page.evaluate(FIX)
                 page.wait_for_timeout(400)
 
@@ -165,8 +190,14 @@ def main():
                 if sheet["matrixRows"] != 1:
                     failures.append("в верхней таблице осталось не одна строка: " + str(sheet["matrixRows"]))
 
-                page.evaluate(PROBE)
-                page.evaluate("() => exportCurrentReportPNG('regular')")
+                probed = page.evaluate(PROBE)
+                if not probed:
+                    failures.append("проверка PNG не установлена: html2pdf недоступен")
+                page.evaluate(
+                    "() => { const p = exportCurrentReportPNG('regular');"
+                    " if (p && typeof p.catch === 'function')"
+                    "  p.catch(error => window.__err.push(String(error && error.message || error))); }"
+                )
                 page.wait_for_timeout(12000)
                 png = page.evaluate("() => ({from: window.__from, err: window.__err})")
                 if png["err"]:

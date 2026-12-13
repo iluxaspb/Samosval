@@ -1525,6 +1525,43 @@
     window.__wtRenderDetachedTrips?.();
   });
 
+  // Пункт 19, круг 2 ревью: если роль сняли, пока грузилась админка, вкладка
+  // закрывалась, но человек оставался на пустом экране (ни одной активной
+  // вкладки и ни одной активной кнопки меню). Запоминаем раздел, который был
+  // открыт до нажатия, и возвращаем его; если запомнить нечего — «Линию».
+  let adminPrevTab = null;
+  function rememberTabBeforeAdmin() {
+    const active = document.querySelector('.tab-content.active');
+    adminPrevTab = {
+      name: active && active.id && active.id.indexOf('tab-') === 0 ? active.id.slice(4) : '',
+      nav: document.querySelector('.nav-btn.active')
+    };
+  }
+  function restoreTabAfterAdminDenied() {
+    const prev = adminPrevTab; adminPrevTab = null;
+    let name = prev && prev.name;
+    if (!name || name === 'admin' || !document.getElementById('tab-' + name)) name = 'line';
+    document.querySelectorAll('.tab-content').forEach(e => e.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(e => e.classList.remove('active'));
+    const tab = document.getElementById('tab-' + name); if (tab) tab.classList.add('active');
+    const nav = prev && prev.nav && prev.name === name && document.contains(prev.nav)
+      ? prev.nav : document.getElementById('nav-' + name);
+    if (nav) nav.classList.add('active');
+    // Сохранённый раздел тоже возвращаем: иначе обновление страницы снова
+    // пыталось бы открыть запрещённую админку.
+    try { if (window.WorkingTestLastTab) window.WorkingTestLastTab.saveTab(window.localStorage, name); } catch (error) { /* не критично */ }
+    window.scrollTo(0, 0);
+  }
+  // Отказ приходит из двух мест (switchTab и switchAdminTab, 05-authentication.js):
+  // закрываем админку и показываем сообщение один раз, пока она открыта.
+  function denyAdminAccess() {
+    const tab = document.getElementById('tab-admin');
+    if (!tab || !tab.classList.contains('active')) return;
+    restoreTabAfterAdminDenied();
+    showError('Только админ');
+  }
+  window.__wtDenyAdminAccess = denyAdminAccess;
+
   function switchTab(name, btn) {
     if (name === 'admin' && !canAdmin()) { showError('Только админ'); return; }
     // Пункт 19: админский раздел (жалобы и лента) грузится при открытии, а не
@@ -1533,12 +1570,16 @@
     // ровно при открытии защищённой вкладки. После загрузки права проверяются
     // ещё раз: за время запроса роль могли сменить.
     if (name === 'admin' && window.__wtLazy) {
+      rememberTabBeforeAdmin();
       window.__wtLazy.load('admin').then(function () {
         if (canAdmin()) return;
-        document.getElementById('tab-admin')?.classList.remove('active');
-        document.getElementById('nav-admin')?.classList.remove('active');
-        showError('Только админ');
-      }, function () { /* группа не поднялась — вкладка покажет свою заглушку */ });
+        denyAdminAccess();
+      }, function () {
+        // Отказ загрузки раньше был молчаливым, и раздел оставался пустым.
+        // Говорим причину; повторное нажатие вкладки пробует снова — загрузчик
+        // держит состояние failed и берёт только незагруженный остаток группы.
+        showError('Админка не загрузилась. Нажмите вкладку ещё раз');
+      });
     }
     // Лобби — базовый экран: без входа в смену остальные разделы не
     // открываются, иначе человек проваливался бы в пустой экран.

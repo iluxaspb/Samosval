@@ -18,8 +18,10 @@
      кнопке загружает группу один раз, экран появляется, повтор — без повторов.
   5. Админка: роль без права админа не грузит и не открывает раздел (полная
      матрица ролей); вход администратора сам группу НЕ поднимает — значок
-     новых жалоб берёт один короткий ответ, а группа грузится только при
-     открытии защищённой вкладки; повторного запроса нет.
+     новых жалоб берёт один короткий ответ с заголовком Authorization Bearer,
+     а группа грузится только при открытии защищённой вкладки; повторного
+     запроса нет; снятие роли во время загрузки закрывает вкладку, возвращает
+     прежний раздел и показывает отказ.
   6. Экспорт: html2pdf не запрашивается на старте; после загрузки группы
      window.html2pdf — функция, библиотека реально рисует узел в canvas,
      повторная загрузка второй запрос не делает; время первого открытия
@@ -33,6 +35,9 @@
   9. Отказ посреди группы: если файл группы не загрузился, повтор не
      скачивает и не исполняет уже загруженные файлы второй раз (иначе
      появляются вторые окна, настройки и слушатели).
+  10. Отказ загрузки админки: человек видит причину (а не пустой раздел), а
+     повторное открытие раздела поднимает группу и не скачивает уже
+     исполненные файлы второй раз.
 
 Запуск:
   python3 tests/global/lazy-sections-browser.py [--root КАТАЛОГ] [--page ФАЙЛ]
@@ -371,13 +376,20 @@ def main():
                 admin_page.on("request", lambda r: admin_requests.append(r.url))
                 admin_page.on("pageerror",
                               lambda e: problem(f"админ, ошибка страницы: {e}"))
-                admin_page.route(
-                    lambda url: "/api/v1/bugs" in url,
-                    lambda route: route.fulfill(
+                # Заглушка ответа значка. Проверяется не только адрес, но и
+                # заголовок: без «Authorization: Bearer …» сервер ответил бы
+                # 401, и счётчик нельзя было бы считать проверенным.
+                badge_auth = []
+
+                def bugs_route(route):
+                    headers = {k.lower(): v for k, v in route.request.headers.items()}
+                    badge_auth.append(headers.get("authorization", ""))
+                    route.fulfill(
                         status=200, content_type="application/json",
                         body=json.dumps({"counts": {"new": 4}, "reports": []}),
-                    ),
-                )
+                    )
+
+                admin_page.route(lambda url: "/api/v1/bugs" in url, bugs_route)
                 admin_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
                 admin_page.wait_for_function(
                     JS % "return typeof switchTab === 'function' && typeof state === 'object';",
@@ -408,6 +420,12 @@ def main():
                             + ", ".join(admin_hits))
                 if admin_ready:
                     problem("админ: группа «админка» исполнена ещё до открытия вкладки")
+                report["admin_cold"]["badge_auth"] = badge_auth[:3]
+                if not badge_auth:
+                    problem("админ: значок не сделал ни одного запроса к /api/v1/bugs")
+                elif any(value != "Bearer local-token" for value in badge_auth):
+                    problem("админ: запрос значка без заголовка Authorization Bearer: "
+                            + repr(badge_auth[:3]))
                 # Права снимают ВО ВРЕМЯ загрузки группы: вкладка не должна
                 # остаться открытой. Проверка стоит на свежей странице, где
                 # группа ещё не загружена, иначе гонки нет вовсе. Отдельный
@@ -428,6 +446,11 @@ def main():
                              " && typeof state === 'object';",
                         timeout=args.timeout,
                     )
+                    role_before = role_page.evaluate(
+                        "() => ({tabs: [...document.querySelectorAll('.tab-content.active')]"
+                        "  .map(e => e.id),"
+                        "  nav: [...document.querySelectorAll('.nav-btn.active')].map(e => e.id)})"
+                    )
                     role_page.evaluate(SET_ROLE, "admin")
                     # Открытие и снятие роли — одним куском, пока группа грузится.
                     role_page.evaluate(
@@ -441,12 +464,26 @@ def main():
                         " return {active: !!t && t.classList.contains('active'),"
                         "  navActive: (document.getElementById('nav-admin') || {})"
                         "   .classList.contains('active') === true,"
+                        "  tabs: [...document.querySelectorAll('.tab-content.active')]"
+                        "   .map(e => e.id),"
+                        "  nav: [...document.querySelectorAll('.nav-btn.active')].map(e => e.id),"
                         "  toast: String(err.textContent || '')}; }"
                     )
                     report["admin_cold"]["role_during_load"] = role_after
+                    report["admin_cold"]["role_before"] = role_before
                     if role_after["active"] or role_after["navActive"]:
                         problem("права: снятая во время загрузки роль оставила админку "
                                 f"открытой: {role_after}")
+                    # Круг 2 ревью: после отказа человек не должен остаться на
+                    # пустом экране — возвращается раздел, открытый до нажатия
+                    # (на свежей странице это «Линия»).
+                    expected_tabs = role_before["tabs"] or ["tab-line"]
+                    if role_after["tabs"] != expected_tabs:
+                        problem("права: после отказа открыт не прежний раздел: "
+                                f"{role_after['tabs']} вместо {expected_tabs}")
+                    if not role_after["nav"]:
+                        problem("права: после отказа в меню нет активной кнопки: "
+                                f"{role_after}")
                     if "Только админ" not in role_after["toast"]:
                         problem("права: снятая во время загрузки роль не получила отказа: "
                                 f"{role_after}")
@@ -514,6 +551,93 @@ def main():
                 admin_ctx.close()
             except Exception as error:  # noqa: BLE001
                 problem(f"админ: холодный старт администратора не проверен: {error}")
+
+            # ---------- 1в. отказ загрузки админки: сообщение и повтор ----------
+            stage("1в. отказ загрузки админки: сообщение и повтор")
+            # Круг 2 ревью: отказ группы был молчаливым, и раздел оставался
+            # пустым. Теперь человек видит причину, а повторное открытие
+            # раздела пробует загрузку снова и не скачивает уже исполненные
+            # файлы группы второй раз.
+            try:
+                fail_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True,
+                    has_touch=True, service_workers="block",
+                )
+                fail_page = fail_ctx.new_page()
+                fail_page.set_default_timeout(args.timeout)
+                fail_requests = []
+                fail_page.on("request", lambda r: fail_requests.append(r.url))
+                fail_page.on("pageerror",
+                             lambda e: problem(f"отказ админки, ошибка страницы: {e}"))
+                broken = {"on": True}
+                fail_page.route(
+                    "**/bug-report-admin.js",
+                    lambda route: route.abort() if broken["on"] else route.continue_(),
+                )
+                fail_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                fail_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                fail_page.evaluate(SET_ROLE, "admin")
+                # Первый отказ приходит через открытие вкладки (switchTab).
+                fail_page.evaluate(
+                    "() => switchTab('admin', document.getElementById('nav-admin'))"
+                )
+                fail_page.wait_for_function(
+                    "() => window.__wtLazy.state('admin') === 'failed'", timeout=20000
+                )
+                fail_page.wait_for_timeout(300)
+                first = fail_page.evaluate(
+                    "() => ({toast: String((document.getElementById('toast') || {})"
+                    "  .textContent || ''),"
+                    " state: window.__wtLazy.state('admin'),"
+                    " tabActive: (document.getElementById('tab-admin') || {})"
+                    "  .classList.contains('active') === true,"
+                    " module: typeof window.renderBugAdmin === 'function'})"
+                )
+                # Второй отказ — через подраздел «Жалобы» (switchAdminTab):
+                # тот же путь, которым раздел открывается после входа.
+                fail_page.evaluate("() => switchAdminTab('bugs', null)")
+                fail_page.wait_for_timeout(600)
+                second = fail_page.evaluate(
+                    "() => ({toast: String((document.getElementById('toast') || {})"
+                    "  .textContent || ''),"
+                    " state: window.__wtLazy.state('admin')})"
+                )
+                # Сеть в порядке: повтор должен поднять группу целиком.
+                broken["on"] = False
+                fail_page.evaluate("() => switchAdminTab('bugs', null)")
+                fail_page.wait_for_function(JS % f"return ({READY['admin']});", timeout=25000)
+                fail_page.wait_for_timeout(300)
+                third = fail_page.evaluate(
+                    "() => ({state: window.__wtLazy.state('admin'),"
+                    " module: typeof window.renderBugAdmin === 'function',"
+                    " section: !!document.getElementById('admin-sub-bugs'),"
+                    " tag: document.querySelectorAll('#test-bug-report-admin').length})"
+                )
+                fail_counts = {
+                    name: len([u for u in fail_requests if name in u])
+                    for name in ("bug-report-admin.js", "bug-events-view.js")
+                }
+                report["admin_fail"] = {"first": first, "second": second,
+                                        "third": third, "requests": fail_counts}
+                if "не загрузил" not in first["toast"]:
+                    problem(f"отказ админки: нет сообщения о причине: {first}")
+                if first["module"]:
+                    problem(f"отказ админки: модуль исполнен, хотя файл не загрузился: {first}")
+                if "не загрузились" not in second["toast"]:
+                    problem(f"отказ админки: подраздел «Жалобы» промолчал: {second}")
+                if third["state"] != "loaded" or not third["module"] or third["tag"] != 1:
+                    problem(f"отказ админки: повтор не поднял раздел: {third}")
+                if not third["section"]:
+                    problem("отказ админки: после повтора нет раздела жалоб")
+                if fail_counts["bug-events-view.js"] != 1:
+                    problem("отказ админки: повтор скачал лишний файл группы: "
+                            f"{fail_counts}")
+                fail_ctx.close()
+            except Exception as error:  # noqa: BLE001
+                problem(f"отказ админки: проверка не выполнена: {error}")
 
             # ---------- 2. матрица ролей для истории ----------
             stage("2. матрица ролей для истории")
