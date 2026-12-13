@@ -547,10 +547,32 @@
   }
   offlineStorageQuotaMigrate();
   function offlinePendingOps(){return offlineJournalRead().filter(x=>x.status==='pending');}
+  // Один обход смены — одно чтение журнала (аудит 106, п.16). Обход карточек
+  // звал offlinePendingForTruck() на каждую машину, а тот каждый раз читал
+  // журнал: 30 карточек = 30 чтений и 30 разборов JSON за тик таймера (раз в
+  // секунду) и столько же на каждую мутацию списка. Снимок берётся один раз на
+  // проход и живёт ровно этот вызов: долговременного кеша нет, поэтому после
+  // добавления, повтора и снятия ожидания следующий обход видит свежее
+  // состояние. Нечитаемый журнал — по-прежнему не «нет действий»: снимок несёт
+  // тот же признак ошибки, и все машины остаются отмеченными.
+  function offlinePendingSnapshot(){
+    const items=offlineJournalRead();
+    const shift=(typeof state!=='undefined'&&state)?state.shift:null;
+    const pending=new Set();
+    if(shift)for(const x of items)if(x&&x.status==='pending'&&x.truckId&&x.shiftId===shift.id)pending.add(x.truckId);
+    return {unreadable:offlineJournalUnreadable(),pending,shiftId:shift?shift.id:null};
+  }
   // Нечитаемый журнал — это не «нет действий»: шлюзы (старт/закрытие смены,
   // снятие самосвала, восстановление) обязаны отказать, пока очередь не
   // прочитана. Сентинел +1 держит и счётчик, и все проверки «пусто/не пусто».
-  function offlinePendingForTruck(id){return offlineJournalUnreadable()||offlinePendingOps().some(x=>x.truckId===id&&state.shift&&x.shiftId===state.shift.id);}
+  // Второй аргумент — снимок обхода: с ним чтения нет, отметка берётся из
+  // карты. Без снимка поведение прежнее (одиночный вызов читает сам), поэтому
+  // шлюзы и остальные потребители не меняются.
+  function offlinePendingForTruck(id,snapshot){
+    const snap=snapshot||offlinePendingSnapshot();
+    if(snap.unreadable)return true;
+    return snap.pending.has(id);
+  }
   function offlinePendingCount(){const count=offlinePendingOps().length;return count+(offlineJournalUnreadable()?1:0);}
   // navigator.onLine is only a browser hint. Firestore may be unreachable even
   // while it remains true (Wi-Fi without internet, DNS failure, captive portal).

@@ -50,8 +50,12 @@
   const list=document.getElementById('trucksLineList');
   if(!list)return;
   function markOfflineCards(){
+    // Один снимок журнала на обход: 30 карточек — одно чтение вместо 30
+    // (аудит 106, п.16). Снимок не кешируется между обходами, поэтому после
+    // добавления, повтора и снятия ожидания отметки обновляются сами.
+    const snapshot=offlinePendingSnapshot();
     list.querySelectorAll('.truck-card[data-truck-id]').forEach(card=>{
-      card.classList.toggle('offline-pending',offlinePendingForTruck(card.dataset.truckId));
+      card.classList.toggle('offline-pending',offlinePendingForTruck(card.dataset.truckId,snapshot));
     });
   }
   new MutationObserver(markOfflineCards).observe(list,{childList:true});
