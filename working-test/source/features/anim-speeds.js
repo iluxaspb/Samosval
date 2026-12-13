@@ -458,21 +458,48 @@
     return value ? 2 : 0;
   }
 
-  function lineDataKey(trucks, logsByTruck, ctx) {
+  // Аудит 106, п.15: статистика линии одним обходом рейсов.
+  //
+  // Раньше один и тот же рейс читался несколько раз за отрисовку: сначала
+  // `lastTs` (первое время для сортировки), потом раскладка `logsByTruck` по
+  // машинам, затем `lineDataKey` заново суммировал объём и искал максимальное
+  // время, а `buildCard` повторял `reduce` и `Math.max(...tLogs.map(...))`.
+  // На 30×20 (600 рейсов) это два полных прохода по рейсам плюс спред на 20
+  // элементов в каждой из 30 карточек.
+  //
+  // Теперь каждый рейс читается ровно один раз: число рейсов, сумма м³ и
+  // максимальное время складываются здесь, а ключ данных, сортировка и
+  // карточка берут готовые числа. Глобального кэша нет — таблица живёт одну
+  // отрисовку.
+  //
+  // Семантика сохранена: `v` — та же сумма в том же порядке (`0 + volume`),
+  // поэтому дробные объёмы и `0` не меняются; `ts` — максимум времени рейса,
+  // он же первое время в `getLogs` (та сортирует по времени вниз), поэтому
+  // сортировка линии и показ `max(lastLoadTimestamp, ts)` дают прежний
+  // результат; неизвестный `truckId` просто не попадает ни в одну карточку.
+  const EMPTY_TRIP_STATS = { n: 0, v: 0, ts: 0 };
+  function lineTripStats(logs) {
+    const stats = Object.create(null);
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      const ts = Number(l.timestamp) || 0;
+      let s = stats[l.truckId];
+      if (!s) s = stats[l.truckId] = { n: 0, v: 0, ts: 0 };
+      s.n++;
+      s.v += l.volume;
+      if (ts > s.ts) s.ts = ts;
+    }
+    return stats;
+  }
+
+  function lineDataKey(trucks, tripStats, ctx) {
     const parts = [ctx.shiftId, ctx.canEditArrive ? 1 : 0, ctx.canEditLoad ? 1 : 0,
       ctx.canEditTtn ? 1 : 0, ctx.canEditNoReturn ? 1 : 0, ctx.showStats ? 1 : 0,
       ctx.showPhone ? 1 : 0, trucks.length];
     for (let i = 0; i < trucks.length; i++) {
       const t = trucks[i];
       const st = state.truckStatus[t.id] || {};
-      const tLogs = logsByTruck[t.id] || [];
-      let sum = 0;
-      let maxTripTs = 0;
-      for (let j = 0; j < tLogs.length; j++) {
-        sum += tLogs[j].volume;
-        const ts = Number(tLogs[j].timestamp) || 0;
-        if (ts > maxTripTs) maxTripTs = ts;
-      }
+      const s = tripStats[t.id] || EMPTY_TRIP_STATS;
       const lastL = Number(st.lastLoadTimestamp) || 0;
       const entry = (typeof truckPhoneEntry === 'function') ? truckPhoneEntry(t.id) : null;
       parts.push(
@@ -488,7 +515,7 @@
         // поэтому 0/1 здесь оставили бы старую карточку.
         ttnKey(st.ttnStatus),
         st.noReturn === true ? 1 : 0,
-        tLogs.length, sum, Math.max(lastL, maxTripTs),
+        s.n, s.v, Math.max(lastL, s.ts),
         entry && entry.phone ? entry.phone : ''
       );
     }
@@ -592,8 +619,10 @@
   // карточка правится на месте, поэтому создание и правка не расходятся.
   function buildCard(t, ctx) {
     const st = state.truckStatus[t.id] || {};
-    const tLogs = ctx.logsByTruck[t.id] || [];
-    const sum = tLogs.reduce((s, l) => s + l.volume, 0);
+    // П.15: число рейсов, сумма м³ и максимальное время рейса приходят из
+    // одной агрегации (`lineTripStats`), а не пересчитываются здесь заново.
+    const s = ctx.tripStats[t.id] || EMPTY_TRIP_STATS;
+    const sum = s.v;
     const isA = !!st.arriveStatus;
     const lastL = st.lastLoadTimestamp || 0;
     const inC = lastL > 0 && (ctx.now - lastL) < ctx.cyc;
@@ -603,9 +632,9 @@
     // «Больше не приедет» печатается своя надпись.
     const ttnMark = ttn === true && !isA;
     const faded = ttnMark || absent;
-    const lTs = Math.max(Number(lastL)||0,...tLogs.map(log=>Number(log.timestamp)||0));
+    const lTs = Math.max(Number(lastL) || 0, s.ts);
     const isGAI = !!t.isGAI;
-    const tripsCount = tLogs.length;
+    const tripsCount = s.n;
 
     const canEditArrive = ctx.canEditArrive;
     const canEditLoad = ctx.canEditLoad;
@@ -791,8 +820,9 @@
     }
 
     const logs = getLogs();
-    const lastTs = {};
-    logs.forEach(l => { if (lastTs[l.truckId] === undefined) lastTs[l.truckId] = l.timestamp || 0; });
+    // П.15: единственный проход по рейсам за отрисовку. Дальше и сортировка
+    // линии, и ключ данных, и карточки берут готовые числа отсюда.
+    const tripStats = lineTripStats(logs);
 
     let trucks = ids.map(id => findTruck(id)).filter(Boolean);
     trucks.sort((a, b) => {
@@ -803,7 +833,10 @@
       if (aA !== aB) return aB - aA;
       const tA = sA.ttnStatus === true ? 1 : 0, tB = sB.ttnStatus === true ? 1 : 0;
       if (tA !== tB) return tA - tB;
-      const lA = lastTs[a.id] || 0, lB = lastTs[b.id] || 0;
+      // Прежняя семантика: ключ — время первого рейса в `getLogs` (она
+      // сортирует по времени вниз, поэтому это максимум времени машины).
+      const lA = tripStats[a.id] ? tripStats[a.id].ts : 0;
+      const lB = tripStats[b.id] ? tripStats[b.id].ts : 0;
       if (lA === 0 && lB === 0) return 0;
       if (lA === 0) return -1;
       if (lB === 0) return 1;
@@ -818,24 +851,17 @@
     const canEditNoReturn = hasPermission('action_no_return');
     const showStats = hasPermission('view_card_stats');
 
-    // Рейсы раскладываем по машинам один раз: раньше внутри map на каждую
-    // машину шёл logs.filter(...), то есть O(машины × рейсы).
-    const logsByTruck = {};
-    logs.forEach(l => {
-      const list = logsByTruck[l.truckId];
-      if (list) list.push(l);
-      else logsByTruck[l.truckId] = [l];
-    });
-
+    // П.15: раскладка рейсов по машинам больше не нужна — число рейсов, сумма
+    // объёма и максимальное время уже посчитаны одним проходом выше.
     const ctx = {
-      logsByTruck, now, cyc,
+      tripStats, now, cyc,
       canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats
     };
 
     // Повтор без изменений: ключ отображаемых данных совпал, DOM согласован,
     // активной перестановки нет — выходим, не собирая разметку и не читая
     // раскладку. Узлы, декорации и фокус остаются как были.
-    const key = lineDataKey(trucks, logsByTruck, {
+    const key = lineDataKey(trucks, tripStats, {
       now, cyc, shiftId: state.shift.id,
       canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats,
       showPhone: hasPermission('view_truck_phone')
