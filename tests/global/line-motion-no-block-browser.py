@@ -11,47 +11,66 @@
 попадания пальца в элемент.
 
 Методика (важна: неверная методика уже один раз дала ложный «дефект»):
+  * нажимаем кнопку ДРУГОЙ машины, а не той, что едет: «независимый контроль
+    второй карточки» из плана. Машина в движении (arrivedId) исключается из
+    выбора; предпочитается неподвижная карточка, если она видна;
   * точку нажатия выбираем и нажимаем БЕЗ паузы — `mouse.move`+`mouse.down`
     сразу после выбора, иначе карточка успевает уехать и нажатие попадает в
     другую машину (это ошибка теста, а не продукта);
   * цель проверяем В МОМЕНТ `pointerdown`: `elementFromPoint` + ближайшая
-    карточка + своя ли кнопка; несовпавшая цель = попытка не считается,
-    печатается «сдвинулось»;
-  * раздельно измеряем `pointerdown → обработчик действия` и
-    `действие → видимый результат`; задержка второго относится к п.14 и
-    здесь НЕ является провалом;
-  * накрытую летящей карточкой точку не нажимаем: там нет видимой кнопки,
-    адресовать нажатие скрытой кнопке чужой машины нельзя.
+    карточка + своя ли кнопка; несовпавшая цель = провал, а не «попытка мимо»;
+  * кнопка обязана быть РЕАЛЬНО доступна: `disabled === false`, без `.holding`,
+    без `.shaking`, карточка ещё не в статусе «прибыл». Нажатие в перекрытую
+    точку не адресуется скрытой кнопке чужой машины: pass-through не делаем;
+  * свидетель видимости взводится ДО нажатия и привязан к этой машине и к
+    НОВОМУ состоянию (arriveStatus был пуст → стал непуст). Видимым результат
+    считается только после реальной мутации DOM (класс `arrived`, строка
+    `.info-arrive`, ненулевая высота) и ДВУХ `requestAnimationFrame` после неё;
+  * раздельно измеряем: удержание (`pointerdown → executeAction`, это 0.5 с и
+    зона п.14), тряска (`executeAction → запись состояния`, п.14), задержка
+    планировщика (`запись состояния → DOM`) и отрисовка (`DOM → два rAF`).
+    Порог п.13 — планировщик: результат второго оператора обязан стать видимым
+    ДО конца движения, а не после него.
 
 Что проверяется (предел сценария — 30 машин × 20 рейсов):
 
-  S1  короткое перемещение (приезд второй машины, волна вниз): нажатие на
-      кнопку «Приехал» ДВИЖУЩЕЙСЯ карточки приходит в свою кнопку, даёт РОВНО
-      одно действие нужной машины, первое движение продолжается.
-  S2  то же для длинного перемещения (машина из середины уезжает наверх).
-  S3  касание (CDP touch) по кнопке движущейся карточки во время длинного
-      перемещения: одна цель, ровно одно действие.
+  S1  короткое перемещение (приезд второй машины): нажатие «Приехал» на
+      ДРУГОЙ карточке (не той, что приехала; предпочтительно неподвижной, но в
+      волне все видимые карточки едут, поэтому берётся другая движущаяся) даёт
+      ровно одно действие этой машины, движение первой карточки продолжается,
+      результат виден до конца движения.
+  S2  то же для длинного перемещения (машина из середины уезжает наверх):
+      независимая карточка другой машины.
+  S3  касание (CDP touch) по независимой карточке во время длинного движения.
   S4  попадания указателя: пока идёт движение, центр кнопки каждой видимой
       карточки попадает либо в свою кнопку, либо в ЛЕТЯЩУЮ карточку
-      (`anim-front`/`anim-up`) — это по замыслу анимации. Перекрытие остатком
-      сдвига от прежней раскладки — провал.
+      (`anim-front`/`anim-up`/`anim-down`/`anim-loading`) — это по замыслу
+      анимации. Перекрытие неподвижной карточкой или пустотой — провал.
   S5  правка без смены порядка карточек движение не запускает.
   S6  `pageerror` 0, ошибок загрузки модулей 0, внешних запросов 0, предел
       30×20 до и после каждого сценария, после движения нет остаточных
-      `transform`, классов `anim-*` и `holding`.
+      `transform`, классов `anim-*` и `holding`, порядок карточек совпадает с
+      порядком по данным линии, ровно один FLIP на сценарий.
 
 Два оператора синтетические: А — приезд машины (запись в `state` + `renderLine`,
-как после подтверждённой записи), Б — нажатие кнопки (удержание 0.5 с). Очередь
-заменена двойником, который повторяет только то, что приложение делает после
-записи: проекция состояния и перерисовка. Живой API, реальная БД и второй
-телефон не используются; сеть наружу отрезана, service worker заблокирован,
-данные вымышленные. Это не заявление о живом сценарии.
+как после подтверждённой записи), Б — нажатие кнопки другой машины (удержание
+0.5 с). Очередь заменена двойником, который повторяет только то, что приложение
+делает после записи: проекция состояния и перерисовка. Живой API, реальная БД и
+второй телефон не используются; сеть наружу отрезана, service worker
+заблокирован, данные вымышленные. Это не заявление о живом сценарии.
 
 Режимы:
   * по умолчанию — собранная страница `index-working-test.html` как есть;
   * --source — тот же документ, но модуль `anim-speeds` подставлен из текущего
     исходника (без сборки: подмена живёт только в ответе локального сервера);
-  * --module PATH — произвольная копия модуля.
+  * --module PATH — произвольная копия модуля (например, исходник до п.12:
+    `git show cbe8e2bd:working-test/source/features/anim-speeds.js`);
+  * --mutation block-during-flip — в подставленный модуль добавляется
+    документированная мутация: на время FLIP контейнер линии получает
+    `pointer-events: none` (ровно та блокировка кнопок, от которой защищает
+    п.13). Это проверка самого теста (RED на фиксированной мутации), а не
+    изменение продукта: файл продукта не меняется, подмена живёт в ответе
+    локального сервера.
 
 Окно: локально браузер ВИДИМЫЙ на рабочем столе `:99` (правило сервера), в CI
 (`CI=1`/`GITHUB_ACTIONS=1`) — headless.
@@ -81,7 +100,31 @@ TRUCKS = 30
 TRIPS = 20             # предел: не больше 20 рейсов на машину
 BASE_TRIPS = TRIPS - 1  # фикстура
 HOLD_MS = 500          # settings.holdArrive
-PRESS_MS = 700         # нажатие с запасом
+PRESS_MS = 700         # нажатие с запасом (удержание 0.5 с + 200 мс)
+# Планировщик линии: снятие удержания → грейс 400 мс → 50 мс → rAF → DOM.
+# Порог с запасом: результат второго оператора обязан появиться раньше, чем
+# закончится движение, и заметно раньше, чем 1.2 с после записи состояния.
+VISIBLE_BUDGET_MS = 1200
+VISIBLE_MARGIN_MS = 300   # насколько раньше конца движения он обязан быть виден
+MIN_ANIM_AFTER_PRESS_MS = 1500  # движение не оборвалось нажатием
+
+# Мутации для проверки самого теста (RED). Каждая — список точных замен;
+# каждая замена обязана встретиться ровно один раз, иначе тест падает.
+MUTATIONS = {
+    "block-during-flip": [
+        # Блокировка ввода на время FLIP — то, от чего защищает п.13.
+        ("      if (animList.length) {\n        window.__lineAnimating = true;",
+         "      if (animList.length) {\n"
+         "        // МУТАЦИЯ block-during-flip: движение блокирует все кнопки линии.\n"
+         "        c.style.pointerEvents = 'none';\n"
+         "        window.__lineAnimating = true;"),
+        # Снятие блокировки вместе с классами движения.
+        ("        setTimeout(() => {\n          animList.forEach(({ card }) => {",
+         "        setTimeout(() => {\n"
+         "          c.style.pointerEvents = '';\n"
+         "          animList.forEach(({ card }) => {"),
+    ],
+}
 
 # Фикстура: n машин по m рейсов, порядок линии предсказуем (t1 … t30).
 FIX = """({n, m}) => {
@@ -134,13 +177,20 @@ FIX = """({n, m}) => {
     tripsMax: trips.length ? Math.max.apply(null, trips) : 0};
 }"""
 
-# Измерительная обвязка: журнал действий (executeAction), журнал очереди,
-# журнал pointerdown с фактической целью, метка «результат виден» (наблюдатель
-# взводится ДО нажатия) и сэмплер попаданий в кнопки.
+# Измерительная обвязка:
+#  * журнал действий (executeAction), журнал записи состояния (offlineQueueAction),
+#  * журнал pointerdown/pointerup с фактической целью и состоянием кнопки,
+#  * свидетель «результат виден» (взводится ДО нажатия, срабатывает только на
+#    реальной мутации DOM нужной машины + два rAF),
+#  * часы движения (`__lineAnimating` true → false) и число FLIP,
+#  * сэмплер попаданий в кнопки.
 PROBE = """() => {
-  window.__m13 = {acts: [], calls: [], downs: [], errors: [], arm: null,
+  window.__m13 = {
+    acts: [], calls: [], downs: [], ups: [], errors: [], arm: null,
+    anim: {startAt: null, endAt: null, running: false, starts: 0},
     hits: {own: 0, flying: 0, other: 0, gap: 0, samples: 0, firstOther: null},
-    sampling: false};
+    sampling: false
+  };
   const origExec = executeAction;
   executeAction = function(type, id) {
     window.__m13.acts.push({type: type, id: id, at: +performance.now().toFixed(1)});
@@ -173,7 +223,10 @@ PROBE = """() => {
     window.__m13.downs.push({at: +performance.now().toFixed(1),
       x: Math.round(e.clientX), y: Math.round(e.clientY), type: e.pointerType,
       card: card ? card.dataset.truckId : null,
-      btn: btn ? String(btn.className).slice(0, 26) : null,
+      btn: btn ? String(btn.className).slice(0, 30) : null,
+      btnDisabled: btn ? btn.disabled === true : null,
+      btnHolding: btn ? btn.classList.contains('holding') : null,
+      cardClass: card ? String(card.className).slice(0, 44) : null,
       underCard: uc ? uc.dataset.truckId : null,
       underTag: under ? under.tagName : null});
   }, true);
@@ -182,27 +235,69 @@ PROBE = """() => {
     window.__m13.ups.push({at: +performance.now().toFixed(1),
       type: e.pointerType});
   }, true);
-  // Метка видимости результата для одной машины; взводится ДО нажатия.
-  window.__m13.watch = function(id) {
+  // Свидетель видимости результата. Взводится ДО нажатия и привязывается к
+  // машине и к НОВОМУ состоянию: до нажатия arriveStatus пуст, после — непуст.
+  // Видимым считаем только реальную мутацию DOM (класс arrived + строка
+  // .info-arrive + ненулевая высота) и ДВА кадра после неё. Состояние в state
+  // само по себе доказательством не является.
+  window.__m13.armWitness = function(id) {
     const list = document.getElementById('trucksLineList');
-    const arm = window.__m13.arm = {id: id, at: null, how: null};
-    const check = function() {
-      if (arm.at) return true;
+    const st = state.truckStatus[id] || {};
+    const preArrive = st.arriveStatus || '';
+    const preNode = list.querySelector('.truck-card[data-truck-id="' + id + '"]');
+    const arm = window.__m13.arm = {id: id, preArrive: preArrive,
+      preClass: preNode ? String(preNode.className) : null,
+      armedAt: +performance.now().toFixed(1),
+      domAt: null, paintAt: null, how: null, mutations: 0, checks: 0,
+      visibleStill: null, armedOnNewState: false, armedBeforePress: false};
+    const visible = function() {
       const c = list.querySelector('.truck-card[data-truck-id="' + id + '"]');
-      if (c && c.isConnected && c.classList.contains('arrived')
-          && c.querySelector('.info-arrive') && c.getBoundingClientRect().height > 0) {
-        arm.at = +performance.now().toFixed(1);
-        arm.how = 'mutation';
-        return true;
-      }
-      return false;
+      if (!c || !c.isConnected) return false;
+      if (!c.classList.contains('arrived')) return false;
+      const info = c.querySelector('.info-arrive');
+      if (!info || !String(info.textContent || '').trim()) return false;
+      const r = c.getBoundingClientRect();
+      if (!(r.height > 0 && r.width > 0)) return false;
+      const cur = (state.truckStatus[id] || {}).arriveStatus || '';
+      if (!cur || cur === preArrive) return false;
+      return true;
     };
-    const mo = new MutationObserver(function() { if (check()) mo.disconnect(); });
+    // Взвод обязан произойти ДО результата: если он уже виден, это ошибка
+    // методики, а не успех.
+    arm.armedOnNewState = !visible();
+    const mo = new MutationObserver(function(recs) {
+      arm.mutations += recs.length;
+      arm.checks++;
+      if (arm.domAt) return;
+      if (!visible()) return;
+      arm.domAt = +performance.now().toFixed(1);
+      arm.how = 'mutation';
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          arm.paintAt = +performance.now().toFixed(1);
+          arm.visibleStill = visible();
+          mo.disconnect();
+        });
+      });
+    });
     mo.observe(list, {childList:true, subtree:true, characterData:true, attributes:true});
     arm.mo = mo;
-    check();
-    return true;
+    return {ok: arm.armedOnNewState, preArrive: preArrive,
+      preClass: arm.preClass, at: arm.armedAt};
   };
+  // Часы движения: начало и конец __lineAnimating, число FLIP.
+  const animTick = function() {
+    const a = window.__m13.anim;
+    const on = !!window.__lineAnimating;
+    if (on && !a.running) {
+      a.running = true; a.starts++;
+      a.startAt = +performance.now().toFixed(1); a.endAt = null;
+    } else if (!on && a.running) {
+      a.running = false; a.endAt = +performance.now().toFixed(1);
+    }
+    requestAnimationFrame(animTick);
+  };
+  requestAnimationFrame(animTick);
   // Сэмплер попаданий: центр кнопки «Приехал» видимой карточки должен попадать
   // в свою кнопку либо в карточку, которая едет (по замыслу анимации).
   const tick = function() {
@@ -229,8 +324,7 @@ PROBE = """() => {
       // Перекрытие ЛЮБОЙ карточкой в движении — по замыслу анимации: карточки
       // едут друг по другу (anim-up/anim-down/anim-front/anim-loading или
       // остаточный transform). Провал — перекрытие неподвижной карточкой:
-      // это «дыра» от прежней раскладки, из-за которой чужая кнопка стала
-      // недоступна без всякой анимации.
+      // это «дыра» от прежней раскладки.
       const hcls = String(hc.className || '');
       const htr = String(hc.style.transform || '');
       if (/anim-(up|down|front|loading)/.test(hcls) || (htr && htr !== 'translateY(0px)')) {
@@ -257,8 +351,9 @@ RESET_PROBE = """() => {
   window.__m13.calls.length = 0;
   window.__m13.downs.length = 0;
   window.__m13.errors.length = 0;
-  window.__m13.arm = null;
   window.__m13.ups = [];
+  window.__m13.arm = null;
+  window.__m13.anim = {startAt: null, endAt: null, running: false, starts: 0};
   window.__m13.hits.own = 0;
   window.__m13.hits.flying = 0;
   window.__m13.hits.other = 0;
@@ -283,9 +378,14 @@ ARRIVE = """(id) => {
     t0: Math.round(performance.now())};
 }"""
 
-# Выбор точки и её проверка. kind: moving (кнопка движущейся карточки),
-# flying (сама летящая), static (неподвижная).
-PICK = """(kind) => {
+# Выбор точки нажатия. kind = 'independent': ЛЮБАЯ видимая и реально своя
+# кнопка ДРУГОЙ машины, кроме приехавшей (arrivedId), доступная (не disabled,
+# не holding, не shaking, карточка ещё не arrived/не faded), предпочтительно
+# на неподвижной карточке. pass-through к скрытой кнопке не делается: own
+# означает, что elementFromPoint вернул именно эту кнопку.
+PICK = """(args) => {
+  const kind = args && args.kind || 'independent';
+  const exclude = args && args.exclude || null;
   const list = document.getElementById('trucksLineList');
   const cards = Array.prototype.slice.call(list.querySelectorAll('.truck-card[data-truck-id]'));
   const info = function(card) {
@@ -299,27 +399,98 @@ PICK = """(kind) => {
     const hc = el && el.closest ? el.closest('.truck-card') : null;
     const hb = el && el.closest ? el.closest('button') : null;
     const cls = String(card.className || '');
-    return {id: card.dataset.truckId, cx: cx, cy: cy,
-      own: !!(hc && hc.dataset.truckId === card.dataset.truckId && hb === b),
+    const id = card.dataset.truckId;
+    const st = state.truckStatus[id] || {};
+    return {id: id, cx: cx, cy: cy,
+      own: !!(hc && hc.dataset.truckId === id && hb === b),
       hitCard: hc ? hc.dataset.truckId : null,
-      hitCls: hc ? String(hc.className || '').slice(0, 38) : null,
-      moving: /anim-(up|down)/.test(cls), flying: /anim-front/.test(cls),
-      disabled: b.disabled === true, cls: cls.slice(0, 44)};
+      hitTag: el ? el.tagName : null,
+      hitCls: hc ? String(hc.className || '').slice(0, 40) : null,
+      moving: /anim-(up|down|loading)/.test(cls), front: /anim-front/.test(cls),
+      arrived: !!st.arriveStatus, faded: card.classList.contains('faded'),
+      absent: st.noReturn === true, disabled: b.disabled === true,
+      holding: b.classList.contains('holding'),
+      busy: card.classList.contains('shaking'),
+      btnText: String(b.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 24),
+      cls: cls.slice(0, 44)};
   };
   const all = cards.map(info).filter(Boolean);
-  let pick = null;
-  if (kind === 'moving') pick = all.filter(function(x) { return x.own && x.moving; })[0] || null;
-  else if (kind === 'flying') pick = all.filter(function(x) { return x.own && x.flying; })[0] || null;
-  else pick = all.filter(function(x) { return x.own && !x.moving && !x.flying; })[0] || null;
-  return {pick: pick, count: all.length,
-    kinds: {moving: all.filter(function(x) { return x.own && x.moving; }).length,
-      flying: all.filter(function(x) { return x.own && x.flying; }).length,
-      static: all.filter(function(x) { return x.own && !x.moving && !x.flying; }).length}};
+  const eligible = all.filter(function(x) {
+    if (!x.own || x.disabled || x.holding || x.busy) return false;
+    if (x.arrived || x.faded || x.absent || x.front) return false;
+    if (exclude && x.id === exclude) return false;
+    return true;
+  });
+  const statics = eligible.filter(function(x) { return !x.moving; });
+  const pick = (kind === 'independent') ? (statics[0] || eligible[0] || null)
+    : (eligible[0] || null);
+  return {pick: pick, count: all.length, excluded: exclude,
+    staticPick: !!(pick && !pick.moving),
+    kinds: {visible: all.filter(function(x) { return x.own; }).length,
+      eligible: eligible.length, staticEligible: statics.length}};
+}"""
+
+# Диагностика «почему нет доступной кнопки»: печатается в RED, чтобы провал
+# был измеренным фактом (что вернул elementFromPoint), а не просто «FAIL».
+DIAG = """(args) => {
+  const exclude = args && args.exclude || null;
+  const list = document.getElementById('trucksLineList');
+  const cards = Array.prototype.slice.call(list.querySelectorAll('.truck-card[data-truck-id]'));
+  const rows = [];
+  cards.slice(0, 6).forEach(function(card) {
+    const b = card.querySelector('.btn-arrive');
+    if (!b) return;
+    const r = b.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const el = document.elementFromPoint(cx, cy);
+    const hc = el && el.closest ? el.closest('.truck-card') : null;
+    rows.push({id: card.dataset.truckId, cx: Math.round(cx), cy: Math.round(cy),
+      tag: el ? el.tagName : null,
+      cls: el ? String(el.className || '').slice(0, 30) : null,
+      hitCard: hc ? hc.dataset.truckId : null,
+      disabled: b.disabled === true,
+      holding: b.classList.contains('holding'),
+      cardCls: String(card.className || '').slice(0, 40),
+      containerPointerEvents: getComputedStyle(list).pointerEvents,
+      cardPointerEvents: getComputedStyle(card).pointerEvents});
+  });
+  return {excluded: exclude, animating: !!window.__lineAnimating,
+    cards: cards.length,
+    containerPointerEvents: getComputedStyle(list).pointerEvents,
+    rows: rows};
 }"""
 
 STATE = """() => ({acts: window.__m13.acts, calls: window.__m13.calls,
   downs: window.__m13.downs, ups: window.__m13.ups || [], arm: window.__m13.arm,
+  anim: window.__m13.anim,
   animating: !!window.__lineAnimating, pending: !!window.__linePendingRender})"""
+
+# Состояние движущейся карточки (событие А) в момент нажатия: движение не
+# должно оборваться нажатием.
+DURING = """(sid) => {
+  const c = document.querySelector('.truck-card[data-truck-id="' + sid + '"]');
+  return {animating: !!window.__lineAnimating,
+    subject: sid,
+    subjectClass: c ? String(c.className) : null,
+    subjectTransform: c ? String(c.style.transform || '') : null,
+    subjectAnim: c ? String(c.style.animation || '') : null,
+    holding: document.querySelectorAll('.holding').length,
+    cards: document.querySelectorAll('#trucksLineList .truck-card[data-truck-id]').length};
+}"""
+
+# Ожидание свидетеля: возвращает arm, как только поставлен paintAt, иначе
+# отдаёт то, что есть, по истечении срока (это и есть провал по видимости).
+WAIT_WITNESS = """(maxMs) => new Promise(function(resolve) {
+  const t0 = performance.now();
+  const step = function() {
+    const a = window.__m13.arm;
+    if (a && a.paintAt) return resolve(a);
+    if (performance.now() - t0 > maxMs) return resolve(a);
+    requestAnimationFrame(step);
+  };
+  step();
+})"""
 
 SETTLE = """async (maxMs) => {
   const t0 = performance.now();
@@ -339,9 +510,33 @@ FINAL = """() => {
   const perTruck = {};
   state.logs.forEach(function(l) { perTruck[l.truckId] = (perTruck[l.truckId] || 0) + 1; });
   const trips = Object.keys(perTruck).map(function(k) { return perTruck[k]; });
+  // Ожидаемый порядок по данным линии — тот же порядок, который строит
+  // renderLine: нет «больше не приедет», потом прибывшие, потом ТТН, потом
+  // по времени последнего рейса. Сравнение с фактическим DOM ловит и потерю
+  // порядка, и лишнюю перестановку.
+  const lastTs = {};
+  state.logs.forEach(function(l) { if (lastTs[l.truckId] === undefined) lastTs[l.truckId] = l.timestamp || 0; });
+  const expected = getActiveLineIds().map(function(id) {
+    return {id: id, s: state.truckStatus[id] || {}, ts: lastTs[id] || 0};
+  });
+  expected.sort(function(a, b) {
+    const nA = a.s.noReturn === true ? 1 : 0, nB = b.s.noReturn === true ? 1 : 0;
+    if (nA !== nB) return nA - nB;
+    const aA = a.s.arriveStatus ? 1 : 0, aB = b.s.arriveStatus ? 1 : 0;
+    if (aA !== aB) return aB - aA;
+    const tA = a.s.ttnStatus === true ? 1 : 0, tB = b.s.ttnStatus === true ? 1 : 0;
+    if (tA !== tB) return tA - tB;
+    const lA = a.ts || 0, lB = b.ts || 0;
+    if (lA === 0 && lB === 0) return 0;
+    if (lA === 0) return -1;
+    if (lB === 0) return 1;
+    return lA - lB;
+  });
   return {animating: !!window.__lineAnimating, pending: !!window.__linePendingRender,
+    anim: window.__m13.anim,
     cards: cards.length,
     order: cards.map(function(c) { return c.dataset.truckId; }),
+    expected: expected.map(function(x) { return x.id; }),
     stale: cards.filter(function(c) {
       return (c.style.transform && c.style.transform !== '') || c.style.animation;
     }).map(function(c) { return c.dataset.truckId; }),
@@ -367,7 +562,24 @@ def build_id():
     return json.loads((APP / "build-manifest.json").read_text())["version"]
 
 
-def source_page(module_path=None):
+def apply_mutation(body, name):
+    if not name:
+        return body
+    if name not in MUTATIONS:
+        raise SystemExit("неизвестная мутация %r (есть: %s)"
+                         % (name, ", ".join(sorted(MUTATIONS))))
+    for old, new in MUTATIONS[name]:
+        count = body.count(old)
+        if count != 1:
+            raise SystemExit("мутация %r: якорь встречается %d раз, ожидался 1:\n%s"
+                             % (name, count, old[:120]))
+        body = body.replace(old, new)
+    print("МУТАЦИЯ:", name, "— ввод линии заблокирован на время FLIP "
+          "(проверка теста, не продукта)")
+    return body
+
+
+def source_page(module_path=None, mutation=None):
     """index-working-test.html с модулем anim-speeds из исходника или из файла.
 
     Сборка не выполняется, файлы не пишутся: подмена живёт только в ответе
@@ -381,10 +593,11 @@ def source_page(module_path=None):
     if not tag:
         raise SystemExit("в index-working-test.html не найден тег модуля anim-speeds")
     path = Path(module_path) if module_path else (SOURCE / ANIM_MODULE)
-    body = path.read_text()
+    body = apply_mutation(path.read_text(), mutation)
     if "</script" in body:
         raise SystemExit("в исходнике anim-speeds есть '</script' — inline-подмена невозможна")
-    print("РЕЖИМ: модуль", path, "(сборка", build_id() + ")")
+    print("РЕЖИМ: модуль", path, "(сборка", build_id() + ")"
+          + (", мутация " + mutation if mutation else ""))
     return html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
 
@@ -416,6 +629,9 @@ def main():
                         help="подставить модуль anim-speeds из исходника (без сборки)")
     parser.add_argument("--module", default=None,
                         help="файл модуля anim-speeds для подмены")
+    parser.add_argument("--mutation", default=None,
+                        choices=sorted(MUTATIONS),
+                        help="мутация модуля для проверки самого теста (RED)")
     parser.add_argument("--headed", action="store_true",
                         help="показать окно браузера (по умолчанию локально, не в CI)")
     parser.add_argument("--headless", action="store_true",
@@ -434,7 +650,8 @@ def main():
         raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
     print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
 
-    page_override = source_page(args.module) if (args.source or args.module) else None
+    page_override = (source_page(args.module, args.mutation)
+                     if (args.source or args.module or args.mutation) else None)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = "http://127.0.0.1:%d" % server.server_port
@@ -494,20 +711,33 @@ def main():
                           "предел 30×20 нарушен: машин %d, рейсов на машину %d"
                           % (info["trucks"], info["tripsMax"]))
 
-                def press_target(tag, kind, watch_id=None, attempts=14, touch=False):
-                    """Выбрать точку и нажать без паузы; проверить цель в pointerdown.
+                def press_independent(tag, exclude, touch=False, attempts=12):
+                    """Нажать свою видимую кнопку ДРУГОЙ машины во время движения.
 
-                    Возвращает запись с фактической целью, действиями и раздельными
-                    задержками: pointerdown → обработчик, действие → результат.
+                    Свидетель видимости взводится до нажатия. Возвращает запись
+                    с фактической целью, действиями и раздельными задержками.
+
+                    Замер «движение ещё идёт» (`during`) снимается внутри
+                    удержания, через 140 мс после pointerdown и ДО pointerup:
+                    именно в этот момент палец на кнопке, а движение не должно
+                    быть оборвано. Это не замер задержки отправки: отправка
+                    происходит по таймеру удержания (0.5 с) и измеряется
+                    отдельно как `down_to_handler`.
                     """
+                    picked_info = None
                     for n in range(attempts):
-                        picked = page.evaluate(PICK, kind)
+                        picked = page.evaluate(PICK, {"kind": "independent",
+                                                      "exclude": exclude})
+                        picked_info = picked
                         p = picked["pick"]
                         if not p:
-                            page.wait_for_timeout(60)
+                            page.wait_for_timeout(70)
                             continue
-                        page.evaluate("(id) => window.__m13.watch(id)",
-                                      watch_id or p["id"])
+                        armed = page.evaluate("(id) => window.__m13.armWitness(id)", p["id"])
+                        if not armed.get("ok"):
+                            results["%s свидетель" % tag] = armed
+                            page.wait_for_timeout(70)
+                            continue
                         if touch:
                             cdp.send("Input.dispatchTouchEvent",
                                      {"type": "touchStart", "touchPoints": [
@@ -515,31 +745,55 @@ def main():
                         else:
                             page.mouse.move(p["cx"], p["cy"])
                             page.mouse.down()
-                        page.wait_for_timeout(PRESS_MS)
+                        page.wait_for_timeout(140)
+                        during = page.evaluate(DURING, exclude)
+                        during["at"] = "hold+140ms (до pointerup)"
+                        page.wait_for_timeout(PRESS_MS - 140)
                         if touch:
                             cdp.send("Input.dispatchTouchEvent",
                                      {"type": "touchEnd", "touchPoints": []})
                         else:
                             page.mouse.up()
-                        page.wait_for_timeout(280)
+                        wit = page.evaluate(WAIT_WITNESS, 12000)
                         st = page.evaluate(STATE)
                         down = st["downs"][-1] if st["downs"] else None
-                        matched = bool(down) and down["card"] == p["id"]
+                        matched = bool(down) and down.get("card") == p["id"] \
+                            and down.get("underCard") == p["id"] \
+                            and down.get("underTag") == "BUTTON"
                         act = st["acts"][0] if st["acts"] else None
-                        rec = {"kind": kind, "try": n, "picked": p, "down": down,
-                               "match": matched, "acts": st["acts"],
-                               "calls": st["calls"], "animating": st["animating"],
+                        call = st["calls"][0] if st["calls"] else None
+                        rec = {"kind": "independent", "try": n, "picked": p,
+                               "pickInfo": {k: picked[k] for k in ("count", "kinds",
+                                                                   "staticPick")},
+                               "armed": armed, "down": down, "match": matched,
+                               "during": during, "acts": st["acts"],
+                               "calls": st["calls"],
+                               "animating": st["animating"],
                                "pending": st["pending"],
+                               "arm": wit,
                                "down_to_handler": (round(act["at"] - down["at"], 1)
                                                    if (matched and act and down) else None),
-                               "act_to_visible": (round(st["arm"]["at"] - act["at"], 1)
-                                                  if (act and st["arm"] and st["arm"]["at"])
-                                                  else None)}
-                        results["%s %s" % (tag, kind)] = rec
+                               "handler_to_state": (round(call["at"] - act["at"], 1)
+                                                    if (call and act) else None),
+                               "state_to_dom": (round(wit["domAt"] - call["at"], 1)
+                                                if (call and wit and wit.get("domAt")) else None),
+                               "dom_to_paint": (round(wit["paintAt"] - wit["domAt"], 1)
+                                                if (wit and wit.get("paintAt")
+                                                    and wit.get("domAt")) else None),
+                               "state_to_visible": (round(wit["paintAt"] - call["at"], 1)
+                                                    if (call and wit and wit.get("paintAt"))
+                                                    else None)}
+                        results["%s независимая" % tag] = rec
                         if matched:
                             return rec
-                        page.wait_for_timeout(150)
-                    results["%s %s" % (tag, kind)] = {"kind": kind, "match": False}
+                        # Цель не совпала — это провал, а не «попытка мимо»:
+                        # повтор мог бы дать второе действие.
+                        return rec
+                    diag = page.evaluate(DIAG, {"exclude": exclude})
+                    results["%s независимая" % tag] = {"match": False,
+                                                       "pickInfo": picked_info,
+                                                       "diag": diag}
+                    results["%s недоступность" % tag] = diag
                     return None
 
                 def check_after(tag, fin, extra_ids):
@@ -548,7 +802,8 @@ def main():
                           % (fin["animating"], fin["pending"]))
                     check(tag, fin["cards"] == TRUCKS,
                           "после движения %d карточек вместо %d" % (fin["cards"], TRUCKS))
-                    missing = [i for i in extra_ids if i not in fin["order"]]
+                    missing = [i for i in extra_ids
+                               if i and i != "?" and i not in fin["order"]]
                     check(tag, not missing, "в списке нет карточек %r" % missing)
                     check(tag, not fin["stale"],
                           "остались сдвиги: %r" % fin["stale"][:5])
@@ -561,6 +816,11 @@ def main():
                     check(tag, fin["trucks"] <= TRUCKS and fin["tripsMax"] <= TRIPS,
                           "предел 30×20 после движения: машин %d, рейсов %d"
                           % (fin["trucks"], fin["tripsMax"]))
+                    check(tag, fin["order"] == fin["expected"],
+                          "порядок карточек разошёлся с данными линии: %r вместо %r"
+                          % (fin["order"][:6], fin["expected"][:6]))
+                    check(tag, fin["anim"]["starts"] == 1,
+                          "FLIP запускался %d раз вместо одного" % fin["anim"]["starts"])
 
                 def check_hits(tag, fin):
                     hits = fin["hits"]
@@ -572,29 +832,91 @@ def main():
                     check(tag, hits["gap"] == 0,
                           "центр кнопки %d кадров попадал в пустоту" % hits["gap"])
 
-                def one_action(tag, rec, expect_id):
-                    check(tag, rec is not None, "не удалось попасть в свою кнопку")
+                def check_press(tag, rec, expect_id, subject, touch=False):
+                    """Проверки нажатия. Не зависят от конца движения.
+
+                    Всё, что требует момента конца движения (`fin`), вынесено в
+                    `check_timing` и вызывается ровно один раз после settle.
+                    """
+                    check(tag, rec is not None,
+                          "не нашлось видимой своей доступной кнопки ДРУГОЙ машины")
                     if not rec:
                         return
-                    check(tag, rec["match"],
-                          "pointerdown попал в %r вместо %r"
-                          % (rec["down"] and rec["down"].get("card"), rec["picked"]["id"]))
-                    ids = [a["id"] for a in rec["acts"]]
-                    check(tag, len(rec["acts"]) == 1 and ids == [expect_id],
-                          "действия %r вместо одного для %s" % (rec["acts"], expect_id))
-                    check(tag, all(a["type"] == "arrive" for a in rec["acts"]),
-                          "тип действия не arrive: %r" % rec["acts"])
-                    calls = [c["id"] for c in rec["calls"]]
-                    check(tag, calls and set(calls) == {expect_id},
-                          "в очередь ушло %r вместо одной записи %s" % (rec["calls"], expect_id))
-                    check(tag, rec["animating"],
+                    p = rec.get("picked") or {}
+                    check(tag, rec.get("match"),
+                          "pointerdown попал в %r вместо %r (видимая цель)"
+                          % (rec.get("down") and rec["down"].get("card"), p.get("id")))
+                    check(tag, p.get("id") != subject,
+                          "нажата та же машина %r, что и в движении" % (p.get("id"),))
+                    check(tag, p.get("disabled") is False and p.get("holding") is False
+                          and p.get("busy") is False,
+                          "кнопка была недоступна/занята: disabled=%r holding=%r busy=%r"
+                          % (p.get("disabled"), p.get("holding"), p.get("busy")))
+                    down = rec.get("down") or {}
+                    check(tag, down.get("btnDisabled") is False
+                          and down.get("btnHolding") is False,
+                          "в момент pointerdown кнопка была disabled=%r holding=%r"
+                          % (down.get("btnDisabled"), down.get("btnHolding")))
+                    acts = rec.get("acts") or []
+                    check(tag, len(acts) == 1 and acts[0]["id"] == expect_id
+                          and acts[0]["type"] == "arrive",
+                          "действия %r вместо одного arrive для %s" % (acts, expect_id))
+                    calls = rec.get("calls") or []
+                    check(tag, len(calls) == 1 and calls[0]["id"] == expect_id,
+                          "в очередь ушло %r вместо одной записи %s" % (calls, expect_id))
+                    check(tag, rec.get("down_to_handler") is not None
+                          and HOLD_MS - 60 <= rec["down_to_handler"] <= HOLD_MS + 220,
+                          "удержание %r мс вместо ~%d" % (rec.get("down_to_handler"), HOLD_MS))
+                    during = rec.get("during") or {}
+                    check(tag, during.get("animating") is True,
                           "нажатие оборвало движение (флаг снят)")
-                    check(tag, rec["down_to_handler"] is not None
-                          and rec["down_to_handler"] <= HOLD_MS + 400,
-                          "обработчик действия через %r мс после pointerdown"
-                          % (rec["down_to_handler"],))
+                    scls = str(during.get("subjectClass") or "")
+                    alive = bool(re.search(r"anim-(up|down|front|loading)", scls)) \
+                        or bool(during.get("subjectTransform")) \
+                        or bool(during.get("subjectAnim"))
+                    check(tag, alive, "движущаяся карточка %s потеряла движение: %r"
+                          % (subject, during.get("subjectClass")))
+                    arm = rec.get("arm") or {}
+                    check(tag, arm.get("armedOnNewState") is True,
+                          "свидетель взведён на уже видимом состоянии — ошибка методики")
+                    check(tag, arm.get("how") == "mutation" and arm.get("domAt"),
+                          "результат не стал видимым по DOM (метка %r)" % (arm.get("how"),))
+                    check(tag, arm.get("visibleStill") is True,
+                          "после двух кадров результат снова не виден")
+                    check(tag, rec.get("state_to_visible") is not None
+                          and rec["state_to_visible"] <= VISIBLE_BUDGET_MS,
+                          "запись→видно %r мс, дольше бюджета %d мс (планировщик)"
+                          % (rec.get("state_to_visible"), VISIBLE_BUDGET_MS))
+                    if touch:
+                        check(tag, down.get("type") == "touch",
+                              "нажатие пришло как %r, а не касание" % (down.get("type"),))
 
-                # ===== S1: короткое перемещение + нажатие движущейся карточки =====
+                def check_timing(tag, rec, subject, fin):
+                    """Проверки против фактического конца движения.
+
+                    Вызывается ТОЛЬКО после settle, когда `fin` уже снят:
+                    иначе `endAt` пуст и проверка «виден до конца движения»
+                    падает на корректном интерфейсе.
+                    """
+                    if not rec:
+                        return
+                    arm = rec.get("arm") or {}
+                    down = rec.get("down") or {}
+                    end_at = (fin.get("anim") or {}).get("endAt")
+                    down_at = down.get("at")
+                    margin = (round(end_at - arm.get("paintAt"), 1)
+                              if (end_at and arm.get("paintAt")) else None)
+                    rec["visible_margin"] = margin
+                    check(tag, margin is not None and margin >= VISIBLE_MARGIN_MS,
+                          "результат стал виден за %r мс до конца движения (нужно ≥%d)"
+                          % (margin, VISIBLE_MARGIN_MS))
+                    check(tag, end_at and down_at
+                          and end_at - down_at >= MIN_ANIM_AFTER_PRESS_MS,
+                          "движение закончилось через %r мс после нажатия (нужно ≥%d)"
+                          % ((round(end_at - down_at, 1) if (end_at and down_at) else None),
+                             MIN_ANIM_AFTER_PRESS_MS))
+
+                # ===== S1: короткое перемещение + независимая кнопка =====
                 info = scenario()
                 results["S1 база"] = info
                 check_limits("S1", info)
@@ -604,18 +926,20 @@ def main():
                       "короткое движение не началось: %r/%r"
                       % (start["animating"], start["animFront"]))
                 page.wait_for_timeout(120)
-                rec = press_target("S1", "moving")
-                one_action("S1", rec, rec["picked"]["id"] if rec else "?")
+                rec = press_independent("S1", "t2")
+                expect = rec["picked"]["id"] if rec and rec.get("picked") else "?"
+                check_press("S1", rec, expect, "t2")
                 page.evaluate(SETTLE, 20000)
                 page.wait_for_timeout(200)
                 fin = page.evaluate(FINAL)
                 results["S1 итог"] = fin
-                check_after("S1", fin, ["t1", "t2"])
+                check_after("S1", fin, ["t1", "t2", expect])
                 check_hits("S1", fin)
                 check("S1", "t2" in fin["arrived"],
                       "приезд второй машины не записан: %r" % (fin["arrived"][:4],))
+                check_timing("S1", rec, "t2", fin)
 
-                # ===== S2: длинное перемещение + нажатие движущейся карточки =====
+                # ===== S2: длинное перемещение + независимая кнопка =====
                 info = scenario()
                 results["S2 база"] = info
                 check_limits("S2", info)
@@ -625,34 +949,35 @@ def main():
                       "длинное движение не началось: %r/%r"
                       % (start["animating"], start["animFront"]))
                 page.wait_for_timeout(120)
-                rec = press_target("S2", "moving")
-                one_action("S2", rec, rec["picked"]["id"] if rec else "?")
+                rec = press_independent("S2", "t15")
+                expect = rec["picked"]["id"] if rec and rec.get("picked") else "?"
+                check_press("S2", rec, expect, "t15")
                 page.evaluate(SETTLE, 30000)
                 page.wait_for_timeout(200)
                 fin = page.evaluate(FINAL)
                 results["S2 итог"] = fin
-                check_after("S2", fin, ["t15"])
+                check_after("S2", fin, ["t15", expect])
                 check_hits("S2", fin)
                 check("S2", "t15" in fin["arrived"],
                       "приезд машины t15 не записан: %r" % (fin["arrived"][:4],))
+                check_timing("S2", rec, "t15", fin)
 
-                # ===== S3: касание по движущейся карточке (длинное) =====
+                # ===== S3: касание по независимой карточке (длинное) =====
                 info = scenario()
                 results["S3 база"] = info
                 check_limits("S3", info)
                 start = page.evaluate(ARRIVE, "t15")
                 check("S3", start["animating"], "длинное движение не началось")
                 page.wait_for_timeout(120)
-                rec = press_target("S3", "moving", touch=True)
-                one_action("S3", rec, rec["picked"]["id"] if rec else "?")
-                if rec and rec["down"]:
-                    check("S3", rec["down"]["type"] == "touch",
-                          "нажатие пришло как %r, а не касание" % rec["down"]["type"])
+                rec = press_independent("S3", "t15", touch=True)
+                expect = rec["picked"]["id"] if rec and rec.get("picked") else "?"
+                check_press("S3", rec, expect, "t15", touch=True)
                 page.evaluate(SETTLE, 30000)
                 page.wait_for_timeout(200)
                 fin = page.evaluate(FINAL)
                 results["S3 итог"] = fin
-                check_after("S3", fin, ["t15"])
+                check_after("S3", fin, ["t15", expect])
+                check_timing("S3", rec, "t15", fin)
 
                 # ===== S4: правка без смены порядка движение не запускает =====
                 scenario()
@@ -663,6 +988,7 @@ def main():
                   const cards = Array.prototype.slice.call(
                     document.querySelectorAll('#trucksLineList .truck-card[data-truck-id]'));
                   return {animating: !!window.__lineAnimating,
+                    starts: window.__m13.anim.starts,
                     moved: cards.filter(function(c) {
                       return getComputedStyle(c).transform !== 'none'; }).length,
                     order: cards.map(function(c) { return c.dataset.truckId; }).slice(0, 3)};
@@ -671,6 +997,8 @@ def main():
                 check("S4", not idle["animating"] and idle["moved"] == 0,
                       "правка без смены порядка запустила движение: %r/%r"
                       % (idle["animating"], idle["moved"]))
+                check("S4", idle["starts"] == 0,
+                      "FLIP запускался %d раз при правке без смены порядка" % idle["starts"])
                 check("S4", idle["order"][:1] == ["t1"],
                       "правка без смены порядка переставила карточки: %r" % (idle["order"],))
 
@@ -693,20 +1021,45 @@ def main():
     for key in ("S1 старт", "S2 старт"):
         if key in results:
             print("  ", key, "=", results[key])
-    for key in sorted(results):
-        if key.startswith(("S1 ", "S2 ", "S3 ")) and key.split(" ")[-1] in ("moving",):
-            print("  ", key, "=", json.dumps(results[key], ensure_ascii=False))
-    if "S4" in results:
-        print("   S4 =", results["S4"])
+    for key in ("S1 независимая", "S2 независимая", "S3 независимая"):
+        if key not in results:
+            continue
+        v = results[key]
+        if not v or not v.get("picked"):
+            print("  ", key, "=", v)
+            continue
+        print("  ", key, "=", json.dumps({
+            "id": v["picked"]["id"], "static": v["pickInfo"].get("staticPick"),
+            "kinds": v["pickInfo"].get("kinds"),
+            "target": {"card": (v.get("down") or {}).get("card"),
+                       "underCard": (v.get("down") or {}).get("underCard"),
+                       "tag": (v.get("down") or {}).get("underTag"),
+                       "type": (v.get("down") or {}).get("type")},
+            "disabled": v["picked"]["disabled"], "holding": v["picked"]["holding"],
+            "acts": v.get("acts"), "calls": v.get("calls"),
+            "down_to_handler": v.get("down_to_handler"),
+            "handler_to_state": v.get("handler_to_state"),
+            "state_to_dom": v.get("state_to_dom"),
+            "dom_to_paint": v.get("dom_to_paint"),
+            "state_to_visible": v.get("state_to_visible"),
+            "visible_margin": v.get("visible_margin"),
+            "animating_at_press": (v.get("during") or {}).get("animating"),
+            "subject_class": (v.get("during") or {}).get("subjectClass"),
+            "arm": {k: (v.get("arm") or {}).get(k) for k in
+                    ("how", "mutations", "checks", "armedOnNewState", "visibleStill")}
+        }, ensure_ascii=False))
     for key in ("S1 итог", "S2 итог", "S3 итог"):
         if key not in results:
             continue
         v = results[key]
-        print("  ", key, "=", {"cards": v["cards"], "order0": v["order"][:3],
+        print("  ", key, "=", {"cards": v["cards"], "order0": v["order"][:4],
+                                "expected0": v["expected"][:4],
                                 "stale": v["stale"][:3], "animClasses": v["animClasses"][:3],
                                 "tripsMax": v["tripsMax"], "holding": v["holding"],
-                                "hits": v["hits"], "animating": v["animating"],
-                                "pending": v["pending"]})
+                                "hits": v["hits"], "anim": v["anim"],
+                                "animating": v["animating"], "pending": v["pending"]})
+    if "S4" in results:
+        print("   S4 =", results["S4"])
     print("   внешних запросов при загрузке:", len(results["external_boot"]))
     return 0 if not failures else 1
 
