@@ -166,6 +166,32 @@ APPLY_SESSION = """(status) => {
   });
 }"""
 
+# Смена статуса ровно в фазе гонки открытия (Important 1): первый кадр окна
+# уже прошёл (pcm-open есть), готовности карточки ещё нет (pcm-ready нет).
+# Проверку фазы и саму смену делаем в одном такте, чтобы не полагаться на
+# задержки: если смена пришла уже после готовности, это не гонка — провал.
+def switch_before_ready(page, status, checker, name):
+    try:
+        page.wait_for_selector(".pcm-overlay.pcm-open", timeout=2000)
+    except Exception:
+        checker.fail(f"{name} — окно не показало первый кадр (.pcm-open) за 2 с")
+        return
+    phase = page.evaluate("""(s) => {
+      const before = !!document.querySelector('.pcm-overlay.pcm-ready');
+      window.applyNasSession({
+        identityReady: true,
+        profile: {uid: 'uid-qa-fiction', status: s, role: 'admin', deleted: false, nickname: 'QA Fiction'},
+        permissions: s === 'active'
+          ? {tabs: ['line'], actions: ['view_header']}
+          : {tabs: [], actions: []},
+        authority: {provider: 'ubuntu', generation: 1},
+      });
+      const after = !!document.querySelector('.pcm-overlay.pcm-ready');
+      return {before: before, after: after};
+    }""", status)
+    if phase["before"] or phase["after"]:
+        checker.fail(f"{name} — смена статуса пришла не до готовности окна: {phase!r}")
+
 # Состояние экрана и фокуса после смены статуса.
 STATUS_STATE = """() => {
   const ov = document.querySelector('.pcm-overlay');
@@ -961,6 +987,97 @@ def run(page, checker):
     st = page.evaluate(STATUS_STATE)
     if not st["activeIsControl"] or not st["activeVisible"]:
         checker.fail(f"Z6 — Tab не дошёл до видимого управления: {st!r}")
+    checker.open_after()
+
+    # === Гонка открытия: смена статуса в первые ~0,4 с (Important 1) ========
+    # Окно уже показало первый кадр (pcm-open), но карточка ещё въезжает
+    # (pcm-ready нет). Смена статуса приходит именно в это окно. На исходном
+    # коде перепроверка уходила по !ready, markReady видел окно уже скрытым,
+    # wasVisible оставался false — невидимый вопрос держал Tab и оставался
+    # PENDING. После правки видимое в первом кадре окно завершается отменой.
+    checker.close_overlays()
+    # Z7 = A1 в гонке: вопрос в рабочем интерфейсе, статус → «ограничен».
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос о выходе').then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+    }""")
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    switch_before_ready(page, "disabled", checker, "Z7. A1 в гонке")
+    page.wait_for_timeout(700)  # готовность (0,42 с) + уборка (0,28 с)
+    checker.expect("Z7. A1 в гонке: вопрос завершён отменой", checker.settled(), False)
+    checker.expect("Z7. A1 в гонке: окон в DOM после смены",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Z7. A1 в гонке: Enter не исполняет выход", DOCS["n"], 1)
+    checker.expect("Z7. A1 в гонке: ответ остался отменой",
+                   page.evaluate("() => window.__res"), False)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z7. A1 в гонке — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z7. A1 в гонке — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    checker.close_overlays()
+    # Z7B = B в гонке: вопрос открыт на экране ограничения (окно внутри него,
+    # как его открывает handleLogout), доступ возвращается до готовности окна.
+    page.evaluate(APPLY_SESSION, "disabled")
+    page.wait_for_timeout(150)
+    page.evaluate("() => { void window.handleLogout(); }")
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    parent = page.evaluate(
+        "() => document.querySelector('.pcm-overlay')?.parentElement?.id || ''")
+    if parent != "disabledScreen":
+        checker.fail(f"Z7B — окно не внутри экрана ограничения: {parent!r}")
+    switch_before_ready(page, "active", checker, "Z7B. B в гонке")
+    page.wait_for_timeout(700)
+    checker.expect("Z7B. B в гонке: вопрос завершён отменой при возврате доступа",
+                   page.evaluate("() => document.querySelectorAll('.pcm-overlay').length"), 0)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Z7B. B в гонке: Enter не исполняет выход", DOCS["n"], 1)
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(200)
+    st = page.evaluate(STATUS_STATE)
+    if st["activeInCard"]:
+        checker.fail(f"Z7B — Tab всё ещё в скрытом окне: {st!r}")
+    if not st["activeIsControl"] or not st["activeVisible"]:
+        checker.fail(f"Z7B — после Tab фокус не на видимом управлении: {st!r}")
+    checker.open_after()
+
+    # Z7C: смена приходит одновременно с открытием, до первого кадра. Окно ещё
+    # ни разу не было на виду (pcm-open не наступил), поэтому оно ведёт себя как
+    # посторонний вопрос над ограничением (Y): остаётся скрытым, клавиша его не
+    # подтверждает и не уводит со страницы, Escape отменяет. Это страховка от
+    # разрушающего действия, а не отдельное закрытие по отмене.
+    checker.close_overlays()
+    page.evaluate(APPLY_SESSION, "active")
+    page.wait_for_timeout(150)
+    page.evaluate("""() => {
+      window.__res = 'PENDING'; window.__settled = false; window.__resolves = 0;
+      window.appConfirm('Вопрос о выходе').then(v => { window.__res = v; window.__settled = true; window.__resolves++; });
+      window.applyNasSession({identityReady:true,
+        profile:{uid:'uid-qa-fiction',status:'disabled',role:'admin',deleted:false,nickname:'QA Fiction'},
+        permissions:{tabs:[],actions:[]},authority:{provider:'ubuntu',generation:1}});
+    }""")
+    page.wait_for_selector(".pcm-overlay", timeout=5000)
+    page.wait_for_timeout(700)
+    checker.expect("Z7C. до первого кадра: Enter не подтверждает невидимый вопрос",
+                   page.evaluate("() => window.__res"), "PENDING")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    checker.expect("Z7C. до первого кадра: Enter не уводит со страницы", DOCS["n"], 1)
+    checker.expect("Z7C. до первого кадра: ответ остался PENDING",
+                   page.evaluate("() => window.__res"), "PENDING")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(500)
+    checker.expect("Z7C. до первого кадра: Escape отменяет",
+                   page.evaluate("() => window.__res"), False)
     checker.open_after()
 
     checker.close_overlays()

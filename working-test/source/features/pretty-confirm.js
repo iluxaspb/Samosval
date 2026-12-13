@@ -197,6 +197,18 @@
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
         return !hit || !(hit === card || card.contains(hit) || hit.contains(card));
       }
+      // Запомнить, что вопрос реально показан. Снимаем это на первом кадре
+      // после pcm-open, ещё до готовности карточки. Иначе смена статуса в
+      // первые ~0,4 с (между появлением окна и markReady) уходила из
+      // перепроверки по !ready, markReady видел окно уже скрытым, wasVisible
+      // оставался false — и невидимый вопрос продолжал держать Tab. Теперь
+      // видимое в первом кадре и накрытое до markReady окно завершается
+      // отменой; окно, скрытое уже в первом кадре (посторонний вопрос над
+      // экраном ограничения, Y), остаётся как раньше.
+      function captureVisible() {
+        if (closed || wasVisible) return;
+        if (!overlayHidden()) wasVisible = true;
+      }
       // Проверка видимости окна по сигналу смены экрана: скрытое окно
       // завершается отменой, видимое остаётся. Вызывается из applyNasSession
       // после переключения экранов и при готовности карточки.
@@ -283,6 +295,10 @@
       // на кнопки фона.
       requestAnimationFrame(() => {
         overlay.classList.add('pcm-open');
+        // Первый кадр окна уже на экране: запоминаем, что вопрос реально
+        // показан, пока смена статуса ещё не пришла. Это и ловит гонку
+        // открытия (смену в первые ~0,4 с до markReady).
+        captureVisible();
         focusDefault();
         const ms = cssOpenMs();
         if (ms > 0) setTimeout(markReady, ms + 40);
