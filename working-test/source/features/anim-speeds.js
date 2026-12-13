@@ -325,6 +325,229 @@
   };
 
   // ===== renderLine =====
+  // Аудит 106, п.10: постоянный индекс карточек по идентификатору машины.
+  //
+  // Раньше каждая отрисовка делала `c.innerHTML = trucks.map(...)` и заменяла
+  // ВСЕ карточки: правка одной машины пересоздавала тридцать узлов, сносила
+  // декорации (шестерёнка направления, монетка, офлайн-метка, метка удержания
+  // сброса таймера) и теряла кнопку в фокусе. Теперь узел карточки живёт между
+  // отрисовками: список сверяется по data-truck-id, изменившаяся карточка
+  // правится на месте, новая вставляется, исчезнувшая удаляется, а
+  // перестановка делается insertBefore без пересоздания узлов.
+  //
+  // Контейнер без узловых операций (заглушка в юнит-тестах, чужой DOM) —
+  // безопасный откат на прежнюю полную пересборку через innerHTML.
+  const lineCardIndex = new Map();     // truckId → { node, html }
+  const LINE_CARD_SELECTOR = '.truck-card[data-truck-id]';
+
+  // Контейнер без узловых операций (заглушка в юнит-тестах, чужой DOM):
+  // тогда работает прежняя полная пересборка через innerHTML.
+  function lineListSupportsPatch(c) {
+    return !!(c && typeof c.insertBefore === 'function' && typeof c.removeChild === 'function'
+      && typeof c.replaceChild === 'function' && typeof document.createElement === 'function'
+      && typeof c.firstChild !== 'undefined');
+  }
+
+  function makeCardNode(html) {
+    const holder = document.createElement('div');
+    holder.innerHTML = html;
+    return holder.firstElementChild;
+  }
+
+  // В карточке есть «живые» значения: сколько машина грузится, сколько стоит,
+  // сколько осталось ходки, и их метки времени. Текст меняется каждую секунду
+  // сам по себе, метка — при каждом новом рейсе, но узел карточки от этого
+  // меняться не должен. Поэтому в шаблоне на месте этих значений стоят метки:
+  // по шаблону с метками карточки сравниваются, а значения подставляются при
+  // создании узла и обновляются на месте. Иначе карточка с таймером или с новым
+  // рейсом пересоздавалась бы, то есть возвращался бы тот же дефект, тише.
+  const LIVE_LOAD = '\u0001load\u0001';
+  const LIVE_COOLDOWN = '\u0001cooldown\u0001';
+  const LIVE_IDLE = '\u0001idle\u0001';
+  const LIVE_TS = '\u0001ts\u0001';
+  const LIVE_LOAD_TS = '\u0001loadts\u0001';
+  const LIVE_SINCE = '\u0001since\u0001';
+
+  function fillLiveText(tpl, live) {
+    return tpl
+      .split(LIVE_LOAD).join(live.loadText || '')
+      .split(LIVE_COOLDOWN).join(live.cooldownText || '')
+      .split(LIVE_IDLE).join(live.idleText || '')
+      .split(LIVE_TS).join(live.loadTs || '')
+      .split(LIVE_LOAD_TS).join(live.loadTs || '')
+      .split(LIVE_SINCE).join(live.since || '');
+  }
+
+  function applyLiveText(node, live) {
+    if (!node || !live) return;
+    const slots = [
+      ['.load-age-card', 'textContent', live.loadText, 'data-timestamp', live.loadTs],
+      ['.cooldown-timer', 'textContent', live.cooldownText, 'data-load-ts', live.loadTs],
+      ['.idle-timer', 'textContent', live.idleText, 'data-since', live.since]
+    ];
+    slots.forEach(slot => {
+      const el = node.querySelector(slot[0]);
+      if (!el) return;
+      const text = slot[2];
+      if (text != null && el.textContent !== text) el.textContent = text;
+      const attr = slot[4];
+      if (attr != null && el.getAttribute(slot[3]) !== attr) el.setAttribute(slot[3], attr);
+    });
+  }
+
+  // Разметка карточки и её поля считаются в одном месте: по этим же полям
+  // карточка правится на месте, поэтому создание и правка не расходятся.
+  function buildCard(t, ctx) {
+    const st = state.truckStatus[t.id] || {};
+    const tLogs = ctx.logsByTruck[t.id] || [];
+    const sum = tLogs.reduce((s, l) => s + l.volume, 0);
+    const isA = !!st.arriveStatus;
+    const lastL = st.lastLoadTimestamp || 0;
+    const inC = lastL > 0 && (ctx.now - lastL) < ctx.cyc;
+    const ttn = st.ttnStatus;
+    const absent = st.noReturn === true;
+    // ТТН забрана, а машина ещё на линии: карточка так же гаснет, но вместо
+    // «Больше не приедет» печатается своя надпись.
+    const ttnMark = ttn === true && !isA;
+    const faded = ttnMark || absent;
+    const lTs = Math.max(Number(lastL)||0,...tLogs.map(log=>Number(log.timestamp)||0));
+    const isGAI = !!t.isGAI;
+    const tripsCount = tLogs.length;
+
+    const canEditArrive = ctx.canEditArrive;
+    const canEditLoad = ctx.canEditLoad;
+    const canEditTtn = ctx.canEditTtn;
+    const canEditNoReturn = ctx.canEditNoReturn;
+
+    let arrBtn;
+    let cooldownText = null;
+    let idleText = null;
+    // «Больше не приедет» снимается только кнопкой «Приехал»: кулдаун ходки не
+    // должен запирать машину в этом статусе.
+    if (inC && !absent) {
+      cooldownText = formatIdleDuration(ctx.cyc - (ctx.now - lastL));
+      arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" style="font-size:14px;" data-load-ts="${LIVE_LOAD_TS}">${LIVE_COOLDOWN}</span></span></button>`;
+    } else if (isA) {
+      idleText = formatIdleDuration(ctx.now - (st.arriveTimestamp || ctx.now));
+      arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${LIVE_SINCE}">${LIVE_IDLE}</span></span></button>`;
+    } else {
+      arrBtn = `<button class="btn btn-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}>🚛 Приехал</button>`;
+    }
+
+    // Значки векторные (core/35-line-icons.js): в узкой квадратной кнопке
+    // эмодзи рендерятся по-разному на разных телефонах. Смысл держит
+    // aria-label, собранная ТТН — зелёная кнопка (active-ttn).
+    const ttnTxt = svgTtnIcon(ttn === true);
+    const ttnAria = ttn ? 'ТТН забрана' : 'Забрать ТТН';
+    const loadBtnTxt = '⚡ Погрузка';
+
+    let tripInner = '';
+    if (ctx.showStats) {
+      if (isGAI) tripInner = `<b>${formatReis(tripsCount)}</b>`;
+      else tripInner = `<b>${formatReis(tripsCount)}</b> · <b>${sum} м³</b>`;
+    }
+    const loadText = formatLoadAge(lTs);
+    const arriveTime = escapeHtml(st.arriveStatus || '');
+    const arriveBy = escapeHtml(st.arriveBy || '');
+    const arriveInner = `Прибыл <b>${arriveTime}</b>`;
+
+    const infoHtml = (tripInner ? `<div class="info-row info-trip">${tripInner}</div>` : '')
+      + `<div class="info-row info-load"><span class="card-status-label">Загрузился</span><b class="load-age-card" data-timestamp="${LIVE_TS}">${LIVE_LOAD}</b></div>`
+      + (isA ? `<div class="info-row info-arrive"><span class="card-arrival-time">${arriveInner}</span>${arriveBy?`<span class="card-arrival-author" title="${arriveBy}">${arriveBy}</span>`:''}</div>` : '');
+
+    const quickTag = `<button class="btn btn-quick" ${!canEditLoad || !isA ? 'disabled' : ''} ${canEditLoad && isA ? `onpointerdown="startQuickLoadHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${loadBtnTxt}</button>`;
+
+    const html = `<div class="truck-card ${isA ? 'arrived' : ''} ${faded ? 'faded' : ''}" data-truck-id="${t.id}">
+        <div class="truck-top">
+          <div class="truck-identity">
+            <div class="truck-brand">${escapeHtml(t.brand)}</div>
+            ${absent ? '<span class="absent-mark">Больше не приедет</span>'
+              : (ttnMark ? '<span class="absent-mark ttn-mark">ТТН забрал</span>' : '')}
+            <div class="truck-plate-wrap">${renderRussianPlate(t.number)}</div>
+            ${truckPhoneIcon(t)}
+          </div>
+          <div class="truck-info">${infoHtml}</div>
+        </div>
+        <div class="action-row">
+          ${arrBtn}
+          ${quickTag}
+          <button class="btn btn-ttn ${ttn ? 'active-ttn' : ''}" aria-label="${ttnAria}" ${!canEditTtn || absent ? 'disabled' : ''} ${canEditTtn && !absent ? `onpointerdown="startTtnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${ttnTxt}</button>
+          <button class="btn btn-no-return ${absent ? 'active-no-return' : ''}" aria-label="Самосвал больше не приедет" ${!canEditNoReturn || absent || ttn ? 'disabled' : ''} ${canEditNoReturn && !absent && !ttn ? `onpointerdown="startNoReturnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${svgNoReturnIcon(absent === true)}</button>
+        </div>
+      </div>`;
+
+    return {
+      tpl: html,
+      live: {
+        loadText, cooldownText, idleText,
+        loadTs: String(lTs),
+        since: String(st.arriveTimestamp || ctx.now)
+      }
+    };
+  }
+
+  // Сверка списка с индексом. Живой узел карточки не пересоздаётся: если
+  // разметка машины не изменилась, узел остаётся тем же (декорации, фокус,
+  // позиция). Изменилась — меняется только этот один узел. Машина ушла —
+  // удаляется её узел, пришла — вставляется новый, порядок держит insertBefore.
+  function syncLineCards(c, trucks, partsById) {
+    const wanted = new Set(trucks.map(t => t.id));
+    // 1. Индекс не держит узлы, которых уже нет в списке (сбой посреди
+    //    отрисовки, чужой innerHTML, замена контейнера).
+    lineCardIndex.forEach((rec, id) => {
+      if (!rec || !rec.node || rec.node.parentElement !== c) lineCardIndex.delete(id);
+    });
+    // 2. Узлы, стоящие в списке, но потерянные в индексе, снова берём в
+    //    индекс; настоящий дубль того же id убираем.
+    Array.prototype.slice.call(c.children || []).forEach(node => {
+      if (!node.classList || !node.classList.contains('truck-card')) return;
+      const id = node.dataset && node.dataset.truckId;
+      if (!id) return;
+      const rec = lineCardIndex.get(id);
+      if (!rec) { lineCardIndex.set(id, { node, tpl: null }); return; }
+      if (rec.node !== node && node.parentNode === c) c.removeChild(node);
+    });
+    // 3. Сначала убираем то, чего больше нет на линии, и посторонние узлы
+    //    (заглушка «Нет машин»). Иначе сдвиг ниже стоящих карточек выглядел бы
+    //    как перестановка всех подряд.
+    lineCardIndex.forEach((rec, id) => {
+      if (wanted.has(id)) return;
+      if (rec && rec.node && rec.node.parentElement === c) c.removeChild(rec.node);
+      lineCardIndex.delete(id);
+    });
+    Array.prototype.slice.call(c.children || []).forEach(node => {
+      if (!node.classList || !node.classList.contains('truck-card')) c.removeChild(node);
+    });
+    // 4. Порядок и содержимое: правка на месте, вставка, перестановка.
+    let cursor = c.firstChild;
+    const used = new Set();
+    trucks.forEach(t => {
+      const parts = partsById[t.id];
+      const rec = lineCardIndex.get(t.id);
+      let node = rec && rec.node;
+      if (!node || rec.tpl !== parts.tpl) {
+        const fresh = makeCardNode(fillLiveText(parts.tpl, parts.live));
+        if (!fresh) return;
+        if (node && node.parentElement === c) {
+          // Старый узел стоял на месте курсора — курсор переезжает на его
+          // соседа, иначе insertBefore получит узел уже не из этого списка.
+          if (cursor === node) cursor = node.nextSibling;
+          c.replaceChild(fresh, node);
+        }
+        node = fresh;
+        lineCardIndex.set(t.id, { node, tpl: parts.tpl });
+      } else {
+        // Разметка та же — меняются только живые часы.
+        applyLiveText(node, parts.live);
+      }
+      used.add(t.id);
+      if (node !== cursor) c.insertBefore(node, cursor);
+      cursor = node.nextSibling;
+    });
+    // 5. Индекс не должен пережить отрисовку с лишними записями.
+    lineCardIndex.forEach((rec, id) => { if (!used.has(id)) lineCardIndex.delete(id); });
+  }
+
   window.renderLine = function() {
     if (window.__lineAnimating) {
       window.__linePendingRender = true;
@@ -341,6 +564,7 @@
       sc.style.display = hasPermission('start_shift') ? 'block' : 'none';
       ac.style.display = 'none';
       cb.style.display = 'none';
+      lineCardIndex.clear();
       return;
     }
     sc.style.display = 'none';
@@ -349,12 +573,15 @@
 
     const c = document.getElementById('trucksLineList');
     const oldP = {};
-    c.querySelectorAll('.truck-card[data-truck-id]').forEach(x => {
+    const beforeIds = [];
+    c.querySelectorAll(LINE_CARD_SELECTOR).forEach(x => {
       oldP[x.dataset.truckId] = x.offsetTop;
+      beforeIds.push(x.dataset.truckId);
     });
 
     const ids = getActiveLineIds();
     if (!ids.length) {
+      lineCardIndex.clear();
       c.innerHTML = '<div class="form-card" style="text-align:center;color:var(--muted);">Нет машин</div>';
       return;
     }
@@ -387,76 +614,44 @@
     const canEditNoReturn = hasPermission('action_no_return');
     const showStats = hasPermission('view_card_stats');
 
-    c.innerHTML = trucks.map(t => {
-      const st = state.truckStatus[t.id] || {};
-      const tLogs = logs.filter(l => l.truckId === t.id);
-      const sum = tLogs.reduce((s, l) => s + l.volume, 0);
-      const isA = !!st.arriveStatus;
-      const lastL = st.lastLoadTimestamp || 0;
-      const inC = lastL > 0 && (now - lastL) < cyc;
-      const ttn = st.ttnStatus;
-      const absent = st.noReturn === true;
-      // ТТН забрана, а машина ещё на линии: карточка так же гаснет, но вместо
-      // «Больше не приедет» печатается своя надпись.
-      const ttnMark = ttn === true && !isA;
-      const faded = ttnMark || absent;
-      const lTs = Math.max(Number(lastL)||0,...tLogs.map(log=>Number(log.timestamp)||0));
-      const isGAI = !!t.isGAI;
-      const tripsCount = tLogs.length;
+    // Рейсы раскладываем по машинам один раз: раньше внутри map на каждую
+    // машину шёл logs.filter(...), то есть O(машины × рейсы).
+    const logsByTruck = {};
+    logs.forEach(l => {
+      const list = logsByTruck[l.truckId];
+      if (list) list.push(l);
+      else logsByTruck[l.truckId] = [l];
+    });
 
-      let arrBtn;
-      // «Больше не приедет» снимается только кнопкой «Приехал»: кулдаун ходки не
-      // должен запирать машину в этом статусе.
-      if (inC && !absent) {
-        arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" style="font-size:14px;" data-load-ts="${lastL}">${formatIdleDuration(cyc - (now - lastL))}</span></span></button>`;
-      } else if (isA) {
-        arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${st.arriveTimestamp || now}">${formatIdleDuration(now - (st.arriveTimestamp || now))}</span></span></button>`;
-      } else {
-        arrBtn = `<button class="btn btn-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}>🚛 Приехал</button>`;
-      }
+    const ctx = {
+      logsByTruck, now, cyc,
+      canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats
+    };
+    const partsById = {};
+    const htmlList = [];
+    trucks.forEach(t => {
+      const parts = buildCard(t, ctx);
+      partsById[t.id] = parts;
+      htmlList.push(fillLiveText(parts.tpl, parts.live));
+    });
 
-      // Значки векторные (core/35-line-icons.js): в узкой квадратной кнопке
-      // эмодзи рендерятся по-разному на разных телефонах. Смысл держит
-      // aria-label, собранная ТТН — зелёная кнопка (active-ttn).
-      const ttnTxt = svgTtnIcon(ttn === true);
-      const ttnAria = ttn ? 'ТТН забрана' : 'Забрать ТТН';
-      const loadBtnTxt = '⚡ Погрузка';
+    const afterIds = trucks.map(t => t.id);
+    const orderChanged = beforeIds.join('|') !== afterIds.join('|');
 
-      let infoHtml = '';
-      if (showStats) {
-        if (isGAI) infoHtml += `<div class="info-row info-trip"><b>${formatReis(tripsCount)}</b></div>`;
-        else infoHtml += `<div class="info-row info-trip"><b>${formatReis(tripsCount)}</b> · <b>${sum} м³</b></div>`;
-      }
-      // Operational status is independent of the permission to see trip/volume totals.
-      infoHtml += `<div class="info-row info-load"><span class="card-status-label">Загрузился</span><b class="load-age-card" data-timestamp="${lTs}">${formatLoadAge(lTs)}</b></div>`;
-      if (isA) {
-        const time = st.arriveStatus || '';
-        const by = st.arriveBy || '';
-        infoHtml += `<div class="info-row info-arrive"><span class="card-arrival-time">Прибыл <b>${escapeHtml(time)}</b></span>${by?`<span class="card-arrival-author" title="${escapeHtml(by)}">${escapeHtml(by)}</span>`:''}</div>`;
-      }
-
-      return `<div class="truck-card ${isA ? 'arrived' : ''} ${faded ? 'faded' : ''}" data-truck-id="${t.id}">
-        <div class="truck-top">
-          <div class="truck-identity">
-            <div class="truck-brand">${escapeHtml(t.brand)}</div>
-            ${absent ? '<span class="absent-mark">Больше не приедет</span>'
-              : (ttnMark ? '<span class="absent-mark ttn-mark">ТТН забрал</span>' : '')}
-            <div class="truck-plate-wrap">${renderRussianPlate(t.number)}</div>
-            ${truckPhoneIcon(t)}
-          </div>
-          <div class="truck-info">${infoHtml}</div>
-        </div>
-        <div class="action-row">
-          ${arrBtn}
-          <button class="btn btn-quick" ${!canEditLoad || !isA ? 'disabled' : ''} ${canEditLoad && isA ? `onpointerdown="startQuickLoadHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${loadBtnTxt}</button>
-          <button class="btn btn-ttn ${ttn ? 'active-ttn' : ''}" aria-label="${ttnAria}" ${!canEditTtn || absent ? 'disabled' : ''} ${canEditTtn && !absent ? `onpointerdown="startTtnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${ttnTxt}</button>
-          <button class="btn btn-no-return ${absent ? 'active-no-return' : ''}" aria-label="Самосвал больше не приедет" ${!canEditNoReturn || absent || ttn ? 'disabled' : ''} ${canEditNoReturn && !absent && !ttn ? `onpointerdown="startNoReturnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${svgNoReturnIcon(absent === true)}</button>
-        </div>
-      </div>`;
-    }).join('');
+    if (lineListSupportsPatch(c)) {
+      syncLineCards(c, trucks, partsById);
+    } else {
+      // Контейнер без узловых операций (заглушка юнит-теста, чужой DOM):
+      // прежняя полная пересборка, иначе карточки не появятся вовсе.
+      lineCardIndex.clear();
+      c.innerHTML = htmlList.join('');
+    }
 
     // ===== АНИМАЦИЯ =====
-    if (Object.keys(oldP).length) {
+    // FLIP запускаем только при смене порядка (перестановка, приезд, погрузка,
+    // удаление/добавление). Правка содержимого одной карточки не должна
+    // сдвигать и запирать все карточки ниже (дефект D3).
+    if (Object.keys(oldP).length && orderChanged) {
       const loadedInfo = window.__cardJustLoaded;
       const isFreshLoad = loadedInfo && (Date.now() - loadedInfo.time) < 5000;
       const loadedId = isFreshLoad ? loadedInfo.id : null;

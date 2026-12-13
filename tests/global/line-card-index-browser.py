@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Chromium-регрессия аудита 106, пункт 10: индекс карточек «Линии» по id.
+
+Требование плана (этап 4, п.10): `features/anim-speeds.js` держит индекс
+карточек по идентификатору машины. При правке одной машины меняется только её
+карточка, остальные `.truck-card` остаются теми же DOM-узлами.
+
+Почему браузер, а не `node --test`: идентичность узлов, `offsetTop`, порядок
+DOM и декораторы-наблюдатели проверяются только в настоящем DOM. Самодельный
+шим DOM не даёт ни layout, ни честных мутаций.
+
+Что измеряется (предел сценария — 30 машин × 20 рейсов, 600 рейсов):
+  * сколько верхнеуровневых `.truck-card` заменено (старый узел ушёл, пришёл
+    другой), сколько узлов сохранено по идентичности (`node === before.get(id)`);
+  * сколько прямых детей `#trucksLineList` добавлено/удалено/перемещено —
+    внутренние `subtree`-мутации декораторов заменой карточек НЕ считаются
+    (наблюдатель стоит только на `childList` самого списка);
+  * порядок `data-truck-id`, уникальность id, единственный родитель;
+  * синхронная часть правки одной карточки (мс);
+  * декорации после правки: `truck-gear-btn`, `truck-mini-row`,
+    `game-button-coin`, `offline-pending`, `admin-can-hold`;
+  * ноль `pageerror` и ноль запросов наружу.
+
+Сценарии:
+  S1  правка одной машины (`lastLoadTimestamp`) — меняется только её карточка;
+  S2  повтор без изменений — только замер (граница с п.11, НЕ критерий п.10);
+  S3  машина ушла с линии — исчез ровно её узел;
+  S4  машина вернулась — добавился ровно один новый узел;
+  S5  перестановка — те же узлы переехали, порядок верный;
+  S6  один узел на id, один родитель (после S1–S5);
+  S7  пустая линия → заглушка «Нет машин» → машины вернулись без остатков;
+  S8  сбой вставки внутри отрисовки, затем обычная отрисовка — без дублей,
+      замок анимации снят;
+  S9  после правки живы декораторы (шестерёнка, трубка, монетка, офлайн-метка,
+      метка удержания сброса таймера).
+
+Режимы:
+  * по умолчанию — собранная страница `index-working-test.html` как есть;
+  * --source — та же страница, но модуль `anim-speeds` подставлен из текущего
+    исходника `working-test/source/features/anim-speeds.js` (сборка не
+    выполняется, файлы не пишутся: подмена живёт только в памяти http-ответа).
+    Модуль состоит из одного файла, поэтому подмена точная.
+
+Окно браузера: на сервере окно важнее скорости, поэтому локально браузер
+запускается ВИДИМЫМ на рабочем столе `:99` (правило сервера: программы с окном
+открываются на `:99`). В CI (`CI=1`/`GITHUB_ACTIONS=1`) окна нет — там headless.
+Флаги `--headed` и `--headless` задают режим явно.
+
+Запуск (в CI песочница включена, локально — PLAYWRIGHT_CHROMIUM_SANDBOX=0):
+  DISPLAY=:99 python3 tests/global/line-card-index-browser.py
+  DISPLAY=:99 python3 tests/global/line-card-index-browser.py --source
+Код возврата: 0 — все сценарии совпали с ожиданием, 1 — есть провалы.
+"""
+import argparse
+import http.server
+import json
+import os
+import re
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "working-test"
+SOURCE = APP / "source"
+PAGE_PATH = "/index-working-test.html"
+ANIM_MODULE = "features/anim-speeds.js"
+
+TRUCKS = 30
+TRIPS = 20
+
+# Фикстура: 30 машин по 20 рейсов (600), у каждой своя метка времени, поэтому
+# порядок линии предсказуем: t1 … t30 (сортировка по времени последнего рейса).
+FIX = """(() => {
+  try { localStorage.setItem('wt_anim_speeds_v1',
+    JSON.stringify({overall:0.2,fill:0.2,shake:0.2,wave:0.2})); } catch(e) {}
+  hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;
+  document.body.setAttribute('data-perms-ready','1');
+  const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
+  settings.cycleMinutes=15;
+  settings.holdArrive=0.5; settings.holdLoad=0.5; settings.holdTtn=0.5;
+  settings.holdNoReturn=0.5; settings.holdVib=0;
+  isScrolling=false; touchStartY=0; touchStartX=0;
+  state.shift={id:'s',objectId:'o',objectName:'Объект',startDate:'13.12.2026'};
+  const base=Date.now()-30*24*3600000;
+  state.trucks=[]; state.logs=[]; state.truckStatus={};
+  for(let n=1;n<=30;n++){
+    state.trucks.push({id:'t'+n,brand:'Мерседес '+n,number:'к'+String(100+n)+'хм199',
+      defaultVol:12,isGAI:false});
+    for(let i=0;i<20;i++){
+      state.logs.push({id:'l'+n+'_'+i,truckId:'t'+n,volume:12,
+        timestamp:base+n*60000+i*1000,shiftId:'s'});
+    }
+    state.truckStatus['t'+n]={onLine:true,shiftId:'s',cycleRevision:1,ttnRevision:0};
+  }
+  offlinePendingForTruck=()=>false;
+  document.querySelectorAll('.container').forEach(x=>x.style.display='block');
+  document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
+  const tab=document.getElementById('tab-line');
+  if(tab){tab.classList.add('active');tab.style.display='block';
+    document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
+  window.renderLine();
+  return true;
+})()"""
+
+# Измерительная обвязка. Наблюдатель стоит на childList самого списка, поэтому
+# внутренние мутации декораторов (subtree) в счёт замен карточек не попадают.
+HELPER = """(() => {
+  const list=()=>document.getElementById('trucksLineList');
+  const isCard=n=>!!(n&&n.nodeType===1&&n.classList&&n.classList.contains('truck-card'));
+  const cards=()=>Array.from(list().children).filter(isCard);
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const probe={
+    cards,
+    ids(){return cards().map(c=>c.dataset.truckId);},
+    snap(){const m=new Map();cards().forEach(c=>m.set(c.dataset.truckId,c));return m;},
+    stray(){return Array.from(list().children).filter(n=>!isCard(n))
+      .map(n=>n.className||n.nodeName);},
+    decor(id){
+      const c=cards().find(x=>x.dataset.truckId===id);
+      if(!c)return null;
+      return {gear:!!c.querySelector('.truck-gear-btn'),
+        miniRow:!!c.querySelector('.truck-mini-row'),
+        direction:!!c.querySelector('.truck-direction'),
+        coin:c.querySelectorAll('.game-button-coin').length,
+        offline:c.classList.contains('offline-pending'),
+        canHold:!!c.querySelector('.btn-arrive.admin-can-hold'),
+        cls:c.className};
+    },
+    decorAll(){const m={};cards().forEach(c=>{const id=c.dataset.truckId;
+      m[id]={gear:!!c.querySelector('.truck-gear-btn'),
+        miniRow:!!c.querySelector('.truck-mini-row'),
+        coin:c.querySelectorAll('.game-button-coin').length,
+        offline:c.classList.contains('offline-pending'),
+        canHold:!!c.querySelector('.btn-arrive.admin-can-hold')};});return m;},
+    settle(){
+      return new Promise(resolve=>{
+        const t0=Date.now();
+        const tick=()=>{
+          if(!window.__lineAnimating)return resolve(true);
+          if(Date.now()-t0>9000)return resolve(false);
+          setTimeout(tick,50);
+        };
+        tick();
+      });
+    },
+    async render(){
+      await probe.settle();
+      const before=probe.snap(), beforeIds=probe.ids();
+      const added=[], removed=[];
+      let records=0;
+      const mo=new MutationObserver(recs=>{
+        records+=recs.length;
+        for(const r of recs){
+          if(r.type!=='childList')continue;
+          r.addedNodes.forEach(n=>{if(isCard(n))added.push(n);});
+          r.removedNodes.forEach(n=>{if(isCard(n))removed.push(n);});
+        }
+      });
+      mo.observe(list(),{childList:true});
+      const t0=performance.now();
+      window.renderLine();
+      const sync=performance.now()-t0;
+      await sleep(0);
+      mo.disconnect();
+      const after=probe.snap(), afterIds=probe.ids();
+      const addedSet=new Set(added), removedSet=new Set(removed);
+      const addedOnly=added.filter(n=>!removedSet.has(n));
+      const removedOnly=removed.filter(n=>!addedSet.has(n));
+      const moved=added.filter(n=>removedSet.has(n));
+      const replaced=[];
+      after.forEach((node,id)=>{const old=before.get(id);if(old&&old!==node)replaced.push(id);});
+      const gone=beforeIds.filter(id=>!after.has(id));
+      const fresh=afterIds.filter(id=>!before.has(id));
+      const kept=afterIds.filter(id=>before.has(id)&&before.get(id)===after.get(id));
+      return {sync:Math.round(sync*100)/100, beforeIds, afterIds, replaced, gone, fresh,
+        kept:kept.length, addedOnly:addedOnly.map(n=>n.dataset&&n.dataset.truckId),
+        removedOnly:removedOnly.map(n=>n.dataset&&n.dataset.truckId),
+        moved:moved.length, records, count:afterIds.length,
+        unique:new Set(afterIds).size===afterIds.length,
+        parents:Array.from(after.values()).every(n=>n.parentElement===list()),
+        stray:probe.stray(), html:list().innerHTML.length,
+        animating:!!window.__lineAnimating};
+    },
+    async settleNow(){return probe.settle();}
+  };
+  window.__lt=probe;
+  return true;
+})()"""
+
+
+def build_id():
+    return json.loads((APP / "build-manifest.json").read_text())["version"]
+
+
+def source_page(module_path=None):
+    """index-working-test.html с модулем anim-speeds из исходника или из файла.
+
+    Сборка не выполняется, файлы не пишутся: подмена живёт только в ответе
+    локального http-сервера. Модуль состоит из одного файла, поэтому подмена
+    точная (никаких «соседних» файлов модуля нет).
+
+    --module PATH позволяет прогнать сценарий на произвольной копии модуля
+    (например, на версии из BASE через `git show`), не трогая рабочий исходник.
+    """
+    html = (ROOT / "index-working-test.html").read_text()
+    tag = re.search(
+        r'<script[^>]*src="\./working-test/build/[0-9a-f]+/anim-speeds\.js"[^>]*></script>',
+        html)
+    if not tag:
+        raise SystemExit("в index-working-test.html не найден тег модуля anim-speeds")
+    path = Path(module_path) if module_path else (SOURCE / ANIM_MODULE)
+    body = path.read_text()
+    if "</script" in body:
+        raise SystemExit("в исходнике anim-speeds есть '</script' — inline-подмена невозможна")
+    print("РЕЖИМ: модуль", path, "(сборка", build_id() + ")")
+    return html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+
+
+def make_handler(page_override=None):
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(ROOT), **kw)
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if page_override is not None and self.path.split("?")[0] == PAGE_PATH:
+                body = page_override.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", action="store_true",
+                        help="подставить модуль anim-speeds из исходника (без сборки)")
+    parser.add_argument("--module", default=None,
+                        help="файл модуля anim-speeds для подмены (например, копия из BASE)")
+    parser.add_argument("--headed", action="store_true",
+                        help="показать окно браузера (по умолчанию локально, не в CI)")
+    parser.add_argument("--headless", action="store_true",
+                        help="без окна (по умолчанию в CI)")
+    parser.add_argument("--chromium", default=None,
+                        help="путь к исполняемому файлу Chromium (по умолчанию — из Playwright)")
+    args = parser.parse_args()
+    sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
+    # Окно: в CI его нет, локально оно обязано быть на видимом рабочем столе.
+    ci = os.environ.get("CI") == "1" or os.environ.get("GITHUB_ACTIONS") == "1"
+    headless = True if ci else False
+    if args.headed:
+        headless = False
+    if args.headless:
+        headless = True
+    if not headless and not os.environ.get("DISPLAY"):
+        raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
+    print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
+
+    page_override = source_page(args.module) if (args.source or args.module) else None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = "http://127.0.0.1:%d" % server.server_port
+
+    failures = []
+    results = {}
+    external = []
+    try:
+        with sync_playwright() as play:
+            browser = play.chromium.launch(executable_path=args.chromium, headless=headless,
+                                           chromium_sandbox=sandbox)
+            try:
+                context = browser.new_context(viewport={"width": 393, "height": 852},
+                                              device_scale_factor=3, is_mobile=True,
+                                              has_touch=True, service_workers="block")
+
+                def route(route_obj):
+                    url = route_obj.request.url
+                    if url.startswith(base_url) or url.startswith("data:") \
+                            or url.startswith("blob:"):
+                        route_obj.continue_()
+                    else:
+                        external.append(url)
+                        route_obj.abort()
+
+                context.route("**/*", route)
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(base_url + PAGE_PATH, wait_until="domcontentloaded")
+                page.wait_for_timeout(2500)
+                page.evaluate(FIX)
+                page.evaluate(HELPER)
+                page.evaluate("() => window.__lt.settleNow()")
+                external_boot = list(external)
+                del external[:]
+
+                def check(name, ok, message):
+                    if not ok:
+                        failures.append(name + ": " + message)
+
+                base = page.evaluate("() => ({count: window.__lt.cards().length, "
+                                     "ids: window.__lt.ids(), stray: window.__lt.stray()})")
+                results["base"] = base
+                check("база", base["count"] == TRUCKS,
+                      "на линии %d карточек вместо %d" % (base["count"], TRUCKS))
+                if base["ids"] != ["t%d" % n for n in range(1, TRUCKS + 1)]:
+                    failures.append("база: порядок карточек не t1…t30: " + repr(base["ids"]))
+
+                # ===== S1: правка одной машины =====
+                s1 = page.evaluate("""async () => {
+                  state.truckStatus.t17.lastLoadTimestamp = Date.now();
+                  return window.__lt.render();
+                }""")
+                results["S1"] = s1
+                check("S1", s1["count"] == TRUCKS,
+                      "после правки %d карточек вместо %d" % (s1["count"], TRUCKS))
+                check("S1", len(s1["replaced"]) <= 1,
+                      "заменено карточек %d (допустимо ≤1): %r"
+                      % (len(s1["replaced"]), s1["replaced"][:5]))
+                check("S1", len(s1["removedOnly"]) <= 1 and len(s1["addedOnly"]) <= 1,
+                      "удалено/добавлено узлов %d/%d (допустимо ≤1)"
+                      % (len(s1["removedOnly"]), len(s1["addedOnly"])))
+                check("S1", s1["kept"] >= TRUCKS - 1,
+                      "сохранено по идентичности %d карточек из %d" % (s1["kept"], TRUCKS))
+                check("S1", s1["afterIds"] == s1["beforeIds"],
+                      "порядок изменился без причины: %r → %r"
+                      % (s1["beforeIds"], s1["afterIds"]))
+                check("S1", s1["unique"] and s1["parents"],
+                      "нарушен инвариант «один узел на id / один родитель»")
+                check("S1", not s1["stray"], "в списке остались посторонние узлы: %r" % s1["stray"])
+                check("S1", s1["sync"] <= 14.8,
+                      "синхронная часть правки %.2f мс (порог 14.8 мс)" % s1["sync"])
+                check("S1", s1["animating"] is False,
+                      "правка содержимого подняла замок анимации (дёргание всех карточек)")
+
+                # ===== S2: повтор без изменений — только замер (граница п.11) =====
+                s2 = page.evaluate("() => window.__lt.render()")
+                results["S2"] = s2
+                check("S2", s2["count"] == TRUCKS and s2["unique"],
+                      "повтор без изменений потерял карточки: %d, unique=%r"
+                      % (s2["count"], s2["unique"]))
+
+                # ===== S3: машина ушла с линии =====
+                s3 = page.evaluate("""async () => {
+                  state.truckStatus.t5.onLine = false;
+                  return window.__lt.render();
+                }""")
+                results["S3"] = s3
+                check("S3", s3["count"] == TRUCKS - 1,
+                      "после снятия машины %d карточек вместо %d"
+                      % (s3["count"], TRUCKS - 1))
+                check("S3", s3["gone"] == ["t5"], "исчезли не те карточки: %r" % s3["gone"])
+                check("S3", len(s3["replaced"]) == 0,
+                      "вместе с одной машиной заменены карточки: %r" % s3["replaced"][:5])
+                check("S3", len(s3["removedOnly"]) == 1 and not s3["addedOnly"],
+                      "удалено/добавлено узлов %d/%d (ожидалось 1/0)"
+                      % (len(s3["removedOnly"]), len(s3["addedOnly"])))
+                check("S3", s3["afterIds"] == [i for i in s3["beforeIds"] if i != "t5"],
+                      "порядок оставшихся карточек изменился")
+
+                # ===== S4: машина вернулась =====
+                s4 = page.evaluate("""async () => {
+                  state.truckStatus.t5.onLine = true;
+                  return window.__lt.render();
+                }""")
+                results["S4"] = s4
+                check("S4", s4["count"] == TRUCKS,
+                      "после возврата %d карточек вместо %d" % (s4["count"], TRUCKS))
+                check("S4", s4["fresh"] == ["t5"],
+                      "новых узлов не один: %r" % s4["fresh"])
+                check("S4", len(s4["replaced"]) == 0,
+                      "вернувшаяся машина пересоздала чужие карточки: %r" % s4["replaced"][:5])
+                check("S4", len(s4["addedOnly"]) == 1,
+                      "добавлено узлов %d вместо одного" % len(s4["addedOnly"]))
+                check("S4", s4["afterIds"] == s4["beforeIds"][:4] + ["t5"] + s4["beforeIds"][4:],
+                      "вернувшаяся машина встала не на своё место: %r" % s4["afterIds"])
+
+                # ===== S5: перестановка =====
+                s5 = page.evaluate("""async () => {
+                  const stamp = Date.now() + 60000;
+                  state.logs.filter(l => l.truckId === 't17').forEach((l, i) => {
+                    l.timestamp = stamp + i;
+                  });
+                  return window.__lt.render();
+                }""")
+                results["S5"] = s5
+                expected5 = ["t%d" % n for n in range(1, 17)] \
+                    + ["t%d" % n for n in range(18, 31)] + ["t17"]
+                check("S5", s5["afterIds"] == expected5,
+                      "порядок после перестановки неверный: %r" % s5["afterIds"])
+                # В S5 меняются только метки времени рейсов: это порядок и живые
+                # значения, но не разметка карточки. Значит, пересоздавать нельзя
+                # ни одну карточку — ни переехавшую, ни соседние.
+                check("S5", len(s5["replaced"]) == 0,
+                      "перестановка пересоздала карточки: %r" % s5["replaced"][:5])
+                check("S5", s5["moved"] > 0, "узлы не переехали (moved=0)")
+                check("S5", len(s5["addedOnly"]) == 0 and len(s5["removedOnly"]) == 0,
+                      "при перестановке добавлено/удалено узлов %d/%d"
+                      % (len(s5["addedOnly"]), len(s5["removedOnly"])))
+                check("S5", s5["kept"] == TRUCKS,
+                      "после перестановки сохранено %d узлов из %d" % (s5["kept"], TRUCKS))
+
+                # ===== S6: один узел на id, один родитель =====
+                s6 = page.evaluate("""() => {
+                  const ids = window.__lt.ids();
+                  return {ids, unique: new Set(ids).size === ids.length,
+                    count: ids.length,
+                    parents: window.__lt.cards().every(c =>
+                      c.parentElement === document.getElementById('trucksLineList')),
+                    stray: window.__lt.stray()};
+                }""")
+                results["S6"] = s6
+                check("S6", s6["unique"], "на один id несколько узлов: %r" % s6["ids"])
+                check("S6", s6["count"] == TRUCKS, "карточек %d вместо %d" % (s6["count"], TRUCKS))
+                check("S6", s6["parents"], "у карточки не тот родитель")
+                check("S6", not s6["stray"], "посторонние узлы в списке: %r" % s6["stray"])
+
+                # ===== S7: пустая линия и возврат =====
+                s7a = page.evaluate("""async () => {
+                  Object.keys(state.truckStatus).forEach(id => { state.truckStatus[id].onLine = false; });
+                  const r = await window.__lt.render();
+                  return {...r, stray: window.__lt.stray(),
+                    text: (document.getElementById('trucksLineList').textContent || '').trim()};
+                }""")
+                results["S7_off"] = s7a
+                check("S7", s7a["count"] == 0,
+                      "при пустой линии остались карточки: %d" % s7a["count"])
+                check("S7", any("form-card" in s for s in s7a["stray"]),
+                      "нет заглушки «Нет машин»: %r" % s7a["stray"])
+                check("S7", "Нет машин" in s7a["text"],
+                      "заглушка без текста: %r" % s7a["text"][:60])
+                s7b = page.evaluate("""async () => {
+                  Object.keys(state.truckStatus).forEach(id => { state.truckStatus[id].onLine = true; });
+                  const r = await window.__lt.render();
+                  return {...r, stray: window.__lt.stray()};
+                }""")
+                results["S7_on"] = s7b
+                check("S7", s7b["count"] == TRUCKS,
+                      "после возврата %d карточек вместо %d" % (s7b["count"], TRUCKS))
+                check("S7", s7b["unique"] and s7b["parents"],
+                      "после возврата нарушен инвариант «один узел на id / один родитель»")
+                check("S7", not s7b["stray"],
+                      "после возврата остались следы заглушки: %r" % s7b["stray"])
+
+                # ===== S8: сбой вставки внутри отрисовки =====
+                s8 = page.evaluate("""async () => {
+                  const list = document.getElementById('trucksLineList');
+                  const stamp = Date.now() + 120000;
+                  state.logs.filter(l => l.truckId === 't1').forEach((l, i) => {
+                    l.timestamp = stamp + i;
+                  });
+                  let thrown = false, error = null;
+                  const boom = () => {
+                    if (!thrown) { thrown = true; throw new Error('искусственный сбой вставки'); }
+                  };
+                  list.insertBefore = boom;
+                  list.appendChild = boom;
+                  try { window.renderLine(); } catch (e) { error = String(e && e.message); }
+                  delete list.insertBefore;
+                  delete list.appendChild;
+                  await window.__lt.settleNow();
+                  const mid = {ids: window.__lt.ids(), stray: window.__lt.stray()};
+                  const after = await window.__lt.render();
+                  // Анимация после обычной отрисовки могла ещё идти: ждём её
+                  // конца, иначе «замок поднят» — это просто идущая анимация.
+                  const settled = await window.__lt.settleNow();
+                  after.animating = !!window.__lineAnimating;
+                  after.settled = settled;
+                  return {thrown, error, mid, after};
+                }""")
+                results["S8"] = s8
+                check("S8", s8["thrown"] and s8["error"],
+                      "сбой вставки не сработал — проверка недостоверна: %r" % s8["error"])
+                check("S8", s8["after"]["count"] == TRUCKS,
+                      "после сбоя и обычной отрисовки %d карточек вместо %d"
+                      % (s8["after"]["count"], TRUCKS))
+                check("S8", s8["after"]["unique"] and s8["after"]["parents"],
+                      "после сбоя появились дубли или чужой родитель")
+                check("S8", not s8["after"]["stray"],
+                      "после сбоя в списке посторонние узлы: %r" % s8["after"]["stray"])
+                check("S8", s8["after"]["animating"] is False,
+                      "после сбоя замок анимации остался поднятым")
+
+                # ===== S9: декораторы живы после правки =====
+                page.evaluate(FIX)
+                page.evaluate(HELPER)
+                s9 = page.evaluate("""async () => {
+                  offlinePendingForTruck = id => id === 't17';
+                  state.truckStatus.t17.lastLoadTimestamp = Date.now();
+                  window.renderLine();
+                  await window.__lt.settleNow();
+                  await new Promise(r => setTimeout(r, 700));
+                  const before = window.__lt.decorAll();
+                  const edit = window.__lt.render();
+                  const r = await edit;
+                  await new Promise(r2 => setTimeout(r2, 700));
+                  const after = window.__lt.decorAll();
+                  const lost = {};
+                  Object.keys(before).forEach(id => {
+                    if (!after[id]) { lost[id] = 'карточка исчезла'; return; }
+                    ['gear', 'miniRow'].forEach(k => {
+                      if (before[id][k] && !after[id][k]) lost[id] = 'потерян ' + k;
+                    });
+                    ['offline', 'canHold'].forEach(k => {
+                      if (before[id][k] && !after[id][k]) lost[id] = 'потерян ' + k;
+                    });
+                    if (before[id].coin > 0 && after[id].coin < before[id].coin) {
+                      lost[id] = 'потеряна монетка';
+                    }
+                  });
+                  return {replaced: r.replaced, kept: r.kept,
+                    before17: before['t17'], after17: after['t17'],
+                    gears: Object.keys(after).filter(id => after[id].gear).length,
+                    coins: Object.keys(after).reduce((s, id) => s + after[id].coin, 0),
+                    lost};
+                }""")
+                results["S9"] = s9
+                check("S9", s9["after17"] and s9["after17"]["gear"],
+                      "у правленой карточки нет шестерёнки направления")
+                check("S9", s9["after17"] and s9["after17"]["miniRow"],
+                      "у правленой карточки нет общей строки со значками")
+                check("S9", s9["after17"] and s9["after17"]["canHold"],
+                      "у правленой карточки пропала метка удержания сброса таймера")
+                check("S9", s9["after17"] and s9["after17"]["offline"],
+                      "у правленой карточки пропала метка офлайн-ожидания")
+                check("S9", s9["gears"] == TRUCKS,
+                      "шестерёнка есть у %d карточек из %d" % (s9["gears"], TRUCKS))
+                check("S9", not s9["lost"],
+                      "после правки потеряны декорации: %r" % s9["lost"])
+                check("S9", len(s9["replaced"]) <= 1,
+                      "при правке заменено карточек %d (допустимо ≤1)" % len(s9["replaced"]))
+
+                page.wait_for_timeout(200)
+                if errors:
+                    failures.append("pageerror: " + repr(errors[:3]))
+                if external:
+                    failures.append("запросы наружу: " + repr(external[:5]))
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    results["external_boot"] = external_boot
+    results["external_scenarios"] = []
+    for problem in failures:
+        print("ПРОВАЛ:", problem)
+    print("ИТОГ:", "OK" if not failures else "%d провалов (RED)" % len(failures))
+    for key in ("base", "S1", "S2", "S3", "S4", "S5", "S6", "S7_off", "S7_on", "S8", "S9"):
+        if key not in results:
+            continue
+        value = results[key]
+        if key == "S8":
+            print("   S8 =", {"thrown": value["thrown"], "error": value["error"],
+                              "after": {k: value["after"][k] for k in
+                                        ("count", "replaced", "kept", "unique", "animating")}})
+            continue
+        if not isinstance(value, dict):
+            print("  ", key, "=", value)
+            continue
+        short = {k: value[k] for k in
+                 ("count", "kept", "replaced", "gone", "fresh", "moved", "records",
+                  "addedOnly", "removedOnly", "sync", "unique", "animating")
+                 if k in value}
+        if "replaced" in short and isinstance(short["replaced"], list):
+            short["replaced"] = len(short["replaced"])
+        if "gone" in short and isinstance(short["gone"], list):
+            short["gone"] = len(short["gone"])
+        if "fresh" in short and isinstance(short["fresh"], list):
+            short["fresh"] = len(short["fresh"])
+        if "addedOnly" in short:
+            short["addedOnly"] = len(short["addedOnly"])
+        if "removedOnly" in short:
+            short["removedOnly"] = len(short["removedOnly"])
+        print("  ", key, "=", short)
+    print("   внешних запросов при загрузке:", len(results["external_boot"]))
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
