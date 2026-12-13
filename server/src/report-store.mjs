@@ -18,11 +18,13 @@ export function normalizeReport(input){
   if(d.material!==undefined){const material=normalizeMaterial(d.material);if(material===null)throw fail('invalid-report-data');op.data.material=material;}
  }return op;
 }
-// Рейс после правки: время выводится из timeStr, остальное переносится как есть.
-// Правка только направления или материала сохраняет timeStr, поэтому
-// lastLoadTimestamp не едет.
+// Рейс после правки: из формы берутся только час и минута (timeStr), остальное
+// переносится как есть. Секунды и миллисекунды исходной метки сохраняются — по
+// timestamp считаются интервалы и порядок рейсов, а форма их не показывает.
+// Поэтому правка без смены часа/минуты оставляет метку нетронутой, а намеренная
+// смена минуты меняет только час/минуту той же локальной даты.
 export function applyReportUpdate(beforeLog,data){
- const [h,m]=data.timeStr.split(':').map(Number),timestamp=Math.floor((beforeLog.timestamp+10800000)/86400000)*86400000-10800000+(h*60+m)*60000;
+ const [h,m]=data.timeStr.split(':').map(Number),local=beforeLog.timestamp+10800000,subMinute=((local%60000)+60000)%60000,timestamp=Math.floor(local/86400000)*86400000-10800000+(h*60+m)*60000+subMinute;
  return {...beforeLog,...data,timestamp};
 }
 const currentLog=async(c,ws,id)=>(await c.query('SELECT payload FROM line_logs WHERE workspace_id=$1 AND log_id=$2 FOR UPDATE',[ws,id])).rows[0]?.payload||null;

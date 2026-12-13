@@ -1,6 +1,22 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
-import {normalizeReport,reportVersion,submitReport} from '../src/report-store.mjs';import {historyOperation,readLineHistory} from '../src/history-store.mjs';
+import {applyReportUpdate,normalizeReport,reportVersion,submitReport} from '../src/report-store.mjs';import {historyOperation,readLineHistory} from '../src/history-store.mjs';
 test('report edits accept bounded values and reject malformed optimistic versions',()=>{const x={id:'report_a',type:'report.update',logId:'log',expected:{volume:10},data:{volume:20,timeStr:'15:30',comment:''}};assert.equal(normalizeReport(x).data.volume,20);for(const data of [{...x.data,timeStr:'24:00'},{...x.data,volume:-1},{...x.data,comment:'x'.repeat(2001)}])assert.throws(()=>normalizeReport({...x,data}));});
+// Правка рейса меняет только час/минуту из формы, а секунды и миллисекунды
+// исходной метки сохраняются: они не показываются, но по timestamp считаются
+// интервалы и порядок рейсов. Значения взяты по Москве (+03:00), включая края суток.
+test('report edit keeps the original seconds and milliseconds of the trip time',()=>{
+ const at=iso=>Date.parse(iso),edit=(iso,timeStr,extra={})=>applyReportUpdate({id:'load',truckId:'truck',shiftId:'shift',volume:24,timestamp:at(iso),timeStr,comment:''},{volume:24,timeStr,comment:'',...extra});
+ const source='2026-01-15T10:15:40.123+03:00';
+ // Комментарий, объём или направление без смены минуты — метка не меняется вовсе.
+ assert.equal(edit(source,'10:15').timestamp,at(source));
+ assert.equal(edit(source,'10:15',{destination:{mode:'local'}}).timestamp,at(source));
+ // Намеренная смена минуты: дата прежняя, меняется только час/минута, секунды и мс остаются.
+ assert.equal(edit(source,'11:47').timestamp,at('2026-01-15T11:47:40.123+03:00'));
+ // Несколько московских значений, включая полночь и последнюю минуту суток.
+ for(const [iso,timeStr] of [['2026-06-01T00:00:00.001+03:00','00:00'],['2026-06-01T23:59:59.999+03:00','23:59'],['2026-06-01T07:05:12.345+03:00','07:05']])assert.equal(edit(iso,timeStr).timestamp,at(iso));
+ // Смена часа на границе суток не переносит дату: правило локальной даты прежнее.
+ assert.equal(edit('2026-06-01T23:59:59.999+03:00','00:07').timestamp,at('2026-06-01T00:07:59.999+03:00'));
+});
 test('PostgreSQL reports: concurrent editors, replay, timer/TTN coherence, undo/redo and revoked author',{skip:!process.env.TEST_DATABASE_URL},async t=>{
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,max:6}),ws='report_'+randomUUID().replaceAll('-',''),uid=ws+'_a',viewer=ws+'_v',truck='truck',shift='shift',logId='load';
  const old={id:logId,truckId:truck,shiftId:shift,volume:24,timestamp:1793340000000,timeStr:'09:00',comment:'',createdBy:'A',createdByEmail:'a@example.test'};
