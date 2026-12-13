@@ -44,7 +44,27 @@ executeAction → обёртка anim-speeds → очередь». Самоде�
   A9  пути «Приехал», «Погрузка», ТТН — через обёртки с тряской; «Больше не
       приедет» — без тряски (обёртки нет), но так же сразу и ровно один раз;
   A10 `pageerror` 0, ошибок консоли 0, ошибок загрузки модулей 0, внешних
-      запросов 0, предел 30×20 до и после каждого сценария.
+      запросов 0, предел 30×20 до и после каждого сценария;
+  A11 «Приехал» на машине, которая реально переезжает вверх: тряска идёт
+      одновременно с FLIP-анимацией приезда и НЕ даёт скачка. Покадровая трасса
+      (requestAnimationFrame) пишет визуальный верх карточки на странице,
+      `offsetTop`, вычисленный transform, имя анимации, класс `shaking` и флаг
+      `__lineAnimating`; скачок — это смещение > 12 px со скоростью > 1 px/мс
+      (сам FLIP идёт ~0,05 px/мс). До правки тряска ставила
+      `animation: cardShake !important` и на время тряски отбрасывала
+      вертикальный сдвиг FLIP: карточка мгновенно вставала на конечное место
+      (прыжок ~164 px), а после снятия класса FLIP начинался заново с прежнего
+      места — второй прыжок;
+  A12 то же для FLIP на переходе (`transition`): «Погрузка» сдвигает карточку
+      вниз, тряска не должна ни отменять переход, ни дёргать карточку;
+  A13 тряска длиннее FLIP: быстрый темп карточек (0,2× → FLIP 0,7 с) и
+      тряска ×4 (1,4 с) — тряска переживает конец FLIP и всё равно не даёт
+      скачка, карточка заканчивает ровно на своём месте;
+  A14 тряска выключена ползунком (0 → минимум 0,2×): скачков нет;
+  A15 очередь отказала (`offlineQueueAction` вернул false): запись не
+      применилась, карточка стоит на месте и не прыгает, ошибок нет;
+  A16 машину убрали с линии между записью и тряской (карточки больше нет):
+      действие поставлено в очередь, падения и ошибки нет, трясать нечего.
 
 Режимы:
   * по умолчанию (и с флагом `--source` для единообразия с другими тестами) —
@@ -95,9 +115,9 @@ BEFORE_DEADLINE_MS = 300
 SHORT_HOLD_MS = 150
 
 # Фикстура: n машин по m рейсов, порядок линии предсказуем (t1 … t30).
-FIX = """({n, m, shake}) => {
+FIX = """({n, m, shake, overall}) => {
   try { localStorage.setItem('wt_anim_speeds_v1',
-    JSON.stringify({overall:1, fill:1, shake:shake, wave:1})); } catch(e) {}
+    JSON.stringify({overall:overall || 1, fill:1, shake:shake, wave:1})); } catch(e) {}
   hasPermission = () => true; hasTabAccess = () => true; permissionsLoaded = true;
   currentUid = 'u14'; currentEmail = 'operator14@example.test';
   document.body.setAttribute('data-perms-ready', '1');
@@ -143,22 +163,31 @@ FIX = """({n, m, shake}) => {
     tripsMax: trips.length ? Math.max.apply(null, trips) : 0};
 }"""
 
-# Машина уже «Приехала»: активна кнопка «Погрузка» (btn-quick).
-ARRIVE_ONE = """(id) => {
-  const st = state.truckStatus[id] || {};
-  state.truckStatus[id] = Object.assign({}, st, {arriveStatus:'09:00',
-    arriveBy:'Оператор', arriveTimestamp:Date.now(), lastLoadTimestamp:0});
+# Машина уже «Приехала»: активна кнопка «Погрузка» (btn-quick). Машин может быть
+# несколько: тогда порядок внутри группы «приехавших» задают рейсы, и действие
+# одной из них реально сдвигает её в списке (нужно для FLIP на переходе).
+ARRIVE_MANY = """(ids) => {
+  ids.forEach((id, i) => {
+    const st = state.truckStatus[id] || {};
+    state.truckStatus[id] = Object.assign({}, st, {arriveStatus:'09:0' + i,
+      arriveBy:'Оператор', arriveTimestamp:Date.now() + i, lastLoadTimestamp:0});
+  });
   window.__cardJustArrived = null; window.__cardJustLoaded = null;
   window.renderLine();
   return true;
 }"""
 
 # Измерительная обвязка. `executeAction` — момент конца удержания,
-# `offlineQueueAction` — граница локальной записи (синхронный двойник без
-# журнала/сети/сервера). Наблюдатель тряски ставится отдельно на карточку.
+# `offlineQueueAction` — граница локальной записи. Двойник очереди ведёт себя
+# как настоящий `core/16-offline-replay.js` после записи в журнал: применяет
+# pending-операцию к `state`, взводит метку перехода (`signalLineTransition`) и
+# перерисовывает линию (`refreshLineViews`). Без этого тряска проверялась бы на
+# неподвижной карточке, хотя в жизни она идёт поверх FLIP-перестановки. Журнала,
+# сети, сервера и повтора по-прежнему нет.
 PROBE = """() => {
   window.__h14 = window.__h14 || {q: [], ex: [], downs: [], shakes: [], errors: [],
-    ptr: null, shakeMo: null};
+    ptr: null, shakeMo: null, trace: [], traceOn: false, failNext: false,
+    dropTruck: false, renders: []};
   const now = () => +performance.now().toFixed(2);
   if (!window.__h14Wired) {
     window.__h14Wired = true;
@@ -168,9 +197,40 @@ PROBE = """() => {
       return origExec.apply(this, arguments);
     };
     offlineQueueAction = function(type, id, intent) {
-      window.__h14.q.push({type: type, id: id, at: now(),
-        shiftId: intent && intent.shiftId});
-      return true;  // двойник локальной записи: ни журнала, ни сети, ни сервера
+      const p = window.__h14;
+      p.q.push({type: type, id: id, at: now(), shiftId: intent && intent.shiftId});
+      if (p.failNext) { p.failNext = false; return false; }  // отказ записи
+      if (p.dropTruck) {
+        // Машину убрали с линии между записью и тряской: настоящий renderLine
+        // удаляет её карточку, трясать становится нечего.
+        p.dropTruck = false;
+        delete state.truckStatus[id];
+        if (typeof refreshLineViews === 'function') refreshLineViews();
+        else window.renderLine();
+        return true;
+      }
+      // Двойник локальной записи: ни журнала, ни сети, ни сервера.
+      const before = state.truckStatus[id];
+      const next = Object.assign({}, before);
+      const stamp = Date.now();
+      if (type === 'arrive') { next.arriveStatus = '09:00'; next.arriveTimestamp = stamp;
+        next.arriveBy = 'Оператор'; }
+      else if (type === 'load') {
+        next.lastLoadTimestamp = stamp; next.lastLoadBy = 'Оператор';
+        // Локальная запись рейса: настоящая очередь добавляет pending-рейс, и
+        // getLogs() сразу показывает его, поэтому карточка меняет место в
+        // группе «приехавших» (сортировка по времени последнего рейса).
+        state.logs.push({id: 'local_' + id + '_' + stamp, truckId: id,
+          volume: 12, timestamp: stamp, shiftId: state.shift.id,
+          offlineLocal: true});
+      }
+      else if (type === 'ttn') { next.ttnStatus = before && before.ttnStatus ? null : true; }
+      else if (type === 'no-return') { next.noReturn = true; }
+      state.truckStatus[id] = next;
+      if (typeof signalLineTransition === 'function') signalLineTransition(id, before, next);
+      if (typeof refreshLineViews === 'function') refreshLineViews();
+      else window.renderLine();
+      return true;
     };
     document.addEventListener('pointerdown', function(e) {
       window.__h14.ptr = now();
@@ -184,6 +244,20 @@ PROBE = """() => {
         Array.prototype.map.call(arguments, String).join(' ').slice(0, 200));
       return origErr.apply(console, arguments);
     };
+    // Счётчик отрисовок линии: за один сценарий должна быть ровно одна. Вторая
+    // отрисовка после конца FLIP означает перезапуск движения — карточка
+    // прыгает на прежнее место и едет снова.
+    const origRender = window.renderLine;
+    window.renderLine = function() {
+      const p = window.__h14;
+      p.renders.push({at: now(), fl: !!window.__lineAnimating,
+        pending: !!window.__linePendingRender,
+        cards: document.querySelectorAll('#trucksLineList .truck-card').length});
+      const out = origRender.apply(this, arguments);
+      p.renders[p.renders.length - 1].after =
+        document.querySelectorAll('#trucksLineList .truck-card').length;
+      return out;
+    };
   }
   return true;
 }"""
@@ -191,22 +265,75 @@ PROBE = """() => {
 RESET_PROBE = """() => {
   const p = window.__h14;
   p.q.length = 0; p.ex.length = 0; p.downs.length = 0; p.shakes.length = 0;
-  p.errors.length = 0; p.ptr = null;
+  p.errors.length = 0; p.ptr = null; p.failNext = false; p.dropTruck = false;
+  p.trace.length = 0; p.traceOn = false; p.renders.length = 0;
   if (p.shakeMo) { p.shakeMo.disconnect(); p.shakeMo = null; }
   return true;
 }"""
 
+# Покадровая трасса карточки: визуальное положение (верх и центр по странице,
+# без влияния прокрутки), раскладка (offsetTop), вычисленные transform/translate,
+# имя работающей CSS-анимации, метка тряски и флаг идущего FLIP.
+#
+# Узел карточки ищется заново каждый кадр: отрисовка линии (п.10) правит
+# изменившуюся карточку заменой узла, поэтому держать ссылку на узел нельзя —
+# трасса смотрела бы на откреплённый узел (нулевые размеры, пустой
+# computed style). `nid` показывает, менялся ли узел, `conn` — подключён ли он.
+START_TRACE = """(id) => {
+  const p = window.__h14;
+  if (!document.querySelector('.truck-card[data-truck-id="' + id + '"]')) return false;
+  p.nodeSeq = p.nodeSeq || 0;
+  p.trace = [];
+  p.traceOn = true;
+  const push = () => {
+    if (!p.traceOn) return;
+    const card = document.querySelector('.truck-card[data-truck-id="' + id + '"]');
+    if (!card) {
+      p.trace.push({at: +performance.now().toFixed(1), gone: true});
+      requestAnimationFrame(push);
+      return;
+    }
+    if (!card.__h14Node) card.__h14Node = ++p.nodeSeq;
+    const r = card.getBoundingClientRect();
+    const cs = getComputedStyle(card);
+    p.trace.push({at: +performance.now().toFixed(1),
+      top: +(r.top + window.scrollY).toFixed(2),
+      cx: +(r.left + r.width / 2).toFixed(2),
+      off: card.offsetTop,
+      nid: card.__h14Node,
+      conn: card.isConnected === true,
+      tr: cs.transform, tl: cs.translate, an: cs.animationName,
+      sh: card.classList.contains('shaking'),
+      fl: !!window.__lineAnimating});
+    requestAnimationFrame(push);
+  };
+  requestAnimationFrame(push);
+  return true;
+}"""
+
+STOP_TRACE = """() => {
+  const p = window.__h14;
+  p.traceOn = false;
+  return p.trace.slice();
+}"""
+
+# Наблюдатель тряски — на контейнере линии, а не на одном узле: отрисовка может
+# заменить узел карточки, и наблюдатель на старом узле потерял бы класс.
 OBSERVE_SHAKE = """(id) => {
   const p = window.__h14;
-  const card = document.querySelector('.truck-card[data-truck-id="' + id + '"]');
-  if (!card) return false;
+  const list = document.getElementById('trucksLineList');
+  if (!list) return false;
   const now = () => +performance.now().toFixed(2);
-  const push = () => p.shakes.push({at: now(),
-    shaking: card.classList.contains('shaking'),
-    dur: card.style.getPropertyValue('--shake-dur') || ''});
+  const push = () => {
+    const card = document.querySelector('.truck-card[data-truck-id="' + id + '"]');
+    p.shakes.push({at: now(),
+      shaking: !!(card && card.classList.contains('shaking')),
+      dur: card ? (card.style.getPropertyValue('--shake-dur') || '') : ''});
+  };
   push();
   const mo = new MutationObserver(push);
-  mo.observe(card, {attributes: true, attributeFilter: ['class', 'style']});
+  mo.observe(list, {attributes: true, attributeFilter: ['class', 'style'],
+    subtree: true, childList: true});
   p.shakeMo = mo;
   return true;
 }"""
@@ -223,12 +350,15 @@ BUTTON = """(args) => {
 }"""
 
 STATE = """() => {
+  const p = window.__h14;
+  if (!p) return {q: [], ex: [], ptr: null, shakes: [], downs: [], errors: [],
+    trucks: 0, tripsMax: 0, gone: true};
   const perTruck = {};
   state.logs.forEach(l => { perTruck[l.truckId] = (perTruck[l.truckId] || 0) + 1; });
   const trips = Object.keys(perTruck).map(k => perTruck[k]);
-  return {q: window.__h14.q.slice(), ex: window.__h14.ex.slice(),
-    ptr: window.__h14.ptr, shakes: window.__h14.shakes.slice(),
-    downs: window.__h14.downs.slice(), errors: window.__h14.errors.slice(),
+  return {q: p.q.slice(), ex: p.ex.slice(),
+    ptr: p.ptr, shakes: p.shakes.slice(),
+    downs: p.downs.slice(), errors: p.errors.slice(),
     trucks: state.trucks.length,
     tripsMax: trips.length ? Math.max.apply(null, trips) : 0};
 }"""
@@ -241,6 +371,23 @@ SETTLE = """(args) => {
   if (!b) return null;
   const r = b.getBoundingClientRect();
   return [r.left, r.top, r.width, r.height];
+}"""
+
+# «Линия успокоилась»: FLIP закончился, ни одна карточка не трясётся и не
+# подпрыгивает, ни одна анимация не идёт. Нужно потому, что хвост FLIP живёт
+# дольше самой анимации: на 30 машинах волна добавляет до 7,5 с задержки, а
+# после движения каждая карточка получает `dominoBump` и прокрутку-доводку.
+# Следующий сценарий, начатый в этом хвосте, мерил бы чужую анимацию.
+QUIET = """() => {
+  if (window.__lineAnimating) return false;
+  const list = document.getElementById('trucksLineList');
+  if (!list) return true;
+  if (list.querySelector('.truck-card.shaking, .truck-card.bumping')) return false;
+  const cards = list.querySelectorAll('.truck-card');
+  for (let i = 0; i < cards.length; i++) {
+    if (cards[i].getAnimations && cards[i].getAnimations().length) return false;
+  }
+  return true;
 }"""
 
 
@@ -338,6 +485,38 @@ def wait_settled(page, sel, timeout_ms=8000, truck="t1"):
     return False
 
 
+def wait_quiet(page, timeout_ms=30000, window_ms=1500):
+    """Ждём полного конца движения линии (см. QUIET) и окна тишины.
+
+    Окно тишины длиннее хвоста FLIP: после `__lineAnimating = false` линия ещё
+    живёт — каждая карточка получает `dominoBump` с задержкой до 29×40 мс, потом
+    идёт прокрутка-доводка (`SETTLE_DELAY_MS` + `SETTLE`). Проверка «флаг снят и
+    анимаций нет» проходит в промежутке между концом FLIP и началом этих
+    хвостов, и следующий сценарий мерил бы чужую анимацию (именно так в A11
+    появились прыжки `dominoBump` и второй `arriveFlyFront`). Поэтому требуем
+    непрерывное окно тишины и неподвижную прокрутку.
+
+    Таймаут щедрый осознанно: на 30 машинах волна приезда идёт до 7,5 с, а
+    `totalDur` доходит до ~11 с. Возвращаем False, если линия так и не
+    успокоилась — тогда замер недостоверен и это надо показать, а не скрыть.
+    """
+    need = max(1, int(window_ms / 100))
+    quiet, waited, last_scroll = 0, 0, None
+    while waited < timeout_ms:
+        scroll = page.evaluate("() => window.scrollY")
+        still = last_scroll is not None and abs(scroll - last_scroll) <= 0.5
+        if page.evaluate(QUIET) is True and still:
+            quiet += 1
+            if quiet >= need:
+                return True
+        else:
+            quiet = 0
+        last_scroll = scroll
+        page.wait_for_timeout(100)
+        waited += 100
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", action="store_true",
@@ -405,7 +584,10 @@ def main():
                 context.route("**/*", route)
                 page = context.new_page()
                 errors = []
+                navs = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on("framenavigated",
+                        lambda f: navs.append(f.url))
 
                 def on_failed(req):
                     url = req.url
@@ -438,24 +620,63 @@ def main():
                           "предел 30×20 нарушен: машин %d, рейсов на машину %d"
                           % (info["trucks"], info["tripsMax"]))
 
-                def prepare(tag, shake, sel, arrived=False):
+                def prepare(tag, shake, sel, arrived_ids=None, overall=1,
+                            target="t1"):
                     info = page.evaluate(FIX, {"n": TRUCKS, "m": TRIPS,
-                                               "shake": shake})
-                    if arrived:
-                        page.evaluate(ARRIVE_ONE, "t1")
+                                               "shake": shake,
+                                               "overall": overall})
+                    if arrived_ids:
+                        page.evaluate(ARRIVE_MANY, list(arrived_ids))
                     page.evaluate(RESET_PROBE)
                     limits(tag + " предел", info)
-                    if not wait_settled(page, sel):
+                    if not wait_quiet(page):
+                        failures.append(tag + ": линия не успокоилась за 30 с — "
+                                             "замер недостоверен")
+                    if not wait_settled(page, sel, truck=target):
                         failures.append(tag + ": карточка не успокоилась, "
                                              "замер недостоверен")
                     page.wait_for_timeout(80)
                     page.evaluate(RESET_PROBE)
-                    if page.evaluate(OBSERVE_SHAKE, "t1") is not True:
-                        failures.append(tag + ": карточка t1 не найдена для "
-                                             "наблюдения тряски")
+                    if page.evaluate(OBSERVE_SHAKE, target) is not True:
+                        failures.append(tag + ": карточка " + target + " не "
+                                             "найдена для наблюдения тряски")
 
-                def button(tag, sel):
-                    box = page.evaluate(BUTTON, {"id": "t1", "sel": sel})
+                def fresh(tag, shake, sel, arrived_ids=None, overall=1,
+                          target="t1"):
+                    """Сценарий движения — на чистой странице.
+
+                    Остатки прошлого сценария (хвост `dominoBump`, доводка
+                    прокрутки, отложенная перерисовка) живут дольше FLIP и
+                    попадали в трассу следующего замера: в A11 так появились
+                    чужие прыжки. Перезагрузка страницы гарантирует точные
+                    условия: 30 машин по 19 рейсов, ноль анимаций, ноль
+                    таймеров, `__lineAnimating` снят.
+                    """
+                    page.goto(base_url + PAGE_PATH, wait_until="domcontentloaded")
+                    page.wait_for_timeout(1500)
+                    if page.evaluate("() => typeof window.renderLine") != "function":
+                        failures.append(tag + ": страница не загрузилась")
+                        return None
+                    if page.evaluate(PROBE) is not True:
+                        failures.append(tag + ": обвязка не установилась на "
+                                             "чистой странице")
+                        return None
+                    prepare(tag, shake, sel, arrived_ids=arrived_ids,
+                            overall=overall, target=target)
+                    left = page.evaluate(
+                        "() => ({anim: !!window.__lineAnimating,"
+                        " shaking: document.querySelectorAll('.truck-card.shaking').length,"
+                        " bumping: document.querySelectorAll('.truck-card.bumping').length,"
+                        " renders: window.__h14.renders.length})")
+                    if left["anim"] or left["shaking"] or left["bumping"] \
+                            or left["renders"]:
+                        failures.append(tag + ": предусловие не выполнено — "
+                                             "на чистой странице осталась "
+                                             "активность: %r" % (left,))
+                    return left
+
+                def button(tag, sel, target="t1"):
+                    box = page.evaluate(BUTTON, {"id": target, "sel": sel})
                     if not box:
                         failures.append(tag + ": кнопка " + sel + " не отрисована")
                         return None
@@ -515,9 +736,11 @@ def main():
                           "длительность тряски %.1f мс не совпала с ожидаемой "
                           "~%.0f мс" % (dur, expected))
 
-                def measure(tag, shake, sel, expect_type, arrived=False):
+                def measure(tag, shake, sel, expect_type, arrived_ids=None,
+                            overall=1):
                     """Одно удержание: 0 до дедлайна, ровно одна команда, замер."""
-                    prepare(tag, shake, sel, arrived)
+                    prepare(tag, shake, sel, arrived_ids=arrived_ids,
+                            overall=overall)
                     box = button(tag, sel)
                     if not box:
                         return None
@@ -574,6 +797,186 @@ def main():
                           % (st["trucks"], st["tripsMax"]))
                     return rec
 
+                def analyse_trace(trace):
+                    """Скачки визуального верха карточки и видимость тряски.
+
+                    Скачок — смещение больше 12 px со скоростью больше 1 px/мс.
+                    Сам FLIP идёт ~0,05 px/мс (164 px за 3,5 с), прокрутка
+                    вычтена (верх считается вместе с `window.scrollY`), тряска
+                    вертикаль не меняет. Мгновенная подмена transform даёт
+                    ~10 px/мс, то есть в двести раз больше нормы.
+                    """
+                    live = [t for t in trace if not t.get("gone") and t.get("conn")]
+                    jumps = []
+                    for prev, cur in zip(live, live[1:]):
+                        dt = cur["at"] - prev["at"]
+                        d = cur["top"] - prev["top"]
+                        if dt <= 0:
+                            continue
+                        if abs(d) > 12 and abs(d) / dt > 1.0:
+                            jumps.append({"from": prev["at"], "to": cur["at"],
+                                          "d": round(d, 1),
+                                          "v": round(abs(d) / dt, 2),
+                                          "tr": cur["tr"], "an": cur["an"],
+                                          "sh": cur["sh"], "fl": cur["fl"]})
+                    tops = [t["top"] for t in live]
+                    nodes = []
+                    for t in live:
+                        if not nodes or nodes[-1] != t["nid"]:
+                            nodes.append(t["nid"])
+                    base = (live[0]["top"] - live[0]["off"]) if live else 0
+                    cx0 = live[0]["cx"] if live else 0
+                    shake = [t for t in live if t["sh"]]
+                    during = [t for t in shake if t["fl"]]
+                    # Тряска на фоне идущего движения: пары соседних кадров
+                    # тряски, между которыми карточка реально ехала. Это
+                    # отделяет «тряска одновременно с FLIP» от «тряска уже
+                    # после его конца» (второй случай ничего не проверяет).
+                    moving = 0
+                    for prev, cur in zip(shake, shake[1:]):
+                        if cur["at"] - prev["at"] > 0 and abs(cur["top"] - prev["top"]) > 0.2:
+                            moving += 1
+                    return {
+                        "frames": len(trace),
+                        "live_frames": len(live),
+                        "nodes": nodes,
+                        "jumps": jumps,
+                        "travel": round(max(tops) - min(tops), 1) if tops else 0,
+                        "top_from": round(tops[0], 1) if tops else None,
+                        "top_last": round(tops[-1], 1) if tops else None,
+                        "residual": (round(live[-1]["top"] - live[-1]["off"] - base, 2)
+                                     if live else None),
+                        "shake_frames": len(shake),
+                        "shake_max_x": (round(max(abs(t["cx"] - cx0) for t in shake), 2)
+                                        if shake else None),
+                        "shake_during_flip": len(during),
+                        "shake_moving": moving,
+                        "shake_x_during_flip": (round(max(abs(t["cx"] - cx0)
+                                                          for t in during), 2)
+                                                if during else None),
+                        "flip_frames": sum(1 for t in live if t["fl"]),
+                        "shake_an": sorted({t["an"] for t in shake})[:4],
+                        "shake_tl": sorted({t["tl"] for t in shake})[:6],
+                        "shake_tr": sorted({t["tr"] for t in shake})[:4],
+                    }
+
+                def measure_motion(tag, shake, sel, expect_type, target="t2",
+                                   overall=1, arrived_ids=None, fail_queue=False,
+                                   expect_shake=True, expect_move=True,
+                                   check_jumps=True):
+                    """Удержание на машине, которая реально переезжает.
+
+                    Трасса пишется от касания до конца FLIP: важно, что тряска
+                    идёт одновременно с движением карточки и не подменяет его.
+                    Замер идёт на чистой странице (fresh): хвост прошлого
+                    сценария не должен попадать в трассу.
+                    """
+                    if fresh(tag, shake, sel, arrived_ids=arrived_ids,
+                             overall=overall, target=target) is None:
+                        return None
+                    box = button(tag, sel, target)
+                    if not box:
+                        return None
+                    if fail_queue:
+                        page.evaluate("() => { window.__h14.failNext = true; }")
+                    if page.evaluate(START_TRACE, target) is not True:
+                        failures.append(tag + ": карточка " + target
+                                             + " не найдена для трассы")
+                        return None
+                    touch(cdp, "touchStart", [{"x": box["x"], "y": box["y"],
+                                               "id": 1}])
+                    page.wait_for_timeout(BEFORE_DEADLINE_MS)
+                    early = page.evaluate(Q_LEN)
+                    page.wait_for_timeout(HOLD_MS - BEFORE_DEADLINE_MS + 120)
+                    touch(cdp, "touchEnd", [])
+                    if not wait_quiet(page):
+                        failures.append(tag + ": линия не успокоилась за 25 с — "
+                                             "трасса недостоверна")
+                    page.wait_for_timeout(300)
+                    trace = page.evaluate(STOP_TRACE)
+                    renders = page.evaluate("() => window.__h14.renders.slice()")
+                    st = page.evaluate(STATE)
+                    q, ex = st["q"], st["ex"]
+                    rec = {"shake": shake, "overall": overall, "target": target,
+                           "early_commands": early, "queue": q,
+                           "execute_actions": ex,
+                           "console_errors": st["errors"],
+                           "renders": renders,
+                           "execute_to_queue": (round(q[0]["at"] - ex[0]["at"], 1)
+                                                if q and ex else None),
+                           "trace": analyse_trace(trace) if trace else None}
+                    results[tag] = rec
+                    check(tag, st["errors"] == [],
+                          "console.error во время сценария: %r" % (st["errors"],))
+                    # Одна команда — одна отрисовка. Вторая отрисовка после
+                    # конца FLIP означает перезапуск движения (карточка прыгает
+                    # на прежнее место и едет снова), поэтому это проверка, а не
+                    # украшение отчёта. При отказе очереди состояние не меняется
+                    # и отрисовки нет вовсе — это тоже верно.
+                    want_renders = 0 if fail_queue else 1
+                    check(tag, len(renders) == want_renders,
+                          "за сценарий %d отрисовок линии вместо %d: %r"
+                          % (len(renders), want_renders, renders))
+                    check(tag, early == 0,
+                          "команда ушла ДО конца удержания (%d через %d мс)"
+                          % (early, BEFORE_DEADLINE_MS))
+                    if not ex:
+                        failures.append(tag + ": executeAction не вызван — "
+                                             "таймер удержания не сработал")
+                        return rec
+                    check(tag, ex[0]["type"] == expect_type and ex[0]["id"] == target,
+                          "executeAction с неверным действием/машиной: %r"
+                          % (ex[0],))
+                    check(tag, len(q) == 1,
+                          "на одно удержание %d команд вместо одной: %r"
+                          % (len(q), q))
+                    if q:
+                        check(tag, q[0]["type"] == expect_type and q[0]["id"] == target,
+                              "в очередь ушла чужая команда: %r" % (q[0],))
+                        check(tag, rec["execute_to_queue"] is not None
+                              and rec["execute_to_queue"] <= DISPATCH_BUDGET_MS,
+                              "отправка задержалась на %r мс (бюджет %d мс)"
+                              % (rec["execute_to_queue"], DISPATCH_BUDGET_MS))
+                    a = rec["trace"]
+                    if not a:
+                        failures.append(tag + ": трасса не записалась")
+                        return rec
+                    if expect_move:
+                        check(tag, a["travel"] >= 100,
+                              "карточка не переехала (ход %.1f px) — сценарий "
+                              "ничего не проверяет" % a["travel"])
+                    if check_jumps:
+                        check(tag, not a["jumps"],
+                              "скачок карточки при тряске: %r (кадров %d)"
+                              % (a["jumps"], a["frames"]))
+                        if expect_move:
+                            check(tag, abs(a["residual"]) <= 2,
+                                  "после FLIP остался сдвиг %.2f px"
+                                  % a["residual"])
+                    if expect_shake:
+                        check(tag, a["shake_frames"] > 0,
+                              "тряска не видна: класс shaking не появлялся")
+                        check(tag, (a["shake_max_x"] or 0) >= 2,
+                              "тряска не сдвигает карточку по горизонтали "
+                              "(макс %.2f px)" % (a["shake_max_x"] or 0))
+                        if expect_move:
+                            check(tag, a["shake_during_flip"] > 0
+                                  and (a["shake_x_during_flip"] or 0) >= 2,
+                                  "тряска не шла одновременно с FLIP: кадров "
+                                  "тряски под FLIP %d, сдвиг %r"
+                                  % (a["shake_during_flip"],
+                                     a["shake_x_during_flip"]))
+                            check(tag, a["shake_moving"] > 0,
+                                  "тряска шла только после конца движения "
+                                  "(кадров с движением %d из %d) — сценарий "
+                                  "не проверяет совместную работу"
+                                  % (a["shake_moving"], a["shake_frames"]))
+                    else:
+                        check(tag, a["shake_frames"] == 0,
+                              "тряска появилась там, где её быть не должно "
+                              "(кадров %d)" % a["shake_frames"])
+                    return rec
+
                 # A1/A4/A8 — «Приехал», обычный темп тряски.
                 measure("A1 приехал shake=1", 1, ".btn-arrive", "arrive")
                 # A2 — «Приехал», тряска в 4 раза длиннее.
@@ -581,11 +984,64 @@ def main():
                 # A8 — «Приехал», тряска выключена ползунком (0 → минимум 0.2).
                 measure("A8 приехал shake=0", 0, ".btn-arrive", "arrive")
                 # A9 — «Погрузка» (машина уже приехала).
-                measure("A9 погрузка", 1, ".btn-quick", "load", arrived=True)
+                measure("A9 погрузка", 1, ".btn-quick", "load",
+                        arrived_ids=["t1"])
                 # A9 — ТТН.
                 measure("A9 ттн", 1, ".btn-ttn", "ttn")
                 # A9 — «Больше не приедет»: обёртки с тряской нет.
                 measure("A9 не приедет", 1, ".btn-no-return", "no-return")
+
+                # A11 — «Приехал» на машине, которая реально переезжает вверх:
+                # тряска идёт одновременно с FLIP-анимацией приезда и не даёт
+                # скачка (до правки здесь было два прыжка по ~164 px).
+                measure_motion("A11 приезд без скачка", 1, ".btn-arrive", "arrive",
+                               target="t2")
+                # A12 — FLIP на переходе: «Погрузка» сдвигает приехавшую машину
+                # вниз (сортировка по времени ходки), тряска не отменяет переход.
+                measure_motion("A12 погрузка без скачка", 1, ".btn-quick", "load",
+                               target="t1", arrived_ids=["t1", "t2"])
+                # A13 — тряска длиннее FLIP: темп карточек 0,2× (FLIP 0,7 с),
+                # тряска ×4 (1,4 с) переживает конец движения.
+                measure_motion("A13 тряска длиннее FLIP", 4, ".btn-arrive",
+                               "arrive", target="t2", overall=0.2)
+                # A14 — тряска выключена ползунком (0 → минимум 0,2×).
+                measure_motion("A14 тряска выключена", 0, ".btn-arrive", "arrive",
+                               target="t2")
+                # A15 — очередь отказала: запись не применилась, карточка стоит
+                # на месте и не прыгает, ошибок нет. Тряска здесь остаётся:
+                # обёртка не ждёт исхода записи и не должна (иначе видимая
+                # реакция зависела бы от ответа очереди).
+                measure_motion("A15 отказ очереди", 1, ".btn-arrive", "arrive",
+                               target="t2", fail_queue=True, expect_move=False)
+
+                # A16 — машину убрали с линии между записью и тряской: карточки
+                # уже нет, трясать нечего, падения быть не должно.
+                prepare("A16 карточка исчезла", 1, ".btn-arrive")
+                box = button("A16 карточка исчезла", ".btn-arrive")
+                if box:
+                    page.evaluate("() => { window.__h14.dropTruck = true; }")
+                    touch(cdp, "touchStart", [{"x": box["x"], "y": box["y"],
+                                               "id": 1}])
+                    page.wait_for_timeout(HOLD_MS + 150)
+                    touch(cdp, "touchEnd", [])
+                    page.wait_for_timeout(1200)
+                    st = page.evaluate(STATE)
+                    left = page.evaluate("() => document.querySelectorAll("
+                                         "'.truck-card[data-truck-id=\"t1\"]').length")
+                    results["A16 карточка исчезла"] = {
+                        "queue": st["q"], "cards_left": left,
+                        "console_errors": st["errors"],
+                        "shaking": any(s["shaking"] for s in st["shakes"])}
+                    check("A16 карточка исчезла", len(st["q"]) == 1,
+                          "действие не поставлено в очередь: %r" % (st["q"],))
+                    check("A16 карточка исчезла", left == 0,
+                          "карточка убранной машины осталась: %d" % left)
+                    check("A16 карточка исчезла", st["errors"] == [],
+                          "console.error на исчезнувшей карточке: %r"
+                          % (st["errors"],))
+                    check("A16 карточка исчезла",
+                          not any(s["shaking"] for s in st["shakes"]),
+                          "тряска на несуществующей карточке")
 
                 # A5 — короткое удержание отменено до дедлайна.
                 prepare("A5 короткое удержание", 1, ".btn-arrive")
@@ -667,6 +1123,14 @@ def main():
 
                 results["ошибки консоли"] = page.evaluate(
                     "() => window.__h14.errors.slice()")
+                results["навигаций"] = len(navs)
+                # Перезагрузки между сценариями движения — наши (чистая
+                # страница на замер). Чужая навигация — это уход со страницы
+                # приложения (выход из сессии, перезапуск), и её быть не должно.
+                page_url = base_url + PAGE_PATH
+                check("A10", all(u == page_url for u in navs),
+                      "страница уходила со сценария: %r"
+                      % ([u for u in navs if u != page_url],))
                 check("A10", results["ошибки консоли"] == [],
                       "console.error во время сценариев: %r"
                       % (results["ошибки консоли"],))

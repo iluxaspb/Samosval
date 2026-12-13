@@ -159,18 +159,16 @@
     }
     #trucksLineList { overflow: hidden !important; }
 
-    @keyframes cardShake {
-      0%, 100% { transform: translateX(0); }
-      15% { transform: translateX(-6px); }
-      30% { transform: translateX(6px); }
-      45% { transform: translateX(-5px); }
-      60% { transform: translateX(5px); }
-      75% { transform: translateX(-3px); }
-      90% { transform: translateX(3px); }
-    }
-    .truck-card.shaking {
-      animation: cardShake var(--shake-dur, 0.35s) ease-in-out !important;
-    }
+    /* Тряска НЕ описана правилом с animation !important.
+       Аудит 106, п.14 (ревью, I-2): правило на .shaking подменяло
+       animation FLIP-перестановки — то же свойство, — и на время тряски
+       вертикальный сдвиг приезда пропадал: карточка мгновенно вставала на
+       конечное место (прыжок ~167 px), а после снятия класса FLIP стартовал
+       заново с прежнего места (второй прыжок). Теперь тряска идёт через
+       Web Animations API по независимому свойству translate (см. shakeCard):
+       оно складывается с transform FLIP-а, а не заменяет его.
+       Класс .shaking остался только меткой «карточка трясётся» — по нему
+       line-motion-no-block-browser.py отличает занятую карточку. */
     @keyframes dominoBump {
       0%   { transform: translateY(0); }
       30%  { transform: translateY(-3px); }
@@ -290,14 +288,82 @@
     return n + '-й ' + word;
   }
 
+  // ===== Тряска =====
+  //
+  // Аудит 106, п.14. Тряска — подтверждение уже принятого действия, поэтому она
+  // идёт ПОСЛЕ локальной записи и не задерживает её (см. обёртки ниже).
+  //
+  // Ревью, I-2: раньше тряска была правилом `.truck-card.shaking {
+  // animation: cardShake ... !important }`. CSS-анимация и FLIP-перестановка
+  // приезда используют одно свойство `animation`, и тряска его подменяла:
+  // вертикальный сдвиг FLIP пропадал (карточка мгновенно вставала на конечное
+  // место), а когда класс снимался, FLIP стартовал заново — карточка прыгала
+  // обратно и ехала второй раз. Замерено: два прыжка по ~167 px.
+  //
+  // Теперь тряска — анимация Web Animations API по отдельному свойству
+  // `translate`. Оно складывается с `transform` (в нём живёт FLIP), поэтому
+  // движение приезда и тряска видны одновременно и ни одна не отменяет другую.
+  // Кадры, длительность и кривая прежние. Класс `.shaking` ставится как метка
+  // (её читает line-motion-no-block-browser.py) и снимается вместе с анимацией.
+  const SHAKE_FRAMES = [
+    { translate: '0px', offset: 0 },
+    { translate: '-6px', offset: 0.15 },
+    { translate: '6px', offset: 0.30 },
+    { translate: '-5px', offset: 0.45 },
+    { translate: '5px', offset: 0.60 },
+    { translate: '-3px', offset: 0.75 },
+    { translate: '3px', offset: 0.90 },
+    { translate: '0px', offset: 1 }
+  ];
+  const shakes = new WeakMap();
+
+  function stopShake(card) {
+    const running = shakes.get(card);
+    if (running) {
+      shakes.delete(card);
+      try { running.cancel(); } catch (e) {}
+    }
+    card.classList.remove('shaking');
+  }
+
   function shakeCard(id) {
     const card = document.querySelector(`.truck-card[data-truck-id="${id}"]`);
     if (!card) return Promise.resolve();
     const t = getTimings();
+    // Повторный запуск на той же карточке не должен копить анимации: прежняя
+    // снимается, новая начинается с чистого `translate`.
+    stopShake(card);
+    card.style.setProperty('--shake-dur', t.SHAKE + 's');
+    card.classList.add('shaking');
+    const ms = t.SHAKE * 1000;
     return new Promise(resolve => {
-      card.style.setProperty('--shake-dur', t.SHAKE + 's');
-      card.classList.add('shaking');
-      setTimeout(() => { card.classList.remove('shaking'); resolve(); }, t.SHAKE * 1000 + 10);
+      let anim = null;
+      let settled = false;
+      try {
+        anim = card.animate(SHAKE_FRAMES,
+          { duration: ms, easing: 'ease-in-out', composite: 'add', fill: 'none' });
+      } catch (e) {
+        // Браузер без WAAPI: остаётся только метка, тряски нет — но и подмены
+        // FLIP-а тоже, поэтому хуже прежнего поведения это не делает.
+        anim = null;
+      }
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (shakes.get(card) === anim) shakes.delete(card);
+        // Узел мог быть заменён отрисовкой: тогда класс на нём уже не наш.
+        card.classList.remove('shaking');
+        resolve();
+      };
+      if (anim) {
+        shakes.set(card, anim);
+        anim.finished.then(done, done);
+        // Страховка: если анимация не завершится (кадр потерян, узел убран),
+        // метка всё равно снимется и обещание разрешится.
+        setTimeout(done, ms + 60);
+      } else {
+        setTimeout(done, ms + 10);
+      }
     });
   }
 
