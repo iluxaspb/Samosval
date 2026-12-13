@@ -21,10 +21,10 @@ test('material identity includes destination; retry never doubles; independent s
 // подмена ручного значения, а не перенос. Маркер переноса при этом пишется.
 test('ручная ячейка того же материала не складывается с объёмом архива',()=>{
  const c=D.config({id:'o',name:'A'}),m=materialRecord(c,'Песок','По месту');c.materials.push(m);
- let day={values:{[m.id]:{quantity:7,direction:'По месту',origin:'line',sourceId:'shift1',manual:true}},lineImports:{}};
+ const manual={quantity:7,direction:'По месту',origin:'line',sourceId:'shift1',manual:true};
+ let day={values:{[m.id]:{...manual}},lineImports:{}};
  day=applyVolume(day,'shift1',m,60);
- assert.equal(day.values[m.id].quantity,7,'ручная цифра прораба остаётся байт-в-байт');
- assert.equal(day.values[m.id].manual,true,'ячейка остаётся ручной');
+ assert.deepEqual(day.values[m.id],manual,'ручная ячейка остаётся байт-в-байт: цифра, направление, флаг');
  assert.deepEqual(day.lineImports.shift1,{materialId:m.id,volume:60},'перенос всё равно подтверждён серверу');
 });
 test('old closed records remain editable in the hours ledger',()=>{
@@ -110,4 +110,16 @@ test('ячейка прежней версии без origin при совпад
  assert.deepEqual(released.manual,[],'это не ручная позиция');
  assert.deepEqual(released.day.values,{},'клетка снята вместе с чужим вкладом');
  assert.deepEqual(released.day.lineImports,{});
+});
+// Ручная ячейка целиком неприкосновенна: направление — рабочее поле, которое
+// прораб правит в карточке смены (shift-cards.mjs), и перенос архива не имеет
+// права подменять его направлением материала. Проверяется вся ячейка deepEqual,
+// а не только цифра, плюс запись маркера переноса для сервера.
+test('ручная ячейка сохраняется целиком: направление прораба не подменяется направлением материала',()=>{
+ const c=D.config({id:'o',name:'A'}),m=materialRecord(c,'Песок','По месту');c.materials.push(m);
+ const manual={quantity:7,direction:'Пушкин АБЗ-1',origin:'line',sourceId:'shift1',manual:true};
+ let day={values:{[m.id]:{...manual}},lineImports:{}};
+ day=applyVolume(day,'shift1',m,60);
+ assert.deepEqual(day.values[m.id],manual,'ячейка прораба не изменилась ни в одном поле, включая направление');
+ assert.deepEqual(day.lineImports.shift1,{materialId:m.id,volume:60},'перенос всё равно подтверждён серверу');
 });

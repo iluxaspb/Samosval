@@ -116,11 +116,12 @@ export function applyVolume(day,source,material,volume) {
     return next;
   }
   const old=next.values[material.id] || {};
-  // Ручная ячейка (manual:true) — цифра прораба, а не объём с Линии: прибавлять
-  // к ней объём архива нельзя (7 м³ + 60 м³ = 67 м³ подменяло бы его значение).
-  // Маркер переноса всё равно пишем: серверу нужно подтверждение объёма смены.
+  // Ручная ячейка (manual:true) — ввод прораба, а не объём с Линии: её нельзя ни
+  // складывать с архивом (7 м³ + 60 м³ = 67 м³), ни подменять направление — оно
+  // рабочее поле, которое прораб правит в карточке смены. Ячейка остаётся как
+  // есть целиком; маркер переноса всё равно пишем, серверу нужно подтверждение.
   next.values[material.id]=old.manual===true
-    ? {...old,direction:material.direction}
+    ? {...old}
     : {...old,quantity:Math.round(((old.quantity || 0)+volume)*1000)/1000,direction:material.direction};
   next.lineImports[source]={materialId:material.id,volume};
   return next;
