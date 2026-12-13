@@ -77,6 +77,8 @@ jobs:
         run: node --test tests/tabel-v2/*.test.mjs
       - name: Push badge regression
         run: node --test working-test/source/core/35-push-badge-icon.test.mjs
+      - name: Line statistics single-pass regression
+        run: node --test working-test/source/features/line-stats-single-pass.test.mjs
       - name: Release source and asset hashes
         run: python3 tools/verify-working-test.py
       - name: Android shell static checks
@@ -145,6 +147,10 @@ jobs:
           # Правка одной машины меняет только её карточку, остальные узлы
           # сохраняют identity, декорации живы, порядок и дубли под контролем.
           python3 -u tests/global/line-card-index-browser.py --source
+          # Аудит 106, пункт 15: один проход статистики «Линии» и совпадение
+          # итогов карточек и смены на собранном модуле и актуальном исходнике.
+          python3 -u tests/global/line-stats-single-pass-browser.py
+          python3 -u tests/global/line-stats-single-pass-browser.py --source
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
