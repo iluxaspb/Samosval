@@ -542,4 +542,19 @@ check('комплект: маркер полноты читается при в�
     'UpToDate выдаётся комплекту без маркера — неполный останется активным');
 });
 
+// Пересборка той же сборки не должна оставлять телефон без комплекта: старый
+// каталог сохраняется до полного успеха, а любой отказ возвращает его на место.
+check('комплект: неудачная пересборка возвращает прежний каталог', () => {
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  const commit = plan.slice(plan.indexOf('fun commit('), plan.indexOf('fun runParallel('));
+  assert.ok(commit.length > 0, 'не найден commit в BundlePlan');
+  assert.ok(/\.old/.test(commit) && /renameTo\(backup\)/.test(commit),
+    'прежний каталог не сохраняется перед заменой');
+  assert.ok(/fun rollback\(/.test(commit), 'нет общего отката при отказе пересборки');
+  assert.ok(/backup\.deleteRecursively\(\)[\s\S]{0,40}return null/.test(commit),
+    'резервная копия удаляется раньше полного успеха');
+  assert.ok(!/target\.deleteRecursively\(\)\s*\n\s*if \(!tmp\.renameTo/.test(commit),
+    'каталог удаляется до переименования нового комплекта');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

@@ -281,21 +281,22 @@ object BundlePlan {
             tmp.deleteRecursively()
             return "не удалось освободить каталог комплекта"
         }
-        if (!tmp.renameTo(target)) {
-            tmp.deleteRecursively()
+        // Откат к прежнему комплекту: пока новый не принят полностью, копия
+        // остаётся на диске, поэтому любой отказ не оставляет телефон без
+        // рабочего комплекта офлайн.
+        fun rollback(reason: String): String {
+            target.deleteRecursively()
             if (hadTarget) backup.renameTo(target)
-            return "не удалось переключить комплект"
+            tmp.deleteRecursively()
+            return reason
         }
-        backup.deleteRecursively()
+        if (!tmp.renameTo(target)) {
+            return rollback("не удалось переключить комплект")
+        }
         val marked = runCatching { File(target, markerName(build)).writeText(build) }.isSuccess
-        if (!marked) {
-            target.deleteRecursively()
-            return "не удалось отметить комплект собранным"
-        }
-        if (!writePointer(pointer, build)) {
-            target.deleteRecursively()
-            return "не удалось записать указатель активного комплекта"
-        }
+        if (!marked) return rollback("не удалось отметить комплект собранным")
+        if (!writePointer(pointer, build)) return rollback("не удалось записать указатель активного комплекта")
+        backup.deleteRecursively()
         return null
     }
 

@@ -367,6 +367,63 @@ class BundlePlanTest {
     }
 
     @Test
+    fun `сбой записи маркера при пересборке не стирает прежний комплект`() {
+        // Активный legacy той же сборки; пересборка дошла до маркера и упала.
+        val target = folder.newFolder("b", "same")
+        File(target, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        val pointer = pointer("same")
+        val tmp = tmp()
+        File(tmp, BundlePlan.REQUIRED_ENTRY).writeText("<html>new</html>")
+        // Маркер в новом комплекте записать нельзя: на его месте каталог.
+        File(tmp, BundlePlan.markerName("same")).mkdirs()
+
+        val error = BundlePlan.commit(tmp, target, pointer, "same")
+        assertNotNull("сбой записи маркера принят за успех", error)
+        assertTrue(
+            "прежний комплект стёрт — офлайн недоступен",
+            File(target, BundlePlan.REQUIRED_ENTRY).isFile
+        )
+        assertEquals("указатель сменился при отказе", "same", pointer.readText())
+        assertFalse("временный каталог остался", tmp.exists())
+    }
+
+    @Test
+    fun `сбой записи указателя при пересборке не стирает прежний комплект`() {
+        val target = folder.newFolder("b", "same")
+        File(target, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        // Указатель записать нельзя: его родитель — обычный файл.
+        val blocked = File(www, "not-a-dir").apply { writeText("x") }
+        val pointer = File(blocked, "current")
+        val tmp = tmp()
+        File(tmp, BundlePlan.REQUIRED_ENTRY).writeText("<html>new</html>")
+
+        val error = BundlePlan.commit(tmp, target, pointer, "same")
+        assertNotNull("сбой записи указателя принят за успех", error)
+        assertTrue(
+            "прежний комплект стёрт — офлайн недоступен",
+            File(target, BundlePlan.REQUIRED_ENTRY).isFile
+        )
+        assertFalse("временный каталог остался", tmp.exists())
+    }
+
+    @Test
+    fun `успешная пересборка заменяет комплект и убирает копию`() {
+        val target = folder.newFolder("b", "same")
+        File(target, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        val pointer = pointer("same")
+        val tmp = tmp()
+        File(tmp, BundlePlan.REQUIRED_ENTRY).writeText("<html>new</html>")
+
+        assertNull("полная пересборка отклонена", BundlePlan.commit(tmp, target, pointer, "same"))
+        assertEquals("<html>new</html>", File(target, BundlePlan.REQUIRED_ENTRY).readText())
+        assertFalse(
+            "резервная копия осталась на диске",
+            File(target.parentFile, target.name + ".old").exists()
+        )
+        assertEquals("same", pointer.readText())
+    }
+
+    @Test
     fun `принятый legacy помечается и больше не сверяется`() {
         val dir = folder.newFolder("b", "same")
         File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>same</html>")
