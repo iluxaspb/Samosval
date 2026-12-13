@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-// Регрессия экстракции версии release из test-app/source/features/*.
+// Регрессия экстракции версии release из working-test/source/features/*.
 // Повторяет VERSION_FIELD из tools/verify-test-modules.py: до выпуска audit
 // находил первую версию записью version:'X' (без пробела). Первая запись в
 // release-history.js пишется как version: '4.2.0' (с пробелом), поэтому прежний

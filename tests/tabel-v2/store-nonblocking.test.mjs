@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Store } from "../../test-app/tabel-v2/store.mjs";
+import { Store } from "../../working-test/tabel-v2/store.mjs";
 
 const key = "site-a/day:2026-10-29:day";
 function pendingRemote() {
@@ -75,6 +75,11 @@ test("an upload failure never blocks or deletes a newly entered material", async
   try { await promptly(uploading); } finally { console.error=prior; }
   assert.equal(store.get(key).data.values.gravel.quantity,44);
   assert.equal(store.state.jobs.length,2);
-  assert.match(store.uploadError,/network temporarily unavailable/);
+  // Действующий Store не показывает произвольный текст ошибки провайдера:
+  // он заменяет его стабильным кодом (store.mjs: /^[a-z][a-z0-9-]{1,40}$/),
+  // иначе на экран попадали служебные сообщения. Проверяем точный договор:
+  // ключ записи + безопасный код, а исходный текст не утекает.
+  assert.equal(store.uploadError,key+": request-failed");
+  assert.doesNotMatch(store.uploadError,/network temporarily unavailable/);
   assert.equal(store.busy,false);
 });

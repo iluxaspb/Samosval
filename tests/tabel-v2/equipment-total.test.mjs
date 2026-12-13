@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {arrivals} from '../../test-app/tabel-v2/line.mjs';
-import {equipmentCount} from '../../test-app/tabel-v2/table-domain.mjs';
+import {arrivals} from '../../working-test/tabel-v2/line.mjs';
+import {equipmentCount} from '../../working-test/tabel-v2/table-domain.mjs';
 const day='2026-10-29', timestamp=Date.parse(day+'T10:00:00+03:00');
 const event=(id, extra={})=>({objectId:'site',timestamp,history:{operations:[{collection:'truckStatus',id,before:{shiftId:'s',onLine:true},after:null}]},...extra});
 test('daily total includes selected, loaded, removed and archived trucks, excludes GAI and duplicate numbers',()=>{
@@ -26,7 +26,7 @@ test('old positive arrivals and modern journal rows share the same daily count',
 });
 test('one full-day listener survives rerenders and object changes; date/account changes replace it',async()=>{
  const {readFile}=await import('node:fs/promises');const vm=await import('node:vm');
- const source=(await readFile(new URL('../../test-app/source/core/04-subscriptions.js',import.meta.url),'utf8')).split('  function startSync(')[0];
+ const source=(await readFile(new URL('../../working-test/source/core/04-subscriptions.js',import.meta.url),'utf8')).split('  function startSync(')[0];
  const calls=[],listeners=[];let stopped=0;
  const query={where(...args){calls.push(args);return this;},orderBy(){return this;},onSnapshot(cb){listeners.push(cb);return ()=>stopped++;}};
  const context=vm.createContext({isNasRuntime:()=>false,state:{shift:{id:'s',objectId:'a',startDate:'29.10.2026'}},currentUid:'u',refs:{audit:query},saveCache(){},scheduleRender(){},console,auth:{onAuthStateChanged:(cb)=>cb(null)},authSessionGeneration:0});

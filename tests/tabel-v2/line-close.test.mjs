@@ -1,17 +1,65 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import {transferClosedLine} from '../../working-test/tabel-v2/material-transfer.mjs';
 import * as D from '../../working-test/tabel-v2/table-domain.mjs';
-const {fixture}=createRequire(import.meta.url)('../full-audit/shift-harness.cjs');
-test('actual close archives first, imports before cleanup; failed import keeps trips and retry completes once',async()=>{
- let calls=0,env;
- env=fixture({count:5,shiftSource:'test-app/source/core/15-shifts.js',materialLoader:async()=>({transferClosedLine:async(host,shift,archive)=>{
-   calls++;assert.equal(archive.totalVolume,60);assert(env.read('archive','closed_s1'));assert.equal(env.selected('logs','s1').length,5);
-   if(calls===1)throw Error('cancel material dialog');
- }})});
- await env.close();assert(env.read('shift','current').closing);assert.equal(env.selected('logs','s1').length,5);assert.equal(env.stats().cleanupCount,0);
- await env.close();assert.equal(env.read('shift','current'),undefined);assert.equal(env.selected('logs','s1').length,0);assert.equal(env.stats().archiveSets,1);assert.equal(calls,2);
+
+// Минимальный контекст действующего 15-shifts.js без старого Firebase-фикстура:
+// закрытию нужны только состояние смены, подтверждение, права и серверный вызов.
+function closeContext(closeShiftOnServer) {
+  const errors = [], toasts = [], confirms = [], calls = [];
+  const ctx = {
+    state: {shift: {id: 's1', isActive: true, objectId: 'o1', objectName: 'Object', startDate: '25.10.2026'}},
+    settings: {},
+    refs: {},
+    window: {},
+    document: {getElementById: () => ({textContent: '', disabled: false})},
+    appConfirm: async text => { confirms.push(text); return true; },
+    appNotice: message => errors.push(message),
+    showError: message => errors.push(message),
+    showToastEl: message => toasts.push(message),
+    hasPermission: () => true,
+    offlinePendingCount: () => 0,
+    getUserName: () => 'Operator',
+    nowDateStr: () => '25.10.2026',
+    isNasRuntime: () => true,
+    nasCloseCurrentShift: async id => { calls.push(id); return closeShiftOnServer(calls.length); },
+    // Модуль сам считает очередь офлайн-журнала; даём ему пустое хранилище.
+    currentUid: 'operator',
+    WORKSPACE_ID: 'test',
+    firebaseConfig: {projectId: 'samosval-offline'},
+    nasStorageScope: () => 'test',
+    localStorage: {getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0},
+    navigator: {onLine: true},
+    console: {error() {}, warn() {}},
+    Date, Math, Map, Set, JSON, setTimeout, clearTimeout,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync('working-test/source/core/15-shifts.js', 'utf8'), ctx);
+  return {ctx, errors, toasts, confirms, calls};
+}
+
+// Firebase-путь закрытия смены удалён из действующей линии (очистка 23.11.2026):
+// closeShift() больше не пишет архив и не чистит строки сам, а поручает закрытие
+// серверу (nasCloseCurrentShift) и переводит серверные коды в понятный текст.
+// Прежняя проверка (архив → перенос материала → очистка → повтор) относилась к
+// удалённому пути; её серверный эквивалент — server/tests/shift-close.test.mjs.
+// Здесь закреплён фактический договор действующего модуля: один вызов сервера,
+// смена не меняется при отказе, понятный текст ошибки, повтор закрывает.
+test('actual close delegates to the server close, keeps the shift on failure and retries once', async () => {
+  const run = closeContext(attempt => {
+    if (attempt === 1) throw Object.assign(Error('api-http-409'), {serverCode: 'material-not-confirmed'});
+  });
+  await run.ctx.closeShift();
+  assert.deepEqual(run.calls, ['s1'], 'закрытие обязано идти на сервер с id действующей смены');
+  assert.equal(run.errors.at(-1), 'Материал смены ещё не перенесён в табель. Нажмите «Закрыть смену» ещё раз — приложение перенесёт объёмы и завершит закрытие.');
+  assert.equal(run.ctx.state.shift.isActive, true, 'неудачное закрытие не трогает смену');
+  assert.equal(run.ctx.state.shift.closing, undefined, 'клиент не выставляет закрытие сам');
+  await run.ctx.closeShift();
+  assert.deepEqual(run.calls, ['s1', 's1'], 'повтор после отказа делает ровно один новый вызов');
+  assert.equal(run.toasts.at(-1), 'Смена закрыта');
+  assert.deepEqual(run.confirms, ['Закрыть смену?', 'Закрыть смену?']);
 });
 
 // Живой синк Линии пишет объёмы в смену Табеля и ставит маркер
