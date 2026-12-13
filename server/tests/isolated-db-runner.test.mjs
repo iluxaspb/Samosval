@@ -31,6 +31,11 @@ function run(env, args = [sentinelTest.pathname]) {
       SAMOSVAL_ISOLATED_TEST: undefined,
       TEST_DATABASE_URL: undefined,
       ...env,
+      // The outer run owns the report artifact named by these variables (the CI
+      // job uploads it even when the job fails), so a nested runner started by
+      // this file must never write it.
+      SAMOSVAL_ISOLATED_REPORT: undefined,
+      ISOLATED_DB_REPORT: undefined,
       ISOLATED_DB_SENTINEL: sentinel,
     },
   });
@@ -347,7 +352,10 @@ test('ordinary', () => {});
 test('documented platform skip', {skip: 'unsupported on this platform'}, () => {});
 test('unexpected skip', {skip: 'missing environment'}, () => {});
 `);
-  const output = spawnSync(process.execPath, ['--test', '--experimental-test-isolation=none', fixture], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  // This test characterises the parser against real Node TAP, so it must ask
+  // for the TAP reporter: on the measured Node 26.13.1 a piped stdout defaults
+  // to `spec`, which is a different machine format, not a TAP sample.
+  const output = spawnSync(process.execPath, ['--test', '--experimental-test-isolation=none', '--test-reporter=tap', fixture], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
   const tap = output.stdout;
   const parsed = parseNodeEvents(tap, {
     allowedSkips: [{ name: 'documented platform skip', reason: 'unsupported on this platform' }],
@@ -356,6 +364,46 @@ test('unexpected skip', {skip: 'missing environment'}, () => {});
   assert.equal(parsed.events.find(event => event.name === 'documented platform skip').allowedSkip, true);
   assert.deepEqual(parsed.unexpectedSkips.map(event => event.name), ['unexpected skip']);
   assert.equal(parsed.ok, false);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('runner requests TAP from a child file and counts every event', () => {
+  const result = run({ SAMOSVAL_ISOLATED_TEST: '1' }, [sentinelTest.pathname]);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  // The runner's verdict comes from the TAP parser, so the child reporter is a
+  // runner contract: inheriting the piped-stdout default (measured `spec` on
+  // Node 26.13.1) would parse as zero events and fail a passing file.
+  assert.match(result.stdout, /^TAP version 13$/m);
+  assert.match(result.stdout, /^ok 1 - isolated DB subprocess sentinel loads$/m);
+  assert.match(result.stdout, /^1\.\.1$/m);
+  assert.doesNotMatch(result.stdout, /✔/);
+});
+
+test('runner counts an unapproved child skip as a failure and exits 1', () => {
+  const tamperTest = new URL('./fixtures/marker-tamper.test.mjs', import.meta.url);
+  const result = run({ SAMOSVAL_ISOLATED_TEST: '1' }, [tamperTest.pathname]);
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  const events = result.stdout.split(/\r?\n/).filter(line => /^ok \d+ - /.test(line));
+  assert.equal(events.length, 2, result.stdout);
+  assert.match(result.stdout, /^ok 2 - deliberate marker tamper[^\n]*# SKIP/m);
+  assert.match(result.stdout, /^1\.\.2$/m);
+});
+
+test('reporter counts a real failing child as a failure, never as a pass', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'samosval-real-tap-failure-'));
+  const fixture = join(directory, 'mixed.test.mjs');
+  writeFileSync(fixture, `import test from 'node:test';
+import assert from 'node:assert/strict';
+test('good one', () => {});
+test('bad one', () => { assert.equal(1, 2); });
+test('skipped one', {skip: 'not here'}, () => {});
+`);
+  const output = spawnSync(process.execPath, ['--test', '--experimental-test-isolation=none', '--test-reporter=tap', fixture], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  const parsed = parseNodeEvents(output.stdout);
+  assert.equal(output.status, 1, `${output.stdout}${output.stderr}`);
+  assert.deepEqual(parsed.counts, { tests: 3, passed: 1, failed: 1, skipped: 1, todo: 0 });
+  assert.equal(parsed.ok, false);
+  assert.deepEqual(parsed.unexpectedSkips.map(event => event.name), ['skipped one']);
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -471,6 +519,27 @@ test('--report overrides the environment report path and records the completenes
     assert.equal(report.passed, 1);
     assert.equal(report.discovered, report.manifest);
     assert.deepEqual(report.files.map(file => file.status), ['passed']);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a nested runner never writes a report path given to the helper', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'samosval-isolated-report-env-'));
+  const report = join(directory, 'nested.json');
+  const aliasReport = join(directory, 'nested-alias.json');
+  try {
+    // The outer run owns the artifact named by these variables (the CI job
+    // uploads it even when the job fails), so a nested runner started by this
+    // file must never replace it with its own one-file report.
+    const result = run({
+      SAMOSVAL_ISOLATED_TEST: '1',
+      SAMOSVAL_ISOLATED_REPORT: report,
+      ISOLATED_DB_REPORT: aliasReport,
+    });
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+    assert.equal(existsSync(report), false, 'a nested run must not write the report artifact');
+    assert.equal(existsSync(aliasReport), false, 'a nested run must not write the report alias artifact');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

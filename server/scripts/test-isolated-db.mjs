@@ -362,7 +362,12 @@ async function main() {
             : buildUnitEnv(process.env);
         const result = await runProcessGroup({
           command: process.execPath,
-          args: ['--test', '--experimental-test-isolation=none', entry.testFile],
+          // The verdict below comes from the TAP parser, so the machine format
+          // is part of the runner contract and is requested explicitly: on the
+          // measured Node 26.13.1 a piped stdout defaults to the `spec`
+          // reporter, and spec output parses as zero events, which would fail
+          // every passing file.
+          args: ['--test', '--experimental-test-isolation=none', '--test-reporter=tap', entry.testFile],
           cwd: serverDirectory,
           env: childEnv,
           timeoutMs: entry.timeoutMs,
