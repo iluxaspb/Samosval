@@ -328,9 +328,49 @@
   // Persistent, optimistic offline actions; server remains authoritative.
   const offlineJournalKey=()=> isNasRuntime()?'samosval_working_test_offline_nas_v1:'+nasStorageScope():'samosval_working_test_offline_v1_'+firebaseConfig.projectId+'_'+WORKSPACE_ID+'_'+currentUid;
   let offlineReplayRunning=false,offlineRemoteStatuses={},offlineRemoteLogs=[];
+  // Пустой журнал и недоступный журнал — разные состояния (аудит 106, п.9).
+  // Раньше битые байты, чужой формат и исключение localStorage давали тот же
+  // [], что и пустой ключ: следующее действие записывало «[] + действие» поверх
+  // неотправленной работы, а интерфейс сообщал «Всё на сервере». Теперь ошибка
+  // чтения запоминается текстом, блокирует запись и видна в статусе, а исходные
+  // байты остаются на устройстве для восстановления администратором.
+  let offlineJournalReadError='';
+  const OFFLINE_JOURNAL_UNREADABLE_TEXT='Не удалось прочитать сохранённую очередь действий. Данные не перезаписаны. Не очищайте данные приложения: обратитесь к администратору, чтобы восстановить очередь.';
+  function offlineJournalUnreadable(){return !!offlineJournalReadError;}
+  function offlineJournalReadErrorText(){return offlineJournalReadError;}
+  function offlineJournalMarkUnreadable(){
+    offlineJournalReadError=OFFLINE_JOURNAL_UNREADABLE_TEXT;
+    // syncState есть в приложении, но не в тестовых песочницах: без стража
+    // чтение журнала падало бы ReferenceError вместо отчёта об ошибке.
+    try{
+      if(typeof syncState!=='undefined'&&syncState){
+        syncState.errors=syncState.errors||{};
+        syncState.errors.offlineJournal={code:'journal-unreadable',message:offlineJournalReadError,at:Date.now()};
+      }
+    }catch(_){}
+  }
+  function offlineJournalMarkReadable(){
+    try{if(typeof syncState!=='undefined'&&syncState&&syncState.errors)delete syncState.errors.offlineJournal;}catch(_){}
+  }
+  // Три исхода: пусто (ключа нет или валидный []), ок (массив записей) и ошибка
+  // (исключение хранилища, не JSON, не массив, битая запись). Частично битый
+  // массив отдаёт уцелевшие записи, но остаётся нечитаемым — иначе запись
+  // зафиксировала бы потерю выброшенных строк.
   function offlineJournalRead(){
+    offlineJournalReadError='';
     if(!currentUid)return [];
-    try{const a=JSON.parse(localStorage.getItem(offlineJournalKey())||'[]');return Array.isArray(a)?a.filter(x=>x&&x.id&&x.shiftId&&x.truckId):[];}catch(e){console.error(e);return [];}
+    let raw=null;
+    try{raw=localStorage.getItem(offlineJournalKey());}
+    catch(e){console.error(e);offlineJournalMarkUnreadable();return [];}
+    if(raw==null||raw==='')return [];
+    let parsed;
+    try{parsed=JSON.parse(raw);}
+    catch(e){console.error(e);offlineJournalMarkUnreadable();return [];}
+    if(!Array.isArray(parsed)){offlineJournalMarkUnreadable();return [];}
+    const valid=parsed.filter(x=>x&&x.id&&x.shiftId&&x.truckId);
+    if(valid.length!==parsed.length){offlineJournalMarkUnreadable();return valid;}
+    offlineJournalMarkReadable();
+    return valid;
   }
   // Журнал — транспорт догона сервера, а не история. Старые версии не удаляли
   // подтверждённые записи: за месяцы работы localStorage переполнялся (~5 МБ),
@@ -386,8 +426,14 @@
         }
         if(key.startsWith(OFFLINE_JOURNAL_KEY_PREFIX)){
           const raw=localStorage.getItem(key)||'';
-          const items=JSON.parse(raw||'[]');
-          if(!Array.isArray(items)){localStorage.removeItem(key);freed+=raw.length;continue;}
+          let items=null;try{items=JSON.parse(raw||'[]');}catch(_){items=null;}
+          // Нечитаемый журнал (в том числе чужого аккаунта) не удаляем: это
+          // единственная копия неотправленной работы, её восстанавливает
+          // администратор. Чистка квоты не должна обходить защиту от сброса.
+          if(!Array.isArray(items))continue;
+          // Частично битый массив тоже не переписываем: уцелевшие записи — это
+          // неотправленная работа, а «починка» зафиксировала бы потерю строк.
+          if(items.some(x=>!x||!x.id||!x.shiftId||!x.truckId))continue;
           const dependencies=new Set(items.filter(x=>x&&x.status==='pending'&&x.dependencyId).map(x=>x.dependencyId));
           const keep=items.filter(x=>x&&(x.status==='pending'||dependencies.has(x.id)));
           const packed=JSON.stringify(keep);
@@ -409,6 +455,12 @@
     return freed;
   }
   function offlineJournalWrite(items){
+    // Запись разрешена только поверх журнала, который читается. Иначе
+    // «прочитанное как []» + новое действие затирает неотправленную работу:
+    // восстановить её будет не из чего. Перечитываем непосредственно перед
+    // setItem — если байты уже в порядке, запись проходит как обычно.
+    offlineJournalRead();
+    if(offlineJournalUnreadable())throw Error(offlineJournalReadError);
     const pruned=offlineJournalCompact(items),key=offlineJournalKey();
     try{localStorage.setItem(key,JSON.stringify(pruned));}
     catch(e){
@@ -472,6 +524,10 @@
           try{
             const items=JSON.parse(localStorage.getItem(key)||'[]');
             if(!Array.isArray(items))continue;
+            // Частично битый массив не переписываем: уцелевшие записи — это
+            // неотправленная работа, а «починка» зафиксировала бы потерю
+            // выброшенных строк (аудит 106, п.9).
+            if(items.some(x=>!x||!x.id||!x.shiftId||!x.truckId))continue;
             const pruned=offlineJournalCompact(items);
             if(JSON.stringify(pruned)!==JSON.stringify(items)){
               if(pruned.length)localStorage.setItem(key,JSON.stringify(pruned));
@@ -491,8 +547,11 @@
   }
   offlineStorageQuotaMigrate();
   function offlinePendingOps(){return offlineJournalRead().filter(x=>x.status==='pending');}
-  function offlinePendingForTruck(id){return offlinePendingOps().some(x=>x.truckId===id&&state.shift&&x.shiftId===state.shift.id);}
-  function offlinePendingCount(){return offlinePendingOps().length;}
+  // Нечитаемый журнал — это не «нет действий»: шлюзы (старт/закрытие смены,
+  // снятие самосвала, восстановление) обязаны отказать, пока очередь не
+  // прочитана. Сентинел +1 держит и счётчик, и все проверки «пусто/не пусто».
+  function offlinePendingForTruck(id){return offlineJournalUnreadable()||offlinePendingOps().some(x=>x.truckId===id&&state.shift&&x.shiftId===state.shift.id);}
+  function offlinePendingCount(){const count=offlinePendingOps().length;return count+(offlineJournalUnreadable()?1:0);}
   // navigator.onLine is only a browser hint. Firestore may be unreachable even
   // while it remains true (Wi-Fi without internet, DNS failure, captive portal).
   let offlineServerRetryAt=0,offlineServerRetryDelay=0,offlineServerUnreachable=false;

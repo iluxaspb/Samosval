@@ -117,7 +117,7 @@
     // A replay may have been blocked by a just-completed status/shift write.
     // The queue must be retried when the authoritative snapshot confirms that
     // write; otherwise a load enqueued during arrival remains pending forever.
-    if ((source === 'status' || source === 'shift') && !hasPendingWrites && typeof offlineReplayJournal === 'function' && offlinePendingCount() > 0) {
+    if ((source === 'status' || source === 'shift') && !hasPendingWrites && typeof offlineReplayJournal === 'function' && !(typeof offlineJournalUnreadable==='function'&&offlineJournalUnreadable()) && offlinePendingCount() > 0) {
       queueMicrotask(() => offlineReplayJournal());
     }
   }
@@ -171,6 +171,12 @@
   }
   function getSyncStatus() {
     const queued=offlinePendingCount();
+    // Нечитаемая очередь — отдельное состояние, а не «0 действий». Иначе
+    // индикатор говорил бы «Всё на сервере» (или вечно «Синхронизация… (1)»),
+    // хотя неотправленная работа лежит на устройстве и не читается.
+    if(typeof offlineJournalUnreadable==='function'&&offlineJournalUnreadable()){
+      return {state:'error',text:'Очередь действий недоступна: сохранённые действия не прочитаны. Обратитесь к администратору',noHint:true};
+    }
     let showOffline=offlineServerUnreachable||(typeof linkHintOffline==='function'&&linkHintOffline());
     if(showOffline&&offlineStatusSince&&Date.now()-offlineStatusSince<OFFLINE_UI_GRACE_MS)showOffline=false;
     if(showOffline)return{ state: 'offline', text: 'Работа локально' + (queued ? ` · действий к отправке: ${queued}` : '') };
@@ -292,6 +298,10 @@
     lines.push('Вход: Ubuntu API · Firebase-синхронизация недоступна (нет сессии Firebase)');
     lines.push('Страница: ' + location.pathname, 'База: ' + firebaseConfig.projectId, 'UID: ' + (currentUid || '—'));
     Object.entries(syncState.errors || {}).forEach(([source,error]) => lines.push('ОШИБКА ' + source + ': ' + error.code + ' · ' + error.message));
+    // Причина недоступной очереди — словами, а не только кодом: человек должен
+    // знать, что действия целы и что их восстановит администратор.
+    if(typeof offlineJournalUnreadable==='function'&&offlineJournalUnreadable())
+      lines.push('', 'ОЧЕРЕДЬ ДЕЙСТВИЙ: НЕ ЧИТАЕТСЯ', String(typeof offlineJournalReadErrorText==='function'?offlineJournalReadErrorText():''));
     sources.forEach(s => { lines.push(`${s.padEnd(11)} | ${syncState.pendingWrites[s]?'ДА':'—'} | ${syncState.docCount[s]||0}`); });
     const rejected=offlineUnreviewedFailures();
     if(rejected.length) {
@@ -307,7 +317,8 @@
       // «Подробнее» (решение владельца 01.12.2026).
       const all=offlineJournalRead();
       all.forEach(x=>{if(x.status==='rejected')x.reviewed=true;});
-      offlineJournalWrite(all);
+      // Нечитаемый журнал не перезаписываем даже ради отметки «прочитано».
+      if(!(typeof offlineJournalUnreadable==='function'&&offlineJournalUnreadable())){try{offlineJournalWrite(all);}catch(_){}}
       if(typeof updateSyncUI==='function')updateSyncUI();
     }
     // Панель «Неподтверждённые изменения» здесь больше НЕ открывается: владелец

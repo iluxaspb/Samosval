@@ -30,6 +30,14 @@
   // подставляет «текущую» смену в чужую запись: shiftId записи неизменяем.
   const OFFLINE_ONLINE_ONLY_TYPES=['force-transfer','force_transfer','detached-complete','detached-trip-complete','complete-detached-trip'];
   function offlineV2Api(){return typeof WorkingTestOfflineV2!=='undefined'?WorkingTestOfflineV2:null;}
+  // Состояние журнала приходит из 15-shifts.js. В тестовых песочницах этого
+  // файла нет, поэтому обращаемся через typeof: без стража была бы
+  // ReferenceError вместо честного «очередь недоступна».
+  function offlineJournalUnreadableSafe(){return typeof offlineJournalUnreadable==='function'&&offlineJournalUnreadable();}
+  function offlineJournalUnreadableText(){
+    const text=typeof offlineJournalReadErrorText==='function'?offlineJournalReadErrorText():'';
+    return text||'Не удалось прочитать сохранённую очередь действий. Данные не перезаписаны — обратитесь к администратору.';
+  }
   function offlineIsOnlineOnlyCommand(type){
     const api=offlineV2Api();
     if(api&&typeof api.isOnlineOnlyCommand==='function')return api.isOnlineOnlyCommand(type);
@@ -337,7 +345,11 @@
     }
     const truck=findTruck(id);if(!truck){showError('Самосвал не найден');return false;}
     try{
-      const items=offlineJournalRead(),previous=items.filter(x=>x.truckId===id&&x.shiftId===intent.shiftId&&x.status==='pending').slice(-1)[0];
+      const items=offlineJournalRead();
+      // Нечитаемый журнал — отказ без записи: «[] + действие» уничтожил бы
+      // неотправленную работу, которую ещё можно восстановить (аудит 106, п.9).
+      if(offlineJournalUnreadableSafe()){showError(offlineJournalUnreadableText());return false;}
+      const previous=items.filter(x=>x.truckId===id&&x.shiftId===intent.shiftId&&x.status==='pending').slice(-1)[0];
       const op={id:'op_'+now+'_'+Math.random().toString(36).slice(2),type,truckId:id,shiftId:intent.shiftId,objectId:state.shift?.objectId||'',objectName:state.shift?.objectName||'',
         beforeStatus:{...before},createdAt:now,actor:getUserName(),email:currentEmail,expectedRevision:Number(before.cycleRevision||0),
         expectedTtnRevision:Number(before.ttnRevision||0),arrivalTimestamp:Number(before.arriveTimestamp||0),
@@ -519,6 +531,10 @@
     const sessionGeneration = authSessionGeneration;
     const sessionIsCurrent = () => sessionGeneration === authSessionGeneration;
     if(offlineReplayRunning||(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||!currentUid||!permissionsLoaded||currentUserStatus!=='active'||!profileServerConfirmed||!permissionsServerConfirmed||Date.now()<offlineServerRetryAt||syncState.pendingWrites.status||syncState.pendingWrites.shift)return;
+    // Ошибка чтения журнала — это не «пустая очередь»: повтор не стартует,
+    // ничего не пишет и не рапортует «всё отправлено».
+    offlineJournalRead();
+    if(offlineJournalUnreadableSafe())return;
     offlineReplayRunning=true;
     try{
       for(const op of offlineJournalRead().filter(x=>x.status==='confirmed'&&!x.effectsDelivered)) {
@@ -550,6 +566,9 @@
         const command=offlineReplayCommand(op);
         if(!command)continue;
         op=command;
+        // Сервер уже принял решение — признак нужен в catch: сбой локальной
+        // записи после успешного коммита не делает действие отклонённым.
+        let serverDecided=false;
         try{
           if(!sessionIsCurrent())break;
           const result=await db.runTransaction(async tx=>{
@@ -628,6 +647,7 @@
             return {outcome:'rejected',reason:'unsupported'};
           });
           if(!sessionIsCurrent())break;
+          serverDecided=true;
           offlineTransportRecovered();offlineAdoptResult(op,result);
           {const all=offlineJournalRead(),saved=all.find(x=>x.id===op.id);if(saved){saved.savedResult={status:result.status||null,beforeStatus:result.beforeStatus||op.beforeStatus,log:result.log||null};offlineJournalWrite(all);}}
           offlineResolve(op.id,result.outcome,result.reason||result.outcome);
@@ -646,6 +666,14 @@
             offlineNotifyAccepted(op,result).catch(e=>console.warn('[offline effects]',e));
           }else offlineRejectionPanel(op,result.reason);
         }catch(e){
+          if(serverDecided){
+            // Сервер уже принял решение, а сохранить результат на устройстве не
+            // удалось. Это не отказ сервера: запись остаётся pending, повтор
+            // идёт тем же operationId и получает сохранённый результат —
+            // второго рейса не будет. Ошибку не прячем от человека.
+            showError('Не удалось сохранить результат на устройстве. Очередь сохранена; результат будет проверен повторно: '+(e.message||e));
+            break;
+          }
           if(e.code==='auth-session-stale')break;
           if(offlineTransportError(e)){offlineTransportFailed(e);break;}
           if((typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false))||['aborted','cancelled'].includes(e.code)){offlineServerRetryAt=Date.now()+1500;break;}
@@ -661,7 +689,7 @@
       // A second action can be queued while this replay is in flight. The
       // enqueue call coalesces while the lock is held, so drain the durable
       // journal once the lock is released instead of waiting for reload/reconnect.
-      if (!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)) && offlinePendingCount() > 0) queueMicrotask(() => offlineReplayJournal());
+      if (!(typeof linkHintOffline==='function'?linkHintOffline():(typeof navigator!=='undefined'&&navigator.onLine===false)) && !offlineJournalUnreadableSafe() && offlinePendingCount() > 0) queueMicrotask(() => offlineReplayJournal());
     }
   }
   // Offline-first operations. The UI moves immediately; the journal replays
