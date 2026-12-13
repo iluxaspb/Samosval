@@ -34,6 +34,23 @@ DOM и декораторы-наблюдатели проверяются тол
   S9  после правки живы декораторы (шестерёнка, трубка, монетка, офлайн-метка,
       метка удержания сброса таймера).
 
+Пункт 11 (повтор без изменений ничего не трогает и не теряет фокус):
+  P1  повтор с теми же данными при фокусе на кнопке «Приехал»: все 30 карточек
+      те же узлы, прямых childList-мутаций списка 0, фокус на том же
+      подключённом узле, порядок/родитель прежние;
+  P2  правка одной машины, затем сразу повтор: правка меняет ≤1 карточку,
+      повтор — снова 0 (ключ обновился после реальной отрисовки);
+  P3  смена смены и возврат: ключ инвалидируется, карточки реально
+      перерисовываются под новые данные, затем повтор снова 0;
+  P4  пустая линия дважды: заглушка «Нет машин» не переписывается;
+  P5  после пропуска живы декораторы (шестерёнка, монетка, офлайн-метка,
+      метка удержания) и таймеры тикают без отрисовки;
+  P6  ключ описывает все поля разметки: изменение марки, ТТН, «больше не
+      приедет», приезда, числа рейсов и телефона перестраивает карточку.
+
+Критерий п.11: `replaced 0`, `addedOnly 0`, `gone 0`, `structural 0`,
+`records 0`, `focusKept true`, порядок и родитель прежние.
+
 Режимы:
   * по умолчанию — собранная страница `index-working-test.html` как есть;
   * --source — та же страница, но модуль `anim-speeds` подставлен из текущего
@@ -183,7 +200,52 @@ HELPER = """(() => {
         stray:probe.stray(), html:list().innerHTML.length,
         animating:!!window.__lineAnimating};
     },
-    async settleNow(){return probe.settle();}
+    async settleNow(){return probe.settle();},
+    // Пункт 11: один синхронный повтор без изменения данных с замером identity,
+    // прямых childList-мутаций списка и фокуса. Наблюдатель только на самом
+    // списке (без subtree), записи снимаются сразу после renderLine.
+    async noopMeasure(focusId){
+      await probe.settle();
+      const l=list();
+      const before=probe.snap(), beforeIds=probe.ids();
+      let focused=null, focusWasInside=false;
+      if(focusId){
+        const card=probe.cards().find(c=>c.dataset.truckId===focusId);
+        const btn=card&&(card.querySelector('.btn-arrive')||card.querySelector('.btn'));
+        if(btn){btn.focus();focused=document.activeElement;
+          focusWasInside=!!focused&&l.contains(focused);}
+      }
+      const mo=new MutationObserver(()=>{});
+      mo.observe(l,{childList:true});
+      const t0=performance.now();
+      window.renderLine();
+      const sync=performance.now()-t0;
+      const recs=mo.takeRecords();
+      mo.disconnect();
+      const structural=[];
+      recs.forEach(r=>{if(r.type!=='childList')return;
+        const push=n=>{if(n.nodeType===1&&(n.matches?.('.truck-card[data-truck-id]')
+          ||n.classList?.contains('form-card')))
+          structural.push((n.dataset&&n.dataset.truckId)||n.className);};
+        r.addedNodes.forEach(push);r.removedNodes.forEach(push);});
+      const after=probe.snap(), afterIds=probe.ids();
+      const replaced=[], addedOnly=[], gone=[];
+      after.forEach((n,id)=>{const o=before.get(id);if(o&&o!==n)replaced.push(id);});
+      afterIds.forEach(id=>{if(!before.has(id))addedOnly.push(id);});
+      beforeIds.forEach(id=>{if(!after.has(id))gone.push(id);});
+      const kept=afterIds.filter(id=>before.has(id)&&before.get(id)===after.get(id)).length;
+      const focusKept=focused?(focusWasInside
+        ?(document.activeElement===focused&&focused.isConnected)
+        :document.activeElement===focused):null;
+      return {sync:Math.round(sync*100)/100,count:afterIds.length,kept,replaced,
+        addedOnly,gone,structural,records:recs.length,
+        orderSame:JSON.stringify(beforeIds)===JSON.stringify(afterIds),
+        focusRequested:!!focused,focusKept,
+        focusedConnected:focused?focused.isConnected:null,
+        activeIsBody:document.activeElement===document.body,
+        parents:Array.from(after.values()).every(n=>n.parentElement===l),
+        stray:probe.stray(),animating:!!window.__lineAnimating};
+    }
   };
   window.__lt=probe;
   return true;
@@ -307,11 +369,41 @@ def main():
                     if not ok:
                         failures.append(name + ": " + message)
 
+                def check_noop(name, r):
+                    """Критерий п.11: повтор ничего не меняет и не теряет фокус."""
+                    check(name, r["count"] == TRUCKS and r["kept"] == TRUCKS,
+                          "повтор потерял карточки: %d, сохранено по identity %d из %d"
+                          % (r["count"], r["kept"], TRUCKS))
+                    check(name, not r["replaced"],
+                          "повтор заменил карточки: %r" % r["replaced"][:5])
+                    check(name, not r["addedOnly"] and not r["gone"],
+                          "повтор добавил/удалил узлы: %r / %r"
+                          % (r["addedOnly"][:5], r["gone"][:5]))
+                    check(name, not r["structural"],
+                          "прямые childList-мутации списка: %d (%r)"
+                          % (len(r["structural"]), r["structural"][:5]))
+                    check(name, r["records"] == 0,
+                          "наблюдатель списка записал %d мутаций" % r["records"])
+                    check(name, r["orderSame"] and r["parents"] and not r["stray"],
+                          "после повтора порядок/родитель/посторонние узлы: %r %r %r"
+                          % (r["orderSame"], r["parents"], r["stray"]))
+                    check(name, r["focusKept"] is True,
+                          "повтор потерял фокус: запрошен=%r, сохранён=%r, "
+                          "узел подключён=%r, activeElement=body=%r"
+                          % (r["focusRequested"], r["focusKept"],
+                             r["focusedConnected"], r["activeIsBody"]))
+                    check(name, r["animating"] is False,
+                          "повтор поднял замок анимации")
+
                 base = page.evaluate("() => ({count: window.__lt.cards().length, "
-                                     "ids: window.__lt.ids(), stray: window.__lt.stray()})")
+                                     "ids: window.__lt.ids(), stray: window.__lt.stray(), "
+                                     "trips: state.logs.length})")
                 results["base"] = base
                 check("база", base["count"] == TRUCKS,
                       "на линии %d карточек вместо %d" % (base["count"], TRUCKS))
+                check("база", base["trips"] == TRUCKS * TRIPS,
+                      "рейсов %d вместо %d (предел 30×20)"
+                      % (base["trips"], TRUCKS * TRIPS))
                 if base["ids"] != ["t%d" % n for n in range(1, TRUCKS + 1)]:
                     failures.append("база: порядок карточек не t1…t30: " + repr(base["ids"]))
 
@@ -539,6 +631,207 @@ def main():
                 check("S9", len(s9["replaced"]) <= 1,
                       "при правке заменено карточек %d (допустимо ≤1)" % len(s9["replaced"]))
 
+                # ===== Пункт 11: повтор без изменений =====
+                page.evaluate(FIX)
+                page.evaluate(HELPER)
+                page.evaluate("() => window.__lt.settleNow()")
+
+                # P1: повтор с теми же данными, фокус на кнопке «Приехал» t17.
+                # Дополнительно считаем обращения к функциям разметки: повтор без
+                # изменений не должен даже собирать HTML карточек (ключ данных
+                # сравнивается до сборки). Это наблюдаемое следствие раннего выхода.
+                p1 = page.evaluate("""async () => {
+                  const wrap = name => {
+                    const orig = window[name];
+                    if (typeof orig !== 'function' || orig.__counted) return;
+                    const w = function () { window.__markupCalls++; return orig.apply(this, arguments); };
+                    w.__counted = true;
+                    window[name] = w;
+                  };
+                  window.__markupCalls = 0;
+                  wrap('escapeHtml'); wrap('formatLoadAge'); wrap('truckPhoneIcon');
+                  const r = await window.__lt.noopMeasure('t17');
+                  r.markupCalls = window.__markupCalls;
+                  return r;
+                }""")
+                results["P1"] = p1
+                check_noop("P1", p1)
+                check("P1", p1["markupCalls"] == 0,
+                      "повтор без изменений заново собирал разметку карточек: "
+                      "%d обращений к escapeHtml/formatLoadAge/truckPhoneIcon"
+                      % p1["markupCalls"])
+
+                # P2: правка одной машины, затем сразу повтор.
+                p2 = page.evaluate("""async () => {
+                  state.truckStatus.t17.lastLoadTimestamp = Date.now();
+                  const changed = await window.__lt.render();
+                  const again = await window.__lt.noopMeasure('t10');
+                  return {changed, again};
+                }""")
+                results["P2"] = p2
+                check("P2", len(p2["changed"]["replaced"]) <= 1,
+                      "правка заменила карточек %d (допустимо ≤1)"
+                      % len(p2["changed"]["replaced"]))
+                check("P2", p2["changed"]["kept"] >= TRUCKS - 1,
+                      "правка сохранила %d узлов из %d"
+                      % (p2["changed"]["kept"], TRUCKS))
+                check_noop("P2", p2["again"])
+
+                # P3: смена смены и возврат — ключ обязан инвалидироваться.
+                p3 = page.evaluate("""async () => {
+                  state.shift.id = 's2';
+                  const moved = await window.__lt.render();
+                  const card1 = document.querySelector(
+                    '.truck-card[data-truck-id="t1"] .info-trip');
+                  const textNew = card1 ? card1.textContent.trim() : null;
+                  state.shift.id = 's';
+                  const back = await window.__lt.render();
+                  const card2 = document.querySelector(
+                    '.truck-card[data-truck-id="t1"] .info-trip');
+                  const textBack = card2 ? card2.textContent.trim() : null;
+                  const again = await window.__lt.noopMeasure('t10');
+                  return {moved, textNew, back, textBack, again};
+                }""")
+                results["P3"] = p3
+                check("P3", p3["textNew"] is not None and "Нет рейсов" in p3["textNew"],
+                      "после смены смены карточка не обновилась: %r" % p3["textNew"])
+                check("P3", p3["textBack"] is not None and "20-й рейс" in p3["textBack"],
+                      "после возврата смены карточка не обновилась: %r" % p3["textBack"])
+                check("P3", p3["back"]["count"] == TRUCKS,
+                      "после возврата смены карточек %d вместо %d"
+                      % (p3["back"]["count"], TRUCKS))
+                check_noop("P3", p3["again"])
+
+                # P4: пустая линия дважды — заглушка не переписывается.
+                p4 = page.evaluate("""async () => {
+                  Object.keys(state.truckStatus).forEach(id => {
+                    state.truckStatus[id].onLine = false;
+                  });
+                  await window.__lt.settleNow();
+                  window.renderLine();
+                  const stub1 = document.querySelector('#trucksLineList .form-card');
+                  window.renderLine();
+                  const stub2 = document.querySelector('#trucksLineList .form-card');
+                  const stray = window.__lt.stray();
+                  const text = stub2 ? stub2.textContent.trim() : null;
+                  Object.keys(state.truckStatus).forEach(id => {
+                    state.truckStatus[id].onLine = true;
+                  });
+                  const back = await window.__lt.render();
+                  return {sameStub: !!stub1 && stub1 === stub2, stray, text, back};
+                }""")
+                results["P4"] = p4
+                check("P4", p4["text"] and "Нет машин" in p4["text"],
+                      "заглушка без текста: %r" % p4["text"])
+                check("P4", p4["sameStub"],
+                      "повтор на пустой линии переписал заглушку «Нет машин»")
+                check("P4", p4["back"]["count"] == TRUCKS and not p4["back"]["stray"],
+                      "после возврата машин %d карточек, посторонние: %r"
+                      % (p4["back"]["count"], p4["back"]["stray"]))
+
+                # P5: после пропуска живы декораторы и таймеры тикают без отрисовки.
+                p5 = page.evaluate("""async () => {
+                  offlinePendingForTruck = id => id === 't17';
+                  window.renderLine();
+                  await window.__lt.settleNow();
+                  await new Promise(r => setTimeout(r, 1200));
+                  const decorBefore = window.__lt.decorAll();
+                  const cd = () => {
+                    const el = document.querySelector(
+                      '.truck-card[data-truck-id="t17"] .cooldown-timer');
+                    return el ? el.textContent : null;
+                  };
+                  const cooldownBefore = cd();
+                  const r = await window.__lt.noopMeasure('t10');
+                  const decorAfter = window.__lt.decorAll();
+                  const lost = {};
+                  Object.keys(decorBefore).forEach(id => {
+                    const a = decorAfter[id];
+                    if (!a) { lost[id] = 'карточка исчезла'; return; }
+                    ['gear', 'miniRow', 'offline', 'canHold'].forEach(k => {
+                      if (decorBefore[id][k] && !a[k]) lost[id] = 'потерян ' + k;
+                    });
+                    if (decorBefore[id].coin > 0 && a.coin < decorBefore[id].coin) {
+                      lost[id] = 'потеряна монетка';
+                    }
+                  });
+                  const coins = m => Object.keys(m).reduce((s, id) => s + m[id].coin, 0);
+                  await new Promise(r2 => setTimeout(r2, 1300));
+                  const cooldownAfter = cd();
+                  return {r, lost, coinsBefore: coins(decorBefore),
+                    coinsAfter: coins(decorAfter),
+                    gears: Object.keys(decorAfter).filter(id => decorAfter[id].gear).length,
+                    offline17: !!(decorAfter['t17'] && decorAfter['t17'].offline),
+                    cooldownBefore, cooldownAfter};
+                }""")
+                results["P5"] = p5
+                check_noop("P5", p5["r"])
+                check("P5", not p5["lost"],
+                      "после пропуска потеряны декорации: %r" % p5["lost"])
+                check("P5", p5["gears"] == TRUCKS,
+                      "шестерёнка есть у %d карточек из %d" % (p5["gears"], TRUCKS))
+                check("P5", p5["coinsAfter"] == p5["coinsBefore"],
+                      "монетки после пропуска: было %d, стало %d"
+                      % (p5["coinsBefore"], p5["coinsAfter"]))
+                check("P5", p5["offline17"],
+                      "у t17 пропала офлайн-метка после пропуска")
+                check("P5", p5["cooldownBefore"] and p5["cooldownAfter"]
+                      and p5["cooldownBefore"] != p5["cooldownAfter"],
+                      "таймер ходки не тикает без отрисовки: %r → %r"
+                      % (p5["cooldownBefore"], p5["cooldownAfter"]))
+
+                # P6: ключ описывает все поля разметки — каждое изменение
+                # обязано перестроить карточку (иначе ранний выход оставит старое).
+                p6 = page.evaluate("""async () => {
+                  const list = document.getElementById('trucksLineList');
+                  const card = () => list.querySelector('.truck-card[data-truck-id="t1"]');
+                  const out = [];
+                  const step = async (name, mutate, verify) => {
+                    await window.__lt.settleNow();
+                    const before = card();
+                    mutate();
+                    await window.__lt.render();
+                    await window.__lt.settleNow();
+                    const after = card();
+                    out.push({name, replaced: !!before && !!after && after !== before,
+                      verify: !!verify(after)});
+                  };
+                  await step('brand',
+                    () => { state.trucks.find(t => t.id === 't1').brand = 'КАМАЗ-Проверка'; },
+                    n => n && n.querySelector('.truck-brand')
+                      && n.querySelector('.truck-brand').textContent.includes('КАМАЗ-Проверка'));
+                  await step('ttn',
+                    () => { state.truckStatus.t1.ttnStatus = true; },
+                    n => n && n.classList.contains('faded')
+                      && !!n.querySelector('.btn-ttn.active-ttn'));
+                  await step('noReturn',
+                    () => { state.truckStatus.t1.noReturn = true; },
+                    n => n && n.classList.contains('faded') && !!n.querySelector('.absent-mark'));
+                  await step('arrive',
+                    () => { state.truckStatus.t1.arriveStatus = '09:41';
+                      state.truckStatus.t1.arriveBy = 'Проверка';
+                      state.truckStatus.t1.arriveTimestamp = Date.now(); },
+                    n => n && n.querySelector('.card-arrival-author')
+                      && n.querySelector('.card-arrival-author').textContent.includes('Проверка'));
+                  await step('trip',
+                    () => { state.logs.push({id: 'l1_extra', truckId: 't1', volume: 7,
+                      timestamp: Date.now() + 500000, shiftId: 's'}); },
+                    n => n && n.querySelector('.info-trip')
+                      && n.querySelector('.info-trip').textContent.includes('21'));
+                  await step('phone',
+                    () => { truckPhoneRows.set('t1',
+                      {phone: '+79990001122', driverName: 'Тест'}); },
+                    n => n && !!n.querySelector('.truck-phone-btn.tp-has-phone'));
+                  return out;
+                }""")
+                results["P6"] = p6
+                for item in p6:
+                    check("P6", item["replaced"],
+                          "изменение «%s» не перестроило карточку (устаревший ключ)"
+                          % item["name"])
+                    check("P6", item["verify"],
+                          "изменение «%s» не отразилось в разметке" % item["name"])
+
                 page.wait_for_timeout(200)
                 if errors:
                     failures.append("pageerror: " + repr(errors[:3]))
@@ -582,6 +875,36 @@ def main():
             short["removedOnly"] = len(short["removedOnly"])
         print("  ", key, "=", short)
     print("   внешних запросов при загрузке:", len(results["external_boot"]))
+    def short_noop(r):
+        return {k: (len(r[k]) if isinstance(r.get(k), list) else r[k]) for k in
+                ("count", "kept", "replaced", "addedOnly", "gone", "structural",
+                 "records", "focusKept", "sync") if k in r}
+    for key in ("P1", "P2", "P3", "P4", "P5"):
+        if key not in results:
+            continue
+        v = results[key]
+        if key == "P1":
+            print("   P1 =", dict(short_noop(v), markupCalls=v.get("markupCalls")))
+        elif key == "P2":
+            print("   P2 changed =", short_noop(v["changed"]))
+            print("   P2 no-op   =", short_noop(v["again"]))
+        elif key == "P3":
+            print("   P3 =", {"textNew": v["textNew"], "textBack": v["textBack"],
+                              "back": {k: v["back"][k] for k in ("count", "stray")}})
+            print("   P3 no-op =", short_noop(v["again"]))
+        elif key == "P4":
+            print("   P4 =", {"sameStub": v["sameStub"], "text": v["text"],
+                              "stray": v["stray"],
+                              "back": {k: v["back"][k] for k in ("count", "stray")}})
+        elif key == "P5":
+            print("   P5 no-op =", short_noop(v["r"]))
+            print("   P5 =", {"lost": v["lost"], "gears": v["gears"],
+                              "coinsBefore": v["coinsBefore"], "coinsAfter": v["coinsAfter"],
+                              "offline17": v["offline17"],
+                              "cooldown": [v["cooldownBefore"], v["cooldownAfter"]]})
+    if "P6" in results:
+        print("   P6 =", [(item["name"], item["replaced"], item["verify"])
+                          for item in results["P6"]])
     return 0 if not failures else 1
 
 

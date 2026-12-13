@@ -340,6 +340,89 @@
   const lineCardIndex = new Map();     // truckId → { node, html }
   const LINE_CARD_SELECTOR = '.truck-card[data-truck-id]';
 
+  // Аудит 106, п.11: повтор без изменений ничего не трогает.
+  //
+  // Индекс п.10 уже не даёт пересоздавать карточки, но каждая отрисовка всё
+  // равно заново собирала разметку всех машин. Здесь появляется ключ
+  // отображаемых данных: если он совпал с ключом последней успешной
+  // отрисовки, DOM согласован (состав, порядок, родитель, подключённость) и
+  // нет активной анимации, отрисовка выходит сразу — узлы, декорации и фокус
+  // остаются на месте. Ключ описывает ровно то, что попадает в разметку:
+  // отформатированные времена тикают сами (tickTimers), офлайн-метка,
+  // монетка, направление и метка удержания принадлежат другим модулям и в
+  // ключ не входят.
+  const EMPTY_LINE_KEY = '\u0000empty-line';
+  let lineRenderKey = null;
+
+  function lineDataKey(trucks, logsByTruck, ctx) {
+    const parts = [ctx.shiftId, ctx.canEditArrive ? 1 : 0, ctx.canEditLoad ? 1 : 0,
+      ctx.canEditTtn ? 1 : 0, ctx.canEditNoReturn ? 1 : 0, ctx.showStats ? 1 : 0,
+      ctx.showPhone ? 1 : 0, trucks.length];
+    for (let i = 0; i < trucks.length; i++) {
+      const t = trucks[i];
+      const st = state.truckStatus[t.id] || {};
+      const tLogs = logsByTruck[t.id] || [];
+      let sum = 0;
+      let maxTripTs = 0;
+      for (let j = 0; j < tLogs.length; j++) {
+        sum += tLogs[j].volume;
+        const ts = Number(tLogs[j].timestamp) || 0;
+        if (ts > maxTripTs) maxTripTs = ts;
+      }
+      const lastL = Number(st.lastLoadTimestamp) || 0;
+      const entry = (typeof truckPhoneEntry === 'function') ? truckPhoneEntry(t.id) : null;
+      parts.push(
+        t.id, t.brand, t.number, t.isGAI ? 1 : 0,
+        st.arriveStatus || '', st.arriveBy || '',
+        Number(st.arriveTimestamp) || 0,
+        lastL,
+        (lastL > 0 && (ctx.now - lastL) < ctx.cyc) ? 1 : 0,
+        st.ttnStatus === true ? 1 : 0,
+        st.noReturn === true ? 1 : 0,
+        tLogs.length, sum, Math.max(lastL, maxTripTs),
+        entry && entry.phone ? entry.phone : ''
+      );
+    }
+    return parts.join('\u0001');
+  }
+
+  // Заглушка «Нет машин» — тоже состояние линии: повтор не должен её переписывать.
+  function lineStubIntact(c) {
+    const kids = Array.prototype.slice.call(c.children || []);
+    return kids.length === 1 && kids[0].classList && kids[0].classList.contains('form-card');
+  }
+
+  // Пропускать отрисовку можно только если DOM действительно соответствует
+  // данным: состав, порядок, родитель и подключённость каждого узла. Иначе
+  // один сбой заморозил бы линию навсегда — лучше пересобрать.
+  function lineDomMatches(c, trucks) {
+    const kids = Array.prototype.slice.call(c.children || []);
+    if (kids.length !== trucks.length) return false;
+    for (let i = 0; i < trucks.length; i++) {
+      const node = kids[i];
+      if (!node || !node.classList || !node.classList.contains('truck-card')) return false;
+      if (!node.dataset || node.dataset.truckId !== trucks[i].id) return false;
+      if (node.parentElement !== c || !node.isConnected) return false;
+    }
+    return true;
+  }
+
+  // Активная перестановка: пока идёт FLIP, пропуск оставил бы карточки с
+  // инлайн-сдвигом. Замок __lineAnimating проверяется в начале renderLine,
+  // здесь — остатки незавершённой анимации.
+  function lineLayoutAnimating(c) {
+    if (window.__lineAnimating) return true;
+    const kids = c.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      const node = kids[i];
+      if (!node) continue;
+      if (node.style && (node.style.transform || node.style.transition || node.style.animation)) return true;
+      if (node.classList && (node.classList.contains('anim-up') || node.classList.contains('anim-down')
+        || node.classList.contains('anim-loading') || node.classList.contains('anim-front'))) return true;
+    }
+    return false;
+  }
+
   // Контейнер без узловых операций (заглушка в юнит-тестах, чужой DOM):
   // тогда работает прежняя полная пересборка через innerHTML.
   function lineListSupportsPatch(c) {
@@ -565,6 +648,7 @@
       ac.style.display = 'none';
       cb.style.display = 'none';
       lineCardIndex.clear();
+      lineRenderKey = null;
       return;
     }
     sc.style.display = 'none';
@@ -572,17 +656,15 @@
     cb.style.display = hasPermission('edit_line') ? 'inline-block' : 'none';
 
     const c = document.getElementById('trucksLineList');
-    const oldP = {};
-    const beforeIds = [];
-    c.querySelectorAll(LINE_CARD_SELECTOR).forEach(x => {
-      oldP[x.dataset.truckId] = x.offsetTop;
-      beforeIds.push(x.dataset.truckId);
-    });
 
     const ids = getActiveLineIds();
     if (!ids.length) {
       lineCardIndex.clear();
+      // Повтор на пустой линии не переписывает заглушку «Нет машин».
+      if (lineRenderKey === EMPTY_LINE_KEY && lineStubIntact(c)) return;
+      lineRenderKey = null;
       c.innerHTML = '<div class="form-card" style="text-align:center;color:var(--muted);">Нет машин</div>';
+      lineRenderKey = EMPTY_LINE_KEY;
       return;
     }
 
@@ -627,6 +709,29 @@
       logsByTruck, now, cyc,
       canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats
     };
+
+    // Повтор без изменений: ключ отображаемых данных совпал, DOM согласован,
+    // активной перестановки нет — выходим, не собирая разметку и не читая
+    // раскладку. Узлы, декорации и фокус остаются как были.
+    const key = lineDataKey(trucks, logsByTruck, {
+      now, cyc, shiftId: state.shift.id,
+      canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats,
+      showPhone: hasPermission('view_truck_phone')
+    });
+    if (key === lineRenderKey && lineDomMatches(c, trucks) && !lineLayoutAnimating(c)) {
+      return;
+    }
+    // До записи нового ключа он сброшен: если отрисовка упадёт, следующий
+    // вызов пересоберёт линию, а не пропустит устаревший DOM.
+    lineRenderKey = null;
+
+    const oldP = {};
+    const beforeIds = [];
+    c.querySelectorAll(LINE_CARD_SELECTOR).forEach(x => {
+      oldP[x.dataset.truckId] = x.offsetTop;
+      beforeIds.push(x.dataset.truckId);
+    });
+
     const partsById = {};
     const htmlList = [];
     trucks.forEach(t => {
@@ -646,6 +751,9 @@
       lineCardIndex.clear();
       c.innerHTML = htmlList.join('');
     }
+    // Ключ записывается только после успешной отрисовки: упавшая отрисовка
+    // оставляет null, и следующий вызов пересоберёт линию.
+    lineRenderKey = key;
 
     // ===== АНИМАЦИЯ =====
     // FLIP запускаем только при смене порядка (перестановка, приезд, погрузка,
@@ -849,6 +957,7 @@
           // Анимация не собралась — карточки важнее: снимаем замок, отдаём
           // ошибку в журнал и выполняем отложенную перерисовку.
           window.__lineAnimating = false;
+          lineRenderKey = null;
           console.error('[line] анимация карточек не удалась:', error);
           if (window.__linePendingRender) {
             window.__linePendingRender = false;
