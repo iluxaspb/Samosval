@@ -422,8 +422,9 @@
   }
 
   // Активная перестановка: пока идёт FLIP, пропуск оставил бы карточки с
-  // инлайн-сдвигом. Замок __lineAnimating проверяется в начале renderLine,
-  // здесь — остатки незавершённой анимации.
+  // инлайн-сдвигом. Флаг __lineAnimating проверяется в начале renderLine
+  // (п.12: данные применяются, вторая анимация не запускается), здесь —
+  // остатки незавершённой анимации.
   function lineLayoutAnimating(c) {
     if (window.__lineAnimating) return true;
     const kids = c.children || [];
@@ -646,10 +647,22 @@
   }
 
   window.renderLine = function() {
-    if (window.__lineAnimating) {
-      window.__linePendingRender = true;
-      return;
-    }
+    // Аудит 106, п.12: поступление данных отделено от анимации.
+    //
+    // Раньше идущая анимация пересортировки запирала линию: следующее событие
+    // (снимок от другого оператора) только взводило __linePendingRender и
+    // ждало конца движения — до T.ARRIVE (3.5 с) плюс волна, то есть на 30×20
+    // второе событие появлялось на экране через ~11 с. Данные при этом уже
+    // лежали в state: ждала только отрисовка.
+    //
+    // Теперь событие во время анимации применяется к DOM сразу: карточки и
+    // порядок обновляются по принятым данным, а вторая анимация НЕ
+    // запускается — FLIP остаётся один, уже идущий, его totalDur, переходы и
+    // очистка не меняются. Отложенная перерисовка взводится как страховка:
+    // если правка DOM под анимацией не удалась, после её конца линия
+    // пересоберётся (история жалобы №101 сохранена).
+    const animating = !!window.__lineAnimating;
+    if (animating) window.__linePendingRender = true;
 
     const T = getTimings();
 
@@ -739,12 +752,16 @@
     // вызов пересоберёт линию, а не пропустит устаревший DOM.
     lineRenderKey = null;
 
+    // Под идущей анимацией позиции для FLIP не читаем: вторая анимация не
+    // запускается, а раскладку незачем дёргать лишний раз.
     const oldP = {};
     const beforeIds = [];
-    c.querySelectorAll(LINE_CARD_SELECTOR).forEach(x => {
-      oldP[x.dataset.truckId] = x.offsetTop;
-      beforeIds.push(x.dataset.truckId);
-    });
+    if (!animating) {
+      c.querySelectorAll(LINE_CARD_SELECTOR).forEach(x => {
+        oldP[x.dataset.truckId] = x.offsetTop;
+        beforeIds.push(x.dataset.truckId);
+      });
+    }
 
     const partsById = {};
     const htmlList = [];
@@ -772,8 +789,9 @@
     // ===== АНИМАЦИЯ =====
     // FLIP запускаем только при смене порядка (перестановка, приезд, погрузка,
     // удаление/добавление). Правка содержимого одной карточки не должна
-    // сдвигать и запирать все карточки ниже (дефект D3).
-    if (Object.keys(oldP).length && orderChanged) {
+    // сдвигать и запирать все карточки ниже (дефект D3). Под уже идущей
+    // анимацией второй FLIP не запускаем (п.12): данные уже применены выше.
+    if (!animating && Object.keys(oldP).length && orderChanged) {
       const loadedInfo = window.__cardJustLoaded;
       const isFreshLoad = loadedInfo && (Date.now() - loadedInfo.time) < 5000;
       const loadedId = isFreshLoad ? loadedInfo.id : null;

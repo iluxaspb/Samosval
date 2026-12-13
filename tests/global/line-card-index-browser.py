@@ -52,6 +52,30 @@ DOM и декораторы-наблюдатели проверяются тол
 Критерий п.11: `replaced 0`, `addedOnly 0`, `gone 0`, `structural 0`,
 `records 0`, `focusKept true`, порядок и родитель прежние.
 
+Пункт 12 (поступление данных отделено от анимации; второе событие видно за
+≤300 мс с момента получения). Раздел R1–R4:
+  * R1/R2 — 30×20, R3/R4 — контроль 10×10; R1/R3 «короткое» движение (карточка
+    рядом с началом списка), R2/R4 «длинное» (середина списка). По 5 повторов.
+  * Два синтетических оператора: А нажимает «Приехал» (своё действие, прямой
+    `renderLine`), Б присылает чужой снимок с новым рейсом другой машины
+    (путь снимка: state → `renderAll` → `scheduleRenderLine`). Это не живой
+    API-сценарий: данные вымышленные, сеть наружу оборвана.
+  * T_receive — `performance.now()` сразу после приёма снимка в `state` и до
+    `renderAll` (метка ставится в прикладном коде измерения).
+  * T_visible — `MutationObserver` по `#trucksLineList` увидел карточку с новым
+    числом рейсов, у карточки непустая раскладка (`getBoundingClientRect`),
+    затем ДВА `requestAnimationFrame` (кадр отрисован).
+  * Критерий: медиана и p90 (T_visible − T_receive) ≤ 300 мс при идущей
+    анимации (`__lineAnimating` поднят в момент видимости), событие не
+    потеряно после окончания анимации, лимит ≤30 машин × ≤20 рейсов.
+  * На прежнем коде (BASE) событие ждёт конца анимации: 3.5–7.4 с — RED.
+  * R5 — путь со стендовым хуком «мягкой пружины» (`features/line-motion-test.js`):
+    во время анимации он выходит сразу, иначе чистит список перед базовым
+    рендером. Реальный хук в этой сборке не устанавливается (нужен прежний
+    патч 1.0.0/1.1.0-test), поэтому поведение смоделировано обёрткой. Этот путь
+    НЕ доказывает 300 мс — на BASE он даёт ~90 мс, то есть выглядит зелёным;
+    он проверяет только, что с хуком событие не теряется и данные верны.
+
 Режимы:
   * по умолчанию — собранная страница `index-working-test.html` как есть;
   * --source — та же страница, но модуль `anim-speeds` подставлен из текущего
@@ -87,6 +111,7 @@ ANIM_MODULE = "features/anim-speeds.js"
 
 TRUCKS = 30
 TRIPS = 20
+R12_REPEATS = 5  # пункт 12: минимум 5 повторов для медианы и p90
 
 # Фикстура: 30 машин по 20 рейсов (600), у каждой своя метка времени, поэтому
 # порядок линии предсказуем: t1 … t30 (сортировка по времени последнего рейса).
@@ -252,6 +277,160 @@ HELPER = """(() => {
   return true;
 })()"""
 
+# Пункт 12: раздельные метки «получено» и «видно» + два синтетических
+# оператора. Всё считается в одной странице, без перезагрузок между метками.
+# Фикстура: n машин по (m-1) рейсов, чужое событие добавляет ровно один рейс
+# другой машине — после него у неё m рейсов, то есть лимит 20 не превышен.
+HELPER12 = """(() => {
+  const list=()=>document.getElementById('trucksLineList');
+  const cards=()=>Array.from(list().querySelectorAll('.truck-card[data-truck-id]'));
+  const now=()=>performance.now();
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+  function setup(n,m){
+    // Анимация — штатная, не отключена: общий темп 1 (T.ARRIVE 3.5 с).
+    try{localStorage.setItem('wt_anim_speeds_v1',
+      JSON.stringify({overall:1,fill:1,shake:1,wave:1}));}catch(e){}
+    hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;
+    document.body.setAttribute('data-perms-ready','1');
+    const overlay=document.getElementById('authOverlay'); if(overlay)overlay.style.display='none';
+    settings.cycleMinutes=15;
+    settings.holdArrive=0.5; settings.holdLoad=0.5; settings.holdTtn=0.5;
+    settings.holdNoReturn=0.5; settings.holdVib=0;
+    isScrolling=false; touchStartY=0; touchStartX=0;
+    state.shift={id:'s',objectId:'o',objectName:'Объект',startDate:'13.12.2026'};
+    const base=Date.now()-30*24*3600000;
+    state.trucks=[]; state.logs=[]; state.truckStatus={};
+    for(let i=1;i<=n;i++){
+      const id='t'+i;
+      state.trucks.push({id,brand:'Мерседес '+i,number:'к'+String(100+i)+'хм199',
+        defaultVol:12,isGAI:false});
+      for(let j=0;j<m;j++){
+        state.logs.push({id:'l'+i+'_'+j,truckId:id,volume:12,
+          timestamp:base+i*60000+j*1000,shiftId:'s'});
+      }
+      state.truckStatus[id]={onLine:true,shiftId:'s',cycleRevision:1,ttnRevision:0};
+    }
+    offlinePendingForTruck=()=>false;
+    document.querySelectorAll('.container').forEach(x=>x.style.display='block');
+    document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
+    const tab=document.getElementById('tab-line');
+    if(tab){tab.classList.add('active');tab.style.display='block';
+      document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
+    window.__lineAnimating=false; window.__linePendingRender=false;
+    window.__cardJustLoaded=null; window.__cardJustArrived=null;
+    list().innerHTML='';
+    window.renderLine();
+    return {cards:cards().length,logs:state.logs.length};
+  }
+
+  async function settle(maxMs){
+    const t0=now();
+    while(now()-t0<maxMs){
+      if(!window.__lineAnimating&&!window.__linePendingRender){await sleep(60);return true;}
+      await sleep(20);
+    }
+    return false;
+  }
+
+  function tripText(id){
+    const c=list().querySelector('.truck-card[data-truck-id="'+id+'"]');
+    if(!c)return null;
+    const t=c.querySelector('.info-trip');
+    const r=c.getBoundingClientRect();
+    return {trip:t?t.textContent.trim():null,height:r.height,
+      connected:!!c.isConnected,parent:c.parentElement===list()};
+  }
+
+  // Один прогон: событие А (приезд) запускает штатную анимацию, событие Б
+  // (чужой снимок) приходит во время неё. Метки: receive — сразу после
+  // приёма в state и до renderAll; visible — после мутации DOM и двух кадров.
+  // hook=true моделирует стендовый хук «мягкой пружины» (features/line-motion-test.js):
+  // во время анимации он выходит сразу, иначе чистит список перед базовым
+  // рендером. Реальный хук в этой сборке не устанавливается (нужен прежний
+  // патч 1.0.0/1.1.0-test), поэтому путь проверяется обёрткой.
+  async function one(kind,n,m,r,hook){
+    setup(n,m-1);
+    await settle(9000); await sleep(120);
+    const origRender=window.renderLine;
+    if(hook){
+      window.renderLine=function(){
+        if(window.__lineAnimating)return origRender.apply(this,arguments);
+        const c=document.getElementById('trucksLineList');
+        if(!c)return origRender.apply(this,arguments);
+        c.replaceChildren();
+        return origRender.apply(this,arguments);
+      };
+    }
+    try{
+    const arrivedId = kind==='short' ? 't2' : 't'+Math.max(2,Math.round(n/2));
+    const otherId = kind==='short' ? 't3' : 't'+Math.min(n,Math.round(n/2)+5);
+    const st=state.truckStatus[arrivedId]||{};
+    state.truckStatus[arrivedId]={...st,arriveStatus:'09:00',arriveBy:'Оператор А',
+      arriveTimestamp:Date.now()};
+    window.__cardJustArrived={id:arrivedId,time:Date.now()};
+    window.__cardJustLoaded=null;
+    const animStart=now();
+    window.renderLine();
+    const animStarted=!!window.__lineAnimating;
+    await sleep(200);
+    const animRunning=!!window.__lineAnimating;
+    const tripsBefore=state.logs.filter(l=>l.truckId===otherId).length;
+    // Чужое событие: снимок уже спроецирован в state, дальше renderAll() —
+    // это путь acceptNasLineSnapshot (запись state, затем renderAll).
+    state.logs.push({id:'lx'+r+'_'+otherId,truckId:otherId,volume:13,
+      timestamp:Date.now(),shiftId:'s'});
+    const receiveAt=now();
+    let renderError=null;
+    try{renderAll();}catch(e){renderError=String(e&&e.message);}
+    const want=String(m)+'-й';
+    const vis=await new Promise(resolve=>{
+      let done=false;
+      const finish=how=>{
+        if(done)return; done=true;
+        try{mo.disconnect();}catch(e){}
+        clearTimeout(to);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({how,at:now()})));
+      };
+      const check=()=>{
+        const s=tripText(otherId);
+        if(s&&s.trip&&s.trip.split(' ')[0]===want&&s.height>0&&s.connected&&s.parent)finish('mutation');
+      };
+      const mo=new MutationObserver(check);
+      mo.observe(list(),{childList:true,subtree:true,characterData:true,attributes:true});
+      const to=setTimeout(()=>finish('timeout'),12000);
+      check();
+    });
+    const delta=vis.at-receiveAt;
+    const animatingAtVisible=!!window.__lineAnimating;
+    const settled=await settle(15000);
+    const final=tripText(otherId);
+    const perTruck={};
+    state.logs.forEach(l=>{perTruck[l.truckId]=(perTruck[l.truckId]||0)+1;});
+    const maxTrips=Math.max.apply(null,Object.values(perTruck));
+    const ids=cards().map(c=>c.dataset.truckId);
+    return {kind,n,m,repeat:r,arrivedId,otherId,animStarted,animRunning,
+      tripsBefore,receiveAfterAnimStart:+(receiveAt-animStart).toFixed(0),
+      delta:+delta.toFixed(1),how:vis.how,animatingAtVisible,renderError,settled,
+      finalTrip:final?final.trip:null,finalHeight:final?final.height:null,
+      finalTrips:perTruck[otherId]||0,maxTripsAnyTruck:maxTrips,
+      cards:ids.length,top:ids[0]||null,
+      unique:new Set(ids).size===ids.length};
+    } finally {
+      if(hook) window.renderLine=origRender;
+    }
+  }
+
+  async function run(kind,n,m,repeats,hook){
+    const out=[];
+    for(let r=0;r<repeats;r++)out.push(await one(kind,n,m,r,!!hook));
+    return out;
+  }
+
+  window.__lt12={run,setup,settle,tripText,cards};
+  return true;
+})()"""
+
 
 def build_id():
     return json.loads((APP / "build-manifest.json").read_text())["version"]
@@ -301,6 +480,18 @@ def make_handler(page_override=None):
             super().do_GET()
 
     return Handler
+
+
+def stats12(values):
+    """Медиана, p90, минимум и максимум — тем же способом, что в замере BASE."""
+    s = sorted(values)
+    n = len(s)
+    if not n:
+        return None
+    med = s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+    p90 = s[min(n - 1, int(0.9 * (n - 1)))]
+    return {"n": n, "median": round(med, 1), "p90": round(p90, 1),
+            "min": round(s[0], 1), "max": round(s[-1], 1)}
 
 
 def main():
@@ -860,6 +1051,100 @@ def main():
                     check("P6", item["verify"],
                           "изменение «%s» не отразилось в разметке" % item["name"])
 
+                # ===== Пункт 12: данные не ждут анимацию =====
+                # Событие Б (чужой снимок) приходит через 200 мс после старта
+                # штатной анимации события А. Метрика — T_visible − T_receive,
+                # а не длительность движения: движение (totalDur) не трогаем.
+                page.evaluate(HELPER12)
+                r12 = {}
+                for kind, n, m in (("short", 30, 20), ("long", 30, 20),
+                                   ("short", 10, 10), ("long", 10, 10)):
+                    key = "%s-%dx%d" % (kind, n, m)
+                    r12[key] = page.evaluate(
+                        "async (a) => window.__lt12.run(a.kind, a.n, a.m, a.repeats)",
+                        {"kind": kind, "n": n, "m": m, "repeats": R12_REPEATS})
+                    results["R12_" + key] = r12[key]
+                    runs = r12[key]
+                    deltas = [r["delta"] for r in runs if r["how"] == "mutation"]
+                    st = stats12(deltas)
+                    check("R12 " + key, len(runs) == R12_REPEATS,
+                          "прогонов %d вместо %d" % (len(runs), R12_REPEATS))
+                    check("R12 " + key,
+                          all(r["animStarted"] and r["animRunning"] for r in runs),
+                          "анимация события А не шла — замер недостоверен: %r"
+                          % [(r["animStarted"], r["animRunning"]) for r in runs])
+                    check("R12 " + key,
+                          all(100 <= r["receiveAfterAnimStart"] <= 800 for r in runs),
+                          "событие Б пришло не во время анимации: %r"
+                          % [r["receiveAfterAnimStart"] for r in runs])
+                    check("R12 " + key,
+                          all(r["tripsBefore"] == m - 1 for r in runs),
+                          "до события Б у машины не %d рейсов: %r"
+                          % (m - 1, [r["tripsBefore"] for r in runs]))
+                    check("R12 " + key, st is not None and st["n"] == R12_REPEATS,
+                          "второе событие не появилось в DOM за 12 с: %r"
+                          % [r["how"] for r in runs])
+                    if st:
+                        check("R12 " + key, st["p90"] <= 300,
+                              "p90 видимости %.1f мс > 300 мс (медиана %.1f, max %.1f)"
+                              % (st["p90"], st["median"], st["max"]))
+                        check("R12 " + key, st["median"] <= 300,
+                              "медиана видимости %.1f мс > 300 мс" % st["median"])
+                    check("R12 " + key,
+                          all(r["animatingAtVisible"] for r in runs),
+                          "событие стало видно уже после конца анимации: %r"
+                          % [r["animatingAtVisible"] for r in runs])
+                    check("R12 " + key,
+                          all(r["renderError"] is None for r in runs),
+                          "ошибка пути снимка: %r" % [r["renderError"] for r in runs])
+                    check("R12 " + key, all(r["settled"] for r in runs),
+                          "анимация не завершилась: %r" % [r["settled"] for r in runs])
+                    check("R12 " + key,
+                          all(r["finalTrips"] == m and r["maxTripsAnyTruck"] <= 20
+                              and r["cards"] == n and r["unique"] for r in runs),
+                          "после анимации событие потеряно или нарушен лимит: %r"
+                          % [(r["finalTrips"], r["maxTripsAnyTruck"], r["cards"],
+                              r["unique"]) for r in runs])
+                    check("R12 " + key,
+                          all(r["top"] == r["arrivedId"] for r in runs),
+                          "порядок по данным не применён: %r"
+                          % [(r["top"], r["arrivedId"]) for r in runs])
+                    check("R12 " + key,
+                          all(r["finalTrip"] and r["finalTrip"].split(" ")[0]
+                              == "%d-й" % m for r in runs),
+                          "в карточке не новый рейс: %r"
+                          % [r["finalTrip"] for r in runs])
+
+                # R5: путь «со стендовым хуком» (features/line-motion-test.js).
+                # Хук во время анимации выходит сразу, а вне её чистит список
+                # перед базовым рендером — то есть legacy-анимацию он обходит,
+                # и `__lineAnimating` не поднимается. Такой прогон НЕ является
+                # доказательством 300 мс (мерить нечего), но обязан не терять
+                # событие и сохранять верные данные.
+                r5 = page.evaluate(
+                    "async (a) => window.__lt12.run(a.kind, a.n, a.m, 1, true)",
+                    {"kind": "short", "n": 30, "m": 20})
+                results["R12_hook-30x20"] = r5
+                h = r5[0]
+                check("R12 hook", h["animStarted"] is False and h["animRunning"] is False,
+                      "стендовый хук не обошёл анимацию — сценарий не тот: %r/%r"
+                      % (h["animStarted"], h["animRunning"]))
+                check("R12 hook",
+                      h["finalTrips"] == 20 and h["maxTripsAnyTruck"] <= 20
+                      and h["cards"] == 30 and h["unique"],
+                      "с хуком событие потеряно или нарушен лимит: %r"
+                      % [(h["finalTrips"], h["maxTripsAnyTruck"], h["cards"],
+                          h["unique"])])
+                check("R12 hook", h["top"] == h["arrivedId"],
+                      "с хуком порядок по данным не применён: %r → %r"
+                      % (h["top"], h["arrivedId"]))
+                check("R12 hook",
+                      h["finalTrip"] and h["finalTrip"].split(" ")[0] == "20-й",
+                      "с хуком в карточке не новый рейс: %r" % h["finalTrip"])
+                check("R12 hook", h["renderError"] is None and h["settled"],
+                      "с хуком ошибка пути снимка или незавершённое состояние: %r/%r"
+                      % (h["renderError"], h["settled"]))
+
                 page.wait_for_timeout(200)
                 if errors:
                     failures.append("pageerror: " + repr(errors[:3]))
@@ -936,6 +1221,19 @@ def main():
         for item in results["P6"]:
             if item.get("detail"):
                 print("      %s detail = %r" % (item["name"], item["detail"]))
+    for key in sorted(k for k in results if k.startswith("R12_")):
+        runs = results[key]
+        deltas = [r["delta"] for r in runs if r["how"] == "mutation"]
+        st = stats12(deltas)
+        print("  ", key, "=", {
+            "delta": st,
+            "how": [r["how"] for r in runs],
+            "animStarted": [r["animStarted"] for r in runs],
+            "animatingAtVisible": [r["animatingAtVisible"] for r in runs],
+            "receiveAfterAnimStart": [r["receiveAfterAnimStart"] for r in runs],
+            "finalTrips": [r["finalTrips"] for r in runs],
+            "maxTrips": [r["maxTripsAnyTruck"] for r in runs],
+            "top": [r["top"] for r in runs]})
     return 0 if not failures else 1
 
 
