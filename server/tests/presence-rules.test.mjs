@@ -234,3 +234,122 @@ test('пустые и битые входы не ломают ответ', () =>
   assert.deepEqual(broken.shifts[0].members, []);
   assert.deepEqual(broken.outside, []);
 });
+
+// ---------------------------------------------------------------------------
+// Пункт 18 плана: замер серверной части «кто онлайн» на подставном пуле.
+//
+// Экран онлайн читается тем же резервным опросом, что и линия, поэтому цена
+// обзора — это тоже цена тика. Здесь фиксируются число SQL-запросов на обзор,
+// границы рабочего пространства в каждом запросе, отсутствие чужих людей и
+// поведение отметки (троттлинг) без PostgreSQL.
+// ---------------------------------------------------------------------------
+
+const SYNTH_WS = 'ws_presence_synthetic';
+const SYNTH_OTHER_WS = 'ws_presence_other';
+const SYNTH_UID = 'uid_presence_synthetic';
+const SYNTH_OTHER_UID = 'uid_presence_other';
+
+// Подставной пул: отвечает по шаблону SQL и пишет каждый запрос с привязками.
+// Неожиданный SQL — падение, а не тихий пропуск.
+function presencePool(options = {}) {
+  const queries = [];
+  const present = options.present ?? true;
+  const shifts = options.shifts ?? [{
+    shift_id: 'shift_presence_day', object_name_snapshot: 'Карьер Синтетика', shift_type: 'day',
+    work_date: '2026-12-13', owner_name: 'Хозяин Синтетика', owner_uid: SYNTH_UID,
+  }];
+  const members = options.members ?? [{
+    shift_id: 'shift_presence_day', uid: SYNTH_UID, display_name: 'Синтетика',
+    role: 'foreman', status: 'active',
+  }];
+  const presence = options.presence ?? [{ uid: SYNTH_UID, last_seen_at: new Date(NOW - 5_000) }];
+  const handlers = [
+    [/^(BEGIN|COMMIT|ROLLBACK)\b/, () => ({ rows: [], rowCount: 0 })],
+    [/to_regclass\('public\.user_presence'\)/, () => ({ rows: [{ present }], rowCount: 1 })],
+    [/information_schema\.columns[\s\S]*owner_uid/, () => ({ rows: [{ present: true }], rowCount: 1 })],
+    [/SELECT rows\.shift_id\s+FROM \(/, () => ({ rows: [{ shift_id: 'shift_presence_day' }], rowCount: 1 })],
+    [/SELECT s\.shift_id, s\.object_name_snapshot/, () => ({ rows: shifts, rowCount: shifts.length })],
+    [/SELECT rows\.shift_id, rows\.uid, rows\.display_name/, () => ({ rows: members, rowCount: members.length })],
+    [/SELECT uid, last_seen_at FROM user_presence/, () => ({ rows: presence, rowCount: presence.length })],
+    [/SELECT u\.uid, u\.display_name, u\.role, u\.status\s+FROM user_presence p/, () => ({ rows: [], rowCount: 0 })],
+    [/INSERT INTO user_presence/, () => ({ rows: [{ last_seen_at: new Date(NOW) }], rowCount: 1 })],
+    [/SELECT last_seen_at FROM user_presence/, () => ({ rows: [{ last_seen_at: new Date(NOW - 10_000) }], rowCount: 1 })],
+  ];
+  const client = {
+    released: false,
+    async query(text, args = []) {
+      const sql = String(text).replace(/\s+/g, ' ').trim();
+      queries.push({ sql, args });
+      for (const [pattern, handler] of handlers) if (pattern.test(sql)) return handler(args);
+      throw new Error(`unexpected SQL in presence fake pool: ${sql}`);
+    },
+    release() { this.released = true; },
+  };
+  return { pool: { connect: async () => client, queries }, client, queries };
+}
+
+test('обзор «кто онлайн»: число SQL и границы рабочего пространства', async t => {
+  const { pool, client, queries } = presencePool();
+  const overview = await readPresenceOverview(pool, { uid: SYNTH_UID, role: 'foreman' }, { workspaceId: SYNTH_WS, now: NOW });
+  assert.equal(client.released, true);
+  assert.equal(overview.shifts.length, 1);
+  assert.equal(overview.shifts[0].shiftId, 'shift_presence_day');
+
+  // Проверяются только ресурсные запросы: служебные (`BEGIN`/`COMMIT`,
+  // проверки схемы) рабочего пространства не касаются. `app_users` — глобальная
+  // таблица, её граница — uid, а не workspace, поэтому её здесь нет.
+  const resource = queries.filter(item => !/information_schema|to_regclass|^(BEGIN|COMMIT|ROLLBACK)\b/.test(item.sql)
+    && /\b(shifts|shift_members|user_presence)\b/.test(item.sql));
+  assert.ok(resource.length > 0, 'обзор обязан читать данные');
+  for (const item of resource) {
+    assert.ok(/workspace_id=\$1|p\.workspace_id=\$1/.test(item.sql),
+      `запрос обзора без границы рабочего пространства: ${item.sql}`);
+    assert.equal(item.args[0], SYNTH_WS, `чужое рабочее пространство в привязке: ${item.sql}`);
+  }
+  // Обычный участник видит только свои смены: его uid привязан значением, а
+  // чужой uid не попадает ни в один запрос обзора.
+  assert.equal(queries.some(item => item.args.includes(SYNTH_UID)), true,
+    'обзор участника обязан фильтровать смены по своему uid');
+  assert.equal(queries.some(item => item.args.includes(SYNTH_OTHER_UID)), false,
+    'чужой uid не должен попадать в запросы обзора');
+
+  // ИЗМЕРЕНО: BEGIN, проверка таблицы отметок, проверка колонок хозяина, смены,
+  // состав, отметки, COMMIT (для роли без «вне смены» отдельного запроса нет).
+  t.diagnostic(`readPresenceOverview(участник): ${queries.length} SQL, ${Buffer.byteLength(JSON.stringify(overview))} байт`);
+  assert.equal(queries.length, 7, 'число SQL-запросов на обзор изменилось');
+});
+
+test('обзор «кто онлайн» администратором: на один запрос больше, но та же граница', async t => {
+  const { pool, queries } = presencePool();
+  const overview = await readPresenceOverview(pool, { uid: SYNTH_UID, role: 'admin' }, { workspaceId: SYNTH_WS, now: NOW });
+  assert.equal(overview.shifts.length, 1);
+  for (const item of queries.filter(row => /\b(shifts|shift_members|user_presence)\b/.test(row.sql)
+    && !/information_schema|to_regclass/.test(row.sql))) {
+    assert.equal(item.args[0], SYNTH_WS, `чужое рабочее пространство в привязке: ${item.sql}`);
+  }
+  // ИЗМЕРЕНО: у администратора добавляется запрос «вне смены».
+  t.diagnostic(`readPresenceOverview(admin): ${queries.length} SQL`);
+  assert.equal(queries.length, 8, 'число SQL-запросов на обзор администратора изменилось');
+});
+
+test('отметка «я здесь» без таблицы и с таблицей: один запрос на проверку схемы', async t => {
+  const missing = presencePool({ present: false });
+  const error = await heartbeat(missing.pool, { uid: SYNTH_UID, role: 'foreman' }, { workspaceId: SYNTH_WS, now: NOW })
+    .then(() => null, reason => reason);
+  assert.equal(error?.status, 503);
+  assert.equal(missing.queries.length, 1, 'без миграции 036 запросов больше не нужно');
+  assert.equal(missing.client.released, true);
+
+  const working = presencePool();
+  const saved = await heartbeat(working.pool, { uid: SYNTH_UID, role: 'foreman' }, { workspaceId: SYNTH_WS, now: NOW });
+  assert.equal(saved.saved, true);
+  for (const item of working.queries.filter(row => /FROM shifts\b|INSERT INTO user_presence/.test(row.sql))) {
+    assert.equal(item.args[0], SYNTH_WS, `чужое рабочее пространство в привязке: ${item.sql}`);
+  }
+  // ИЗМЕРЕНО: проверка таблицы, проверка колонок хозяина, открытая смена,
+  // запись отметки. Отметка — не транзакция: BEGIN/COMMIT здесь не нужны.
+  t.diagnostic(`heartbeat: ${working.queries.length} SQL`);
+  assert.equal(working.queries.length, 4, 'число SQL-запросов на отметку изменилось');
+  assert.equal(working.queries.some(item => item.sql.startsWith('BEGIN')), false,
+    'отметка не открывает транзакцию');
+});

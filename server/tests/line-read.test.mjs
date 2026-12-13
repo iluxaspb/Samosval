@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { readLineSnapshot } from '../src/line-read.mjs';
+import { listVisibleShifts, readShiftSnapshot } from '../src/shift-read-v2.mjs';
 
 test('line snapshot access, workspace isolation and concurrent consistency in PostgreSQL',
   { skip: !process.env.TEST_DATABASE_URL }, async t => {
@@ -116,3 +117,458 @@ test('line snapshot access, workspace isolation and concurrent consistency in Po
       await pool.end();
     }
   });
+
+// ---------------------------------------------------------------------------
+// Пункт 18 плана: замер серверной части резервного опроса БЕЗ PostgreSQL.
+//
+// Клиент резервного опроса делает на каждый тик `GET /api/v2/shifts` и по
+// одному снимку на цель, поэтому цена одного снимка на сервере — это цена
+// одного тика. Здесь она измеряется на подставном пуле: считаем SQL-запросы,
+// проверяем значения привязок (workspace/shift/uid) и размер собранного
+// снимка для синтетики 30 машин × 20 рейсов (600 логов).
+//
+// Никакой реальной базы, сети и сервера: `pool.connect()` отдаёт записывающий
+// `client.query()`, который отвечает на SQL по шаблону. Неожиданный SQL — это
+// падение теста, а не тихий пропуск: иначе счётчик запросов ничего не значит.
+//
+// В этом блоке два вида утверждений, и их нельзя путать:
+//   * ИЗМЕРЕННЫЕ ФАКТЫ (число SQL, байты) — зафиксированы по факту прогона;
+//     их изменение означает изменение контракта, и тест это показывает;
+//   * ИНВАРИАНТЫ БЕЗОПАСНОСТИ (границы workspace/shift/uid, отсутствие чужих
+//     строк) — то, что нарушать нельзя никогда.
+// ---------------------------------------------------------------------------
+
+const SYNTHETIC_TRUCKS = 30;
+const SYNTHETIC_TRIPS = 20;
+
+const SYNTHETIC = (() => {
+  const trucks = Array.from({ length: SYNTHETIC_TRUCKS }, (_, index) => {
+    const number = String(index + 1).padStart(2, '0');
+    return { truck_id: `truck_${number}`, payload: { number: `Т${number}`, brand: 'Самосвал', model: '6x4', defaultVol: 20 } };
+  });
+  const statuses = trucks.map((truck, index) => ({
+    truck_id: truck.truck_id,
+    status_revision: 40 + index,
+    cycle_revision: 20 + index,
+    ttn_revision: 20 + index,
+    payload: {
+      onLine: true, arriveStatus: '08:15', arriveTimestamp: 1764550000000 + index * 1000,
+      arriveBy: 'Хозяин Синтетика', loadedAfterArrive: true, noReturn: false,
+      lastLoadTimestamp: 1764550000000 + index * 1000 + 900000, lastLoadBy: 'Хозяин Синтетика',
+      cycleRevision: 20 + index, ttnStatus: true,
+    },
+  }));
+  // Форма строки повторяет то, что пишет `line-rules.mjs` (load): id, shiftId,
+  // truckId, truckName, volume, timeStr, timestamp, arrivalTimestamp, createdBy,
+  // createdByEmail, isGAI, comment, clientOperationId, destination, material.
+  const logs = trucks.flatMap((truck, index) => Array.from({ length: SYNTHETIC_TRIPS }, (_, trip) => {
+    const ts = 1764550000000 + (index * SYNTHETIC_TRIPS + trip) * 60000;
+    return {
+      log_id: `load_${truck.truck_id}_${String(trip + 1).padStart(2, '0')}`,
+      truck_id: truck.truck_id,
+      payload: {
+        id: `load_${truck.truck_id}_${String(trip + 1).padStart(2, '0')}`,
+        shiftId: 'shift_synthetic_30x20',
+        truckId: truck.truck_id,
+        truckName: `Самосвал Т${String(index + 1).padStart(2, '0')}`,
+        volume: 20,
+        timeStr: '09:00',
+        timestamp: ts,
+        arrivalTimestamp: ts - 900000,
+        createdBy: 'Хозяин Синтетика',
+        createdByEmail: 'synthetic@example.test',
+        isGAI: false,
+        comment: '',
+        clientOperationId: `op_${index}_${trip}`,
+        destination: { mode: 'default', objectId: 'object_synthetic', objectName: 'Карьер Синтетика' },
+        material: 'песок',
+      },
+    };
+  }));
+  assert.equal(trucks.length, SYNTHETIC_TRUCKS);
+  assert.equal(logs.length, SYNTHETIC_TRUCKS * SYNTHETIC_TRIPS);
+  return { trucks, statuses, logs };
+})();
+
+function syntheticWorkspace({ workspaceId, shiftId, ownerUid, objectName }) {
+  return {
+    workspaceId, shiftId, ownerUid, objectName,
+    cycleMinutes: 60,
+    shift: {
+      shift_id: shiftId, is_active: true, revision: 7,
+      object_id: 'object_synthetic', object_name_snapshot: objectName,
+      work_date: '2026-12-13', shift_type: 'day', shift_type_resolution: 'source',
+      state: 'active', opened_at: new Date('2026-12-13T05:00:00.000Z'), opened_by_uid: ownerUid,
+      opened_by_name_snapshot: 'Хозяин Синтетика', payload_schema_version: 2,
+      identity_resolution: 'resolved', object_locked_at: null, closing_started_at: null,
+      closing_by_uid: null, closed_at: null, closed_by_uid: null,
+      payload: { objectName, startedByUid: ownerUid, startedBy: 'Хозяин Синтетика', closing: false },
+    },
+    trucks: SYNTHETIC.trucks,
+    statuses: SYNTHETIC.statuses,
+    logs: SYNTHETIC.logs,
+  };
+}
+
+const WS = 'ws_synthetic_30x20';
+const SHIFT = 'shift_synthetic_30x20';
+const UID_ADMIN = 'uid_synthetic_admin';
+const UID_FOREMAN = 'uid_synthetic_foreman';
+const OTHER_WS = 'ws_synthetic_other';
+const OTHER_SHIFT = 'shift_synthetic_other';
+const OTHER_UID = 'uid_synthetic_other_owner';
+
+// Подставной пул. Отвечает по шаблону SQL, пишет каждый запрос и его привязки,
+// поэтому тест видит и число запросов, и точные значения параметров.
+function fakeServerPool(options = {}) {
+  const role = options.role ?? 'admin';
+  const uid = options.uid ?? UID_ADMIN;
+  const workspaces = options.workspaces ?? [
+    syntheticWorkspace({ workspaceId: WS, shiftId: SHIFT, ownerUid: UID_ADMIN, objectName: 'Карьер Синтетика' }),
+    syntheticWorkspace({ workspaceId: OTHER_WS, shiftId: OTHER_SHIFT, ownerUid: OTHER_UID, objectName: 'Карьер Чужой' }),
+  ];
+  const byWorkspace = new Map(workspaces.map(item => [item.workspaceId, item]));
+  const tables = { detached: options.detached ?? true, joinRequests: options.joinRequests ?? true };
+  const queries = [];
+
+  const rowsFor = (workspaceId, shiftId) => {
+    const fixture = byWorkspace.get(workspaceId);
+    if (!fixture) return { trucks: [], statuses: [], logs: [] };
+    const sameShift = shiftId === fixture.shiftId;
+    return {
+      trucks: fixture.trucks,
+      statuses: sameShift ? fixture.statuses : [],
+      logs: sameShift ? fixture.logs : [],
+    };
+  };
+
+  const handlers = [
+    [/^(BEGIN|COMMIT|ROLLBACK)\b/, () => ({ rows: [], rowCount: 0 })],
+    [/information_schema\.columns[\s\S]*owner_uid/, () => ({ rows: [{ present: true }], rowCount: 1 })],
+    [/information_schema\.columns[\s\S]*shift_operation_receipts/, () => ({ rows: [{ present: true }], rowCount: 1 })],
+    [/information_schema\.tables[\s\S]*shift_member_rights/, () => ({ rows: [], rowCount: 0 })],
+    [/to_regclass\('public\.detached_open_trips'\)/, () => ({ rows: [{ present: tables.detached }], rowCount: 1 })],
+    [/to_regclass\('public\.shift_join_requests'\)/, () => ({ rows: [{ present: tables.joinRequests }], rowCount: 1 })],
+    [/FROM app_users WHERE uid=\$1/, () => ({
+      rows: [{ uid, display_name: 'Синтетика', role, status: 'active' }], rowCount: 1,
+    })],
+    [/FROM role_permissions WHERE role=\$1 AND action='tab_line'/, () => ({ rows: [{ allowed: true }], rowCount: 1 })],
+    [/FROM role_permissions\s+WHERE role=\$1 AND action = ANY/, () => ({ rows: [{ allowed: true }], rowCount: 1 })],
+    // Матрица ролей: чтение линии разрешено роли — иначе участник получил бы 403.
+    [/SELECT action,allowed FROM role_permissions WHERE role=\$1/, () => ({ rows: [{ action: 'tab_line', allowed: true }], rowCount: 1 })],
+    [/FROM shift_member_rights/, () => ({ rows: [], rowCount: 0 })],
+    [/FROM detached_open_trips d/, () => ({ rows: [], rowCount: 0 })],
+    [/FROM shift_operation_receipts/, () => ({ rows: [], rowCount: 0 })],
+    [/FROM shift_join_requests/, () => ({ rows: [], rowCount: 0 })],
+    [/SELECT shift_id FROM shift_members/, () => ({ rows: [], rowCount: 0 })],
+    // Состав снимка смены: `SELECT m.uid, m.assigned_at, ...`. Шаблон привязан к
+    // списку колонок, потому что в странице списка есть подзапрос
+    // `FROM shift_members m JOIN app_users u` для счётчика участников.
+    [/SELECT m\.uid, m\.assigned_at/, (args) => ({
+      rows: [{ uid: UID_FOREMAN, assigned_at: new Date('2026-12-13T05:05:00.000Z'), assigned_by_uid: UID_ADMIN, removed_at: null, removed_by_uid: null, revision: 2 }],
+      rowCount: 1,
+    })],
+    [/FROM shift_members\s+WHERE workspace_id=\$1 AND shift_id=\$2 AND uid=\$3/, (args) => ({
+      rows: args[2] === UID_FOREMAN
+        ? [{ uid: UID_FOREMAN, assigned_at: new Date('2026-12-13T05:05:00.000Z'), assigned_by_uid: UID_ADMIN, removed_at: null, removed_by_uid: null, revision: 2 }]
+        : [],
+      rowCount: 1,
+    })],
+    [/FROM shift_members\s+WHERE workspace_id=\$1 AND shift_id=\$2/, () => ({
+      rows: [{ uid: UID_FOREMAN, assigned_at: new Date('2026-12-13T05:05:00.000Z'), assigned_by_uid: UID_ADMIN, removed_at: null, removed_by_uid: null, revision: 2 }],
+      rowCount: 1,
+    })],
+    [/SELECT owner_uid, owner_name_snapshot FROM shifts/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      return { rows: [{ owner_uid: fixture?.ownerUid ?? null, owner_name_snapshot: 'Хозяин Синтетика' }], rowCount: 1 };
+    }],
+    [/SELECT COALESCE\(owner_uid, opened_by_uid\) AS owner_uid/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      return { rows: [{ owner_uid: fixture?.ownerUid ?? null }], rowCount: 1 };
+    }],
+    // Страница списка: привязки [workspaceId, states[], limit+1] — конкретной
+    // смены в запросе ещё нет, поэтому фильтр только по рабочему пространству.
+    [/SELECT s\.shift_id, s\.object_id, s\.object_name_snapshot/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      if (!fixture) return { rows: [], rowCount: 0 };
+      return {
+        rows: [{
+          shift_id: fixture.shift.shift_id, object_id: fixture.shift.object_id,
+          object_name_snapshot: fixture.objectName, work_date: fixture.shift.work_date,
+          shift_type: fixture.shift.shift_type, state: fixture.shift.state,
+          opened_at: fixture.shift.opened_at, revision: fixture.shift.revision,
+          owner_uid: fixture.ownerUid, owner_name: 'Хозяин Синтетика',
+          active_members: 2, member_revision_sum: 3,
+        }],
+        rowCount: 1,
+      };
+    }],
+    [/SELECT shift_id, object_id, object_name_snapshot/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      if (!fixture || fixture.shiftId !== args[1]) return { rows: [], rowCount: 0 };
+      return { rows: [fixture.shift], rowCount: 1 };
+    }],
+    [/SELECT workspace_id,shift_id,state,revision,object_id,shift_type/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      if (!fixture || fixture.shiftId !== args[1]) return { rows: [], rowCount: 0 };
+      return {
+        rows: [{
+          workspace_id: fixture.workspaceId, shift_id: fixture.shiftId, state: 'active',
+          revision: 7, object_id: 'object_synthetic', shift_type: 'day',
+        }],
+        rowCount: 1,
+      };
+    }],
+    [/FROM shifts WHERE workspace_id=\$1 AND \(is_active=true OR payload->>'closing'='true'\) AND payload->>'restored'='true'/, () => ({ rows: [], rowCount: 0 })],
+    [/FROM shifts WHERE workspace_id=\$1 AND \(is_active=true OR payload->>'closing'='true'\) AND payload->>'restored' IS DISTINCT FROM 'true'/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      return { rows: fixture ? [fixture.shift] : [], rowCount: fixture ? 1 : 0 };
+    }],
+    [/FROM line_trucks/, (args) => {
+      const rows = rowsFor(args[0]).trucks;
+      return { rows, rowCount: rows.length };
+    }],
+    [/FROM line_truck_statuses/, (args) => {
+      const rows = rowsFor(args[0], args[1]).statuses;
+      return { rows, rowCount: rows.length };
+    }],
+    [/FROM line_logs/, (args) => {
+      const rows = rowsFor(args[0], args[1]).logs;
+      return { rows, rowCount: rows.length };
+    }],
+    [/FROM workspaces WHERE id=\$1/, (args) => {
+      const fixture = byWorkspace.get(args[0]);
+      return { rows: fixture ? [{ cycle_minutes: fixture.cycleMinutes }] : [], rowCount: fixture ? 1 : 0 };
+    }],
+    [/FROM server_authority/, () => ({ rows: [{ generation: 3 }], rowCount: 1 })],
+  ];
+
+  const client = {
+    released: false,
+    async query(text, args = []) {
+      const sql = String(text).replace(/\s+/g, ' ').trim();
+      queries.push({ sql, args });
+      for (const [pattern, handler] of handlers) {
+        if (pattern.test(sql)) return handler(args);
+      }
+      throw new Error(`unexpected SQL in fake server pool: ${sql}`);
+    },
+    release() { this.released = true; },
+  };
+  const pool = { connect: async () => client, queries };
+  return { pool, client, queries };
+}
+
+// ИНВАРИАНТ 1: КАЖДЫЙ запрос к таблице, у которой есть рабочее пространство,
+// обязан нести эту границу — и текстом SQL, и значением привязки. Проверяется
+// только ресурсный запрос: служебные (`BEGIN`/`COMMIT`, проверки схемы по
+// information_schema/to_regclass) рабочего пространства не касаются и в
+// проверку не попадают — иначе утверждение превратилось бы в бессмысленное
+// «у любого запроса первый аргумент равен workspaceId».
+//
+// Привязка ищется по имени, а не по номеру: у страницы списка привязки
+// `[workspaceId, states[], limit+1]`, у keyset-страницы добавляются курсор и
+// смена, у снимка — `[workspaceId, shiftId]`. Номер позиции здесь был бы
+// хрупким; имя параметра в SQL — это и есть контракт.
+const WORKSPACE_TABLES = /\b(shifts|shift_members|shift_join_requests|shift_operation_receipts|shift_member_rights|line_trucks|line_truck_statuses|line_logs|user_presence|workspaces)\b/;
+const NOT_A_RESOURCE_QUERY = /information_schema|to_regclass|^(BEGIN|COMMIT|ROLLBACK)\b/;
+
+function resourceQueries(queries) {
+  return queries.filter(item => !NOT_A_RESOURCE_QUERY.test(item.sql) && WORKSPACE_TABLES.test(item.sql));
+}
+
+function assertWorkspaceScoped(queries, workspaceId) {
+  const scoped = resourceQueries(queries);
+  assert.ok(scoped.length > 0, 'чтение обязано обращаться к таблицам с рабочим пространством');
+  for (const item of scoped) {
+    // `workspaces` адресуется по первичному ключу `id`, остальные — по
+    // `workspace_id`; в обоих случаях это первая привязка запроса.
+    assert.ok(
+      /workspace_id\s*=\s*\$1|\b(?:id|p\.workspace_id)\s*=\s*\$1/.test(item.sql),
+      `запрос без границы рабочего пространства: ${item.sql}`,
+    );
+    assert.equal(item.args[0], workspaceId, `чужое рабочее пространство в привязке: ${item.sql}`);
+  }
+  return scoped;
+}
+
+// ИНВАРИАНТ 2: там, где читаются данные смены (статусы, логи), границей служит
+// и `shift_id=$2`. Проверяется на каждом таком запросе, а не по факту наличия.
+function assertShiftScoped(queries, shiftId) {
+  const shiftQueries = queries.filter(item => /FROM (line_truck_statuses|line_logs)\b/.test(item.sql));
+  for (const item of shiftQueries) {
+    assert.ok(/shift_id=\$2/.test(item.sql), `запрос без границы смены: ${item.sql}`);
+    assert.equal(item.args[1], shiftId, `чужая смена в привязке: ${item.sql}`);
+  }
+  return shiftQueries;
+}
+
+function idsOf(rows, key) {
+  return new Set(rows.map(row => row[key]));
+}
+
+test('снимок линии 30×20: SQL-запросы, привязки и байты на подставном пуле', async t => {
+  const { pool, client, queries } = fakeServerPool();
+  const snapshot = await readLineSnapshot(pool, UID_ADMIN, WS);
+  const bytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+
+  assert.equal(client.released, true, 'соединение обязано вернуться в пул');
+  assert.equal(snapshot.shift.id, SHIFT);
+  assert.equal(snapshot.trucks.length, SYNTHETIC_TRUCKS);
+  assert.equal(snapshot.statuses.length, SYNTHETIC_TRUCKS);
+  assert.equal(snapshot.logs.length, SYNTHETIC_TRUCKS * SYNTHETIC_TRIPS);
+  // Ни одной строки чужого рабочего пространства или смены в ответе.
+  assert.equal(idsOf(snapshot.trucks, 'id').has('truck_other'), false);
+  assert.equal(snapshot.statuses.every(row => row.shiftId === SHIFT), true);
+  assert.equal(snapshot.logs.every(row => row.shiftId === SHIFT), true);
+
+  assertWorkspaceScoped(queries, WS);
+  assertShiftScoped(queries, SHIFT);
+
+  // ИЗМЕРЕНО на этом стенде: BEGIN, профиль, смены, restored-смены, машины,
+  // статусы, логи, цикл, проверка колонок хозяина, хозяин, COMMIT.
+  t.diagnostic(`readLineSnapshot 30x20: ${queries.length} SQL, ${bytes} байт снимка`);
+  assert.equal(queries.length, 11, 'число SQL-запросов на снимок линии изменилось');
+  assert.equal(queries.filter(item => item.sql === 'COMMIT').length, 1);
+  assert.equal(queries.filter(item => item.sql.startsWith('ROLLBACK')).length, 0);
+
+  // Байтовый бюджет: снимок v1 всегда полный (у /api/v1 нет ETag/304).
+  assert.ok(bytes > 150_000, `снимок подозрительно мал: ${bytes}`);
+  assert.ok(bytes <= 450_000, `снимок 30×20 превысил бюджет: ${bytes} байт`);
+});
+
+test('снимок линии не смешивает рабочие пространства и смены', async t => {
+  const { pool, queries } = fakeServerPool();
+  const foreign = await readLineSnapshot(pool, OTHER_UID, OTHER_WS);
+  assert.equal(foreign.shift.id, OTHER_SHIFT);
+  assert.equal(foreign.trucks.length, SYNTHETIC_TRUCKS);
+  // Привязки второго чтения — своё рабочее пространство, а не первое.
+  assertWorkspaceScoped(queries, OTHER_WS);
+  assertShiftScoped(queries, OTHER_SHIFT);
+  const synthetic = await readLineSnapshot(pool, UID_ADMIN, WS);
+  assert.equal(synthetic.shift.id, SHIFT);
+  assert.notEqual(synthetic.shift.id, foreign.shift.id);
+  assert.notEqual(synthetic.shift.objectName, foreign.shift.objectName);
+  t.diagnostic(`два рабочих пространства: ${queries.length} SQL на два снимка`);
+});
+
+test('список смен: число запросов, привязки и разделение пользователей', async t => {
+  const { pool, client, queries } = fakeServerPool({ role: 'foreman', uid: UID_FOREMAN });
+  const page = await listVisibleShifts(pool, { uid: UID_FOREMAN, role: 'foreman' }, { workspaceId: WS });
+  assert.equal(client.released, true);
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].shiftId, SHIFT);
+  assert.equal(page.nextCursor, null);
+
+  assertWorkspaceScoped(queries, WS);
+  // Список не читает данные смены (статусы/логи): это отдельный снимок.
+  assert.equal(queries.some(item => /FROM (line_truck_statuses|line_logs)\b/.test(item.sql)), false);
+
+  // Участие и заявки фильтруются по uid зрителя, чужой uid не попадает вовсе.
+  const uidQueries = queries.filter(item => item.args.includes(UID_FOREMAN));
+  assert.ok(uidQueries.length >= 2, 'участие и заявки обязаны фильтроваться по uid зрителя');
+  assert.equal(queries.some(item => item.args.includes(OTHER_UID)), false,
+    'чужой uid не должен попадать в запросы списка');
+
+  t.diagnostic(`listVisibleShifts: ${queries.length} SQL, ${Buffer.byteLength(JSON.stringify(page))} байт страницы`);
+  // ИЗМЕРЕНО: BEGIN, проверка колонок хозяина, страница, проверка квитанций,
+  // проверка таблицы заявок, заявки, участие, COMMIT.
+  assert.equal(queries.length, 9, 'число SQL-запросов на страницу списка изменилось');
+});
+
+test('снимок смены 30×20: SQL-запросы, байты и чужая смена не видна', async t => {
+  const { pool, client, queries } = fakeServerPool();
+  const snapshot = await readShiftSnapshot(pool, { uid: UID_ADMIN, role: 'admin' }, { workspaceId: WS, shiftId: SHIFT });
+  const bytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+
+  assert.equal(client.released, true);
+  assert.equal(snapshot.shiftId, SHIFT);
+  assert.equal(snapshot.workspaceId, WS);
+  assert.equal(snapshot.statuses.length, SYNTHETIC_TRUCKS);
+  assert.equal(snapshot.logs.length, SYNTHETIC_TRUCKS * SYNTHETIC_TRIPS);
+  assert.equal(snapshot.statuses.every(row => row.shiftId === SHIFT && row.workspaceId === WS), true);
+  assert.equal(snapshot.logs.every(row => row.shiftId === SHIFT && row.workspaceId === WS), true);
+  assert.equal(snapshot.detachedOpenTrips.length, 0);
+
+  assertWorkspaceScoped(queries, WS);
+  assertShiftScoped(queries, SHIFT);
+  t.diagnostic(`readShiftSnapshot(admin) 30x20: ${queries.length} SQL, ${bytes} байт снимка`);
+  assert.equal(queries.length, 11, 'число SQL-запросов на снимок смены изменилось');
+  assert.ok(bytes > 150_000, `снимок смены подозрительно мал: ${bytes}`);
+  assert.ok(bytes <= 450_000, `снимок смены 30×20 превысил бюджет: ${bytes} байт`);
+
+  // Смена другого рабочего пространства: тот же стенд, другой владелец данных.
+  const foreign = await readShiftSnapshot(pool, { uid: UID_ADMIN, role: 'admin' }, { workspaceId: OTHER_WS, shiftId: OTHER_SHIFT });
+  assert.equal(foreign.shiftId, OTHER_SHIFT);
+  assert.equal(foreign.workspaceId, OTHER_WS);
+  assert.notEqual(foreign.shift.objectName, snapshot.shift.objectName);
+
+  // Невидимая смена: строки нет — 404, существование не раскрывается.
+  await assert.rejects(
+    readShiftSnapshot(pool, { uid: UID_ADMIN, role: 'admin' }, { workspaceId: WS, shiftId: 'shift_missing' }),
+    { status: 404 },
+  );
+});
+
+// Транспортный контракт резервного опроса: тик = 1 страница списка + по
+// одному снимку на цель. Отсюда минута = тик × (60000 / интервал). Считаем это
+// из измеренных байт, чтобы стоимость не разъезжалась с фактом.
+test('стоимость резервного опроса в минуту выводится из измеренных байт', async t => {
+  const line = fakeServerPool();
+  const list = fakeServerPool();
+  const snapshot = await readLineSnapshot(line.pool, UID_ADMIN, WS);
+  const page = await listVisibleShifts(list.pool, { uid: UID_FOREMAN, role: 'foreman' }, { workspaceId: WS });
+  const listBytes = Buffer.byteLength(JSON.stringify(page), 'utf8');
+  const snapshotBytes = Buffer.byteLength(JSON.stringify(snapshot), 'utf8');
+  const tickBytes = listBytes + snapshotBytes;
+
+  const tick = (intervalMs, targets) => ({
+    requests: 1 + targets,
+    bytesPerTick: listBytes + snapshotBytes * targets,
+    requestsPerMinute: (1 + targets) * (60_000 / intervalMs),
+    bytesPerMinute: (listBytes + snapshotBytes * targets) * (60_000 / intervalMs),
+  });
+
+  // Резервный опрос без потока изменений: 4 с, одна цель (активная смена).
+  const fallback = tick(4_000, 1);
+  // Живой поток: страховочный опрос раз в 60 с, одна цель.
+  const guarded = tick(60_000, 1);
+
+  t.diagnostic(`тик: ${tickBytes} байт (список ${listBytes} + снимок ${snapshotBytes}), `
+    + `4 с: ${fallback.requestsPerMinute} запросов/мин и ${Math.round(fallback.bytesPerMinute / 1024)} КиБ/мин, `
+    + `60 с: ${guarded.requestsPerMinute} запросов/мин и ${Math.round(guarded.bytesPerMinute / 1024)} КиБ/мин`);
+
+  assert.equal(fallback.requests, 2, 'тик — это страница списка и один снимок');
+  assert.equal(fallback.requestsPerMinute, 30);
+  assert.equal(guarded.requestsPerMinute, 2);
+  // Бюджет: 4 с и одна цель не должны выходить за ~5 МиБ/мин.
+  assert.ok(fallback.bytesPerMinute <= 5 * 1024 * 1024,
+    `резервный опрос превысил бюджет минуты: ${fallback.bytesPerMinute}`);
+  // Страховочный опрос раз в минуту дешевле резервного в 15 раз.
+  assert.equal(Math.round(fallback.bytesPerMinute / guarded.bytesPerMinute), 15);
+  // Каждая дополнительная цель с неподтверждёнными квитанциями добавляет снимок.
+  const twoTargets = tick(4_000, 2);
+  assert.equal(twoTargets.requests, 3);
+  assert.ok(twoTargets.bytesPerMinute < 2 * fallback.bytesPerMinute);
+});
+
+test('снимок смены участником: запросы участия привязаны к своему uid и смене', async t => {
+  const { pool, queries } = fakeServerPool({ role: 'foreman', uid: UID_FOREMAN });
+  const snapshot = await readShiftSnapshot(pool, { uid: UID_FOREMAN, role: 'foreman' }, { workspaceId: WS, shiftId: SHIFT });
+  assert.equal(snapshot.shiftId, SHIFT);
+  assert.equal(snapshot.logs.length, SYNTHETIC_TRUCKS * SYNTHETIC_TRIPS);
+  assertWorkspaceScoped(queries, WS);
+  assertShiftScoped(queries, SHIFT);
+
+  const membership = queries.find(item => /FROM shift_members\s+WHERE workspace_id=\$1 AND shift_id=\$2 AND uid=\$3/.test(item.sql));
+  assert.ok(membership, 'путь прав обязан спросить участие');
+  assert.deepEqual(membership.args, [WS, SHIFT, UID_FOREMAN]);
+  t.diagnostic(`readShiftSnapshot(участник): ${queries.length} SQL`);
+
+  // Участник без строки участия получает отказ, а не чужой снимок.
+  const stranger = fakeServerPool({ role: 'foreman', uid: 'uid_stranger' });
+  await assert.rejects(
+    readShiftSnapshot(stranger.pool, { uid: 'uid_stranger', role: 'foreman' }, { workspaceId: WS, shiftId: SHIFT }),
+    { status: 404 },
+  );
+});
