@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
 import {bugOperation,readBugReports} from '../src/bug-store.mjs';
 import {OPERATIONS,normalizeBugOperation} from '../src/bug-rules.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Действия владельца над склеенной жалобой (план 2026-12-02, задача 5).
 // Владелец видит одну карточку «№4 · вместе с №2, №5», значит и кнопка должна
 // менять статус всем участникам сразу: иначе они разъедутся по стадиям и
@@ -9,6 +10,13 @@ import {OPERATIONS,normalizeBugOperation} from '../src/bug-rules.mjs';
 const rid=()=>'bug_'+randomUUID().replaceAll('-','');
 const uid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 const opId=()=>'op_'+randomUUID().replaceAll('-','');
+// Схема: шаблон S24 не содержит таблиц жалоб, а действиям нужны решения (041),
+// лента (042), шаг работы (043), группы (045) и карантин (055, его читает
+// readBugReports). Как и bug-plan-db, доводим схему привилегированным
+// bootstrap-соединением (docs/opyt-oshibok.md §40); без bootstrap она уже
+// подготовлена снаружи.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(55):Promise.resolve([]));
 // Номер жалобы в таблице не хранится: это её место по (created_at, report_id).
 // Считаем тем же окном, что и список, чтобы проверка не зависела от чужих строк.
 const numberOf=async(pool,ws,reportId)=>Number((await pool.query(
@@ -36,6 +44,7 @@ const insertGroup=async(pool,ws,groupId,leadId,status='open',verdict=null)=>{
 
 // Одна общая обвязка: администратор, три жалобы одной группы, уборка после.
 async function withGroup(run,{count=3,statuses,archivedAt,groupStatus='open',verdict=null}={}){
+  await ensureSchema();
   const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
   const ws=process.env.WORKSPACE_ID||'main_workspace';
   const adminUid=uid('bug_group_admin'),adminName='Админ Групп';

@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
 import {readBatches,bugOperation} from '../src/bug-store.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Лента итераций пачечной обработки (план docs/superpowers/plans/2026-12-02-bug-batch-processing.md,
 // задача 3). Главное требование владельца — прозрачность: видно, сколько жалоб
 // попало в итерацию, какие из них склеились в одну задачу и что с задачей сейчас.
@@ -10,6 +11,14 @@ const bid=()=>'bat_'+randomUUID().replaceAll('-','');
 const uid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 // Идентификатор операции: тот же вид, что у админки (id квитанции).
 const opId=()=>'op_'+randomUUID().replaceAll('-','');
+// Схема: цель клонируется из шаблона S24, а таблицы жалоб появляются позже
+// (039 жалобы, 041 решения, 042 лента, 043 шаг работы, 045 группы, 048
+// итерации, 055 карантин). Поэтому, как и bug-plan-db, доводим схему до 055
+// привилегированным bootstrap-соединением: под samosval_test_app DDL запрещён
+// (docs/opyt-oshibok.md §40). Без bootstrap (локальный сокет-стенд) схема уже
+// подготовлена снаружи — тест проверяет только поведение.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(55):Promise.resolve([]));
 const BASE=Date.parse('2033-01-01T00:00:00Z');
 const insertBatch=async(pool,ws,row)=>{
   await pool.query(
@@ -33,6 +42,7 @@ const insertReport=async(pool,ws,row)=>{
 // Общий набор: старая итерация «готово» и свежая «окно отмены». В свежей две
 // жалобы одной группы (одна задача) и одна одиночная (вторая задача).
 const seed=async(pool,ws)=>{
+  await ensureSchema();
   const adminUid=uid('bug_batch_admin');
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
     [adminUid,adminUid+'@test.local','Админ Пачек']);

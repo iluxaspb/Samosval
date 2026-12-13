@@ -1,4 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';import {recordBugEvent,readBugEvents,EVENT_KINDS} from '../src/bug-events.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
+// Лента событий создаётся миграцией 042, а шаблон S24 её ещё не содержит.
+// Как и bug-plan-db, доводим схему привилегированным bootstrap-соединением
+// (docs/opyt-oshibok.md §40); без bootstrap схема уже подготовлена снаружи.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(42):Promise.resolve([]));
 // Разбор запроса — до обращения к базе: неверный фильтр не должен открывать
 // соединение и тем более читать чужую ленту.
 const noPool={connect(){throw new Error('база не нужна для проверки запроса');}};
@@ -14,6 +20,7 @@ test('EVENT_KINDS: виды событий заданы один раз',()=>{
  assert.equal(new Set(EVENT_KINDS).size,EVENT_KINDS.length);
 });
 test('readBugEvents: пишет и читает ленту по жалобе, обычный пользователь её не видит',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await ensureSchema();
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const ws=process.env.WORKSPACE_ID||'main_workspace';
  const other='bug_events_other_'+randomUUID().replaceAll('-','');

@@ -1,9 +1,16 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import pg from 'pg';
-// Схема групп жалоб (миграция 044). Группа — одна тема по одному экрану:
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
+// Схема групп жалоб (миграция 045). Группа — одна тема по одному экрану:
 // жалобы склеиваются в фоне на этапе проверки, а `bug_reports.group_id`
 // связывает участников. Проверяем ровно то, на что опираются служба и админка:
 // колонки, статусы, ведущую жалобу и индекс по участникам.
+//
+// Шаблон S24 группы не содержит, поэтому схему доводим привилегированным
+// bootstrap-соединением (docs/opyt-oshibok.md §40); без bootstrap (локальный
+// сокет-стенд) она уже подготовлена снаружи.
 const migrationSource=()=>readFileSync(new URL('../sql/045_bug_groups.sql',import.meta.url),'utf8');
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(45):Promise.resolve([]));
 
 // Повторный запуск миграции безопасен: выпуск может догнать базу, где часть
 // схемы уже есть. Проверка по тексту не требует базы и работает в любом прогоне.
@@ -16,6 +23,7 @@ test('миграция 044 написана для повторного запу
 });
 
 test('bug_groups: колонки, статусы, group_id и индекс',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await ensureSchema();
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const ws='bug_groups_schema_test';
  try{

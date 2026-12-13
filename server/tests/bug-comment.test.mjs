@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
 import {bugOperation,readBugReports} from '../src/bug-store.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Комментарий владельца к жалобе (решение владельца 02.12.2026, задача №3):
 // кнопка «💬 Изменить» в админке. Владелец пишет, что хочет видеть, служба
 // заново разбирает жалобу с учётом комментария, а исполнитель видит текст.
@@ -9,6 +10,13 @@ import {bugOperation,readBugReports} from '../src/bug-store.mjs';
 const rid=()=>'bug_'+randomUUID().replaceAll('-','');
 const uid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 const opId=()=>'op_'+randomUUID().replaceAll('-','');
+// Схема: шаблон S24 не содержит таблиц жалоб, а тесту нужны лента событий
+// (042), комментарии владельца (047), карантин (055) и поля предварительного
+// разбора (061). Как и bug-plan-db, доводим схему привилегированным
+// bootstrap-соединением (docs/opyt-oshibok.md §40); без bootstrap схема уже
+// подготовлена снаружи.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(61):Promise.resolve([]));
 const BASE=Date.parse('2032-01-01T00:00:00Z');
 const insertReport=async(pool,ws,row)=>{
   await pool.query(
@@ -22,6 +30,7 @@ const insertReport=async(pool,ws,row)=>{
 
 test('bug.comment: комментарий сохраняется, понимание сбрасывается, жалоба возвращается в очередь',
   {skip:!process.env.TEST_DATABASE_URL},async()=>{
+  await ensureSchema();
   const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
   const ws=process.env.WORKSPACE_ID||'main_workspace';
   const adminUid=uid('bug_comment_admin'),adminName='Админ Комментариев';

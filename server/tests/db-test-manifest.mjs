@@ -114,29 +114,57 @@ const consumersByFile = {
   // Точный отпечаток и карантин (Task 5): чистые правила без базы, поэтому
   // потребителей БД у unit-корня нет.
   "bug-dedupe-quarantine": [],
+  // Таблицы жалоб появляются миграциями 039–055, а шаблон стенда — S24.
+  // Каждый корень сам доводит схему привилегированным bootstrap-соединением
+  // (docs/opyt-oshibok.md §40), поэтому у всех шести ниже один и тот же набор
+  // потребителей helper'а, как у bug-plan-db.
   "bug-batch": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-batch.test.mjs:db-env",
-    "tests/bug-batch.test.mjs:pg"
+    "tests/bug-batch.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-comment": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-comment.test.mjs:db-env",
-    "tests/bug-comment.test.mjs:pg"
+    "tests/bug-comment.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-events": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-events.test.mjs:db-env",
-    "tests/bug-events.test.mjs:pg"
+    "tests/bug-events.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-events-schema": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-events-schema.test.mjs:db-env",
-    "tests/bug-events-schema.test.mjs:pg"
+    "tests/bug-events-schema.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-group-actions": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-group-actions.test.mjs:db-env",
-    "tests/bug-group-actions.test.mjs:pg"
+    "tests/bug-group-actions.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-groups-schema": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-groups-schema.test.mjs:db-env",
-    "tests/bug-groups-schema.test.mjs:pg"
+    "tests/bug-groups-schema.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-plan-db": [
     "scripts/apply-migrations.mjs:pg",
@@ -155,8 +183,12 @@ const consumersByFile = {
     "tests/helpers/isolated-db.mjs:pg"
   ],
   "bug-store-events": [
+    "scripts/apply-migrations.mjs:pg",
     "tests/bug-store-events.test.mjs:db-env",
-    "tests/bug-store-events.test.mjs:pg"
+    "tests/bug-store-events.test.mjs:pg",
+    "tests/helpers/isolated-db.mjs:db-env",
+    "tests/helpers/isolated-db.mjs:db-helper",
+    "tests/helpers/isolated-db.mjs:pg"
   ],
   // Общий слот активной задачи (Task 3): атомарность claim на настоящей
   // тестовой базе. Схему до 053 доводит привилегированный bootstrap.
@@ -798,6 +830,16 @@ const bootstrapEnvByFile = {
   // 052 привилегированным bootstrap-соединением, а проверки идут от app.
   'bug-plan-schema': ['bootstrap-url'],
   'bug-plan-db': ['bootstrap-url'],
+  // Таблицы жалоб (039–055) и лента событий (042) появляются позже шаблона
+  // S24, поэтому схему до нужного уровня доводит сам тест привилегированным
+  // bootstrap-соединением (docs/opyt-oshibok.md §40).
+  'bug-batch': ['bootstrap-url'],
+  'bug-comment': ['bootstrap-url'],
+  'bug-events': ['bootstrap-url'],
+  'bug-events-schema': ['bootstrap-url'],
+  'bug-group-actions': ['bootstrap-url'],
+  'bug-groups-schema': ['bootstrap-url'],
+  'bug-store-events': ['bootstrap-url'],
   // 053 создаёт bug_task_lease; стенд клонируется из шаблона S24, поэтому схему
   // доводим привилегированным bootstrap-соединением (как у bug-plan-db).
   'bug-task-lease-db': ['bootstrap-url'],
@@ -852,7 +894,7 @@ const dbEntries = dbFiles.map(name => ({
   // `v2-shift-close-db` also starts from S25 and applies 026–029 itself: the
   // close gate needs the 028 detached table and its own 029 marker/token schema.
   baseline: ['v2-shift-access', 'v2-shift-join-db', 'v2-shift-members-db', 'v2-presence-db', 'v2-lobby-sections-db', 'v2-shift-member-rights-db', 'change-feed-db'].includes(name) ? 'S25' : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db', 'v2-derived-effects-db', 'v2-shift-close-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db'].includes(name) ? 'S25' : name === 'isolated-db-s26-fixtures' ? 'S25' : 'S24',
-migrationsThrough: name === 'v2-shift-members-db' ? 44 : name === 'v2-shift-member-rights-db' ? 37 : name === 'v2-lobby-sections-db' ? 36 : name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : name === 'identity-store' ? 64 : null,
+migrationsThrough: name === 'v2-shift-members-db' ? 44 : name === 'v2-shift-member-rights-db' ? 37 : name === 'v2-lobby-sections-db' ? 36 : name === 'v2-presence-db' ? 36 : name === 'v2-shift-join-db' ? 35 : name === 'change-feed-db' ? 33 : name === 'line-status-mirror-db' ? 24 : ['v2-shift-close-db', 'v2-derived-effects-db', 'v2-query-isolation-db', 'v2-parallel-acceptance-db', 'v2-archive-restore-db'].includes(name) ? 29 : ['v2-shift-access', 'v2-shift-read-db'].includes(name) ? 27 : ['v2-truck-transfer-db', 'v2-detached-completion-db', 'v2-line-operations-db'].includes(name) ? 28 : ['replica-stream-026', 'replica-store', 'replica-pending-materialize', 'replica-exact-backup'].includes(name) ? 26 : name === 'parallel-shifts-migration-core' || name === 'replica-materialize-parallel-shifts' || name === 'parallel-shifts-historicalization' || name === 'legacy-shift-resolution' || name === 'archive-schema-025' || name === 'restored-context-migration' || name === 'restored-context-store' || name === 'archive-consumers-latest' || name === 'archive-revisions' ? 25 : name === 'parallel-shifts-maintenance-db' ? 27 : name === 'bug-batch' ? 55 : name === 'bug-comment' ? 61 : name === 'bug-events' ? 42 : name === 'bug-events-schema' ? 42 : name === 'bug-group-actions' ? 55 : name === 'bug-groups-schema' ? 45 : name === 'bug-store-events' ? 55 : name === 'identity-store' ? 64 : null,
   customSchema: [],
   importTables: importTablesByFile[name] ?? [],
   fixtures: fixturesByFile[name] ?? [],

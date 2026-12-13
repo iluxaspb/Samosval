@@ -1,9 +1,21 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';import pg from 'pg';
 import {bugOperation,publishState,readBugReports} from '../src/bug-store.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup} from './helpers/isolated-db.mjs';
 // Каждая операция владельца оставляет в ленте одну строку (решение владельца
 // 02.12.2026): админка показывает «ход работы», не заходя в OpenCode. Событие
 // пишется в той же транзакции, что и UPDATE, поэтому откат операции не
 // оставляет в ленте строку о том, чего не случилось.
+//
+// Схема: шаблон S24 не содержит таблиц жалоб, лента появляется в 042, карантин
+// в 055 (его читает readBugReports). Как и bug-plan-db, доводим схему
+// привилегированным bootstrap-соединением (docs/opyt-oshibok.md §40); без
+// bootstrap (локальный сокет-стенд) она уже подготовлена снаружи.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(55):Promise.resolve([]));
+// Время задаём относительно «сейчас», а не календарной датой: возврат из
+// архива разрешён только 7 дней (bug-store.mjs, bug.restore), и жёсткая дата
+// делала тест красным ровно через неделю после её записи.
+const baseTime=()=>Date.now()-60*60*1000;
 const rid=()=>'bug_'+randomUUID().replaceAll('-','');
 const uid=prefix=>prefix+'_'+randomUUID().replaceAll('-','');
 // Номер жалобы в таблице не хранится: это её место по (created_at, report_id).
@@ -16,13 +28,14 @@ const numberOf=async(pool,ws,reportId)=>Number((await pool.query(
   [ws,reportId])).rows[0].n);
 
 test('bugOperation: каждая операция пишет событие, rescore — нет',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await ensureSchema();
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const ws=process.env.WORKSPACE_ID||'main_workspace';
  const adminUid=uid('bug_store_events_admin'),adminName='Админ Тестов';
  const r={analyze:rid(),launch:rid(),rework:rid(),release:rid(),done:rid(),reject:rid(),
    duplicate:rid(),target:rid(),restore:rid(),rescore:rid()};
  const opId=kind=>`op_${kind}_${randomUUID().replaceAll('-','')}`;
- const base=Date.parse('2026-12-02T00:00:00Z');
+ const base=baseTime();
  try{
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
     [adminUid,adminUid+'@test.local',adminName]);
@@ -106,11 +119,12 @@ test('bugOperation: каждая операция пишет событие, res
 // Публикация считается подтверждённой только по publish.done; запрос выпуска
 // без подтверждения идёт в отдельное число «ждёт выпуска».
 test('stats: подтверждённая публикация и ждущий выпуска считаются отдельно',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await ensureSchema();
  const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
  const ws=process.env.WORKSPACE_ID||'main_workspace';
  const adminUid=uid('bug_stats_admin');
  const done=rid(),requested=rid();
- const base=Date.parse('2026-12-04T00:00:00Z');
+ const base=baseTime();
  try{
   await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
     [adminUid,adminUid+'@test.local','Админ Статистики']);
@@ -130,6 +144,42 @@ test('stats: подтверждённая публикация и ждущий �
   assert.equal(after.released,before.released+2,'общий статус по-прежнему считает обе строки');
  }finally{
   await pool.query('DELETE FROM bug_reports WHERE report_id=ANY($1::text[])',[[done,requested]]);
+  await pool.query('DELETE FROM app_users WHERE uid=$1',[adminUid]);
+  await pool.end();
+ }
+});
+
+// Просроченный архив (сценарий соседних тестов не покрывают): вернуть жалобу
+// можно только 7 дней, дальше служба её физически удаляет, а текст остаётся в
+// общем файле жалоб. Проверка нарочно берёт архив восьмидневной давности —
+// ровно на день больше предела, без ожидания настоящей недели.
+test('bug.restore: просроченный архив не возвращается',{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ await ensureSchema();
+ const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+ const ws=process.env.WORKSPACE_ID||'main_workspace';
+ const adminUid=uid('bug_archive_expired_admin');
+ const reportId=rid();
+ const expiredAt=new Date(Date.now()-8*24*60*60*1000);
+ try{
+  await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
+    [adminUid,adminUid+'@test.local','Админ Просрочки']);
+  await pool.query(
+    `INSERT INTO bug_reports(workspace_id,report_id,uid,author_name,author_role,screen,message,status,
+       created_at,updated_at,archived_at,prev_status)
+     VALUES ($1,$2,$3,'Автор Жалобы','worker','tabel','Давно закрытая жалоба','archived',$4,$4,$4,'checked')`,
+    [ws,reportId,adminUid,expiredAt]);
+  await assert.rejects(
+    () => bugOperation(pool,adminUid,{id:'op_'+randomUUID().replaceAll('-',''),type:'bug.restore',reportId}),
+    error => error.code==='bug-report-archive-expired' && error.status===409);
+  // Отказ не меняет строку: статус и дата архива прежние.
+  const row=(await pool.query(
+    'SELECT status,archived_at FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,reportId])).rows[0];
+  assert.equal(row.status,'archived');
+  assert.ok(row.archived_at,'дата архива не стёрта');
+ }finally{
+  await pool.query('DELETE FROM bug_events WHERE workspace_id=$1 AND report_id=$2',[ws,reportId]);
+  await pool.query('DELETE FROM bug_report_receipts WHERE uid=$1',[adminUid]);
+  await pool.query('DELETE FROM bug_reports WHERE workspace_id=$1 AND report_id=$2',[ws,reportId]);
   await pool.query('DELETE FROM app_users WHERE uid=$1',[adminUid]);
   await pool.end();
  }
