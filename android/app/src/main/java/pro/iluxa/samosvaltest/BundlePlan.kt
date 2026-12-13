@@ -47,6 +47,72 @@ object BundlePlan {
         data class Failed(val reason: String) : Install()
     }
 
+    /** Можно ли доверять каталогу комплекта: собран полностью, а не остался недокачанным. */
+    sealed class Trust {
+        data class Trusted(val build: String, val marked: Boolean) : Trust()
+        data class Untrusted(val build: String, val reason: String) : Trust()
+    }
+
+    /**
+     * Доверять ли каталогу комплекта. `marked` — комплект собран этой версией
+     * (есть `.complete-<build>` и полная проверка SHA была при commit).
+     */
+    fun trust(
+        dir: File,
+        build: String,
+        required: List<String> = listOf(REQUIRED_ENTRY)
+    ): Trust {
+        if (!dir.isDirectory) return Trust.Untrusted(build, "каталога комплекта нет")
+        // Отсутствие маркера — не приговор: комплекты, установленные до его
+        // появления, обязаны продолжать работать офлайн. Битым считаем только
+        // тот, у которого нет обязательного входа: с ним офлайн пустой экран.
+        val missing = required.firstOrNull { !File(dir, it).isFile }
+        if (missing != null) return Trust.Untrusted(build, "в комплекте нет обязательного файла $missing")
+        return Trust.Trusted(build, File(dir, markerName(build)).isFile)
+    }
+
+    /** Что делать с уже активным комплектом, когда сервер сообщил сборку `remote`. */
+    sealed class Current {
+        /** Комплект доверенный и актуален — ничего не делать. */
+        data class UpToDate(val build: String) : Current()
+        /** Старый комплект без маркера, но содержимое совпало с манифестом: принят и помечен. */
+        data class Adopted(val build: String) : Current()
+        /** Комплект неполон или чужой — собрать заново. */
+        data class Rebuild(val reason: String) : Current()
+    }
+
+    /**
+     * Решение по активному комплекту.
+     *
+     * Комплекты, установленные до появления маркера (legacy), нельзя объявлять
+     * битыми только за отсутствие маркера: их сверяют с манифестом того же
+     * номера сборки. Совпало — принимаем и помечаем; не совпало — пересобираем.
+     */
+    fun currentDecision(
+        remoteBuild: String,
+        currentBuild: String,
+        trust: Trust,
+        verifyAgainstManifest: (String) -> List<String>
+    ): Current {
+        if (remoteBuild != currentBuild) return Current.Rebuild("на сервере сборка $remoteBuild, на телефоне $currentBuild")
+        return when (trust) {
+            is Trust.Untrusted -> Current.Rebuild(trust.reason)
+            // Собран этой версией и проверен при commit — сверять нечего.
+            is Trust.Trusted -> if (trust.marked) {
+                Current.UpToDate(currentBuild)
+            } else {
+                // Старый комплект: маркера нет, но содержимое могло быть полным.
+                // Сверяем с манифестом той же сборки, ничего не скачивая.
+                val problems = verifyAgainstManifest(currentBuild)
+                if (problems.isEmpty()) Current.Adopted(currentBuild) else Current.Rebuild(problems.first())
+            }
+        }
+    }
+
+    /** Пометить комплект собранным, чтобы больше не сверять его с манифестом. */
+    fun mark(dir: File, build: String): Boolean =
+        runCatching { File(dir, markerName(build)).writeText(build) }.isSuccess
+
     /**
      * Кэш активной сборки для [BundleManager.currentBuild]: чтобы после
      * успешного обновления живой процесс сразу отдавал новый комплект, а
@@ -71,11 +137,11 @@ object BundlePlan {
      */
     fun resolveActive(
         pointer: String?,
-        bundleExists: (String) -> Boolean,
+        trust: (String) -> Trust,
         cache: ActiveCache? = null,
         install: () -> Install
     ): Active {
-        if (!pointer.isNullOrBlank() && bundleExists(pointer)) {
+        if (!pointer.isNullOrBlank() && trust(pointer) is Trust.Trusted) {
             cache?.remember(pointer)
             return Active.Ready(pointer)
         }
@@ -206,11 +272,21 @@ object BundlePlan {
      * null — успех. Иначе текст отказа; указатель при отказе не меняется.
      */
     fun commit(tmp: File, target: File, pointer: File, build: String): String? {
-        target.deleteRecursively()
+        // Прежний каталог с тем же именем (пересборка той же сборки) не удаляем
+        // сразу: если новый не встанет на место, офлайн останется рабочим.
+        val backup = File(target.parentFile, target.name + ".old")
+        backup.deleteRecursively()
+        val hadTarget = target.isDirectory
+        if (hadTarget && !target.renameTo(backup)) {
+            tmp.deleteRecursively()
+            return "не удалось освободить каталог комплекта"
+        }
         if (!tmp.renameTo(target)) {
             tmp.deleteRecursively()
+            if (hadTarget) backup.renameTo(target)
             return "не удалось переключить комплект"
         }
+        backup.deleteRecursively()
         val marked = runCatching { File(target, markerName(build)).writeText(build) }.isSuccess
         if (!marked) {
             target.deleteRecursively()

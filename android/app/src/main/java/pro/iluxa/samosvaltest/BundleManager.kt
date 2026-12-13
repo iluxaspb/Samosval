@@ -44,7 +44,7 @@ object BundleManager {
         val fromPointer = runCatching { pointerFile(ctx).readText().trim() }.getOrNull()
         val active = BundlePlan.resolveActive(
             pointer = fromPointer,
-            bundleExists = { File(bundlesDir(ctx), it).isDirectory },
+            trust = { BundlePlan.trust(File(bundlesDir(ctx), it), it, listOf(Config.START_PATH)) },
             cache = activeCache,
             // Указателя нет или папка пропала — ставим комплект из APK.
             install = { installFromAssets(ctx) }
@@ -147,7 +147,18 @@ object BundleManager {
             val remoteJson = JSONObject(httpGet(Config.VERSION_URL))
             val remote = remoteJson.optString("build", "")
             if (remote.isEmpty()) return Result.Failed("сервер не сообщил сборку")
-            if (remote == current) return Result.UpToDate(current)
+            val currentDirNow = File(bundlesDir(ctx), current)
+            val currentTrust = if (current.isEmpty()) {
+                BundlePlan.Trust.Untrusted(current, "нет активного комплекта")
+            } else {
+                BundlePlan.trust(currentDirNow, current, listOf(Config.START_PATH))
+            }
+            // Быстрый путь: комплект собран этой версией и номер совпал —
+            // манифест не нужен. Комплект без маркера (установлен до его
+            // появления) так не принимаем: его содержимое надо сверить.
+            if (remote == current && currentTrust is BundlePlan.Trust.Trusted && currentTrust.marked) {
+                return Result.UpToDate(current)
+            }
 
             val manifest = JSONObject(httpGet(Config.MANIFEST_URL))
             val assetsJson = manifest.optJSONArray("assets") ?: return Result.Failed("манифест без файлов")
@@ -159,6 +170,29 @@ object BundleManager {
             for (i in 0 until assetsJson.length()) {
                 val item = assetsJson.getJSONObject(i)
                 assets.add(BundlePlan.Asset(item.optString("url", ""), item.optString("sha256", "")))
+            }
+
+            // Старый комплект той же сборки без маркера: сверяем его на диске
+            // с манифестом (все пути, SHA и обязательный вход) и ничего не
+            // скачиваем. Полный — принимаем и помечаем; неполный — пересоберём,
+            // прежний указатель до новой проверенной сборки не меняется.
+            val decision = BundlePlan.currentDecision(remote, current, currentTrust) { _ ->
+                val problems = ArrayList<String>()
+                BundlePlan.buildMismatch(remote, manifestBuild)?.let { problems.add(it) }
+                problems.addAll(BundlePlan.verify(currentDirNow, assets, listOf(Config.START_PATH)))
+                problems
+            }
+            when (decision) {
+                is BundlePlan.Current.UpToDate -> return Result.UpToDate(current)
+                is BundlePlan.Current.Adopted -> {
+                    if (BundlePlan.mark(currentDirNow, current)) {
+                        Log.i(TAG, "bundle adopted: $current")
+                        return Result.UpToDate(current)
+                    }
+                    // Не удалось пометить — не страшно: сверка повторится.
+                    return Result.UpToDate(current)
+                }
+                is BundlePlan.Current.Rebuild -> Log.i(TAG, "bundle rebuild: ${decision.reason}")
             }
 
             val tmp = File(wwwDir(ctx), "incoming.tmp")

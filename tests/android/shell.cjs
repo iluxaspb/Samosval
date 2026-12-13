@@ -523,4 +523,23 @@ check('комплект: активная сборка в кэше только 
   assert.ok(/Install\.Failed -> Active\.None/.test(plan), 'сбой установки объявляется активной сборкой');
 });
 
+// Маркер полноты обязан не только писаться, но и читаться: иначе комплект,
+// оставленный неполным прежней версией, навсегда остаётся «актуальным»
+// (remote == current) и офлайн показывает пустой экран.
+check('комплект: маркер полноты читается при выборе активного', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/fun trust\(/.test(plan) && /markerName\(build\)\)\.isFile/.test(plan),
+    'маркер полноты не проверяется при выборе комплекта');
+  assert.ok(/fun currentDecision\(/.test(plan), 'нет решения по уже активному комплекту');
+  assert.ok(/BundlePlan\.currentDecision\(/.test(manager), 'checkAndUpdate не сверяет активный комплект');
+  assert.ok(/BundlePlan\.verify\(currentDirNow, assets/.test(manager),
+    'старый комплект принимается без сверки с манифестом');
+  assert.ok(/is BundlePlan\.Current\.Adopted/.test(manager) && /BundlePlan\.mark\(/.test(manager),
+    'полный старый комплект не принимается и не помечается');
+  // Быстрый UpToDate допустим только для комплекта, собранного этой версией.
+  assert.ok(/currentTrust\.marked\) \{[\s\S]{0,200}Result\.UpToDate/.test(manager),
+    'UpToDate выдаётся комплекту без маркера — неполный останется активным');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

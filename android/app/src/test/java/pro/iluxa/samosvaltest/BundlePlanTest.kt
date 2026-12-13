@@ -235,6 +235,151 @@ class BundlePlanTest {
 
     // --- активный комплект и кэш сборки ------------------------------------
 
+    // --- доверие комплекту: legacy против неполного -------------------------
+
+    @Test
+    fun `каталог без обязательного входа не доверенный`() {
+        val dir = folder.newFolder("b", "old")
+        File(dir, "app.js").writeText("code")
+        val trust = BundlePlan.trust(dir, "old", listOf(BundlePlan.REQUIRED_ENTRY))
+        assertTrue("неполный каталог признан доверенным: $trust", trust is BundlePlan.Trust.Untrusted)
+    }
+
+    @Test
+    fun `каталог с входом без маркера — legacy, доверенный офлайн`() {
+        val dir = folder.newFolder("b", "old")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        val trust = BundlePlan.trust(dir, "old", listOf(BundlePlan.REQUIRED_ENTRY))
+        assertTrue("legacy-комплект объявлен битым: $trust", trust is BundlePlan.Trust.Trusted)
+        assertFalse("legacy ошибочно помечен собранным", (trust as BundlePlan.Trust.Trusted).marked)
+    }
+
+    @Test
+    fun `каталог с маркером — доверенный и помеченный`() {
+        val dir = folder.newFolder("b", "old")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        BundlePlan.mark(dir, "old")
+        val trust = BundlePlan.trust(dir, "old", listOf(BundlePlan.REQUIRED_ENTRY)) as BundlePlan.Trust.Trusted
+        assertTrue("маркер не прочитан", trust.marked)
+    }
+
+    @Test
+    fun `отсутствующий каталог не доверенный`() {
+        val trust = BundlePlan.trust(File(www, "b/net-takogo"), "old", listOf(BundlePlan.REQUIRED_ENTRY))
+        assertTrue(trust is BundlePlan.Trust.Untrusted)
+    }
+
+    @Test
+    fun `помеченный комплект актуален без сверки с манифестом`() {
+        val trust = BundlePlan.Trust.Trusted("same", marked = true)
+        var verified = false
+        val decision = BundlePlan.currentDecision("same", "same", trust) { verified = true; emptyList() }
+        assertEquals(BundlePlan.Current.UpToDate("same"), decision)
+        assertFalse("помеченный комплект зачем-то сверяли с манифестом", verified)
+    }
+
+    @Test
+    fun `непомеченный legacy сверяется с манифестом и принимается`() {
+        val trust = BundlePlan.Trust.Trusted("same", marked = false)
+        val decision = BundlePlan.currentDecision("same", "same", trust) { emptyList() }
+        assertEquals("legacy-комплект принят без сверки: $decision", BundlePlan.Current.Adopted("same"), decision)
+    }
+
+    @Test
+    fun `неполный legacy требует пересборки`() {
+        val trust = BundlePlan.Trust.Trusted("same", marked = false)
+        val decision = BundlePlan.currentDecision("same", "same", trust) {
+            listOf("в комплекте нет файла app.js")
+        }
+        assertTrue("неполный legacy оставлен активным: $decision", decision is BundlePlan.Current.Rebuild)
+    }
+
+    @Test
+    fun `недоверенный комплект требует пересборки`() {
+        val trust = BundlePlan.Trust.Untrusted("same", "нет обязательного файла")
+        val decision = BundlePlan.currentDecision("same", "same", trust) { emptyList() }
+        assertTrue("недоверенный комплект оставлен активным: $decision", decision is BundlePlan.Current.Rebuild)
+    }
+
+    @Test
+    fun `другая сборка на сервере требует пересборки`() {
+        val trust = BundlePlan.Trust.Trusted("same", marked = true)
+        val decision = BundlePlan.currentDecision("newer", "same", trust) { emptyList() }
+        assertTrue(decision is BundlePlan.Current.Rebuild)
+    }
+
+    @Test
+    fun `полный legacy принимается по фактическому содержимому каталога`() {
+        // Комплект, установленный до появления маркера: файлы на диске полные.
+        val dir = folder.newFolder("b", "same")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>same</html>")
+        File(dir, "app.js").writeText("code")
+        val assets = listOf(
+            asset(BundlePlan.REQUIRED_ENTRY, "<html>same</html>"),
+            asset("app.js", "code")
+        )
+        val trust = BundlePlan.trust(dir, "same", listOf(BundlePlan.REQUIRED_ENTRY))
+        val decision = BundlePlan.currentDecision("same", "same", trust) {
+            BundlePlan.verify(dir, assets, listOf(BundlePlan.REQUIRED_ENTRY))
+        }
+        assertEquals("полный legacy не принят: $decision", BundlePlan.Current.Adopted("same"), decision)
+    }
+
+    @Test
+    fun `legacy с испорченным файлом уходит в пересборку`() {
+        val dir = folder.newFolder("b", "same")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>same</html>")
+        File(dir, "app.js").writeText("испорчено")
+        val assets = listOf(
+            asset(BundlePlan.REQUIRED_ENTRY, "<html>same</html>"),
+            asset("app.js", "code")
+        )
+        val trust = BundlePlan.trust(dir, "same", listOf(BundlePlan.REQUIRED_ENTRY))
+        val decision = BundlePlan.currentDecision("same", "same", trust) {
+            BundlePlan.verify(dir, assets, listOf(BundlePlan.REQUIRED_ENTRY))
+        }
+        assertTrue("испорченный legacy оставлен активным: $decision", decision is BundlePlan.Current.Rebuild)
+    }
+
+    @Test
+    fun `legacy без входа в пересборку, сверка даже не нужна`() {
+        val dir = folder.newFolder("b", "same")
+        File(dir, "app.js").writeText("code")
+        val trust = BundlePlan.trust(dir, "same", listOf(BundlePlan.REQUIRED_ENTRY))
+        val decision = BundlePlan.currentDecision("same", "same", trust) {
+            error("недоверенный каталог нельзя сверять по манифесту")
+        }
+        assertTrue("комплект без входа оставлен активным: $decision", decision is BundlePlan.Current.Rebuild)
+    }
+
+    @Test
+    fun `пересборка сохраняет прежний каталог, если новый не встал`() {
+        val dir = folder.newFolder("b", "same")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        val pointer = pointer("same")
+        val error = BundlePlan.commit(File(www, "нет-такого"), dir, pointer, "same")
+        assertNotNull("сбой переключения принят за успех", error)
+        assertTrue(
+            "прежний комплект удалён — офлайн сломался",
+            File(dir, BundlePlan.REQUIRED_ENTRY).isFile
+        )
+        assertEquals("same", pointer.readText())
+    }
+
+    @Test
+    fun `принятый legacy помечается и больше не сверяется`() {
+        val dir = folder.newFolder("b", "same")
+        File(dir, BundlePlan.REQUIRED_ENTRY).writeText("<html>same</html>")
+        assertTrue("не удалось пометить принятый legacy", BundlePlan.mark(dir, "same"))
+        val trust = BundlePlan.trust(dir, "same", listOf(BundlePlan.REQUIRED_ENTRY)) as BundlePlan.Trust.Trusted
+        assertTrue("принятый legacy не помечен", trust.marked)
+        assertEquals(
+            BundlePlan.Current.UpToDate("same"),
+            BundlePlan.currentDecision("same", "same", trust) { error("сверка не нужна") }
+        )
+    }
+
+
     @Test
     fun `успешное обновление запоминает новую сборку в кэше`() {
         val cache = BundlePlan.ActiveCache().apply { remember("old") }
@@ -258,7 +403,7 @@ class BundlePlanTest {
         val cache = BundlePlan.ActiveCache()
         val active = BundlePlan.resolveActive(
             pointer = null,
-            bundleExists = { false },
+            trust = { BundlePlan.Trust.Untrusted(it, "каталога нет") },
             cache = cache,
             install = { BundlePlan.Install.Failed("нет места") }
         )
@@ -271,7 +416,7 @@ class BundlePlanTest {
         val pointer = File(www, "current").apply { writeText("old") }
         val active = BundlePlan.resolveActive(
             pointer = pointer.readText(),
-            bundleExists = { it == "old" },
+            trust = { BundlePlan.Trust.Trusted(it, marked = false) },
             install = { BundlePlan.Install.Failed("нет места") }
         )
         assertEquals("прежний комплект перестал быть активным", BundlePlan.Active.Ready("old"), active)
@@ -283,7 +428,7 @@ class BundlePlanTest {
         val cache = BundlePlan.ActiveCache()
         val active = BundlePlan.resolveActive(
             pointer = null,
-            bundleExists = { false },
+            trust = { BundlePlan.Trust.Untrusted(it, "каталога нет") },
             cache = cache,
             install = { BundlePlan.Install.Installed("apk-1") }
         )
