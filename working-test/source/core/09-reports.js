@@ -188,9 +188,13 @@
     }
     const csvBlob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
     const csvName = showGAITable ? 'report_gai.csv' : 'report.csv';
-    if (typeof window.__saveBlobFile === 'function') window.__saveBlobFile(csvBlob, csvName);
-    else { const u=URL.createObjectURL(csvBlob), aE=document.createElement('a'); aE.href=u; aE.download=csvName; aE.click(); URL.revokeObjectURL(u); }
+    // Сообщение об успехе — только после подтверждённой записи. В браузере
+    // обычная ссылка работает сразу; в оболочке ответ моста решает, что видит
+    // человек. При отказе причину покажет сам saveBlobFile.
+    if (typeof window.__saveBlobFile === 'function') return window.__saveBlobFile(csvBlob, csvName, 'Скачан Excel');
+    const u=URL.createObjectURL(csvBlob), aE=document.createElement('a'); aE.href=u; aE.download=csvName; aE.click(); URL.revokeObjectURL(u);
     showToastEl('Скачан Excel', false);
+    return {ok:true};
   }
 
   // === АРХИВ ===

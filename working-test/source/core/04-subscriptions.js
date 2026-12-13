@@ -315,7 +315,14 @@
       const btn = document.createElement('button'); btn.className = 'btn btn-secondary btn-small'; btn.style.flex = '1';
       btn.textContent = `🖼 ${String(p.label).replace(/\bPDF\b/gi, 'PNG')}`;
       btn.onclick = async () => {
-        try { showToastEl('⏳ Подготовка PNG...', false); const html = p.generateHtmlFn(); const blob = await generatePNGFromHTML(html); downloadReportPNG(blob, `plugin_${idx}_${Date.now()}.png`); showToastEl('✅ PNG готов', false); }
+        try {
+          showToastEl('⏳ Подготовка PNG...', false);
+          const html = p.generateHtmlFn();
+          const blob = await generatePNGFromHTML(html);
+          // Сообщение об успехе выдаёт само сохранение: при отказе человек
+          // увидит причину, а не «PNG готов».
+          await downloadReportPNG(blob, `plugin_${idx}_${Date.now()}.png`, '✅ PNG готов');
+        }
         catch(e) { showError('Ошибка PNG: ' + e.message); }
       };
       c.appendChild(btn);

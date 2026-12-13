@@ -19,57 +19,128 @@ import java.io.FileOutputStream
  */
 class ShellBridge(private val ctx: Context, private val web: WebView) {
 
-    /** Сохранить файл (PNG листка, CSV) в общую память телефона. */
+    /**
+     * Сохранить файл (PNG листка, CSV) в общую память телефона.
+     *
+     * Возвращает JSON-результат, и страница читает именно его:
+     *   {"ok":true,"uri":…,"name":…,"bytes":N}
+     *   {"ok":false,"code":"empty|denied|no-space|io|bad-data","error":…}
+     * Сообщение об успехе показывается только при ok:true. Раньше результат
+     * никто не читал, поэтому любой отказ (нет места, запрет, сбой провайдера)
+     * выглядел как «Сохранено», а пустой файл 0 байт — тоже успехом.
+     */
     @JavascriptInterface
     fun saveFile(name: String, base64: String, mime: String): String {
-        return try {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val safe = name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").ifBlank { "samosval.bin" }
-            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val isImage = mime.startsWith("image/")
-                val collection = if (isImage)
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                else MediaStore.Downloads.EXTERNAL_CONTENT_URI
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    if (isImage) put(
-                        MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_PICTURES + "/Samosval"
-                    ) else put(
-                        MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/Samosval"
-                    )
-                }
-                val resolver = ctx.contentResolver
-                val target = resolver.insert(collection, values)
-                    ?: return errorJson("не удалось создать файл")
-                resolver.openOutputStream(target)?.use { it.write(bytes) }
-                target.toString()
-            } else {
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(
-                        if (mime.startsWith("image/")) Environment.DIRECTORY_PICTURES
-                        else Environment.DIRECTORY_DOWNLOADS
-                    ), "Samosval"
-                ).apply { mkdirs() }
-                val out = File(dir, safe)
-                FileOutputStream(out).use { it.write(bytes) }
-                out.toURI().toString()
-            }
-            JSONObject().put("ok", true).put("uri", uri).put("name", safe).toString()
-        } catch (e: Exception) {
-            errorJson(e.message ?: e.javaClass.simpleName)
+        val safe = name.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").ifBlank { "samosval.bin" }
+        // Параметры типа ("text/csv;charset=utf-8") в MIME_TYPE MediaStore не нужны.
+        val type = mime.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
+        val bytes = try {
+            Base64.decode(base64, Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            return errorJson("bad-data", "Файл повреждён")
+        }
+        // Пустой base64 раньше писал файл 0 байт и отвечал «ok».
+        if (bytes.isEmpty()) return errorJson("empty", "Файл пустой — сохранять нечего")
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            saveToMediaStore(safe, type, bytes)
+        } else {
+            saveToPublicDir(safe, type, bytes)
         }
     }
 
+    /** Android 10+: запись через MediaStore в «Картинки/Самосвал» или «Загрузки/Самосвал». */
+    private fun saveToMediaStore(safe: String, mime: String, bytes: ByteArray): String {
+        val isImage = mime.startsWith("image/")
+        val collection = if (isImage)
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safe)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (isImage) put(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + "/Samosval"
+            ) else put(
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/Samosval"
+            )
+        }
+        val resolver = ctx.contentResolver
+        val target = try {
+            resolver.insert(collection, values)
+        } catch (e: SecurityException) {
+            return errorJson("denied", e.message ?: "нет разрешения на запись")
+        } ?: return errorJson("io", "не удалось создать файл")
+        var saved = false
+        try {
+            // openOutputStream может вернуть null: тогда запись не выполнена, и
+            // отвечать «ok» нельзя.
+            val stream = resolver.openOutputStream(target)
+                ?: return errorJson("io", "не удалось открыть файл для записи")
+            stream.use { it.write(bytes); it.flush() }
+            // Проверяем, что записано столько же байт: обрезанная запись — не успех.
+            val size = runCatching {
+                resolver.openFileDescriptor(target, "r")?.use { it.statSize }
+            }.getOrNull()
+            if (size != null && size >= 0 && size != bytes.size.toLong()) {
+                return errorJson("no-space", "файл записан не полностью")
+            }
+            saved = true
+            return JSONObject()
+                .put("ok", true).put("uri", target.toString())
+                .put("name", safe).put("bytes", bytes.size).toString()
+        } catch (e: SecurityException) {
+            return errorJson("denied", e.message ?: "нет разрешения на запись")
+        } catch (e: Exception) {
+            return errorJson("io", e.message ?: e.javaClass.simpleName)
+        } finally {
+            // При любом отказе запись MediaStore не оставляем сиротой в галерее.
+            if (!saved) runCatching { resolver.delete(target, null, null) }
+        }
+    }
+
+    /** Android 8–9: прямая запись в общую папку. Без права записи её нет — говорим честно. */
+    private fun saveToPublicDir(safe: String, mime: String, bytes: ByteArray): String {
+        if (!hasLegacyStoragePermission()) {
+            return errorJson("denied", "Разрешите доступ к файлам в настройках телефона")
+        }
+        return try {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(
+                    if (mime.startsWith("image/")) Environment.DIRECTORY_PICTURES
+                    else Environment.DIRECTORY_DOWNLOADS
+                ), "Samosval"
+            )
+            if (!dir.exists() && !dir.mkdirs()) return errorJson("io", "не удалось создать папку")
+            val out = File(dir, safe)
+            FileOutputStream(out).use { it.write(bytes); it.flush() }
+            if (out.length() != bytes.size.toLong()) {
+                runCatching { out.delete() }
+                return errorJson("no-space", "файл записан не полностью")
+            }
+            JSONObject()
+                .put("ok", true).put("uri", out.toURI().toString())
+                .put("name", safe).put("bytes", bytes.size).toString()
+        } catch (e: SecurityException) {
+            errorJson("denied", e.message ?: "нет разрешения на запись")
+        } catch (e: Exception) {
+            errorJson("io", e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Право WRITE_EXTERNAL_STORAGE нужно только на Android 8–9. */
+    private fun hasLegacyStoragePermission(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
     /** Поделиться сохранённым файлом (Telegram, WhatsApp и т. п.). */
     @JavascriptInterface
-    fun shareFile(name: String, base64: String, mime: String) {
+    fun shareFile(name: String, base64: String, mime: String): String {
         val saved = saveFile(name, base64, mime)
-        runCatching {
-            val uri = JSONObject(saved).optString("uri")
-            if (uri.isEmpty()) return
+        val uri = runCatching { JSONObject(saved).optString("uri") }.getOrDefault("")
+        if (uri.isEmpty()) return saved
+        return runCatching {
             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.parse(uri))
@@ -78,7 +149,8 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
             val chooser = android.content.Intent.createChooser(intent, "Поделиться")
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(chooser)
-        }
+            saved
+        }.getOrElse { errorJson("io", "не удалось открыть «Поделиться»: " + (it.message ?: it.javaClass.simpleName)) }
     }
 
     /** Heartbeat страницы; обработчик обязательно сверяет актуальный экземпляр WebView на UI-потоке. */
@@ -194,5 +266,6 @@ class ShellBridge(private val ctx: Context, private val web: WebView) {
         }
     }
 
-    private fun errorJson(message: String) = JSONObject().put("ok", false).put("error", message).toString()
+    private fun errorJson(code: String, message: String) =
+        JSONObject().put("ok", false).put("code", code).put("error", message).toString()
 }

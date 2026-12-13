@@ -185,13 +185,39 @@ check('сборщик канала сам синхронизирует pwa.js и
 
 check('сохранение файлов: мост есть, обычная ссылка осталась', () => {
   const png = read('working-test/source/core/08-png-export.js');
-  assert.ok(/function saveBlobFile\(blob, filename\)/.test(png), 'нет saveBlobFile');
+  assert.ok(/async function saveBlobFile\(blob, filename/.test(png), 'нет saveBlobFile');
   assert.ok(/window\.__saveBlobFile = saveBlobFile/.test(png), 'saveBlobFile не опубликован');
   assert.ok(/link\.download = filename/.test(png), 'пропало обычное скачивание в браузере');
   const csv = read('working-test/source/core/09-reports.js');
-  assert.ok(/window\.__saveBlobFile\(csvBlob, csvName\)/.test(csv), 'CSV не использует мост');
+  assert.ok(/window\.__saveBlobFile\(csvBlob, csvName/.test(csv), 'CSV не использует мост');
   const paper = read('working-test/source/features/paper-viewer.js');
-  assert.ok(/window\.__saveBlobFile\(blob,pngName\)/.test(paper), 'архивный PNG не использует мост');
+  assert.ok(/window\.__saveBlobFile\(blob,pngName/.test(paper), 'архивный PNG не использует мост');
+});
+
+// Мост сохранения обязан проверять, что файл действительно записан, и
+// возвращать результат странице. Проверки статические: Robolectric в проекте
+// нет, а saveFile работает с ContentResolver. Поведение самой страницы
+// (чтение ответа, отказ, повтор, старая оболочка) — в tests/android/save-file.cjs.
+check('сохранение в оболочке проверяет результат записи', () => {
+  const bridge = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellBridge.kt');
+  assert.ok(/openOutputStream\(target\)\s*\?:/.test(bridge),
+    'null от openOutputStream не обработан: файл не записан, а ответ «ok»');
+  assert.ok(/if \(bytes\.isEmpty\(\)\)/.test(bridge), 'пустой base64 сохраняется как файл 0 байт');
+  assert.ok(/resolver\.delete\(target/.test(bridge), 'при отказе записи запись MediaStore остаётся сиротой');
+  assert.ok(/put\("code"/.test(bridge), 'результат отказа не несёт машинный код причины');
+  assert.ok(/hasLegacyStoragePermission/.test(bridge),
+    'ветка API 26–28 пишет без права WRITE_EXTERNAL_STORAGE — сохранение всегда падает');
+  // Само наличие проверки бесполезно, если право не объявлено и не запрошено:
+  // на Android 8–9 оно не выдаётся автоматически.
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.ok(/android\.permission\.WRITE_EXTERNAL_STORAGE"[^>]*android:maxSdkVersion="28"/.test(manifest)
+    || /android:maxSdkVersion="28"[^>]*android\.permission\.WRITE_EXTERNAL_STORAGE"/.test(manifest),
+    'WRITE_EXTERNAL_STORAGE не объявлен с maxSdkVersion=28: на Android 8–9 сохранение невозможно');
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  assert.ok(/WRITE_EXTERNAL_STORAGE/.test(activity) && /requestPermissions\([\s\S]{0,200}REQ_STORAGE/.test(activity),
+    'право на запись в общую папку не запрашивается у человека (Android 8–9)');
+  assert.ok(/fun shareFile\(name: String, base64: String, mime: String\): String/.test(bridge),
+    'shareFile не сообщает результат сохранения');
 });
 
 check('сеанс для фоновых уведомлений передаётся только при наличии моста', () => {

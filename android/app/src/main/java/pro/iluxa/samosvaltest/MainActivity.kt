@@ -281,6 +281,7 @@ class MainActivity : AppCompatActivity() {
 
         UpdateScheduler.schedule(this)
         requestNotificationPermission()
+        requestStoragePermission()
         maybeStartNotifications()
     }
 
@@ -302,6 +303,20 @@ class MainActivity : AppCompatActivity() {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return
         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+    }
+
+    /**
+     * Android 8–9 (API 26–28): запись отчётов в общую папку требует
+     * WRITE_EXTERNAL_STORAGE. На Android 10+ это право не нужно (MediaStore),
+     * поэтому просим только там и только один раз — если ещё не выдано.
+     * Без запроса право не выдаётся само, и сохранение PNG/CSV падало всегда.
+     */
+    private fun requestStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return
+        if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_STORAGE)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -447,6 +462,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_FILE = 4711
         private const val REQ_NOTIFY = 4712
+        private const val REQ_STORAGE = 4713
         private const val WATCHDOG_INTERVAL_MILLIS = 10_000L
     }
 }

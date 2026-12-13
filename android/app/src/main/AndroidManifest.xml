@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Запись отчётов PNG/CSV в общую папку на Android 8–9 (API 26–28):
+         начиная с Android 10 запись идёт через MediaStore и это право не нужно,
+         поэтому maxSdkVersion=28. Без объявления права ветка API 26–28 не могла
+         записать файл вообще, а страница всё равно говорила «Сохранено». -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".SamosvalApp"

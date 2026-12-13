@@ -81,6 +81,8 @@ jobs:
         run: python3 tools/verify-working-test.py
       - name: Android shell static checks
         run: node tests/android/shell.cjs
+      - name: Android save-file result checks
+        run: node --test tests/android/save-file.cjs
       - name: New APK only when shell changes
         run: python3 tests/android/apk-content-only.py
       - name: Chromium acceptance (mobile 393x852, sandbox enabled)

@@ -29,26 +29,65 @@
   // Сохранение файла на устройство. В браузере — обычная ссылка-скачивание,
   // в APK — через мост оболочки: blob:-ссылки внутри WebView не скачиваются.
   // Поведение сайта и PWA не меняется: моста там нет.
-  function saveBlobFile(blob, filename) {
-    const bridge = typeof window !== 'undefined' ? window.SamosvalShell : null;
-    if (bridge && typeof bridge.saveFile === 'function') {
-      try {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const base64 = String(reader.result || '').split(',')[1] || '';
-          bridge.saveFile(filename, base64, blob.type || 'application/octet-stream');
-          if (typeof showToastEl === 'function') showToastEl('✅ Сохранено в «Самосвал»', false);
-        };
-        reader.readAsDataURL(blob);
-        return;
-      } catch (_) { /* мост не ответил — сохраняем обычным способом */ }
-    }
+  //
+  // Результат записи возвращается вызывающему коду: {ok, reason}. Оболочка
+  // отвечает строкой JSON ({"ok":true,...} либо {"ok":false,"code":...,"error":...}),
+  // и именно этот ответ, а не сам факт вызова, решает, что увидит человек.
+  // Сообщение об успехе показывает только этот код — один раз и только при
+  // подтверждённой записи.
+  const SAVE_ERRORS = {
+    'empty': 'Файл пустой — сохранять нечего',
+    'no-space': 'На телефоне не хватает места',
+    'denied': 'Телефон запретил запись файла',
+    'no-bridge': 'Сохранение недоступно: обновите приложение',
+    'read': 'Не удалось прочитать файл',
+    'io': 'Не удалось записать файл',
+  };
+  function saveErrorText(code, message) {
+    // Конкретный машинный код важнее текста оболочки: он переводится на
+    // понятный русский. Для общего «io» показываем причину от оболочки.
+    if (code && code !== 'io' && SAVE_ERRORS[code]) return SAVE_ERRORS[code];
+    if (message) return 'Не удалось сохранить файл: ' + message;
+    return SAVE_ERRORS[code] || 'Не удалось сохранить файл';
+  }
+  function saveFailure(code, message) {
+    const reason = saveErrorText(code, message);
+    if (typeof showToastEl === 'function') showToastEl('⚠️ ' + reason, true);
+    return {ok: false, reason, code: code || 'io'};
+  }
+  // Обычное скачивание ссылкой: работает в браузере, PWA и на сайте.
+  function saveBlobViaLink(blob, filename) {
     const url = URL.createObjectURL(blob), link = document.createElement('a');
     link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return {ok: true};
+  }
+  async function saveBlobFile(blob, filename, successHtml) {
+    const bridge = typeof window !== 'undefined' ? window.SamosvalShell : null;
+    const shell = typeof window !== 'undefined' ? window.SAMOSVAL_SHELL : null;
+    if (bridge && typeof bridge.saveFile === 'function') {
+      let base64 = '';
+      try { base64 = await blobToBase64(blob); }
+      catch (_) { return saveFailure('read'); }
+      if (!base64) return saveFailure('empty');
+      let answer;
+      try { answer = bridge.saveFile(filename, base64, (blob && blob.type) || 'application/octet-stream'); }
+      catch (e) { return saveFailure('io', e && e.message); }
+      let result = null;
+      try { result = typeof answer === 'string' ? JSON.parse(answer) : answer; } catch (_) { result = null; }
+      if (!result || result.ok !== true) {
+        return saveFailure((result && result.code) || 'io', result && result.error);
+      }
+      if (typeof showToastEl === 'function') showToastEl(successHtml || '✅ Сохранено в «Самосвал»', false);
+      return {ok: true, uri: result.uri};
+    }
+    // Оболочка без моста: ссылка внутри WebView файл не сохраняет, поэтому
+    // честно говорим об этом вместо ложного успеха.
+    if (shell === 'apk') return saveFailure('no-bridge');
+    return saveBlobViaLink(blob, filename);
   }
   window.__saveBlobFile = saveBlobFile;
-  function downloadReportPNG(blob, filename) { saveBlobFile(blob, filename); }
+  function downloadReportPNG(blob, filename, successHtml) { return saveBlobFile(blob, filename, successHtml); }
 
   // === STYLUS ===
   // Ручное рисование отключено; маркер раздела сохранён для проверки PNG.
@@ -120,7 +159,10 @@
     try {
       showToastEl('⏳ Подготовка PNG...', false);
       const html = buildReportHTML({ objectName: objectTitle(state.shift.objectId,state.shift.objectName), date: state.shift.startDate, logs, activeLineIds: getActiveLineIds(), type, checkTTN: type === 'regular' ? (id, logId) => state.truckStatus[id] && state.truckStatus[id].ttnStatus === true && state.truckStatus[id].ttnLogId === logId : null });
-      const blob = await generatePNGFromHTML(html); downloadReportPNG(blob, `report_${type}_${Date.now()}.png`); showToastEl('✅ PNG готов', false);
+      const blob = await generatePNGFromHTML(html);
+      // Сообщение об успехе выдаёт само сохранение: при отказе записи человек
+      // увидит причину, а не «PNG готов».
+      await downloadReportPNG(blob, `report_${type}_${Date.now()}.png`, '✅ PNG готов');
     } catch(e) { showError('Ошибка PNG: ' + e.message); }
   }
   async function exportArchivePNG() {

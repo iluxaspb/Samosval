@@ -408,13 +408,17 @@
         const blob=await new Promise((resolve,reject)=>canvas.toBlob(result=>result?resolve(result):reject(new Error('Браузер не смог создать PNG')),'image/png'));
         const clean=value=>String(value||'').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_');
         const pngName='samosval_working_test_archive_'+clean(selected.date)+(gai?'_gai':'')+'.png';
-        if (typeof window.__saveBlobFile === 'function') window.__saveBlobFile(blob,pngName);
-        else {
+        // Сообщение об успехе выдаёт само сохранение: при отказе человек увидит
+        // причину, а не «Отчёт PNG сохранён».
+        if (typeof window.__saveBlobFile === 'function') {
+          const saved=await window.__saveBlobFile(blob,pngName,'Отчёт PNG сохранён');
+          if(!saved||saved.ok!==true)return;
+        } else {
           const url=URL.createObjectURL(blob),link=document.createElement('a');
           link.href=url;link.download=pngName;
           document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+          showToastEl('Отчёт PNG сохранён',false);
         }
-        showToastEl('Отчёт PNG сохранён',false);
       } catch(error) {
         // Сбой отрисовки PNG (canvas/html2pdf) — технический: сетевого слоя
         // здесь нет, validation/403/конфликта тоже. Это единственный вид
