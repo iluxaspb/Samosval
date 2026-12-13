@@ -48,6 +48,17 @@ jobs:
           # browser harness boots it on its own isolated random port.
           printf '%s\n' '{"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false},"singleProjectMode":false}}' > /tmp/samosval-browser-firebase.json
           /tmp/samosval-browser-qa/node_modules/.bin/firebase emulators:exec --config /tmp/samosval-browser-firebase.json --project demo-samosval-browser-audit --only firestore 'echo firestore-emulator-ready'
+      - name: Prove the harness imports the live working-test line
+        # Постоянная защита от повторного дрейфа импорта: проверка открывает
+        # harness.html в Chromium и требует ноль запросов к test-app. Без
+        # отдельного шага зелёный прогон снова ничего не доказывал бы.
+        env:
+          NODE_PATH: /tmp/samosval-browser-qa/node_modules
+          CODEX_PRIMARY_RUNTIME_NODE_MODULES: /tmp/samosval-browser-qa/node_modules
+        run: |
+          node --check tests/tabel-v2/import-proof-browser.cjs
+          export CHROMIUM_PATH=$(node -p "require('playwright').chromium.executablePath()")
+          node tests/tabel-v2/import-proof-browser.cjs
       - name: Live linked-grid values across two clients (loopback Firestore only)
         env:
           NODE_PATH: /tmp/samosval-browser-qa/node_modules

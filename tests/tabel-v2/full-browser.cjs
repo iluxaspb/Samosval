@@ -86,7 +86,15 @@ let browser;
     );
     const rect = await p.locator(".tn-app").boundingBox();
     assert.equal(rect.width, 393);
-    assert.equal(rect.height, 852);
+    // Задокументированное место нижней панели хоста — 56 px
+    // (workspace.css: bottom:56px и height:calc(100dvh - 56px)).
+    assert.equal(rect.height, 852 - 56, "табель занимает экран без нижней панели хоста");
+    const navRect = await p.locator(".tn-app > nav").boundingBox();
+    assert.equal(Math.round(navRect.y + navRect.height), 852 - 56, "нижняя навигация табеля стоит над панелью хоста");
+    await p.locator(".tn-grid-scroll").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    const lastRow = await p.locator(".tn-grid tbody tr").last().boundingBox();
+    const scrollRect = await p.locator(".tn-grid-scroll").boundingBox();
+    assert(lastRow && lastRow.y >= 0 && lastRow.y + lastRow.height <= scrollRect.y + scrollRect.height + 0.5, "последний ряд доступен прокруткой");
     const dateWidth = await p
       .locator("tbody tr")
       .nth(1)
@@ -142,7 +150,9 @@ let browser;
     await p.waitForFunction(
       () => document.querySelector("[data-cell=B1]").textContent === "6",
     );
-    await action("exit").click();
+    // Выход из табеля — метод хоста instance.hide() (нижняя панель).
+    await p.evaluate(() => globalThis.__tabelV2Instance.hide());
+    assert(await p.locator(".tn-app").isHidden());
     await p.locator("#open").click();
     await p.locator("[data-view=table]").click();
     assert((await p.locator(".tn-grid").innerText()).includes("26"));

@@ -11,6 +11,12 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
+// Явная подсказка вместо «Cannot find module undefined/playwright»: без пути к
+// модулям проверку нельзя запустить, и человек должен сразу видеть, что задать.
+if (!process.env.PLAYWRIGHT_PACKAGE && !process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES)
+  throw Error(
+    "Задайте CODEX_PRIMARY_RUNTIME_NODE_MODULES (каталог node_modules с playwright) или PLAYWRIGHT_PACKAGE.",
+  );
 const { chromium } = require(
   process.env.PLAYWRIGHT_PACKAGE ||
     process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES + "/playwright",
@@ -101,8 +107,10 @@ const waitPort = () =>
     // Дать догрузиться отложенным модулям, затем закрыть табель штатным путём.
     await page.waitForTimeout(300);
     assert.equal(await page.locator(".tn-app").count(), 1, "табель не открылся");
+    // Закрытие тем же методом, что нижняя панель хоста: instance.hide().
+    // Табель остаётся в разметке скрытым, поэтому ждём hidden, а не detached.
     await page.evaluate(() => window.closeTabel());
-    await page.locator(".tn-app").waitFor({ state: "detached" }).catch(() => {});
+    await page.locator(".tn-app").waitFor({ state: "hidden" });
 
     const modules = [...new Set(requests)].filter((u) => u.endsWith(".mjs"));
     const fromDeadLine = modules.filter((u) => u.includes("/test-app/"));

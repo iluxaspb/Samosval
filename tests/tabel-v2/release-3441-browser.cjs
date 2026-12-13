@@ -37,7 +37,7 @@ const server=spawn('python3',['-m','http.server','8811','--bind','127.0.0.1'],{s
  assert.match(await p.locator('.tn-sheets').innerText(),/Бригада/);
  const border=await p.locator('[data-cell=A1]').evaluate(e=>getComputedStyle(e).borderRightColor);assert.equal(border,'rgb(0, 0, 0)');
  // Closing leaves one runtime; a different object and today's shift are restored.
- await p.locator('[data-object]').selectOption('site-b');await action('exit').click();await p.locator('#open').click();
+ await p.locator('[data-object]').selectOption('site-b');await p.evaluate(()=>globalThis.__tabelV2Instance.hide());assert(await p.locator('.tn-app').isHidden());await p.locator('#open').click();
  assert.equal(await p.locator('[data-object]').inputValue(),'site-b');assert.equal(await p.locator('button[data-view=shift]').getAttribute('aria-pressed'),'true');assert.equal(await p.locator('.tn-app').count(),1);
  assert.deepEqual(errors,[]);console.log('PASS 3.4.41 mobile: today, sheets, rename, role access, undo/redo after render, fill preview and grouped undo, black borders, retained runtime and object');
  }finally{await browser?.close();server.kill();}})().catch(e=>{console.error(e);process.exitCode=1});

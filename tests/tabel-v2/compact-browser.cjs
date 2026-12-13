@@ -16,7 +16,8 @@ const server=spawn('python3',['-m','http.server','8794','--bind','127.0.0.1'],{s
  await p.locator('[data-cell=A1]').click();await p.locator('[data-editor]').fill('2');await p.locator('[data-action=apply]').click();await p.locator('[data-cell=B1]').click();await p.locator('[data-editor]').fill('=A1*3');await p.locator('[data-action=apply]').click();await p.waitForFunction(()=>document.querySelector('[data-cell=B1]').textContent==='6');
  await p.locator('[data-id=linked]').click();assert(await p.locator('.tn-formula').isHidden());
  await p.locator('[data-view=shift]').click();assert.equal(await p.locator('[data-action=close-day]').count(),0);
- await p.locator('[data-action=exit]').click();
+ // Выход из табеля — тот же метод, что у хоста: instance.hide() (нижняя панель).
+ await p.evaluate(()=>globalThis.__tabelV2Instance.hide());assert(await p.locator('.tn-app').isHidden());
  await p.evaluate(async()=>{
   window.M=await import('../../working-test/tabel-v2/material-transfer.mjs');window.S=(await import('../../working-test/tabel-v2/store.mjs')).Store;
   window.periodShift={id:'line1',objectId:'site-a',startDate:'27.10.2026',workShift:'night'};
@@ -27,8 +28,10 @@ const server=spawn('python3',['-m','http.server','8794','--bind','127.0.0.1'],{s
  assert.equal(await p.evaluate(()=>importTotal),300);
  await p.evaluate(async()=>{const s=await openStore(),key='site-a/config',base=s.get(key),c=base.data;c.currentMaterial='';c.destinations=[];c.lineDestination='';await s.save(key,c,base,'QA');await s.close();window.transferDone=false;window.transferError='';window.pending=M.transferClosedLine(host,{...periodShift,id:'line2'},{totalTrips:1,totalVolume:20}).then(()=>transferDone=true).catch(e=>transferError=e.message);});
  await p.locator('dialog [name=material]').fill('Песок');await p.locator('dialog [name=direction]').fill('АБЗ 1');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>transferDone || transferError);assert.equal(await p.evaluate(()=>transferError),'');
- await p.evaluate(async()=>{await M.transferClosedLine(host,{...periodShift,id:'line3'},{totalTrips:1,totalVolume:25});const s=await openStore();const c=s.get('site-a/config').data,d=s.get('site-a/day:2026-10-27:night').data;window.summary={material:c.currentMaterial,direction:c.lineDestination,quantity:d.values[d.lineImports.line2.materialId].quantity};await s.close();});
- assert.deepEqual(await p.evaluate(()=>summary),{material:'Песок',direction:'АБЗ 1',quantity:45});assert.equal(await p.locator('dialog').count(),0);
+ await p.evaluate(async()=>{await M.transferClosedLine(host,{...periodShift,id:'line3'},{totalTrips:1,totalVolume:25});const s=await openStore();const c=s.get('site-a/config').data,d=s.get('site-a/day:2026-10-27:night').data;window.summary={material:c.currentMaterial,direction:c.lineDestination,quantity:d.values[d.lineImports.line3.materialId].quantity,imports:Object.keys(d.lineImports).sort(),manual:d.values?.work1?.quantity??null};await s.close();});
+ // Правило 1.10.18: вторая смена на ту же дату заменяет день, а не складывает
+ // объёмы (20 от line2 снят, остаётся 25 от line3). Ручной объём work1=250 не трогаем.
+ assert.deepEqual(await p.evaluate(()=>summary),{material:'Песок',direction:'АБЗ 1',quantity:25,imports:['line3'],manual:250});assert.equal(await p.locator('dialog').count(),0);
  await p.locator('#open').click();await p.locator('[data-view=table]').click();await p.locator('.tn-grid').waitFor();await p.screenshot({path:'/tmp/tabel3431-mobile.png'});
  assert.deepEqual(errors,[]);console.log('PASS compact/mobile: visible sheets and 5+ days, hours keypad/no keyboard, blank-sheet formulas, no day closing, archive material transfer, retry dedupe, missing-material prompt and remembered defaults');
 }finally{await b?.close();server.kill();}})().catch(e=>{console.error(e);process.exitCode=1;});

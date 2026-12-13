@@ -36,7 +36,9 @@ function closeContext(closeShiftOnServer) {
     Date, Math, Map, Set, JSON, setTimeout, clearTimeout,
   };
   vm.createContext(ctx);
-  vm.runInContext(readFileSync('working-test/source/core/15-shifts.js', 'utf8'), ctx);
+  // Путь от самого файла проверки, а не от текущего каталога: иначе запуск не
+  // из корня репозитория падал бы с ENOENT и выглядел как поломка продукта.
+  vm.runInContext(readFileSync(new URL('../../working-test/source/core/15-shifts.js', import.meta.url), 'utf8'), ctx);
   return {ctx, errors, toasts, confirms, calls};
 }
 
