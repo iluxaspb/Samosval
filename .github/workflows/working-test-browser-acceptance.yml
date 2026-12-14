@@ -10,6 +10,9 @@ on:
       - 'working-test/**'
       - 'tests/tabel-v2/**'
       - 'tests/global/**'
+      # tests/direction/** запускает шаг Chromium acceptance (material-modal и
+      # report-edit-material). Без этого пути правка самих тестов не проверялась.
+      - 'tests/direction/**'
       - 'tests/pwa/**'
       - 'tests/backend-mode/**'
       - 'index-working-test.html'
@@ -159,6 +162,10 @@ jobs:
           # сборки кандидата — оба теста, с записью хеша сборки в отчёт.
           python3 -u tests/global/line-touch-targets-browser.py --source
           python3 -u tests/direction/material-modal-browser.py --source
+          # Окно «Редактировать рейс»: чипы и поля ввода от 44 px и
+          # автопрокрутка к «Другой объект» (аудит 106, п.21). В CI — исходники
+          # (--source), как и у двух проверок выше.
+          python3 -u tests/direction/report-edit-material-browser.py --source
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
