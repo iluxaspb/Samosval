@@ -124,7 +124,9 @@ test('телефон водителя и «Куда идёт материал» 
   const card = rule(style, '.tp-card');
   assert.equal(num(card, 'border-radius'), 18, 'радиус окна телефона 18');
   assert.match(card, /background:\s*var\(--card\)/, 'фон из переменной темы');
-  assert.equal(num(rule(style, '.tp-close'), 'width'), 40, 'крестик окна телефона 40 px');
+  // Аудит 106, п.21: область касания крестика окна — 44 px (было 40), как у
+  // остальных органов окна. Правило общее для окна телефона и настроек.
+  assert.equal(num(rule(style, '.tp-close'), 'width'), 44, 'крестик окна телефона 44 px');
   assert.match(rule(style, '.tp-overlay'), /background:\s*transparent/, 'подложка окна телефона прозрачная');
 });
 
