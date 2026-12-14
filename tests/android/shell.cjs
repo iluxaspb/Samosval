@@ -708,11 +708,17 @@ check('№33: Назад закрывает ровно верхний слой �
     'BackPolicy не различает закрытый слой, отсутствие слоя и недоступность страницы');
   assert.ok(/fun press\(\)/.test(policy) && /fun resolve\(/.test(policy) && /fun parse\(/.test(policy),
     'у BackPolicy нет press/resolve/parse');
+  // Быстрый повтор: пока ответ не пришёл, второе нажатие не создаёт запрос.
+  assert.ok(/pending\s*!=\s*null\)\s*return\s+null/.test(policy),
+    'BackPolicy не игнорирует повторное нажатие во время ожидания ответа');
   assert.ok(/onLoadStarted/.test(policy) && /onWebViewCreated/.test(policy) && /onPause/.test(policy)
     && /onResume/.test(policy) && /onNewIntent/.test(policy) && /onDestroy/.test(policy),
     'BackPolicy не сбрасывает ожидающий ответ на границах загрузки/замены/паузы/уведомления/уничтожения');
   const testCount = (policyTest.match(/@Test\b/g) || []).length;
-  assert.ok(testCount >= 13, `в BackPolicyTest меньше 13 проверок: ${testCount}`);
+  assert.ok(testCount >= 14, `в BackPolicyTest меньше 14 проверок: ${testCount}`);
+  assert.ok(/rapid repeat while pending is ignored/.test(policyTest)
+    && /rapid repeat during pending does not turn first press into exit/.test(policyTest),
+    'BackPolicyTest не покрывает быстрый повтор Назад');
 
   // Назад идёт через страницу, а не сразу в историю/выход.
   assert.ok(!/if\s*\(\s*web\.canGoBack\(\)\s*\)\s*web\.goBack\(\)/.test(code),
@@ -753,6 +759,13 @@ check('№33: Назад закрывает ровно верхний слой �
   assert.ok(!/\.style\.display\s*=\s*['"]none['"]/.test(layer) && !/\.hidden\s*=\s*true/.test(layer),
     'слой скрывается прямым изменением DOM');
   assert.ok(/return true/.test(layer) && /return false/.test(layer), 'функция не сообщает true/false');
+  assert.ok(/\.bug-bulk-modal/.test(layer) && /data-bug-bulk-reason-cancel/.test(layer),
+    'back-layer не закрывает .bug-bulk-modal штатной отменой');
+  assert.ok(/\.error-panel\.open/.test(layer) && /\.error-panel-close/.test(layer),
+    'back-layer не закрывает .error-panel.open штатной кнопкой');
+  assert.ok(/pcm-overlay:not\(\.pcm-open\)/.test(layer) && /chat-window-out/.test(layer)
+    && /wtDiagOverlay:not\(\.is-open\)/.test(layer) && /error-panel:not\(\.open\)/.test(layer),
+    'back-layer не поглощает повтор во время закрывающей анимации');
   const backModule = (modules.modules || []).find(m => m.name === 'back-layer');
   assert.ok(backModule && Array.isArray(backModule.sources) && backModule.sources.includes('features/back-layer.js'),
     'back-layer не подключён в working-test/modules.json');

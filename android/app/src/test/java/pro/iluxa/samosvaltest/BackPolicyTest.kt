@@ -75,18 +75,39 @@ class BackPolicyTest {
     }
 
     @Test
-    fun `rapid repeat supersedes pending press and late first answer is ignored`() {
+    fun `rapid repeat while pending is ignored and first answer still applies`() {
         val first = policy.press()!!
-        val second = policy.press()!!
-        // Запоздалый ответ первого нажатия не действует.
-        assertNull(policy.resolve(first, BackPolicy.Answer.NOTHING, canGoBack = false))
-        // Действует ровно одно действие второго нажатия.
+        // Быстрый повтор, пока первый ответ ещё не пришёл, не запускает второй JS.
+        assertNull("повтор во время ожидания ответа не должен порождать запрос", policy.press())
+        // Запоздалый ответ первого нажатия — единственное действие этого нажатия.
+        assertEquals(
+            BackPolicy.Decision.CLOSE_LAYER,
+            policy.resolve(first, BackPolicy.Answer.CLOSED, canGoBack = true)
+        )
+        // Повтор после ответа снова работает: новый экран/следующий слой.
+        val next = policy.press()!!
         assertEquals(
             BackPolicy.Decision.GO_BACK,
-            policy.resolve(second, BackPolicy.Answer.NOTHING, canGoBack = true)
+            policy.resolve(next, BackPolicy.Answer.NOTHING, canGoBack = true)
         )
-        assertNull(policy.resolve(first, BackPolicy.Answer.CLOSED, canGoBack = false))
-        assertNull(policy.resolve(second, BackPolicy.Answer.CLOSED, canGoBack = false))
+    }
+
+    @Test
+    fun `rapid repeat during pending does not turn first press into exit`() {
+        val first = policy.press()!!
+        assertNull(policy.press())
+        // Первый ответ NOTHING при отсутствии истории даёт штатный выход ровно один раз.
+        assertEquals(
+            BackPolicy.Decision.FINISH,
+            policy.resolve(first, BackPolicy.Answer.NOTHING, canGoBack = false)
+        )
+        // После решения ожидание снято — следующее нажатие снова спрашивает страницу.
+        val next = policy.press()!!
+        assertNotNull(next)
+        assertEquals(
+            BackPolicy.Decision.CLOSE_LAYER,
+            policy.resolve(next, BackPolicy.Answer.CLOSED, canGoBack = false)
+        )
     }
 
     @Test

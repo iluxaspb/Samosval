@@ -297,6 +297,16 @@ jobs:
           # разметке меню shell.html, а собранная страница в этом workflow не
           # пересобирается.
           python3 -u tests/global/nav-order-browser.py --source --shots "/tmp/opencode/shots/nav-order-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 33: кнопка Android «Назад» закрывает ровно верхний
+          # слой штатным путём: нативный dialog, подтверждение (только отмена),
+          # чат, жалоба/разметка, настройки, телефон/направление, онлайн-лист,
+          # диагностика, меню аккаунта, .bug-bulk-modal и .error-panel.open;
+          # закрывающиеся хвосты и быстрый повтор поглощают нажатие и не
+          # закрывают нижний слой; 0 pageerror и 0 внешних запросов. В CI
+          # меряются исходники (--source): правка живёт в
+          # working-test/source/features/back-layer.js, shell.html и modules.json,
+          # а собранная страница в этом workflow не пересобирается.
+          python3 -u tests/global/back-layer-browser.py --source --headless --shots "/tmp/opencode/shots/back-layer-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

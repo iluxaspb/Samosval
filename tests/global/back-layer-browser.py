@@ -9,12 +9,18 @@ window.__wtCloseTopLayer(); здесь проверяется веб-функц�
     не согласием; черновик под ним сохраняется;
   * два последовательных подтверждения: старый узел без pcm-open не принимается
     за активный, новый не пропускается;
-  * чат сворачивается 220 мс: повторное нажатие в это время не закрывает его дважды,
-    новое окно поверх закрывающегося чата закрывается первым;
+  * чат сворачивается 220 мс: повторное нажатие в это время не закрывает его дважды
+    и поглощается, новое окно поверх закрывающегося чата закрывается первым;
+    после анимации стек снова пуст;
+  * быстрый повтор (два вызова подряд во время сворачивания/затухания/закрытия
+    подтверждения) поглощается и не закрывает нижний слой и не выходит из приложения;
   * жалоба: вложенный просмотр снимка закрывается крестиком и снимает keydown-слушатель,
     разметка закрывается только «Отменой» (без ложной ошибки и без снимка),
     настоящий сбой подготовки по-прежнему показывает ошибку; родительская жалоба
     остаётся открытой и не отправляется;
+  * .bug-bulk-modal (z 10080) закрывается только штатной отменой «Назад» (не согласием)
+    и не трогает жалобу под ним; .error-panel.open (z 10100) закрывается кнопкой
+    «Понятно» штатно, нижние слои остаются, повтор во время затухания поглощается;
   * просмотрщик листа (нативный dialog showModal) над архивом закрывается штатной
     кнопкой, архив остаётся открытым; следующий вызов закрывает архив;
   * настройки: раздел возвращает к сетке разделов (свой back()), затем закрывается
@@ -403,6 +409,8 @@ def main():
             cancel();
             if (click('.bug-report-mark .btn-secondary')) continue;
             if (click('.bug-report-shot-view__close')) continue;
+            if (document.querySelector('.bug-bulk-modal') && click('.bug-bulk-modal [data-bug-bulk-reason-cancel]')) continue;
+            if (document.querySelector('.error-panel.open') && click('.error-panel-close')) continue;
             const bug = document.querySelector('.bug-report-dialog[open]');
             if (bug && click('[data-bug-cancel]', bug)) continue;
             if (document.querySelector('#wtDiagOverlay.is-open') && click('#wtDiagOverlay [data-action="close"]')) continue;
@@ -551,7 +559,10 @@ def main():
                 check(failures, "два-вопроса/старый-узел-ещё-в-DOM", s["all"] == 2 and s["stale"] == ["Первый"], repr(s))
                 check(failures, "два-вопроса/активен-новый", s["active"] == 1 and s["activeTitle"] == "Второй", repr(s))
                 close_top(page, "два-вопроса/новый-закрыт", True)
-                close_top(page, "два-вопроса/старый-не-принят", False)
+                # Старый узел без pcm-open уже закрывается (280 мс до удаления):
+                # нажатие поглощается, а не уходит в историю/выход и не отменяет
+                # новый вопрос повторно.
+                close_top(page, "два-вопроса/старый-хвост-поглощает", True)
                 page.wait_for_timeout(340)
                 r2 = state("""() => ({
                   all: document.querySelectorAll('.pcm-overlay').length,
@@ -581,7 +592,9 @@ def main():
                 })""")
                 check(failures, "чат/сворачивается-220мс", ch2["isOpen"] is True and ch2["hidden"] is False and ch2["out"] is True,
                       repr(ch2))
-                close_top(page, "чат/повтор-во-время-сворачивания", False)
+                # Повтор во время сворачивания поглощается: иначе false в Android
+                # означает историю/выход из приложения, пока окно ещё на экране.
+                close_top(page, "чат/повтор-во-время-сворачивания-поглощён", True)
                 page.wait_for_timeout(280)
                 ch3 = state("""() => ({
                   isOpen: window.wtChatWindow.isOpen(),
@@ -589,6 +602,8 @@ def main():
                   out: document.getElementById('chatWindow').classList.contains('chat-window-out'),
                 })""")
                 check(failures, "чат/свернулся", ch3["isOpen"] is False and ch3["hidden"] is True and ch3["out"] is False, repr(ch3))
+                # После анимации стек снова пуст: повтор работает штатно.
+                close_top(page, "чат/пусто-после-сворачивания", False)
 
                 # Новое окно поверх сворачивающегося чата: закрывается именно оно.
                 page.evaluate("() => { window.wtChatWindow.open(); }")
@@ -610,6 +625,36 @@ def main():
                 check(failures, "чат-новое-окно/подтверждение-отменено-чат-свёрнут",
                       r3["overChat"] is False and r3["chatOpen"] is False and r3["chatHidden"] is True and r3["pcm"] == 0,
                       repr(r3))
+
+                reset_layers(page)
+                # --- 3b. Быстрый повтор Назад: два вызова подряд во время анимации ---
+                page.evaluate("() => { window.SamosvalBugReport.open(); }")
+                page.wait_for_timeout(120)
+                page.evaluate("() => { window.wtChatWindow.open(); }")
+                page.wait_for_timeout(120)
+                rapid = state("""() => {
+                  const first = window.__wtCloseTopLayer();
+                  const second = window.__wtCloseTopLayer();
+                  return {first, second,
+                          chatOut: document.getElementById('chatWindow').classList.contains('chat-window-out'),
+                          bugOpen: !!document.querySelector('.bug-report-dialog[open]')};
+                }""")
+                check(failures, "быстрый-повтор/оба-вызова-поглощены-без-выхода",
+                      rapid["first"] is True and rapid["second"] is True and rapid["bugOpen"] is True
+                      and rapid["chatOut"] is True, repr(rapid))
+                page.wait_for_timeout(280)
+                r3b = state("""() => ({
+                  chatOpen: window.wtChatWindow.isOpen(),
+                  chatHidden: document.getElementById('chatWindow').hidden,
+                  bugOpen: !!document.querySelector('.bug-report-dialog[open]'),
+                })""")
+                check(failures, "быстрый-повтор/чат-свёрнут-жалоба-жива",
+                      r3b["chatOpen"] is False and r3b["chatHidden"] is True and r3b["bugOpen"] is True, repr(r3b))
+                close_top(page, "быстрый-повтор/следующее-нажатие-закрывает-жалобу", True)
+                page.wait_for_timeout(100)
+                check(failures, "быстрый-повтор/жалоба-закрыта-после-анимации",
+                      state("() => !document.querySelector('.bug-report-dialog[open]')") is True)
+                close_top(page, "быстрый-повтор/пусто-после", False)
 
                 reset_layers(page)
                 # --- 4. Жалоба и чат в реально достижимом порядке ---
@@ -863,6 +908,9 @@ def main():
                   cat: document.getElementById('settingsCategoryModal').classList.contains('open'),
                 })""")
                 check(failures, "настройки/вернулись-к-сетке", st3["main"] is True and st3["cat"] is False, repr(st3))
+                # Категория ещё 220 мс затухает поверх сетки: быстрый повтор
+                # поглощается, а после анимации следующее нажатие закрывает сетку.
+                page.wait_for_timeout(280)
                 close_top(page, "настройки/главное-закрыто", True)
                 page.wait_for_timeout(120)
                 st4 = state("""() => ({
@@ -1039,17 +1087,23 @@ def main():
                 }""")
                 check(failures, "диагностика/сразу-без-is-open-онлайн-жив",
                       dg2["inDom"] is True and dg2["isOpen"] is False and dg2["onlineHidden"] is False, repr(dg2))
+                # Закрывающийся overlay ещё 180 мс в DOM: повтор поглощается и не
+                # выходит из приложения, онлайн-лист остаётся открытым.
+                close_top(page, "диагностика/повтор-во-время-снятия-поглощён", True)
+                check(failures, "диагностика/повтор-онлайн-жив",
+                      state("() => document.getElementById('onlineSheet').hidden === false") is True)
                 page.wait_for_timeout(240)
                 check(failures, "диагностика/снята-через-180мс",
                       state("() => !document.getElementById('wtDiagOverlay')") is True)
                 check(failures, "онлайн/остался-открыт",
                       state("() => document.getElementById('onlineSheet').hidden === false") is True)
-                # Закрывающаяся диагностика не активна: следующее нажатие закрывает онлайн,
-                # а не застревает на исчезающем overlay.
+                # Закрывающаяся диагностика 180 мс поглощает повтор; после её
+                # исчезновения следующее нажатие закрывает онлайн.
                 click_ui(page, '#onlineSheet .online-diag')
                 page.wait_for_selector('#wtDiagOverlay.is-open', timeout=3000)
                 page.wait_for_timeout(220)
                 close_top(page, "диагностика-повтор/диагностика-закрыта", True)
+                page.wait_for_timeout(240)
                 close_top(page, "диагностика-повтор/следом-онлайн", True)
                 page.wait_for_timeout(240)
                 r10 = state("""() => ({
@@ -1084,6 +1138,95 @@ def main():
                 page.wait_for_timeout(100)
                 check(failures, "онлайн/закрыт",
                       state("() => document.getElementById('onlineSheet').hidden === true") is True)
+
+                reset_layers(page)
+                # --- 11b. Верхние слои админки и ошибки: .bug-bulk-modal и .error-panel.open ---
+                # Синтетическая разметка точно по bug-report-admin.js:429–440;
+                # штатная отмена убирает окно (как paint()), согласие
+                # «Отклонить и закрыть» не нажимается и не отправляет запрос.
+                page.evaluate("() => { window.SamosvalBugReport.open(); }")
+                page.wait_for_timeout(150)
+                page.evaluate("""() => {
+                  window.__p33BulkCancelled = 0;
+                  window.__p33BulkSubmitted = 0;
+                  const modal = document.createElement('div');
+                  modal.className = 'bug-bulk-modal';
+                  modal.setAttribute('data-bug-bulk-modal', '');
+                  modal.innerHTML = '<div class="bug-bulk-modal__card" role="dialog" aria-modal="true" aria-labelledby="bugBulkReasonTitle">'
+                    + '<h3 id="bugBulkReasonTitle">Отклонить 1 жалобу</h3>'
+                    + '<p class="bug-bulk-modal__text">Синтетическая проверка причины</p>'
+                    + '<label class="bug-bulk-modal__label" for="bugBulkReason">Причина (обязательно)</label>'
+                    + '<textarea id="bugBulkReason" class="bug-bulk-modal__reason" data-bug-bulk-reason rows="3"></textarea>'
+                    + '<div class="bug-bulk-modal__actions">'
+                    + '<button type="button" class="btn btn-secondary btn-small" data-bug-bulk-reason-cancel="1">Назад</button>'
+                    + '<button type="button" class="btn btn-danger btn-small" data-bug-bulk-reason-ok="1">Отклонить и закрыть</button>'
+                    + '</div></div>';
+                  modal.querySelector('[data-bug-bulk-reason-cancel]').addEventListener('click', () => {
+                    window.__p33BulkCancelled++;
+                    modal.remove();
+                  });
+                  modal.querySelector('[data-bug-bulk-reason-ok]').addEventListener('click', () => {
+                    window.__p33BulkSubmitted++;
+                  });
+                  document.body.appendChild(modal);
+                }""")
+                page.wait_for_timeout(120)
+                bm = state("""() => {
+                  const m = document.querySelector('.bug-bulk-modal');
+                  const r = m.getBoundingClientRect();
+                  const cs = getComputedStyle(m);
+                  return {exists: !!m, z: cs.zIndex, shown: r.width > 0 && r.height > 0,
+                          cancel: !!m.querySelector('[data-bug-bulk-reason-cancel]'),
+                          bugOpen: !!document.querySelector('.bug-report-dialog[open]')};
+                }""")
+                check(failures, "bulk/открыт-над-жалобой",
+                      bm["exists"] and bm["z"] == "10080" and bm["shown"] and bm["cancel"] and bm["bugOpen"], repr(bm))
+                snap("09b-bug-bulk-modal.png")
+                # Ошибка (z 10100) выше окна причины (z 10080) и выше жалобы.
+                page.evaluate("() => { showErrorPanel('⚠️ Синтетическая ошибка для проверки кнопки «Понятно»', {}); }")
+                page.wait_for_selector('#errorPanel.open', timeout=3000)
+                page.wait_for_timeout(320)
+                ep = state("""() => {
+                  const p = document.getElementById('errorPanel');
+                  const r = p.getBoundingClientRect();
+                  const cs = getComputedStyle(p);
+                  return {open: p.classList.contains('open'), z: cs.zIndex, opacity: parseFloat(cs.opacity || '1'),
+                          shown: r.width > 0 && r.height > 0,
+                          close: !!p.querySelector('.error-panel-close'),
+                          closeText: (p.querySelector('.error-panel-close') || {}).textContent || ''};
+                }""")
+                check(failures, "ошибка/открыта-выше-всех",
+                      ep["open"] and ep["z"] == "10100" and ep["opacity"] > 0.9 and ep["shown"]
+                      and ep["close"] and ep["closeText"].strip() == "Понятно", repr(ep))
+                snap("09c-error-over-bulk.png")
+                close_top(page, "ошибка/верх-закрыта-штатной-кнопкой", True)
+                page.wait_for_timeout(120)
+                r13 = state("""() => ({
+                  open: !!document.querySelector('#errorPanel.open'),
+                  bulk: !!document.querySelector('.bug-bulk-modal'),
+                  bugOpen: !!document.querySelector('.bug-report-dialog[open]'),
+                })""")
+                check(failures, "ошибка/нижние-слои-не-тронуты",
+                      r13["open"] is False and r13["bulk"] is True and r13["bugOpen"] is True, repr(r13))
+                # Закрывающаяся панель ошибки ещё исчезает 250 мс: повтор поглощается.
+                close_top(page, "ошибка/повтор-во-время-скрытия-поглощён", True)
+                page.wait_for_timeout(320)
+                close_top(page, "bulk/верх-закрыт-отменой", True)
+                page.wait_for_timeout(120)
+                r14 = state("""() => ({
+                  bulk: !!document.querySelector('.bug-bulk-modal'),
+                  cancelled: window.__p33BulkCancelled,
+                  submitted: window.__p33BulkSubmitted,
+                  bugOpen: !!document.querySelector('.bug-report-dialog[open]'),
+                })""")
+                check(failures, "bulk/отмена-не-согласие-жалоба-осталась",
+                      r14["bulk"] is False and r14["cancelled"] == 1 and r14["submitted"] == 0
+                      and r14["bugOpen"] is True, repr(r14))
+                close_top(page, "bulk/жалоба-закрыта-после-bulk", True)
+                page.wait_for_timeout(100)
+                check(failures, "bulk/жалоба-снята",
+                      state("() => !document.querySelector('.bug-report-dialog[open]')") is True)
+                close_top(page, "bulk/пусто-после", False)
 
                 reset_layers(page)
                 # --- 12. Действующий dialog.tn табеля (messages.mjs) ---

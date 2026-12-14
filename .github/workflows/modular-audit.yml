@@ -10,13 +10,6 @@ on:
       - 'tests/tabel-v2/**'
       - 'tests/pwa/**'
       - 'tests/backend-mode/**'
-      - 'tests/android/**'
-      - 'tests/global/back-layer-browser.py'
-      - 'working-test/source/**'
-      - 'working-test/modules.json'
-      - 'working-test/tabel-v2/messages.mjs'
-      - 'android/**'
-      - 'docs/opyt-oshibok.md'
       - test-app/modules.json
       - tools/build-test.py
       - tools/verify-test-modules.py
@@ -52,11 +45,6 @@ jobs:
           node tests/pwa/service-worker.cjs
           node -r ./tests/pwa/legacy-loader.cjs tests/coins/admin-settings.cjs
           node -r ./tests/pwa/legacy-loader.cjs tests/coins/test-parity.cjs
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '26'
-      - name: Android back policy and top web layer (item 33)
-        run: node tests/android/shell.cjs
   pwa-upgrade:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -88,13 +76,6 @@ jobs:
             python3 -u tests/tabel-v2/active-address-browser.py --chromium "$PWA_CHROMIUM"
           else
             python3 -u tests/tabel-v2/active-address-browser.py
-          fi
-      - name: Back closes exactly the top web layer (item 33)
-        run: |
-          if [ -n "${PWA_CHROMIUM:-}" ]; then
-            python3 -u tests/global/back-layer-browser.py --source --headless --chromium "$PWA_CHROMIUM" --shots "$PWD/test-results/back-layer-shots"
-          else
-            python3 -u tests/global/back-layer-browser.py --source --headless --shots "$PWD/test-results/back-layer-shots"
           fi
       - name: Verify real PWA upgrade and recover without deleting pending trips
         run: |
