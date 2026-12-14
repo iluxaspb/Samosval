@@ -203,12 +203,19 @@
   });
   function updateLobbyNav(visible) {
     const line = document.getElementById('nav-line');
-    if (!line) return;
-    // Тот же запрет нужен и внешним экранам (проверки, плагины): открытый
-    // лобби закрывает «Линию» в нижнем меню.
-    line.classList.toggle('is-lobby-locked', visible === true);
-    if (visible === true) line.setAttribute('aria-disabled', 'true');
-    else line.removeAttribute('aria-disabled');
+    if (line) {
+      // Тот же запрет нужен и внешним экранам (проверки, плагины): открытый
+      // лобби закрывает «Линию» в нижнем меню.
+      line.classList.toggle('is-lobby-locked', visible === true);
+      if (visible === true) line.setAttribute('aria-disabled', 'true');
+      else line.removeAttribute('aria-disabled');
+    }
+    // П.26 (I5): пустой блок «Линии» скрывается под фактически открытым
+    // лобби и возвращается при выходе. Помощник один и уже проверяет смену,
+    // права и видимость лобби; полной перерисовки Линии здесь нет.
+    if (typeof window.__wtSyncLineEmptyState === 'function') {
+      try { window.__wtSyncLineEmptyState(); } catch (_) { /* экран обновится при renderLine */ }
+    }
   }
   function shiftRights() {
     return {

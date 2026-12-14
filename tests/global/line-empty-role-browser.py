@@ -56,15 +56,19 @@ working-test/source/core/line-empty-role.test.mjs.
       ровно одна ожидаемая ошибка консоли, в остальных шагах — ноль;
   S10 возврат из табеля: нижняя панель возвращает «Линию» и блок снова на месте;
   S11 ширины 393×852 и 320: нет горизонтальной прокрутки, подсказка на месте;
-  S12 ноль pageerror, ноль ошибок консоли (кроме ожидаемой в S9), ноль внешних
-      запросов; предел 30 машин × 20 рейсов не превышен (фикстура 2 × 1);
+  S12 сырой журнал: ноль pageerror, ноль ошибок консоли (кроме ровно одной
+      ожидаемой в S9, отделённой по границам шага без стирания журнала), ноль
+      сорванных запросов и внешних обращений в обоих контекстах; предел
+      30 машин × 20 рейсов не превышен (фикстура 2 × 1);
   S13 цепочка renderAll → scheduleRenderLine → renderLine без прямого рендера:
       активная смена → пустая, и смена роли, применённая без applyRoleUI, но с
       renderAll: экран без смены перерисовывает именно renderLine;
-  S14 лобби штатным путём (show/browseAway, не ручной hidden): пока лобби
-      открыто, второй блок скрыт; нажатие «Линии» уводит из лобби и показывает
-      блок; отзыв вкладки «Линия» через applyRoleUI скрывает блок и вкладку,
-      состояние смены не сбрасывается.
+  S14 лобби настоящим путём из меню «Выйти в лобби» (show без renderAll):
+      сразу после show() пустой блок скрыт и физически, и для клавиатуры —
+      реальный цикл Tab не попадает в его кнопки; физическое нажатие «Линии»
+      уводит из лобби и возвращает блок; повторный вход/выход не теряет
+      кнопки и не даёт двойного действия; активная смена и роль без права
+      «Линии» блок не показывают.
 
 Данные вымышленные. Сеть: только локальный http-стенд, всё остальное
 обрывается маршрутом. Источник данных табеля подменён локально (mock host с
@@ -613,6 +617,23 @@ def main():
         page.wait_for_timeout(wait)
         return page.evaluate("() => window.__p26.read()")
 
+    def tab_cycle(pg, presses=60):
+        """Реальный цикл Tab: какие элементы получают фокус (без Enter)."""
+        focused = []
+        for _ in range(presses):
+            pg.keyboard.press("Tab")
+            info = pg.evaluate("""() => {
+                const el = document.activeElement;
+                if (!el) return null;
+                const block = document.getElementById('startShiftContainer');
+                return { id: el.id || '', tag: el.tagName,
+                         inBlock: !!(block && block.contains(el)),
+                         text: (el.innerText || el.getAttribute('aria-label') || '')
+                           .replace(/\\s+/g, ' ').trim().slice(0, 40) };
+            }""")
+            focused.append(info)
+        return focused
+
     try:
         with sync_playwright() as play:
             browser = play.chromium.launch(executable_path=args.chromium, headless=headless,
@@ -657,6 +678,7 @@ def main():
                 # конфиг объекта (с выданным sheetAccess) в хранилище, и на той
                 # же странице отказ уже не наступит. Это штатный отказ
                 # workspace.mjs:238 (view true, sheetAccess нет), а не entry.mjs:20.
+                ref_external_start = len(external)
                 ref_errors, ref_console, ref_failed = [], [], []
                 ref_ctx, ref_page = open_page(ref_errors, ref_console, ref_failed)
                 try:
@@ -687,15 +709,19 @@ def main():
                           "pageerror в шаге отказа: %r" % ref_errors[:3])
                     check("S2 отказ листа", not ref_console,
                           "ошибки консоли в шаге отказа листа: %r" % ref_console[:3])
-                    check("S2 отказ листа", not [f for f in ref_failed if base_url in f],
-                          "локальные запросы шага отказа сорвались: %r" % ref_failed[:3])
+                    check("S2 отказ листа", not ref_failed,
+                          "запросы шага отказа сорвались: %r" % ref_failed[:3])
+                    ref_external = external[ref_external_start:]
+                    check("S2 отказ листа", not ref_external,
+                          "внешние обращения в шаге отказа листа: %r" % ref_external[:3])
                 finally:
                     ref_ctx.close()
 
-                del external[:]
+                # Сырой журнал не стираем: границы фаз считаем индексами.
+                boot_start = len(external)
                 context, page = open_page(errors, console_errors, failed_requests)
-                external_boot = list(external)
-                del external[:]
+                external_boot = external[boot_start:]
+                run_start = len(external)
 
                 # ===== S1: шесть штатных ролей без смены =====
                 expected = {
@@ -975,32 +1001,129 @@ def main():
                       "отзыв линии сбросил состояние смены: %r" % s13e)
 
                 # ===== S14: лобби в обе стороны штатным путём =====
+                # Настоящий путь из меню аккаунта: «Выйти в лобби»
+                # (core/05-authentication.js:710–716) вызывает только
+                # lobby.show(); lobby.render() — renderAll тест НЕ вызывает.
                 page.evaluate("() => window.__p26.role('foreman')")
                 page.wait_for_timeout(450)
                 page.evaluate("() => window.__p26.lobbyStart()")
+                page.click("#userBadgeLabel")
+                page.wait_for_timeout(250)
+                page.click("[data-account-action='open-lobby']")
+                page.wait_for_timeout(400)
+                s14a = page.evaluate("""() => ({
+                    read: window.__p26.read(),
+                    lobbyHidden: document.getElementById('lobbyScreen').hidden,
+                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked'),
+                    blockDisplay: document.getElementById('startShiftContainer').style.display,
+                    blockRects: document.getElementById('startShiftContainer').getClientRects().length,
+                    visibleButtons: ['startShiftBtn', 'lineOpenTabelBtn', 'tabelCreateRequestBtn']
+                      .filter(id => { const b = document.getElementById(id);
+                        return !!b && b.getClientRects().length > 0; })
+                })""")
+                results["S14.shown"] = s14a
+                check("S14", s14a["read"]["lobby"] is True and s14a["lobbyHidden"] is False,
+                      "лобби не открылось штатным «Выйти в лобби»")
+                check("S14", s14a["locked"] is True,
+                      "нижняя панель не погасила «Линию» в лобби")
+                check("S14", s14a["read"]["block"] is False and s14a["blockRects"] == 0
+                      and not s14a["visibleButtons"],
+                      "пустой блок виден под лобби сразу после show(): %r" % s14a)
+                # Реальный цикл Tab: скрытые кнопки блока не получают фокус.
+                focused = tab_cycle(page)
+                results["S14.tab"] = focused
+                hidden_ids = ("startShiftBtn", "lineOpenTabelBtn", "tabelCreateRequestBtn")
+                hit_hidden = [f for f in focused
+                              if f and (f["id"] in hidden_ids or f["inBlock"])]
+                check("S14", not hit_hidden,
+                      "Tab дошёл до скрытых кнопок блока под лобби: %r" % hit_hidden[:3])
+                check("S14", any(f and (f["id"] or f["text"]) for f in focused),
+                      "цикл Tab не дал ни одного фокуса — проверка пустая")
+                # Выход из лобби: физическое нажатие по координатам «Линии»
+                # (aria-disabled не даёт обычному Playwright click считать её
+                # активной, хотя физическое нажатие штатно уводит из лобби).
+                box = page.evaluate("""() => { const n = document.getElementById('nav-line');
+                    const r = n.getBoundingClientRect();
+                    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }""")
+                page.mouse.click(box["x"], box["y"])
+                page.wait_for_timeout(700)
+                s14c = page.evaluate("""() => ({
+                    read: window.__p26.read(),
+                    lobbyHidden: document.getElementById('lobbyScreen').hidden,
+                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked'),
+                    activeTabs: document.querySelectorAll('.tab-content.active').length,
+                    activeNav: document.querySelectorAll('.nav-btn.active').length
+                })""")
+                results["S14.left"] = s14c
+                check("S14", s14c["read"]["lobby"] is False and s14c["lobbyHidden"] is True,
+                      "нажатие «Линии» не увело из лобби")
+                check("S14", s14c["read"]["block"] is True
+                      and s14c["read"]["tabel"] is True
+                      and s14c["read"]["start"] is True,
+                      "после выхода из лобби блок или кнопки потеряны: %r" % s14c)
+                check("S14", s14c["locked"] is False,
+                      "«Линия» осталась заблокированной")
+                check("S14", s14c["activeTabs"] == 1 and s14c["activeNav"] == 1,
+                      "двойное действие после выхода: %r" % s14c)
+                shot("S14-line-from-lobby.png")
+                # Повторный вход/выход: кнопки не теряются, действие одно.
+                page.click("#userBadgeLabel")
+                page.wait_for_timeout(250)
+                page.click("[data-account-action='open-lobby']")
+                page.wait_for_timeout(400)
+                s14d = page.evaluate("""() => ({ read: window.__p26.read(),
+                    lobbyHidden: document.getElementById('lobbyScreen').hidden })""")
+                results["S14.reenter"] = s14d
+                check("S14", s14d["read"]["lobby"] is True and s14d["read"]["block"] is False,
+                      "повторный вход в лобби оставил блок видимым: %r" % s14d)
+                page.mouse.click(box["x"], box["y"])
+                page.wait_for_timeout(700)
+                s14e = page.evaluate("""() => ({ read: window.__p26.read(),
+                    activeTabs: document.querySelectorAll('.tab-content.active').length,
+                    activeNav: document.querySelectorAll('.nav-btn.active').length })""")
+                results["S14.releft"] = s14e
+                check("S14", s14e["read"]["lobby"] is False
+                      and s14e["read"]["block"] is True
+                      and s14e["read"]["start"] is True
+                      and s14e["read"]["tabel"] is True,
+                      "повторный выход из лобби потерял блок/кнопки: %r" % s14e)
+                check("S14", s14e["activeTabs"] == 1 and s14e["activeNav"] == 1,
+                      "повторный выход дал двойное действие: %r" % s14e)
+                # Активная смена под лобби: блок без смены не показывается.
+                page.evaluate("() => window.__p26.shiftOn('foreman')")
+                page.wait_for_timeout(500)
                 page.evaluate("() => { window.__wtLobby.show(); window.__wtLobby.render(); }")
                 page.wait_for_timeout(300)
-                s14a = page.evaluate("""() => ({ lobby: window.__p26.read().lobby,
-                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked') })""")
-                page.evaluate("() => renderAll()")
-                page.wait_for_timeout(600)
-                s14b = page.evaluate("() => window.__p26.read()")
-                results["S14"] = {"shown": s14a, "rendered": s14b}
-                check("S14", s14a["lobby"] is True, "лобби не открылось штатным show()")
-                check("S14", s14a["locked"] is True, "нижняя панель не погасила «Линию» в лобби")
-                check("S14", s14b["block"] is False,
-                      "второй блок виден поверх лобби: %r" % s14b)
-                page.evaluate("() => document.getElementById('nav-line').click()")
-                page.wait_for_timeout(700)
-                s14c = page.evaluate("""() => ({ read: window.__p26.read(),
-                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked') })""")
-                results["S14.left"] = s14c
-                check("S14", s14c["read"]["lobby"] is False,
-                      "нажатие «Линии» не увело из лобби")
-                check("S14", s14c["read"]["block"] is True,
-                      "после выхода из лобби блок не показан: %r" % s14c)
-                check("S14", s14c["locked"] is False, "«Линия» осталась заблокированной")
-                shot("S14-line-from-lobby.png")
+                s14f = page.evaluate("""() => ({ read: window.__p26.read(),
+                    lobbyHidden: document.getElementById('lobbyScreen').hidden })""")
+                results["S14.shift"] = s14f
+                check("S14", s14f["read"]["block"] is False,
+                      "при активной смене под лобби виден блок без смены: %r" % s14f)
+                page.evaluate("() => { window.__wtLobby.browseAway(); }")
+                page.wait_for_timeout(500)
+                s14g = page.evaluate("() => window.__p26.read()")
+                results["S14.shiftOut"] = s14g
+                check("S14", s14g["block"] is False and s14g["activeShift"] is True,
+                      "выход из лобби при активной смене сломал экран смены: %r" % s14g)
+                # Роль без доступа к «Линии»: ни лобби, ни выход не показывают блок.
+                page.evaluate("() => window.__p26.clearShift()")
+                page.wait_for_timeout(500)
+                page.evaluate("""() => window.__p26.role('viewer', {tabs:['report','chat']})""")
+                page.wait_for_timeout(450)
+                page.evaluate("() => { window.__wtLobby.show(); window.__wtLobby.render(); }")
+                page.wait_for_timeout(300)
+                s14h = page.evaluate("""() => ({ read: window.__p26.read(),
+                    lobbyHidden: document.getElementById('lobbyScreen').hidden })""")
+                results["S14.noLine"] = s14h
+                check("S14", s14h["read"]["block"] is False
+                      and s14h["read"]["lineAccess"] is False,
+                      "роли без права «Линии» показан блок: %r" % s14h)
+                page.evaluate("() => { window.__wtLobby.browseAway(); }")
+                page.wait_for_timeout(500)
+                s14i = page.evaluate("() => window.__p26.read()")
+                results["S14.noLineOut"] = s14i
+                check("S14", s14i["block"] is False,
+                      "после выхода из лобби роли без «Линии» показан блок: %r" % s14i)
                 page.evaluate("() => { if (window.__wtLobby) { window.__wtLobby.destroy(); } }")
                 page.wait_for_timeout(200)
 
@@ -1010,13 +1133,24 @@ def main():
                 page.evaluate("() => window.__p26.role('viewer')")
                 page.wait_for_timeout(450)
                 page.evaluate("async () => { await window.__p26.stubHost({}); }")
-                del console_errors[:]
-                del errors[:]
+                # Ожидаемый отказ отделяется по границам шага (индекс), журнал
+                # не стирается: одноимённые ошибки до и после S9 остаются в
+                # сыром журнале и валят S12.
+                s9_console_start = len(console_errors)
+                s9_errors_start = len(errors)
+                s9_failed_start = len(failed_requests)
                 opened9 = page.evaluate("() => openTabelV2(false)")
                 toast9 = page.evaluate("() => window.__p26.toast()")
                 t9 = page.evaluate("() => window.__p26.tabel()")
+                s9_console = console_errors[s9_console_start:]
+                s9_errors = errors[s9_errors_start:]
+                s9_failed = failed_requests[s9_failed_start:]
                 results["S9"] = {"opened": opened9, "toast": toast9,
-                                 "tabel": t9, "console": list(console_errors)}
+                                 "tabel": t9, "console": list(s9_console),
+                                 "pageerrors": list(s9_errors),
+                                 "failed": list(s9_failed),
+                                 "console_range": [s9_console_start, len(console_errors)],
+                                 "pageerror_range": [s9_errors_start, len(errors)]}
                 check("S9", opened9 is False, "табель открылся без права")
                 check("S9", t9["open"] is False, "на экране остался табель без права")
                 check("S9", t9["requestDialog"] is False,
@@ -1025,14 +1159,19 @@ def main():
                       "отказ не виден человеку: %r" % toast9)
                 check("S9", "Нет доступа к табелю" in ((toast9 or {}).get("text") or ""),
                       "видимый отказ не про табель: %r" % toast9)
-                check("S9", len(console_errors) == 1,
-                      "ожидалась одна ошибка консоли, получено %r" % (console_errors,))
-                check("S9", bool(console_errors)
-                      and console_errors[0] == "Нет доступа к табелю",
-                      "ошибка консоли не та: %r" % (console_errors,))
-                # Ожидаемая ошибка учтена здесь и снимается из общего счётчика:
-                # S12 проверяет, что сверх неё ошибок нет ни одной.
-                del console_errors[:]
+                check("S9", len(s9_console) == 1,
+                      "ожидалась одна ошибка консоли в S9, получено %r" % (s9_console,))
+                check("S9", len(s9_console) == 1
+                      and s9_console[0] == "Нет доступа к табелю",
+                      "ошибка консоли S9 не та: %r" % (s9_console,))
+                check("S9", not s9_errors,
+                      "pageerror в шаге S9: %r" % s9_errors[:3])
+                check("S9", not s9_failed,
+                      "сорванные запросы в шаге S9: %r" % s9_failed[:3])
+                # Ожидаемая ошибка остаётся в сыром журнале; S12 отдельно
+                # проверяет, что она ровно одна и находится именно в S9.
+                expected_console_index = s9_console_start
+                expected_console_text = s9_console[0] if len(s9_console) == 1 else None
 
                 # ===== S11: ширины 393 и 320 =====
                 page.evaluate("() => window.__p26.role('foreman')")
@@ -1055,16 +1194,36 @@ def main():
                     check("S11 %d" % w, r["block"] is True, "блок не виден на %d px" % w)
                     check("S11 %d" % w, r["noteVisible"] is True, "подсказка не видна на %d px" % w)
 
-                # ===== S12: чистота прогона =====
-                results["external_boot"] = external_boot
-                results["external_run"] = list(external)
-                results["pageerrors"] = errors
-                results["console_errors"] = console_errors
-                results["failed_requests"] = failed_requests
-                check("S12", not external_boot and not external,
-                      "внешние запросы: %r %r" % (external_boot[:3], external[:3]))
+                # ===== S12: чистота прогона по сырому журналу =====
+                external_run = external[run_start:]
+                results["external"] = list(external)
+                results["external_refusal"] = list(ref_external)
+                results["external_boot"] = list(external_boot)
+                results["external_run"] = list(external_run)
+                results["ref_pageerrors"] = list(ref_errors)
+                results["ref_console_errors"] = list(ref_console)
+                results["ref_failed_requests"] = list(ref_failed)
+                results["pageerrors"] = list(errors)
+                results["console_errors"] = list(console_errors)
+                results["failed_requests"] = list(failed_requests)
+                results["expected_s9_console"] = {
+                    "index": expected_console_index, "text": expected_console_text,
+                    "range": results["S9"]["console_range"]}
+                check("S12", not external,
+                      "внешние запросы: отказ %r, старт %r, прогон %r"
+                      % (ref_external[:3], external_boot[:3], external_run[:3]))
                 check("S12", not errors, "pageerror: %r" % errors[:3])
-                check("S12", not console_errors, "ошибки консоли: %r" % console_errors[:3])
+                check("S12", len(console_errors) == 1
+                      and console_errors[0] == "Нет доступа к табелю"
+                      and expected_console_index == 0
+                      and expected_console_text == "Нет доступа к табелю",
+                      "ошибки консоли сверх одной ожидаемой в S9: %r" % console_errors[:5])
+                check("S12", not failed_requests,
+                      "сорванные запросы: %r" % failed_requests[:3])
+                check("S12", not ref_errors and not ref_console and not ref_failed
+                      and not ref_external,
+                      "отказ листа: журнал не пуст: %r %r %r %r"
+                      % (ref_errors[:2], ref_console[:2], ref_failed[:2], ref_external[:2]))
             finally:
                 browser.close()
     finally:
