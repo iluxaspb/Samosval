@@ -233,6 +233,14 @@ jobs:
           # автопрокрутка к «Другой объект» (аудит 106, п.21). В CI — исходники
           # (--source), как и у двух проверок выше.
           python3 -u tests/direction/report-edit-material-browser.py --source
+          # Аудит 106, пункт 28: при прокрутке сводки, листа ГАИ и архива вбок
+          # столбцы «№» и «Самосвал» остаются на месте, и у последнего рейса
+          # видна та же машина. В CI меряются исходники (--source): правка живёт
+          # в styles/style-04.css и features/paper-viewer.js (сохранение позиции
+          # того же открытого архивного листа при перерисовке), а собранная
+          # страница в этом workflow не пересобирается. Снимки — в отдельном
+          # каталоге на запуск; выгрузка PNG сверяется по размеру и SHA-256.
+          python3 -u tests/global/paper-sticky-truck-browser.py --source --shots "/tmp/opencode/shots/paper-sticky-truck-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

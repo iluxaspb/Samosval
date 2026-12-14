@@ -5,7 +5,7 @@
   window.__paperSheetViewerInstalled = true;
   const tab = document.getElementById('tab-report');
   const host = document.getElementById('archiveModal');
-  let viewer = null, archiveSnapshot = null, disposeArchiveHold = null;
+  let viewer = null, archiveSnapshot = null, disposeArchiveHold = null, archiveRenderedKey = null;
   const esc = value => escapeHtml(value);
   const allowed = kind => hasTabAccess(kind === 'archive' ? 'archive' : 'report');
   const gaiAllowed = kind => allowed(kind) && hasPermission('view_gai_report');
@@ -328,8 +328,18 @@
       document.getElementById('archiveDeleteBtn').style.display=hasPermission('archive_delete')?'':'none';
       disposeArchiveHold?.(); disposeArchiveHold=null;
       const body=document.getElementById('modalArchiveBody');
+      // Аудит 106, п.28: повторный показ того же открытого листа и запоздалое
+      // название материала пересобирают обёртку. Горизонтальную позицию того
+      // же листа сохраняем; на другую дату или тип листа её не переносим.
+      const sheetKey=archiveSnapshot.id+':'+(viewingArchiveGAITable?'gai':'regular');
+      const keepScrollLeft=archiveRenderedKey===sheetKey ? (body.querySelector('.paper-scroll-wrapper')?.scrollLeft||0) : 0;
       body.innerHTML='<div id="archive-paper-wrapper"><div class="paper-scroll-wrapper">'+archiveSnapshot[viewingArchiveGAITable?'gai':'regular']+'</div></div>'+
         (gaiAllowed('archive')?'<div class="archive-view-switch"><button type="button" class="archive-toggle-icon">📄</button></div>':'');
+      if(keepScrollLeft) {
+        const keepWrapper=body.querySelector('.paper-scroll-wrapper');
+        if(keepWrapper) keepWrapper.scrollLeft=keepScrollLeft;
+      }
+      archiveRenderedKey=sheetKey;
       // Плашка архива и история ревизий — отдельные секции модалки, их рисует
       // общий рендерер core/10. Этот замороженный просмотр подменяет
       // renderArchiveModalContent, поэтому без явного вызова секции оставались
@@ -368,7 +378,7 @@
     };
     window.closeArchiveModal=function() {
       if(viewer?.kind==='archive')closeViewer();
-      disposeArchiveHold?.(); disposeArchiveHold=null; archiveSnapshot=null;
+      disposeArchiveHold?.(); disposeArchiveHold=null; archiveSnapshot=null; archiveRenderedKey=null;
       if(typeof legacyClose==='function')legacyClose();
       else {host.classList.remove('open');viewingArchiveId=null;}
     };
