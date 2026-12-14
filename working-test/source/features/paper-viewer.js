@@ -24,10 +24,19 @@
     .paper-sheet-dialog {position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0;background:#0f172a;color:#f8fafc;overscroll-behavior:none}
     .paper-sheet-dialog::backdrop {background:#0f172a}
     .paper-sheet-dialog[open] {display:flex;flex-direction:column}
-    .sheet-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid #334155}
-    .sheet-tools strong {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .sheet-tools {display:flex;gap:8px;align-items:center;padding:12px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid #334155}
+    .sheet-title {flex:1;min-width:0;white-space:nowrap}
+    .sheet-tools-group {display:flex;gap:8px;align-items:center}
     .sheet-tools button {min-width:44px;min-height:44px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:white;padding:8px;cursor:pointer}
     .sheet-scale {min-width:46px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+    @media (max-width:720px) {
+      .sheet-tools {display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"title controls close" "sheet sheet sheet";row-gap:8px;column-gap:8px}
+      .sheet-title {grid-area:title;justify-self:start;align-self:center}
+      .sheet-tools .scale-group {grid-area:controls;justify-self:center}
+      .sheet-tools .sheet-group {grid-area:sheet}
+      .sheet-tools .sheet-group button {flex:1}
+      .sheet-tools button[data-action="close"] {grid-area:close}
+    }
     .sheet-stage {position:relative;flex:1;min-height:0;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
     .sheet-stage:active {cursor:grabbing}
     .sheet-page {position:absolute;left:0;top:0;transform-origin:0 0;background:white;width:max-content}
@@ -337,7 +346,7 @@
     dialog.id = kind === 'archive' ? 'archive-sheet-dialog' : 'summary-sheet-dialog';
     dialog.className = 'paper-sheet-dialog';
     dialog.setAttribute('aria-label', 'Просмотр сводки');
-    dialog.innerHTML = '<div class="sheet-tools"><strong style="flex:1">Сводка</strong><button type="button" data-action="out" aria-label="Уменьшить">−</button><span class="sheet-scale" aria-live="polite"></span><button type="button" data-action="in" aria-label="Увеличить">+</button><button type="button" data-action="fit">Лист целиком</button><button type="button" data-action="restore" aria-label="Вернуть прежний масштаб" title="Вернуть прежний масштаб">↺</button><button type="button" data-action="close" aria-label="Закрыть просмотр">✕</button></div><div class="sheet-stage"><div class="sheet-page"></div></div><div class="sheet-hint">Двигайте лист пальцем · Масштаб — двумя пальцами · Двойное нажатие — лист целиком</div>';
+    dialog.innerHTML = '<div class="sheet-tools"><strong class="sheet-title">Сводка</strong><div class="sheet-tools-group scale-group"><button type="button" data-action="out" aria-label="Уменьшить">−</button><span class="sheet-scale" aria-live="polite"></span><button type="button" data-action="in" aria-label="Увеличить">+</button></div><div class="sheet-tools-group sheet-group"><button type="button" data-action="fit">Лист целиком</button><button type="button" data-action="restore" aria-label="Вернуть прежний масштаб" title="Вернуть прежний масштаб">Вернуть масштаб</button></div><button type="button" data-action="close" aria-label="Закрыть просмотр">✕</button></div><div class="sheet-stage"><div class="sheet-page"></div></div><div class="sheet-hint">Двигайте лист пальцем · Масштаб — двумя пальцами · Двойное нажатие — лист целиком</div>';
     const stage = dialog.querySelector('.sheet-stage'), page = dialog.querySelector('.sheet-page'), scaleLabel = dialog.querySelector('.sheet-scale');
     page.append(frozenPaper);
     let x = 0, y = 0, scale = 1, min = .02, fitted = true, closed = false, savedScale = null;
@@ -361,9 +370,14 @@
       page.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
       scaleLabel.textContent = Math.round(scale*100)+'%';
     }
+    function updateMin() {
+      if (closed || !page.offsetWidth || !page.offsetHeight) return min;
+      min = Math.max(.02,Math.min(1,(stage.clientWidth-24)/page.offsetWidth,(stage.clientHeight-24)/page.offsetHeight));
+      return min;
+    }
     function fit() {
       if (closed || !page.offsetWidth || !page.offsetHeight) return;
-      min = Math.max(.02,Math.min(1,(stage.clientWidth-24)/page.offsetWidth,(stage.clientHeight-24)/page.offsetHeight));
+      updateMin();
       scale = min; x = y = 0; fitted = true; paint();
     }
     function zoom(next, cx=stage.clientWidth/2, cy=stage.clientHeight/2) {
@@ -377,13 +391,25 @@
     // показываем текущий fit, а сохранённое оставляем для возврата после сужения.
     function restore() {
       if (closed || savedScale == null) { if (!fitted) fit(); return; }
+      updateMin();
       if (savedScale <= min) { fit(); return; }
       const target = Math.min(4, savedScale);
       const cx = stage.clientWidth/2, cy = stage.clientHeight/2;
       x = cx-(cx-x)*target/scale; y = cy-(cy-y)*target/scale;
       scale = target; fitted = false; paint();
     }
-    const resize = new ResizeObserver(() => fitted ? fit() : paint());
+    // Границы допустимого масштаба пересчитываются и в ручном режиме: при
+    // изменении окна или самого листа (шрифт) ручной масштаб остаётся, если он
+    // в новом диапазоне; если новый минимум выше — показываем текущий fit,
+    // сохраняя ручное значение для возврата после сужения.
+    function reflow() {
+      if (closed) return;
+      updateMin();
+      if (fitted || scale < min - 1e-9) { fit(); return; }
+      if (scale > 4) scale = 4;
+      paint();
+    }
+    const resize = new ResizeObserver(reflow);
     const hostObserver = kind === 'archive' && host ? new MutationObserver(() => {
       if (!host.classList.contains('open')) close();
     }) : null;

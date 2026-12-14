@@ -31,19 +31,30 @@
     transform fit с первым открытием;
   * отсутствие ручного масштаба сохраняет исходный fit; разные листы и
     повторные открытия не смешивают сохранённые значения;
-  * resize окна (fit пересчитывается, ручной масштаб сохраняется), увеличение
-    окна до размера, где прежний масштаб ниже нового минимума: возврат даёт
-    текущий fit (не ниже min), после сужения окна возврат даёт сохранённое
-    значение точно;
-  * позднее изменение размера самого листа без изменения окна (имитация
-    метрик загруженного шрифта): размер листа меняется, stage остаётся тем
-    же, fit пересчитывается по новому листу, сохранённый ручной масштаб не
-    теряется; отдельно проверяется, что существующий обработчик
-    document.fonts.ready при открытии не приписан новому эффекту;
+  * resize окна: fit пересчитывается, ручной масштаб в допустимом диапазоне
+    сохраняется; границы min обновляются и в ручном режиме — из fit и из
+    ручного режима при увеличении окна (новый min выше ручного) показывается
+    текущий fit, ручное значение не теряется и возвращается после сужения;
+    после сужения в ручном режиме можно уменьшить до нового min, а не до
+    старого; отдельно проверяется возврат из fit после увеличения окна;
+  * позднее изменение размера самого листа без изменения окна: (а) настоящая
+    поздняя загрузка местных шрифтов working-test/vendor/caveat-0.ttf и
+    caveat-1.ttf (сервер придерживает файлы, пока открыт просмотрщик):
+    проверяется, что шрифт реально загрузился (document.fonts.check и статусы
+    FontFace, изменились метрики canvas), размер листа изменился, stage тот же,
+    fit пересчитан; (б) в ручном режиме изменение листа обновляет границы min,
+    не сбрасывая допустимый ручной масштаб, и позволяет уменьшить до нового
+    min; отдельно проверяется, что существующий обработчик document.fonts.ready
+    при открытии не приписан новому эффекту; (в) искусственное изменение
+    width/height остаётся отдельной проверкой пересчёта fit;
   * 320/360/393×852/430 и планшет 1024×768: вся панель достижима без
-    перекрытия и обрезки, кнопки не меньше 44×44, подпись не перекрывает
-    кнопки, высота панели не меняется от fit к 100% и 400% и при переносе
-    нет зацикливания resize/fit (подпись 9% → 100% → 400% не меняет ширину);
+    перекрытия и обрезки, кнопки не меньше 44×44, заголовок «Сводка» и
+    подписи кнопок видны целиком (реальная видимость текста через Range и
+    отсутствие обрезки, не только textContent), «Вернуть масштаб» — понятный
+    текст, без одиноких кнопок в строке: на узких две строки (заголовок,
+    масштаб с +/− и закрыть; «Лист целиком» и «Вернуть масштаб»), на широких
+    одна; подпись не перекрывает кнопки, высота панели не меняется от fit к
+    100% и 400% и при переносе нет зацикливания resize/fit;
   * действие доступно с клавиатуры (Tab + Enter/Space); Escape, крестик,
     закрытие архива и повторное открытие работают; прокрутка архива того же
     листа при повторном показе/запоздлом материале сохраняется; снимок
@@ -76,6 +87,7 @@ import re
 import struct
 import tempfile
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -159,6 +171,26 @@ VIEWER_INFO = r"""(id) => {
   const fitMin = pageW > 0 && pageH > 0
     ? Math.max(.02, Math.min(1, (stage.clientWidth-24)/pageW, (stage.clientHeight-24)/pageH))
     : null;
+  function textVisible(el) {
+    const r = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [...range.getClientRects()];
+    const inside = rects.length > 0 && rects.every(x => x.left >= r.left - 0.5
+      && x.right <= r.right + 0.5 && x.top >= r.top - 0.5 && x.bottom <= r.bottom + 0.5);
+    const inView = rects.length > 0 && rects.every(x => x.left >= -0.5
+      && x.right <= window.innerWidth + 0.5 && x.top >= -0.5 && x.bottom <= window.innerHeight + 0.5);
+    const cs = getComputedStyle(el);
+    return {text: (el.textContent || '').trim(),
+      rect: {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height},
+      clientW: el.clientWidth, scrollW: el.scrollWidth,
+      clientH: el.clientHeight, scrollH: el.scrollHeight,
+      noClip: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+      textInside: inside, textInView: inView, rects: rects.length,
+      overflow: cs.overflow, textOverflow: cs.textOverflow, whiteSpace: cs.whiteSpace};
+  }
+  const titleEl = tools.querySelector('.sheet-title') || tools.querySelector('strong');
+  const titleInfo = titleEl ? textVisible(titleEl) : null;
   const buttons = [...dlg.querySelectorAll('.sheet-tools button')].map(b => {
     const r = b.getBoundingClientRect();
     const cx = r.left + r.width/2, cy = r.top + r.height/2;
@@ -167,6 +199,7 @@ VIEWER_INFO = r"""(id) => {
       aria: b.getAttribute('aria-label') || '', title: b.getAttribute('title') || '',
       disabled: !!b.disabled, type: b.getAttribute('type'),
       rect: {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height},
+      textVisible: textVisible(b),
       inView: r.left >= -0.5 && r.top >= -0.5 && r.right <= window.innerWidth + 0.5
         && r.bottom <= window.innerHeight + 0.5,
       hit: !!(hit && (hit === b || b.contains(hit))),
@@ -192,6 +225,7 @@ VIEWER_INFO = r"""(id) => {
     wholeVisible: pr.left >= sr.left - 0.5 && pr.right <= sr.right + 0.5
       && pr.top >= sr.top - 0.5 && pr.bottom <= sr.bottom + 0.5,
     panel: {l:tr.left,t:tr.top,r:tr.right,b:tr.bottom,w:tr.width,h:tr.height},
+    title: titleInfo,
     panelHeight: tr.height, panelScrollWidth: tools.scrollWidth,
     panelClientWidth: tools.clientWidth, stageHeight: sr.height,
     buttons,
@@ -232,6 +266,21 @@ ARCHIVE_INFO = r"""() => {
       .some(x => x.textContent.trim() === '20'),
     hasTotal580: text.includes('580') || text.includes('Общий объём'),
     title: (document.getElementById('modalArchiveTitle') || {}).textContent || ''};
+}"""
+
+FONT_INFO = r"""() => {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.font = '700 24px Caveat';
+  const wCaveat = ctx.measureText('0123456789 Рейсы').width;
+  ctx.font = '700 24px monospace';
+  const wMono = ctx.measureText('0123456789 Рейсы').width;
+  const faces = [...document.fonts].map(f => ({family: f.family, weight: f.weight, status: f.status}));
+  const title = document.querySelector('.paper-report-title');
+  return {check700: document.fonts.check('700 18px Caveat'),
+    check400: document.fonts.check('400 18px Caveat'),
+    status: document.fonts.status, faces, wCaveat, wMono,
+    titleFont: title ? getComputedStyle(title).fontFamily : null};
 }"""
 
 EXPORT_MEASURE = r"""(sel) => {
@@ -302,7 +351,10 @@ def source_page(base_dir=None):
     return html, mode, digests
 
 
-def make_handler(page_override=None):
+FONT_PATHS = ("/working-test/vendor/caveat-0.ttf", "/working-test/vendor/caveat-1.ttf")
+
+
+def make_handler(page_override=None, font_state=None):
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(ROOT), **kw)
@@ -312,6 +364,12 @@ def make_handler(page_override=None):
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
+            if font_state is not None and path in FONT_PATHS:
+                font_state["requests"].append(path)
+                if font_state.get("defer"):
+                    ev = font_state.get("event")
+                    if ev is not None:
+                        ev.wait(timeout=60)
             if page_override is not None and path == PAGE_PATH and "src=1" in query:
                 body = page_override.encode("utf-8")
                 self.send_response(200)
@@ -437,6 +495,12 @@ def assert_toolbar(failures, label, st, restore_enabled=None):
         check(failures, label + "/возврат-понятное-имя",
               bool(re.search(r"масштаб", name_text, re.I))
               and bool(re.search(r"прежн|верн|назад", name_text, re.I)), repr(name_text))
+        tv = restore.get("textVisible") or {}
+        check(failures, label + "/возврат-понятный-видимый-текст",
+              bool(re.search(r"вернуть\s+масштаб", restore.get("text") or "", re.I))
+              and tv.get("noClip") is True and tv.get("textInside") is True
+              and tv.get("textInView") is True,
+              repr({"text": restore.get("text"), "visible": tv}))
         check(failures, label + "/возврат-виден-и-доступен",
               restore["inView"] and restore["hit"] and restore["type"] == "button",
               repr({k: restore.get(k) for k in ("inView", "hit", "type", "disabled", "rect")}))
@@ -445,6 +509,76 @@ def assert_toolbar(failures, label, st, restore_enabled=None):
         if restore_enabled is True:
             check(failures, label + "/возврат-включён",
                   restore["disabled"] is False and restore["focusable"] is True, repr(restore))
+    # Заголовок «Сводка» и подписи кнопок видны целиком (реальная видимость текста).
+    title = st.get("title") or {}
+    check(failures, label + "/заголовок-сводка-виден-целиком",
+          title.get("text") == "Сводка" and title.get("noClip") is True
+          and title.get("textInside") is True and title.get("textInView") is True
+          and title.get("rect", {}).get("w", 0) > 20 and title.get("rects", 0) > 0,
+          repr(title))
+    clipped = []
+    for b in buttons:
+        tv = b.get("textVisible") or {}
+        if not (tv.get("noClip") is True and tv.get("textInside") is True and tv.get("textInView") is True):
+            clipped.append((b.get("action"), b.get("text"), tv))
+    check(failures, label + "/подписи-кнопок-видны-целиком", not clipped, repr(clipped))
+    # Строки панели: без одиноких кнопок, «Лист целиком» и «Вернуть масштаб» в одной строке.
+    row_groups = []
+    for b in sorted(buttons, key=lambda x: x["rect"]["t"]):
+        placed = False
+        for grp in row_groups:
+            if abs(grp[0]["rect"]["t"] - b["rect"]["t"]) <= 2.0:
+                grp.append(b)
+                placed = True
+                break
+        if not placed:
+            row_groups.append([b])
+    lone_rows = [[x["action"] for x in grp] for grp in row_groups if len(grp) < 2]
+    check(failures, label + "/нет-одиноких-кнопок-в-строке", not lone_rows, repr(lone_rows))
+    vw_panel = (st.get("viewport") or {}).get("w", 393)
+    expected_rows = 2 if vw_panel <= 720 else 1
+    check(failures, label + "/число-строк-панели",
+          len(row_groups) == expected_rows,
+          "строк=%d ожидалось=%d ряды=%r" % (
+              len(row_groups), expected_rows,
+              [[x["action"] for x in grp] for grp in row_groups]))
+    if restore and by_action.get("fit"):
+        check(failures, label + "/fit-и-возврат-в-одной-строке",
+              abs(restore["rect"]["t"] - by_action["fit"]["rect"]["t"]) <= 2.0,
+              "fit=%r restore=%r" % (by_action["fit"]["rect"], restore["rect"]))
+    if by_action.get("close") and (by_action.get("out") or by_action.get("in")):
+        close_ok = any(
+            abs(by_action["close"]["rect"]["t"] - by_action[a]["rect"]["t"]) <= 2.0
+            for a in ("out", "in") if by_action.get(a))
+        check(failures, label + "/крестик-в-строке-с-масштабом", close_ok,
+              "close=%r out=%r" % (by_action["close"]["rect"], (by_action.get("out") or {}).get("rect")))
+    # Раскладка: на узких две строки (заголовок, масштаб и крестик; затем
+    # «Лист целиком» и «Вернуть масштаб»), на широких всё в одну строку.
+    if title.get("rect") and by_action.get("out") and by_action.get("close") and by_action.get("fit"):
+        tr = title["rect"]
+        out_r = by_action["out"]["rect"]
+        close_r = by_action["close"]["rect"]
+        fit_r = by_action["fit"]["rect"]
+        title_cy = (tr["t"] + tr["b"]) / 2
+        out_cy = (out_r["t"] + out_r["b"]) / 2
+        close_cy = (close_r["t"] + close_r["b"]) / 2
+        if vw_panel <= 720:
+            row1_bottom = max(tr["b"], out_r["b"], close_r["b"])
+            check(failures, label + "/узко-заголовок-и-крестик-в-первой-строке",
+                  abs(title_cy - out_cy) <= 2.0 and abs(close_cy - out_cy) <= 2.0,
+                  "title=%r out=%r close=%r" % (tr, out_r, close_r))
+            check(failures, label + "/узко-лист-и-возврат-во-второй-строке",
+                  fit_r["t"] >= row1_bottom - 0.5
+                  and (restore is None or restore["rect"]["t"] >= row1_bottom - 0.5),
+                  "fit=%r restore=%r row1_bottom=%.1f" % (
+                      fit_r, (restore or {}).get("rect"), row1_bottom))
+        else:
+            check(failures, label + "/широко-всё-в-одной-строке",
+                  abs(title_cy - out_cy) <= 2.0 and abs(close_cy - out_cy) <= 2.0
+                  and abs(fit_r["t"] - out_r["t"]) <= 2.0
+                  and (restore is None or abs(restore["rect"]["t"] - out_r["t"]) <= 2.0),
+                  "title=%r out=%r fit=%r close=%r restore=%r" % (
+                      tr, out_r, fit_r, close_r, (restore or {}).get("rect")))
     # Панель целиком в окне, без перекрытий и обрезки.
     panel = st.get("panel") or {}
     vp = st.get("viewport") or {"w": 393, "h": 852}
@@ -458,6 +592,8 @@ def assert_toolbar(failures, label, st, restore_enabled=None):
           "scroll=%r client=%r" % (st.get("panelScrollWidth"), st.get("panelClientWidth")))
     # Кнопки и подпись не перекрывают друг друга.
     rects = [(b["action"], b["rect"]) for b in buttons if b["action"]]
+    if title.get("rect"):
+        rects.append(("title", title["rect"]))
     scale_rect = st.get("scaleRect")
     if scale_rect:
         rects.append(("scale", scale_rect))
@@ -605,7 +741,9 @@ def main():
         shots.mkdir(parents=True, exist_ok=False)
     export_dir = shots if shots else Path(tempfile.mkdtemp(prefix="p31-export-", dir="/tmp/opencode"))
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
+    font_state = {"defer": False, "event": threading.Event(), "requests": []}
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             make_handler(page_override, font_state))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = "http://127.0.0.1:%d" % server.server_port
     page_url = base_url + PAGE_PATH + ("?src=1" if use_source else "")
@@ -1081,6 +1219,57 @@ def main():
                 click_action(page, "summary-sheet-dialog", "restore")
                 assert_scale_exact(failures, "шрифт/возврат-после-восстановления-листа",
                                    get_state(page, "summary-sheet-dialog"), font_manual)
+                # Границы min обновляются и при изменении самого листа в ручном
+                # режиме: допустимый ручной масштаб не сбрасывается, а уменьшить
+                # можно до нового min, а не до старого.
+                click_action(page, "summary-sheet-dialog", "fit")
+                click_action(page, "summary-sheet-dialog", "in")
+                st_b1 = get_state(page, "summary-sheet-dialog")
+                manual_b = st_b1["scale"]
+                old_fit_b = st_b1["fitMin"]
+                page.evaluate("""() => {
+                  const dlg = document.getElementById('summary-sheet-dialog');
+                  const pageEl = dlg.querySelector('.sheet-page');
+                  const paper = pageEl.querySelector('.paper-report-container');
+                  paper.style.boxSizing = 'content-box';
+                  paper.style.width = (pageEl.offsetWidth + 320) + 'px';
+                  paper.style.height = (pageEl.offsetHeight + 420) + 'px';
+                }""")
+                page.wait_for_timeout(500)
+                st_b2 = get_state(page, "summary-sheet-dialog")
+                new_fit_b = st_b2.get("fitMin")
+                measured["font_page_size"]["manual_bounds"] = {
+                    "manual": manual_b, "old_fit": old_fit_b,
+                    "new_fit": new_fit_b, "scale_after_grow": st_b2.get("scale")}
+                check(failures, "шрифт/ручной-в-допустимом-диапазоне-не-сброшен",
+                      abs(st_b2["scale"] - manual_b) <= 1e-6,
+                      "scale=%.8f ожидалось=%.8f" % (st_b2.get("scale", 0), manual_b))
+                check(failures, "шрифт/min-уменьшился-при-росте-листа",
+                      new_fit_b is not None and new_fit_b < old_fit_b - 1e-4,
+                      "было=%.8f стало=%.8f" % (old_fit_b or 0, new_fit_b or 0))
+                for _ in range(10):
+                    cur = get_state(page, "summary-sheet-dialog")
+                    if cur["scale"] <= new_fit_b + 1e-6:
+                        break
+                    click_action(page, "summary-sheet-dialog", "out")
+                st_b3 = get_state(page, "summary-sheet-dialog")
+                check(failures, "шрифт/уменьшение-до-нового-min-а-не-старого",
+                      abs(st_b3["scale"] - new_fit_b) <= 1e-4
+                      and st_b3["scale"] < old_fit_b - 1e-4,
+                      "scale=%.8f new_fit=%.8f old_fit=%.8f" % (
+                          st_b3.get("scale", 0), new_fit_b or 0, old_fit_b or 0))
+                assert_position_limits(failures, "шрифт/уменьшение-до-нового-min", st_b3)
+                page.evaluate("""() => {
+                  const dlg = document.getElementById('summary-sheet-dialog');
+                  const paper = dlg.querySelector('.sheet-page .paper-report-container');
+                  paper.style.width = '';
+                  paper.style.height = '';
+                  paper.style.boxSizing = '';
+                }""")
+                page.wait_for_timeout(450)
+                st_b4 = get_state(page, "summary-sheet-dialog")
+                assert_fit(failures, "шрифт/после-сжатия-листа-ниже-нового-min-показан-fit", st_b4)
+                click_action(page, "summary-sheet-dialog", "fit")
 
                 # --- 11. resize окна: fit пересчитывается, ручной масштаб сохраняется ---
                 click_action(page, "summary-sheet-dialog", "fit")
@@ -1165,8 +1354,269 @@ def main():
                 assert_scale_exact(failures, "окно/после-сужения-возврат-сохранённого",
                                    st_back_r, saved_small)
                 close_dialog(page, "summary-sheet-dialog")
+                # 12б. Из ручного режима 320 + → 1024×1600 без fit: новый min выше
+                # ручного, показывается текущий fit, сохранённое не теряется и
+                # возвращается после сужения окна.
+                page.set_viewport_size({"width": 320, "height": 852})
+                page.wait_for_timeout(300)
+                open_summary_viewer(page)
+                st_m0 = get_state(page, "summary-sheet-dialog")
+                assert_fit(failures, "окно/ручной-320-fit", st_m0)
+                click_action(page, "summary-sheet-dialog", "in")
+                st_m1 = get_state(page, "summary-sheet-dialog")
+                manual_320 = st_m1["scale"]
+                assert_scale_exact(failures, "окно/ручной-320-плюс", st_m1,
+                                   min(4.0, st_m0["scale"] * 1.3))
+                page.set_viewport_size({"width": 1024, "height": 1600})
+                page.wait_for_timeout(600)
+                st_m2 = get_state(page, "summary-sheet-dialog")
+                big_fit2 = st_m2.get("fitMin")
+                measured["min_resize"] = {
+                    "manual_320": manual_320, "big_fit": big_fit2,
+                    "scale_after_manual_widen": st_m2.get("scale")}
+                check(failures, "окно/ручной-после-увеличения-новый-min-выше",
+                      big_fit2 is not None and big_fit2 > manual_320 + 1e-4,
+                      "manual=%.8f big_fit=%.8f" % (manual_320, big_fit2 or 0))
+                assert_fit(failures, "окно/ручной-после-увеличения-показан-fit", st_m2)
+                page.set_viewport_size({"width": 320, "height": 852})
+                page.wait_for_timeout(550)
+                st_m3 = get_state(page, "summary-sheet-dialog")
+                assert_fit(failures, "окно/ручной-после-сужения-fit", st_m3)
+                click_action(page, "summary-sheet-dialog", "restore")
+                st_m4 = get_state(page, "summary-sheet-dialog")
+                assert_scale_exact(failures, "окно/ручной-после-сужения-возврат-сохранённого",
+                                   st_m4, manual_320)
+                # 12в. Наоборот: из ручного режима на широком окне сужаем до 320;
+                # ручной масштаб в допустимом диапазоне не сбрасывается, а «−»
+                # уменьшает до нового min, а не до старого широкого.
+                close_dialog(page, "summary-sheet-dialog")
+                page.set_viewport_size({"width": 1024, "height": 1600})
+                page.wait_for_timeout(350)
+                open_summary_viewer(page)
+                st_w0 = get_state(page, "summary-sheet-dialog")
+                assert_fit(failures, "окно/широкий-открытие", st_w0)
+                click_action(page, "summary-sheet-dialog", "in")
+                st_w1 = get_state(page, "summary-sheet-dialog")
+                manual_wide = st_w1["scale"]
+                wide_fit = st_w0["fitMin"]
+                page.set_viewport_size({"width": 320, "height": 852})
+                page.wait_for_timeout(600)
+                st_w2 = get_state(page, "summary-sheet-dialog")
+                narrow_fit = st_w2.get("fitMin")
+                measured["min_resize"].update({
+                    "manual_wide": manual_wide, "wide_fit": wide_fit,
+                    "narrow_fit": narrow_fit, "scale_after_manual_narrow": st_w2.get("scale")})
+                check(failures, "окно/сужение-ручной-не-сброшен",
+                      abs(st_w2["scale"] - manual_wide) <= 1e-6,
+                      "scale=%.8f ожидалось=%.8f" % (st_w2.get("scale", 0), manual_wide))
+                check(failures, "окно/сужение-новый-min-ниже-широкого",
+                      narrow_fit is not None and narrow_fit < wide_fit - 1e-4,
+                      "wide=%.8f narrow=%.8f" % (wide_fit or 0, narrow_fit or 0))
+                for _ in range(25):
+                    cur = get_state(page, "summary-sheet-dialog")
+                    if cur["scale"] <= narrow_fit + 1e-6:
+                        break
+                    click_action(page, "summary-sheet-dialog", "out")
+                st_w3 = get_state(page, "summary-sheet-dialog")
+                measured["min_resize"]["scale_after_out_to_min"] = st_w3.get("scale")
+                check(failures, "окно/сужение-уменьшение-до-нового-min-а-не-старого",
+                      abs(st_w3["scale"] - narrow_fit) <= 1e-4
+                      and st_w3["scale"] < wide_fit - 1e-4,
+                      "scale=%.8f narrow_fit=%.8f wide_fit=%.8f" % (
+                          st_w3.get("scale", 0), narrow_fit or 0, wide_fit or 0))
+                assert_position_limits(failures, "окно/сужение-min", st_w3)
+                close_dialog(page, "summary-sheet-dialog")
                 page.set_viewport_size({"width": 393, "height": 852})
                 page.wait_for_timeout(300)
+
+                # --- 12г. Настоящая поздняя загрузка местных шрифтов Caveat ---
+                # Новый контекст (свой кеш) с придержанными сервером
+                # working-test/vendor/caveat-0.ttf и caveat-1.ttf: шрифт реально
+                # загружается поздно, лист меняет размер, stage остаётся тем же.
+                def run_font_phase(phase):
+                    font_state["defer"] = True
+                    font_state["event"] = threading.Event()
+                    font_state["requests"].clear()
+                    fctx = browser.new_context(viewport={"width": 393, "height": 852},
+                                               device_scale_factor=1, is_mobile=True,
+                                               has_touch=True, service_workers="block",
+                                               accept_downloads=True)
+                    out = {}
+                    try:
+                        fctx.route("**/*", route_request)
+                        fpage = fctx.new_page()
+                        fpage.on("pageerror",
+                                 lambda e: page_errors.append("font/%s: %s" % (phase, e)))
+                        fpage.on("console",
+                                 lambda m: console_errors.append("font/%s: %s" % (phase, m.text))
+                                 if m.type == "error" else None)
+
+                        def f_failed(req):
+                            if not any(req.url == u for u in external_requests):
+                                failed_local.append("font/%s: %s" % (phase, req.url))
+
+                        def f_response(resp):
+                            if resp.status >= 400:
+                                parsed = urllib.parse.urlparse(resp.url)
+                                if (parsed.hostname == "127.0.0.1"
+                                        and parsed.port == server.server_port):
+                                    failed_local.append(
+                                        "font/%s: HTTP %d %s" % (phase, resp.status, resp.url))
+
+                        fpage.on("requestfailed", f_failed)
+                        fpage.on("response", f_response)
+                        fpage.goto(page_url, wait_until="domcontentloaded")
+                        fpage.wait_for_function(
+                            "() => typeof window.renderReport === 'function'"
+                            " && typeof window.openArchiveModal === 'function'"
+                            " && window.__paperSheetViewerInstalled === true", timeout=15000)
+                        fpage.wait_for_timeout(450)
+                        fpage.evaluate(FIXTURE)
+                        fpage.wait_for_timeout(250)
+                        deadline = time.time() + 20
+                        while (time.time() < deadline
+                               and not all(p in font_state["requests"] for p in FONT_PATHS)):
+                            time.sleep(0.05)
+                        out["requests"] = list(font_state["requests"])
+                        out["font_before"] = fpage.evaluate(FONT_INFO)
+                        fpage.locator("#paperReportWrapper .paper-scroll-wrapper").click(
+                            position={"x": 80, "y": 60})
+                        fpage.wait_for_function(
+                            "() => { const d = document.querySelector('#summary-sheet-dialog');"
+                            " return !!(d && d.open); }", timeout=5000)
+                        fpage.wait_for_timeout(280)
+                        out["open"] = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")
+                        assert_fit(failures, "шрифт-настоящий/%s/открытие-до-шрифта" % phase,
+                                   out["open"])
+                        out["stage_before"] = dict(out["open"]["stage"])
+                        out["page_before"] = {"w": out["open"]["pageW"],
+                                              "h": out["open"]["pageH"]}
+                        out["fit_before"] = out["open"]["fitMin"]
+                        # Высокий допустимый ручной масштаб: после загрузки шрифта
+                        # новый min не выше 1, поэтому ручной остаётся в диапазоне.
+                        for _ in range(7):
+                            click_action(fpage, "summary-sheet-dialog", "in")
+                        out["manual"] = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")["scale"]
+                        if phase == "fit":
+                            click_action(fpage, "summary-sheet-dialog", "fit")
+                        start_style_watch(fpage, "summary-sheet-dialog")
+                        font_state["event"].set()
+                        fpage.wait_for_function(
+                            "() => document.fonts.check('700 18px Caveat')"
+                            " && document.fonts.check('400 18px Caveat')", timeout=30000)
+                        fpage.wait_for_function(
+                            "(old) => { const d = document.querySelector('#summary-sheet-dialog');"
+                            " if (!d) return false; const p = d.querySelector('.sheet-page');"
+                            " return p.offsetWidth !== old.w || p.offsetHeight !== old.h; }",
+                            arg=out["page_before"], timeout=15000)
+                        fpage.wait_for_timeout(650)
+                        out["font_after"] = fpage.evaluate(FONT_INFO)
+                        out["after"] = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")
+                        out["style_mut"] = count_style_watch(fpage, reset=True)
+                        st = out["after"]
+                        font_ok = (
+                            out["font_before"].get("check700") is False
+                            and out["font_after"].get("check700") is True
+                            and out["font_after"].get("check400") is True
+                            and any(f.get("family", "").strip("'\"") == "Caveat"
+                                    and f.get("weight") == "700" and f.get("status") == "loaded"
+                                    for f in out["font_after"].get("faces", []))
+                            and any(f.get("family", "").strip("'\"") == "Caveat"
+                                    and f.get("weight") == "400" and f.get("status") == "loaded"
+                                    for f in out["font_after"].get("faces", []))
+                            and abs(out["font_after"].get("wCaveat", 0)
+                                    - out["font_before"].get("wCaveat", 0)) > 0.5)
+                        check(failures, "шрифт-настоящий/%s/шрифт-реально-загружен" % phase,
+                              font_ok,
+                              "до=%r после=%r" % (
+                                  {k: out["font_before"].get(k) for k in
+                                   ("check700", "check400", "status", "wCaveat", "wMono", "faces")},
+                                  {k: out["font_after"].get(k) for k in
+                                   ("check700", "check400", "status", "wCaveat", "wMono", "faces")}))
+                        check(failures, "шрифт-настоящий/%s/лист-изменился-stage-тот-же" % phase,
+                              (st["pageW"] != out["page_before"]["w"]
+                               or st["pageH"] != out["page_before"]["h"])
+                              and st["stage"]["w"] == out["stage_before"]["w"]
+                              and st["stage"]["h"] == out["stage_before"]["h"]
+                              and st["stage"]["t"] == out["stage_before"]["t"],
+                              "page %r→%r stage %r→%r" % (
+                                  out["page_before"], {"w": st["pageW"], "h": st["pageH"]},
+                                  out["stage_before"], st["stage"]))
+                        check(failures, "шрифт-настоящий/%s/без-зацикливания" % phase,
+                              out["style_mut"] <= 2, "изменений=%r" % out["style_mut"])
+                        if phase == "fit":
+                            assert_fit(failures, "шрифт-настоящий/fit/новый-fit", st)
+                            check(failures, "шрифт-настоящий/fit/fit-пересчитан-по-листу",
+                                  st["fitMin"] is not None
+                                  and abs(st["fitMin"] - out["fit_before"]) > 1e-4
+                                  and abs(st["scale"] - st["fitMin"]) <= 1e-4,
+                                  "было=%.8f стало=%.8f scale=%.8f" % (
+                                      out["fit_before"] or 0, st["fitMin"] or 0, st["scale"]))
+                            click_action(fpage, "summary-sheet-dialog", "restore")
+                            out["restored"] = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")
+                            assert_scale_exact(failures,
+                                               "шрифт-настоящий/fit/ручной-не-потерян",
+                                               out["restored"], out["manual"])
+                        else:
+                            check(failures,
+                                  "шрифт-настоящий/ручной/в-допустимом-диапазоне-не-сброшен",
+                                  abs(st["scale"] - out["manual"]) <= 1e-6,
+                                  "scale=%.8f ожидалось=%.8f" % (st.get("scale", 0),
+                                                                 out["manual"]))
+                            assert_position_limits(failures, "шрифт-настоящий/ручной", st)
+                            new_fit = st.get("fitMin")
+                            check(failures, "шрифт-настоящий/ручной/min-изменился-по-листу",
+                                  new_fit is not None
+                                  and abs(new_fit - out["fit_before"]) > 1e-4,
+                                  "было=%.8f стало=%.8f" % (
+                                      out["fit_before"] or 0, new_fit or 0))
+                            for _ in range(30):
+                                cur = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")
+                                if cur["scale"] <= new_fit + 1e-6:
+                                    break
+                                click_action(fpage, "summary-sheet-dialog", "out")
+                            out["at_min"] = fpage.evaluate(VIEWER_INFO, "summary-sheet-dialog")
+                            check(failures,
+                                  "шрифт-настоящий/ручной/уменьшение-до-нового-min",
+                                  abs(out["at_min"]["scale"] - new_fit) <= 1e-4,
+                                  "scale=%.8f new_fit=%.8f old_fit=%.8f" % (
+                                      out["at_min"].get("scale", 0), new_fit or 0,
+                                      out["fit_before"] or 0))
+                            assert_position_limits(failures,
+                                                   "шрифт-настоящий/ручной/min", out["at_min"])
+                    finally:
+                        font_state["event"].set()
+                        fctx.close()
+                    font_state["defer"] = False
+                    return out
+
+                fr_fit = run_font_phase("fit")
+                fr_man = run_font_phase("manual")
+
+                def fr_summary(o):
+                    after = o.get("after", {})
+                    fb = o.get("font_before") or {}
+                    fa = o.get("font_after") or {}
+                    return {
+                        "requests": o.get("requests"),
+                        "font_before": {k: fb.get(k) for k in
+                                        ("check700", "check400", "status", "wCaveat", "wMono")},
+                        "font_after": {k: fa.get(k) for k in
+                                       ("check700", "check400", "status", "wCaveat", "wMono")},
+                        "faces_after": [f for f in fa.get("faces", [])
+                                        if "Caveat" in f.get("family", "")],
+                        "stage_before": o.get("stage_before"),
+                        "stage_after": after.get("stage"),
+                        "page_before": o.get("page_before"),
+                        "page_after": {"w": after.get("pageW"), "h": after.get("pageH")},
+                        "fit_before": o.get("fit_before"), "fit_after": after.get("fitMin"),
+                        "scale_after": after.get("scale"), "manual": o.get("manual"),
+                        "restored": (o.get("restored") or {}).get("scale"),
+                        "at_min": (o.get("at_min") or {}).get("scale"),
+                        "style_mut": o.get("style_mut")}
+
+                measured["font_real"] = {"fit": fr_summary(fr_fit),
+                                         "manual": fr_summary(fr_man)}
 
                 # --- 13. Выгрузка PNG сводки ПОСЛЕ действий просмотрщика ---
                 exp_sum_after = export_summary("after-viewer")
@@ -1493,6 +1943,13 @@ def main():
                         "label_w_fit": label_fit, "manual": wm,
                         "restore_disabled": (wsr.get("restore") or {}).get("disabled"),
                         "label_probe": label_probe,
+                        "title": ws.get("title"),
+                        "buttons": {b["action"]: {
+                            "text": b.get("text"),
+                            "visible": bool((b.get("textVisible") or {}).get("noClip")
+                                            and (b.get("textVisible") or {}).get("textInside")
+                                            and (b.get("textVisible") or {}).get("textInView")),
+                            "rect": b.get("rect")} for b in ws.get("buttons") or []},
                         "stage": ws.get("stage")}
                     snap("width-%s.png" % tag)
                     # На 320 и 393: 100% и 400% — та же высота панели, без зацикливания.
