@@ -26,9 +26,58 @@ object BundlePlan {
     /** Признак собранного комплекта внутри его каталога. */
     fun markerName(build: String) = ".complete-$build"
 
+    /**
+     * Служебный индекс комплекта: `sha256<пробел>относительный путь` по строкам.
+     * Пишется из уже проверенного манифеста, поэтому не требует ни одного
+     * дополнительного чтения файлов. Это только подсказка: содержимое копии
+     * всё равно сверяется по SHA-256 перед тем, как попасть в комплект.
+     */
+    const val INDEX_NAME = "files.index"
+
     data class Asset(val path: String, val sha256: String)
 
-    data class Job(val path: String, val sha256: String, val localCopy: File?)
+    data class Job(
+        val path: String,
+        val sha256: String,
+        val localCopy: File?,
+        /** Комплект, из которого взята копия: его индекс сбрасывается при порче. */
+        val sourceRoot: File? = null
+    )
+
+    /**
+     * Раздельный счёт байтов обновления (пункт 20 плана).
+     *
+     * [downloadedBytes] — то, что реально пришло по сети: при сжатии это
+     * сжатые байты (их и платит владелец). Транспорт сообщает их сам; если
+     * сжатия не было, сеть равна разжатым байтам.
+     * [reusedBytes] — проверенные разжатые байты, скопированные с телефона.
+     * Служебный `version.json` дописывается после и в счёт не входит.
+     */
+    class ByteCounter {
+        private val network = java.util.concurrent.atomic.AtomicLong(0)
+        private val received = java.util.concurrent.atomic.AtomicLong(0)
+        private val reused = java.util.concurrent.atomic.AtomicLong(0)
+
+        fun addNetwork(bytes: Long) {
+            if (bytes > 0) network.addAndGet(bytes)
+        }
+
+        fun addReceived(bytes: Long) {
+            if (bytes > 0) received.addAndGet(bytes)
+        }
+
+        fun addReused(bytes: Long) {
+            if (bytes > 0) reused.addAndGet(bytes)
+        }
+
+        /** Байты сети; если транспорт не сообщил сжатие — разжатые принятые. */
+        val downloadedBytes: Long get() = if (network.get() > 0) network.get() else received.get()
+
+        val reusedBytes: Long get() = reused.get()
+
+        /** Разжатые байты, записанные из сети (для отладочного лога). */
+        val receivedBytes: Long get() = received.get()
+    }
 
     sealed class Plan {
         data class Ready(val jobs: List<Job>) : Plan()
@@ -174,31 +223,135 @@ object BundlePlan {
         rel.startsWith("/") || rel.split('/').any { it == ".." }
 
     /**
+     * Записать служебный индекс комплекта из уже проверенного манифеста.
+     * Суммы известны из манифеста, поэтому ни один файл не перечитывается.
+     */
+    fun writeIndex(dir: File, assets: List<Asset>): Boolean {
+        val lines = assets.mapNotNull { asset ->
+            val rel = asset.path.removePrefix("./")
+            if (rel.isBlank() || asset.sha256.isBlank() || unsafePath(rel)) return@mapNotNull null
+            "${asset.sha256.lowercase()} $rel"
+        }
+        if (lines.isEmpty()) return false
+        val target = File(dir, INDEX_NAME)
+        val tmp = File(dir, "$INDEX_NAME.tmp")
+        return runCatching {
+            tmp.writeText(lines.joinToString("\n", postfix = "\n"))
+            tmp.renameTo(target)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Прочитать индекс комплекта: `sha256 → файл`. null — индекса нет или он
+     * битый; это не ошибка, а повод искать кандидатов проходом по каталогу.
+     */
+    fun readIndex(dir: File): Map<String, File>? {
+        val file = File(dir, INDEX_NAME)
+        if (!file.isFile) return null
+        val lines = runCatching { file.readLines() }.getOrNull() ?: return null
+        val found = HashMap<String, File>()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val space = line.indexOf(' ')
+            if (space <= 0) return null
+            val sum = line.substring(0, space)
+            val rel = line.substring(space + 1).trim()
+            if (sum.length != 64 || sum.any { it !in "0123456789abcdefABCDEF" }) return null
+            if (rel.isEmpty() || unsafePath(rel)) return null
+            val candidate = File(dir, rel)
+            if (!candidate.isFile) continue
+            val key = sum.lowercase()
+            val known = found[key]
+            if (known == null || candidate.path < known.path) found[key] = candidate
+        }
+        return found
+    }
+
+    /** Индекс соврал (файл испорчен): больше не подсказываем им этот каталог. */
+    fun invalidateIndex(dir: File) {
+        runCatching { File(dir, INDEX_NAME).delete() }
+    }
+
+    /**
      * Список задач по манифесту. Запись без адреса или без SHA-256 — отказ:
      * пропущенный файл означал бы «комплект собран», хотя файла нет.
      *
-     * Файл, который уже есть в прошлом комплекте с тем же SHA-256, берётся с
-     * телефона. Это единственное место с решением о повторном использовании:
-     * пункт 20 плана меняет только этот предикат.
+     * Файл, который уже есть в любом сохранённом комплекте с тем же SHA-256,
+     * берётся с телефона — независимо от относительного пути: адреса сборки
+     * (`build/<build_id>/…`) меняются при каждой сборке, а содержимое нет.
      */
-    fun plan(assets: List<Asset>, previous: File?, sha: (File) -> String = ::sha256): Plan {
+    fun plan(assets: List<Asset>, reuseRoots: List<File>, sha: (File) -> String = ::sha256): Plan {
         if (assets.isEmpty()) return Plan.Rejected("манифест без файлов")
-        val jobs = ArrayList<Job>(assets.size)
         for (asset in assets) {
             val rel = asset.path.removePrefix("./")
             if (rel.isBlank()) return Plan.Rejected("манифест: запись без адреса файла")
             if (asset.sha256.isBlank()) return Plan.Rejected("манифест: файл $rel без SHA-256")
             if (unsafePath(rel)) return Plan.Rejected("манифест: недопустимый путь $rel")
-            val existing = previous?.let { File(it, rel) }
-            val reusable = if (existing != null && existing.isFile && sha(existing).equals(asset.sha256, true)) {
-                existing
-            } else {
-                null
-            }
-            jobs.add(Job(rel, asset.sha256, reusable))
+        }
+        val roots = reuseRoots.filter { it.isDirectory }
+        // Индекс читается один раз на каталог. null — индекса нет или он битый:
+        // тогда кандидатов ищем проходом с честным SHA (редкий legacy-случай).
+        val indexes = HashMap<File, Map<String, File>?>()
+        for (root in roots) indexes[root] = readIndex(root)
+        val scans = HashMap<File, Map<String, File>>()
+        val jobs = ArrayList<Job>(assets.size)
+        for (asset in assets) {
+            val rel = asset.path.removePrefix("./")
+            val found = findReusable(asset.sha256.lowercase(), roots, indexes, scans, sha)
+            jobs.add(Job(rel, asset.sha256, found?.first, found?.second))
         }
         return Plan.Ready(jobs)
     }
+
+    /**
+     * Кандидат для суммы: активный комплект первым, дальше сохранённые. Индекс
+     * ускоряет поиск, но не считается доказательством — содержимое копии всё
+     * равно сверяется по SHA. Если индекс соврал, он сбрасывается, а каталог
+     * просматривается честным хешированием: испорченный файл не должен
+     * выбираться повторно.
+     */
+    private fun findReusable(
+        want: String,
+        roots: List<File>,
+        indexes: MutableMap<File, Map<String, File>?>,
+        scans: MutableMap<File, Map<String, File>>,
+        sha: (File) -> String
+    ): Pair<File, File>? {
+        for (root in roots) {
+            val index = indexes[root]
+            if (index != null) {
+                val hint = index[want]
+                if (hint == null) continue
+                if (sha(hint).equals(want, ignoreCase = true)) return hint to root
+                invalidateIndex(root)
+                indexes[root] = null
+            }
+            val scanned = scans.getOrPut(root) { scanForSha(root, sha) }
+            scanned[want]?.let { return it to root }
+        }
+        return null
+    }
+
+    /** Один проход по каталогу с честным SHA: только для комплектов без индекса. */
+    private fun scanForSha(root: File, sha: (File) -> String): Map<String, File> {
+        val found = HashMap<String, File>()
+        val files = runCatching { root.walkTopDown().filter { it.isFile }.sortedBy { it.path }.toList() }
+            .getOrDefault(emptyList())
+        for (file in files) {
+            val sum = runCatching { sha(file) }.getOrNull()?.lowercase() ?: continue
+            val known = found[sum]
+            if (known == null || file.path < known.path) found[sum] = file
+        }
+        return found
+    }
+
+    /**
+     * Прежняя форма: единственный кандидат — прошлый комплект. Поиск всё равно
+     * идёт по SHA, а не по совпадению пути: адрес сборки меняется каждый раз.
+     */
+    fun plan(assets: List<Asset>, previous: File?, sha: (File) -> String = ::sha256): Plan =
+        plan(assets, listOfNotNull(previous), sha)
 
     /**
      * Проблемы полноты комплекта: отсутствующие файлы, несовпавшие SHA-256 и
@@ -340,32 +493,54 @@ object BundlePlan {
         assets: List<Asset>,
         tmp: File,
         previous: File?,
+        reuseRoots: List<File>? = null,
+        bytes: ByteCounter = ByteCounter(),
         target: File,
         pointer: File,
         required: List<String> = listOf(REQUIRED_ENTRY),
         parallel: Int = 4,
         sha: (File) -> String = ::sha256,
         postWrite: (File) -> Unit = {},
-        onReuse: (Job) -> Unit = {},
         cache: ActiveCache? = null,
         fetch: (Job, File) -> Unit
     ): String? {
         buildMismatch(remoteBuild, manifestBuild)?.let { return it }
-        val planned = plan(assets, previous, sha)
+        val roots = reuseRoots?.takeIf { it.isNotEmpty() } ?: listOfNotNull(previous)
+        val planned = plan(assets, roots, sha)
         if (planned is Plan.Rejected) return planned.reason
         val jobs = (planned as Plan.Ready).jobs
 
+        // Каталог, из которого копия уже не сошлась по SHA: дальше из него не
+        // берём ничего. Иначе испорченный комплект заставлял бы копировать и
+        // проверять один и тот же битый файл десятки раз.
+        val badRoots = Collections.synchronizedSet(HashSet<File>())
         val failures = Collections.synchronizedList(ArrayList<String>())
         failures.addAll(
             runParallel(jobs.size, parallel) { i ->
                 val job = jobs[i]
                 val out = File(tmp, job.path)
                 out.parentFile?.mkdirs()
-                if (job.localCopy != null) {
+                var copied = false
+                val root = job.sourceRoot
+                if (job.localCopy != null && (root == null || !badRoots.contains(root))) {
                     job.localCopy.copyTo(out, overwrite = true)
-                    onReuse(job)
-                } else {
+                    if (sha(out).equals(job.sha256, ignoreCase = true)) {
+                        copied = true
+                        bytes.addReused(out.length())
+                    } else {
+                        // Копия испорчена (источник недописан, обрезан после сбоя
+                        // питания, почищен чистильщиком). Индекс этого каталога
+                        // больше не подсказка: файл качаем заново.
+                        job.sourceRoot?.let {
+                            badRoots.add(it)
+                            invalidateIndex(it)
+                        }
+                        out.delete()
+                    }
+                }
+                if (!copied) {
                     fetch(job, out)
+                    bytes.addReceived(out.length())
                 }
                 if (!sha(out).equals(job.sha256, ignoreCase = true)) {
                     failures.add("файл ${job.path} не совпал по SHA-256")

@@ -56,6 +56,8 @@ class BundlePlanTest {
         manifestBuild: String = "new",
         assets: List<BundlePlan.Asset>,
         previous: File? = null,
+        reuseRoots: List<File> = emptyList(),
+        bytes: BundlePlan.ByteCounter = BundlePlan.ByteCounter(),
         pointer: File = pointer(),
         target: File = target(),
         required: List<String> = listOf(BundlePlan.REQUIRED_ENTRY),
@@ -68,6 +70,8 @@ class BundlePlanTest {
         assets = assets,
         tmp = tmp(),
         previous = previous,
+        reuseRoots = reuseRoots,
+        bytes = bytes,
         target = target,
         pointer = pointer,
         required = required,
@@ -76,6 +80,17 @@ class BundlePlanTest {
         cache = cache,
         fetch = fetch
     )
+
+    /** Каталог сохранённого комплекта (как `filesDir/www/b/<build>`). */
+    private fun bundleDir(name: String): File = File(File(www, "b"), name).apply { mkdirs() }
+
+    /** Служебный индекс комплекта: SHA-256 и относительный путь, как пишет postWrite. */
+    private fun writeIndex(dir: File, files: Map<String, String>) {
+        assertTrue(
+            "не удалось записать индекс комплекта ${dir.name}",
+            BundlePlan.writeIndex(dir, files.map { (path, content) -> asset(path, content) })
+        )
+    }
 
     // --- отказ загрузки ----------------------------------------------------
 
@@ -188,7 +203,7 @@ class BundlePlanTest {
         assertEquals("old", pointer.readText())
     }
 
-    // --- повторное использование файлов (пункт 20 не реализуется) ----------
+    // --- повторное использование файлов ------------------------------------
 
     @Test
     fun `файл из прошлого комплекта с тем же SHA не скачивается`() {
@@ -207,6 +222,185 @@ class BundlePlanTest {
         val plan = BundlePlan.plan(listOf(asset("app.js", "code")), previous)
         val job = (plan as BundlePlan.Plan.Ready).jobs.single()
         assertNull("повреждённая копия использована повторно", job.localCopy)
+    }
+
+    // --- пункт 20: повторное использование независимо от пути --------------
+
+    @Test
+    fun `файл с тем же SHA по другому пути берётся с телефона`() {
+        // Прошлая сборка положила тот же модуль по другому адресу: build id
+        // меняется при каждой сборке, а содержимое модуля — нет.
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        File(active, "build/1/app.js").writeText("code")
+        writeIndex(active, mapOf("build/1/app.js" to "code"))
+
+        var fetched = 0
+        val error = runBundle(
+            assets = listOf(
+                asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"),
+                asset("build/9/app.js", "code")
+            ),
+            reuseRoots = listOf(active)
+        ) { job, out ->
+            fetched += 1
+            out.writeText(if (job.path.endsWith("app.js")) "code" else "<html>new</html>")
+        }
+        assertNull("полный комплект отклонён: $error", error)
+        assertEquals("файл с тем же SHA по другому пути скачан заново", 1, fetched)
+        assertEquals("code", File(target(), "build/9/app.js").readText())
+    }
+
+    @Test
+    fun `файл из второго сохранённого комплекта используется`() {
+        val active = bundleDir("old")
+        File(active, BundlePlan.REQUIRED_ENTRY).writeText("<html>old</html>")
+        writeIndex(active, mapOf(BundlePlan.REQUIRED_ENTRY to "<html>old</html>"))
+        val older = bundleDir("older")
+        File(older, "build/7").mkdirs()
+        File(older, "build/7/app.js").writeText("code")
+        writeIndex(older, mapOf("build/7/app.js" to "code"))
+
+        var fetched = 0
+        val error = runBundle(
+            assets = listOf(
+                asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"),
+                asset("build/9/app.js", "code")
+            ),
+            reuseRoots = listOf(active, older)
+        ) { _, out ->
+            fetched += 1
+            out.writeText("<html>new</html>")
+        }
+        assertNull("комплект с кандидатом во втором каталоге отклонён: $error", error)
+        assertEquals("файл из второго комплекта не взят с телефона", 1, fetched)
+        assertEquals("code", File(target(), "build/9/app.js").readText())
+    }
+
+    @Test
+    fun `повреждённая копия заменяется скачиванием`() {
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        val source = File(active, "build/1/app.js").apply { writeText("code") }
+        writeIndex(active, mapOf("build/1/app.js" to "code"))
+        // Источник испорчен после того, как индекс был записан (недописанный
+        // файл, обрезанный после сбоя питания, «оптимизация» чистильщиком).
+        source.writeText("испорчено")
+
+        val pointer = pointer()
+        var fetchedApp = 0
+        val error = runBundle(
+            assets = listOf(
+                asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"),
+                asset("build/9/app.js", "code")
+            ),
+            reuseRoots = listOf(active),
+            pointer = pointer
+        ) { job, out ->
+            if (job.path.endsWith("app.js")) fetchedApp += 1
+            out.writeText(if (job.path.endsWith("app.js")) "code" else "<html>new</html>")
+        }
+        assertNull("испорченная копия сорвала обновление: $error", error)
+        assertEquals("испорченная копия не заменена скачиванием", 1, fetchedApp)
+        assertEquals("в комплект попал испорченный файл", "code", File(target(), "build/9/app.js").readText())
+        assertEquals("указатель не переключён на проверенный комплект", "new", pointer.readText())
+    }
+
+    @Test
+    fun `повреждённый источник не выбирается повторно`() {
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        val source = File(active, "build/1/app.js").apply { writeText("code") }
+        writeIndex(active, mapOf("build/1/app.js" to "code"))
+        source.writeText("испорчено")
+
+        val assets = listOf(
+            asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"),
+            asset("build/9/app.js", "code")
+        )
+        val fetch = { job: BundlePlan.Job, out: File ->
+            out.writeText(if (job.path.endsWith("app.js")) "code" else "<html>new</html>")
+        }
+        assertNull("первое обновление отклонено", runBundle(assets = assets, reuseRoots = listOf(active), fetch = fetch))
+
+        val second = BundlePlan.plan(assets, listOf(active))
+        val job = (second as BundlePlan.Plan.Ready).jobs.first { it.path == "build/9/app.js" }
+        assertNull("испорченный источник выбран повторно", job.localCopy)
+    }
+
+    @Test
+    fun `скачанные и взятые байты считаются отдельно`() {
+        val code = "code"
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        File(active, "build/1/app.js").writeText(code)
+        writeIndex(active, mapOf("build/1/app.js" to code))
+
+        val html = "<html>new</html>"
+        val bytes = BundlePlan.ByteCounter()
+        val error = runBundle(
+            assets = listOf(asset(BundlePlan.REQUIRED_ENTRY, html), asset("build/9/app.js", code)),
+            reuseRoots = listOf(active),
+            bytes = bytes,
+            postWrite = { dir -> File(dir, "version.json").writeText("{}") }
+        ) { job, out ->
+            out.writeText(if (job.path.endsWith("app.js")) code else html)
+        }
+        assertNull("полный комплект отклонён: $error", error)
+        assertEquals("скачанные байты посчитаны неверно", html.toByteArray().size.toLong(), bytes.downloadedBytes)
+        assertEquals("взятые с телефона байты посчитаны неверно", code.toByteArray().size.toLong(), bytes.reusedBytes)
+        assertEquals(
+            "сумма байтов не равна файлам манифеста (version.json не входит)",
+            (html.length + code.length).toLong(),
+            bytes.downloadedBytes + bytes.reusedBytes
+        )
+    }
+
+    @Test
+    fun `пустой или битый индекс не ломает обновление`() {
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        File(active, "build/1/app.js").writeText("code")
+        // Индекса нет вовсе.
+        assertNull(
+            "комплект без индекса отклонён",
+            runBundle(
+                assets = listOf(asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"), asset("build/9/app.js", "code")),
+                reuseRoots = listOf(active)
+            ) { job, out -> out.writeText(if (job.path.endsWith("app.js")) "code" else "<html>new</html>") }
+        )
+
+        val broken = bundleDir("broken")
+        File(broken, "build/1").mkdirs()
+        File(broken, "build/1/app.js").writeText("code")
+        File(broken, BundlePlan.INDEX_NAME).writeText("мусор без суммы\n\n../../evil.js x\n")
+        assertNull(
+            "битый индекс отклонён",
+            runBundle(
+                assets = listOf(asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"), asset("build/9/app.js", "code")),
+                reuseRoots = listOf(broken),
+                target = target("new2"),
+                pointer = pointer()
+            ) { job, out -> out.writeText(if (job.path.endsWith("app.js")) "code" else "<html>new</html>") }
+        )
+    }
+
+    @Test
+    fun `несколько кандидатов с одним SHA — активный первым и выбор постоянен`() {
+        val active = bundleDir("old")
+        File(active, "a").mkdirs()
+        File(active, "a/app.js").writeText("code")
+        writeIndex(active, mapOf("a/app.js" to "code"))
+        val older = bundleDir("older")
+        File(older, "b").mkdirs()
+        File(older, "b/app.js").writeText("code")
+        writeIndex(older, mapOf("b/app.js" to "code"))
+
+        val assets = listOf(asset("build/9/app.js", "code"))
+        val first = (BundlePlan.plan(assets, listOf(active, older)) as BundlePlan.Plan.Ready).jobs.single()
+        val second = (BundlePlan.plan(assets, listOf(active, older)) as BundlePlan.Plan.Ready).jobs.single()
+        assertEquals("выбран не активный комплект", File(active, "a/app.js"), first.localCopy)
+        assertEquals("повторный выбор дал другой файл", first.localCopy, second.localCopy)
     }
 
     // --- указатель и переключение -----------------------------------------

@@ -127,9 +127,34 @@ object BundleManager {
     }
 
     sealed class Result {
-        data class Updated(val build: String, val version: String, val downloaded: Int, val reused: Int) : Result()
+        data class Updated(
+            val build: String,
+            val version: String,
+            /** Фактические байты сети (при сжатии — сжатые): их платит владелец. */
+            val downloadedBytes: Long,
+            /** Проверенные разжатые байты, взятые с телефона. */
+            val reusedBytes: Long
+        ) : Result()
+
         data class UpToDate(val build: String) : Result()
         data class Failed(val reason: String) : Result()
+    }
+
+    /**
+     * Каталоги-кандидаты для повторного использования файлов по SHA-256:
+     * активный комплект первым, дальше сохранённые доверенные. Порядок
+     * постоянный (по имени), поэтому выбор кандидата детерминирован.
+     */
+    private fun reuseRoots(ctx: Context, active: String): List<File> {
+        val dirs = bundlesDir(ctx).listFiles()
+            ?.filter { it.isDirectory }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        val activeDir = dirs.firstOrNull { it.name == active }
+        val others = dirs.filter {
+            it.name != active && BundlePlan.trust(it, it.name, listOf(Config.START_PATH)) is BundlePlan.Trust.Trusted
+        }
+        return listOfNotNull(activeDir) + others
     }
 
     /**
@@ -200,14 +225,15 @@ object BundleManager {
             tmp.mkdirs()
             val previous = currentDir(ctx)
 
-            val reused = java.util.concurrent.atomic.AtomicInteger(0)
-            val downloaded = java.util.concurrent.atomic.AtomicInteger(0)
+            val bytes = BundlePlan.ByteCounter()
             val error = BundlePlan.apply(
                 remoteBuild = remote,
                 manifestBuild = manifestBuild,
                 assets = assets,
                 tmp = tmp,
                 previous = previous,
+                reuseRoots = reuseRoots(ctx, current),
+                bytes = bytes,
                 target = File(bundlesDir(ctx), remote),
                 pointer = pointerFile(ctx),
                 required = listOf(Config.START_PATH),
@@ -217,22 +243,36 @@ object BundleManager {
                     // при каждой публикации APK), поэтому кладём его сами — из
                     // того же ответа, по которому узнали номер сборки.
                     File(dir, "version.json").writeText(remoteJson.toString())
+                    // Индекс строится из уже проверенного манифеста: ни один
+                    // файл не перечитывается. Он только подсказка для поиска
+                    // кандидатов — содержимое копии всё равно сверяется по SHA.
+                    if (!BundlePlan.writeIndex(dir, assets)) {
+                        Log.w(TAG, "bundle index not written: $remote")
+                    }
                 },
-                onReuse = { reused.incrementAndGet() },
                 cache = activeCache,
                 fetch = { job, out ->
                     val got = httpDownloadTo(Config.BASE + job.path, out)
-                    if (!got.equals(job.sha256, ignoreCase = true)) {
+                    bytes.addNetwork(got.networkBytes)
+                    if (!got.sha256.equals(job.sha256, ignoreCase = true)) {
                         error("файл ${job.path} не совпал по SHA-256")
                     }
-                    downloaded.incrementAndGet()
                 }
             )
             if (error != null) return Result.Failed(error)
 
             prune(ctx, keep = remote)
-            Log.i(TAG, "bundle updated: $remote (скачано ${downloaded.get()}, взято с телефона ${reused.get()})")
-            Result.Updated(remote, version, downloaded.get(), reused.get())
+            Log.i(
+                TAG,
+                "bundle updated: $remote (скачано по сети ${bytes.downloadedBytes} Б, " +
+                    "взято с телефона ${bytes.reusedBytes} Б)"
+            )
+            Log.d(
+                TAG,
+                "bundle bytes: сеть ${bytes.downloadedBytes} Б, разжато из сети " +
+                    "${bytes.receivedBytes} Б, с телефона ${bytes.reusedBytes} Б"
+            )
+            Result.Updated(remote, version, bytes.downloadedBytes, bytes.reusedBytes)
         } catch (e: Exception) {
             Log.w(TAG, "update failed", e)
             Result.Failed(e.message ?: e.javaClass.simpleName)
@@ -268,12 +308,18 @@ object BundleManager {
         }
     }
 
+    /** Что дала загрузка: SHA-256 разжатого содержимого и фактические байты сети. */
+    private data class Download(val sha256: String, val networkBytes: Long)
+
     /**
      * Скачать файл и посчитать SHA-256 РАЗЖАТЫХ байтов (манифест считает
      * SHA исходного файла). Просим gzip: текстовые файлы в 3-4 раза меньше,
      * на мобильной сети это заметно. Если сервер отдал без сжатия — читаем как есть.
+     *
+     * Байты сети считаются по тому, что реально прочитано из сокета: при gzip
+     * это сжатые байты, то есть ровно то, что оплачивает владелец.
      */
-    private fun httpDownloadTo(url: String, out: File): String {
+    private fun httpDownloadTo(url: String, out: File): Download {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 60_000
@@ -289,7 +335,7 @@ object BundleManager {
             if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode} для $url")
             val gzipped = conn.contentEncoding?.contains("gzip", ignoreCase = true) == true
             val digest = MessageDigest.getInstance("SHA-256")
-            val raw = conn.inputStream
+            val raw = CountingStream(conn.inputStream)
             val input = if (gzipped) java.util.zip.GZIPInputStream(raw) else raw
             input.use { stream ->
                 FileOutputStream(out).use { output ->
@@ -302,9 +348,33 @@ object BundleManager {
                     }
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            return Download(
+                sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+                networkBytes = raw.count
+            )
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * Поток с подсчётом прочитанных из сокета байтов. Для gzip считается
+     * сжатый размер, для несжатого ответа — размер файла.
+     */
+    private class CountingStream(input: java.io.InputStream) : java.io.FilterInputStream(input) {
+        var count: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b >= 0) count += 1
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) count += n
+            return n
         }
     }
 }

@@ -557,6 +557,44 @@ check('комплект: неудачная пересборка возвращ�
     'каталог удаляется до переименования нового комплекта');
 });
 
+// Пункт 20 плана (аудит 106): файлы переиспользуются по SHA-256 независимо от
+// относительного пути (адрес сборки меняется каждый раз), скачанные байты
+// считаются отдельно от взятых с телефона, а испорченная копия заменяется
+// скачиванием, а не роняет всё обновление. Gradle в CI не запускается, поэтому
+// правила закреплены здесь статически; поведение проверяют JVM-тесты.
+check('комплект: повторное использование по SHA и байты сети', () => {
+  const manager = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundleManager.kt');
+  const plan = read('android/app/src/main/java/pro/iluxa/samosvaltest/BundlePlan.kt');
+  assert.ok(/const val INDEX_NAME = "files\.index"/.test(plan),
+    'нет служебного индекса files.index для поиска кандидатов по SHA');
+  assert.ok(/fun plan\(\s*assets: List<Asset>,\s*reuseRoots: List<File>/.test(plan),
+    'план не принимает список комплектов-кандидатов');
+  assert.ok(!/File\((previous|it), rel\)/.test(plan),
+    'кандидат по-прежнему ищется только по тому же относительному пути');
+  assert.ok(/fun writeIndex\(/.test(plan) && /BundlePlan\.writeIndex\(dir, assets\)/.test(manager),
+    'индекс комплекта не пишется из уже проверенного манифеста в postWrite');
+  assert.ok(/fun readIndex\(/.test(plan) && /readIndex\(root\)/.test(plan),
+    'индекс не читается при поиске кандидатов');
+  assert.ok(/fun invalidateIndex\(/.test(plan),
+    'нет сброса индекса/кандидата, который соврал по SHA');
+  const applyAt = plan.indexOf('fun apply(');
+  const applyBody = plan.slice(applyAt);
+  assert.ok(
+    /copyTo\(out[\s\S]{0,900}?invalidateIndex\([\s\S]{0,600}?fetch\(job, out\)/.test(applyBody),
+    'копия с неверной суммой не заменяется скачиванием этого файла');
+  assert.ok(/class ByteCounter/.test(plan) && /val downloadedBytes: Long/.test(plan) && /val reusedBytes: Long/.test(plan),
+    'скачанные и взятые с телефона байты считаются одной кучей или не считаются');
+  assert.ok(/class Updated\([\s\S]{0,300}?downloadedBytes: Long[\s\S]{0,200}?reusedBytes: Long/.test(manager),
+    'Result.Updated не несёт байты сети и байты с телефона');
+  assert.ok(/скачано по сети \$\{bytes\.downloadedBytes\} Б/.test(manager) &&
+    /взято с телефона \$\{bytes\.reusedBytes\} Б/.test(manager),
+    'лог обновления не называет байты сети и телефона явно');
+  assert.ok(/CountingStream\(conn\.inputStream\)/.test(manager) && /networkBytes = raw\.count/.test(manager),
+    'байты сети не считаются по фактически прочитанному из сокета');
+  assert.ok(/reuseRoots\(ctx, current\)/.test(manager),
+    'менеджер не передаёт список сохранённых комплектов для повторного использования');
+});
+
 // Пункт 8: номер оболочки APK отделён от отката веб-содержимого.
 // Раньше единственным носителем «одобренного APK» был current/version.json,
 // поэтому откат содержимого на прошлый выпуск откатывал и оболочку (номер, URL,
