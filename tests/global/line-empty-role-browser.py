@@ -10,36 +10,66 @@
 живут только в настоящем DOM. Юнит-проверка матрицы прав — отдельный файл
 working-test/source/core/line-empty-role.test.mjs.
 
+Проверяется связь с настоящими обработчиками, а не только вид разметки:
+  * тест НЕ вызывает проверяемый помощник syncLineEmptyState и НЕ вызывает
+    renderLine напрямую. Роль меняется штатными applyRoleUI/updateNavUI и
+    renderAll; renderAll сам планирует renderLine через scheduleRenderLine
+    (core/04), тот сам решает вид экрана без смены;
+  * переход «активная смена → пустая» и отзыв вкладки «Линия» идут через те же
+    штатные обработчики, без сброса состояния из теста;
+  * данные табеля подменены только на уровне источника (mock host/remote):
+    openTabelV2, entry.mjs, workspace, store и проверка прав настоящие. Вид
+    (view) берётся из permissionsLoaded && hasTabAccess('timesheet'), как в
+    core/21-nas-runtime.js:1181, а не задаётся руками;
+  * шаг «отказ без доступа к основному листу» идёт в ОТДЕЛЬНОМ браузерном
+    контексте (чистое хранилище) и первым: рабочее открытие успевает записать
+    конфиг объекта в IndexedDB, и на той же странице отказа уже не будет.
+    Удалять базы из живого приложения бесполезно — оно тут же создаёт их снова
+    (проверено: deleteDatabase возвращает успех, а база остаётся).
+
 Что доказывается:
   S1  шесть штатных ролей (пять записей DEFAULT_PERMISSIONS + админ) без смены:
       видимый блок, подсказка, кнопки старта/табеля/заявки ровно по правам;
-      нигде нет «Нажмите кнопку ниже» без кнопки старта;
+      нигде нет «Нажмите кнопку ниже» без кнопки старта. Видимость кнопок
+      нижней панели сверяется по фактическому ALL_TABS из 00-config-state.js:
+      для каждой вкладки с кнопкой видимость = hasTabAccess (admin — canAdmin);
+      у «Чата» кнопки в панели нет по проекту (chat-layout.test.mjs:112) —
+      это отмечается отдельно, отсутствующая кнопка не требуется;
   S2  роль без права старта, но с табелем (настройка вкладок роли): старта нет,
-      «Открыть табель» есть и табель реально открывается; «Создать заявку»
-      открытием табеля не считается. На снимке проверяется ВИДИМЫЙ текст
-      объяснения и обеих кнопок, их размеры и то, что они целиком в экране,
-      а не только вычисленный display;
+      «Открыть табель» есть. С выданным штатно sheetAccess открывается РАБОЧИЙ
+      основной лист (вид «Смена», а не отказ workspace.mjs:238); без sheetAccess
+      виден понятный отказ, а не пустой экран. «Создать заявку» открытием
+      табеля не считается. На снимке проверяется видимый текст объяснения и
+      обеих кнопок, их размеры и то, что они целиком в экране;
   S3  роль без старта и без табеля: ни одной кнопки, объяснение «прораб или
       мастер», ничего не обещано;
   S4  право старта работает как прежде: кнопка видна, окно старта открывается;
-  S5  смена роли без renderAll (путь профиля из кеша, core/04:455): подсказка и
-      действия обновляются сразу, устаревшей кнопки не остаётся;
+  S5  смена роли без renderAll (путь профиля из кеша, core/04): applyRoleUI
+      сам обновляет подсказку, текст и обе кнопки табеля — устаревших нет;
   S6  права ещё не загружены (permissionsLoaded=false): нейтральное «Проверяю
       права доступа…», без кнопок и без ложного «нет доступа»;
   S7  активная смена: блок скрыт, карточки на месте, баннер «Режим просмотра»
       не показывается одновременно с блоком;
   S8  вкладка «Линия» недоступна роли: блок не показывается, навигация без неё;
-  S9  отказ табеля читаемый: при view=false показывается «Нет доступа к табелю»
-      (штатный отказ entry.mjs:20, логика не менялась);
+  S9  отказ без права табеля (entry.mjs:20): видимый отказ «Нет доступа к
+      табелю», табель не открыт, форма заявки его не подменяет; в этом шаге
+      ровно одна ожидаемая ошибка консоли, в остальных шагах — ноль;
   S10 возврат из табеля: нижняя панель возвращает «Линию» и блок снова на месте;
   S11 ширины 393×852 и 320: нет горизонтальной прокрутки, подсказка на месте;
-  S12 ноль pageerror, ноль ошибок консоли, ноль внешних запросов; предел
-      30 машин × 20 рейсов не превышен (фикстура 2 машины × 1 рейс).
+  S12 ноль pageerror, ноль ошибок консоли (кроме ожидаемой в S9), ноль внешних
+      запросов; предел 30 машин × 20 рейсов не превышен (фикстура 2 × 1);
+  S13 цепочка renderAll → scheduleRenderLine → renderLine без прямого рендера:
+      активная смена → пустая, и смена роли, применённая без applyRoleUI, но с
+      renderAll: экран без смены перерисовывает именно renderLine;
+  S14 лобби штатным путём (show/browseAway, не ручной hidden): пока лобби
+      открыто, второй блок скрыт; нажатие «Линии» уводит из лобби и показывает
+      блок; отзыв вкладки «Линия» через applyRoleUI скрывает блок и вкладку,
+      состояние смены не сбрасывается.
 
 Данные вымышленные. Сеть: только локальный http-стенд, всё остальное
-обрывается маршрутом. Источник данных табеля подменён локально (mock host) —
-это единственная подмена: сам openTabelV2, entry.mjs и монтирование табеля
-настоящие.
+обрывается маршрутом. Источник данных табеля подменён локально (mock host с
+mock remote) — это единственная подмена: сам openTabelV2, entry.mjs, workspace,
+store, sheet-access и проверка прав настоящие. Права не подменяются.
 
 Режимы:
   * --source (по умолчанию) — модуль core собран из актуальных исходников,
@@ -47,7 +77,11 @@ working-test/source/core/line-empty-role.test.mjs.
     working-test/source/shell.html; файлы не пишутся, подмена живёт в памяти
     http-ответа;
   * --built — собранная страница как есть (на коммите пункта ожидаемо красный:
-    в сборке ещё старая разметка и старое условие).
+    в сборке ещё старая разметка и старое условие);
+  * --negative-control=no-apply-sync — только для доказательства RED: в
+    памяти ответа из core убирается вызов syncLineEmptyState из applyRoleUI.
+    Приложение и файлы не меняются; стенд обязан упасть на S5/S6, иначе тест
+    не проверяет интеграцию.
 
 Снимки. Каждый прогон пишет в свой каталог:
   $WORKING_TEST_SHOTS (по умолчанию /tmp/opencode/shots) / <режим> / <запуск>.
@@ -85,6 +119,7 @@ APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 ANIM_MODULE = "features/anim-speeds.js"
+NEGATIVE_CONTROLS = ("no-apply-sync",)
 
 
 def shots_root():
@@ -119,7 +154,9 @@ TRIPS = 1
 
 SETUP = """(() => {
   // Никакого hasPermission=()=>true: роли берутся из DEFAULT_PERMISSIONS и
-  // проверяются настоящими hasPermission/hasTabAccess.
+  // проверяются настоящими hasPermission/hasTabAccess. showError НЕ
+  // подменяется: отказ должен пройти штатный путь (console.error + видимый
+  // toast/панель), иначе доказана только передача строки.
   document.getElementById('authOverlay').style.display = 'none';
   document.querySelectorAll('.container').forEach(x => { x.style.display = 'block'; });
   document.querySelector('nav').style.display = 'flex';
@@ -134,9 +171,6 @@ SETUP = """(() => {
   // Справочник объектов нужен живому openTabelV2 (иначе он ждёт сеть).
   state.objects = [{ id: 'site-a', name: 'Объект А', startDate: '2026-12-14' }];
   document.body.setAttribute('data-perms-ready', '1');
-  window.__p26errors = [];
-  window.__p26showError = showError;
-  showError = m => { window.__p26errors.push(String(m)); };
   return true;
 })()"""
 
@@ -144,7 +178,10 @@ HELPER = """(() => {
   const q = id => document.getElementById(id);
   const vis = el => !!el && el.isConnected && getComputedStyle(el).display !== 'none'
     && el.getClientRects().length > 0;
+  const flat = el => el ? (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() : null;
 
+  // Переход на «Линию» — только навигация теста; вид экрана и кнопки ставят
+  // настоящие обработчики (applyRoleUI / renderLine), тест их не подправляет.
   function showLine() {
     document.querySelectorAll('.tab-content').forEach(x => {
       x.classList.remove('active'); x.style.display = 'none';
@@ -156,21 +193,22 @@ HELPER = """(() => {
     const lobby = q('lobbyScreen'); if (lobby) lobby.hidden = true;
   }
 
+  function rect(id) {
+    const el = q(id);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width),
+             h: Math.round(r.height), vis: vis(el),
+             label: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() };
+  }
+
   function read() {
-    const rect = id => {
-      const el = q(id);
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width),
-               h: Math.round(r.height), vis: vis(el),
-               label: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() };
-    };
     const blockEl = q('startShiftContainer');
     return {
       block: vis(blockEl),
       // Видимый текст блока и геометрия кнопок: снимок обязан показывать
       // подсказку и обе разрешённые кнопки, а не только display в разметке.
-      blockText: blockEl ? (blockEl.innerText || '').replace(/\\s+/g, ' ').trim() : null,
+      blockText: flat(blockEl),
       rects: {
         start: rect('startShiftBtn'),
         tabel: rect('lineOpenTabelBtn'),
@@ -189,13 +227,15 @@ HELPER = """(() => {
       activeShift: vis(q('activeShiftContainer')),
       banner: vis(q('viewOnlyBanner')),
       lineActive: q('tab-line').classList.contains('active'),
-      kind: window.__p26kind || null
+      lobby: q('lobbyScreen') ? q('lobbyScreen').hidden === false : null,
+      shift: !!state.shift
     };
   }
 
-  function sync() { window.__p26kind = window.__wtSyncLineEmptyState?.(); }
-
-  function role(name, opts) {
+  // Роль ставится в те же переменные, что и профиль пользователя. Никаких
+  // вызовов проверяемого помощника: вид экрана обновляют только applyRoleUI,
+  // renderAll и renderLine.
+  function setRole(name, opts) {
     opts = opts || {};
     permissionsLoaded = true;
     permissionsConfig = JSON.parse(JSON.stringify(DEFAULT_PERMISSIONS));
@@ -204,33 +244,38 @@ HELPER = """(() => {
       permissionsConfig[name] = { tabs: opts.tabs.slice(), actions: opts.actions || prev.actions };
     }
     currentUserRole = name; currentUserStatus = 'active';
-    state.shift = null; state.trucks = []; state.logs = []; state.truckStatus = {};
+    // Смену снимает только тест, который её и ставил: смена роли сама по
+    // себе состояние смены не трогает (иначе проверка «роль сменилась при
+    // активной смене» проверяла бы сброс, сделанный тестом).
+    if (!opts.keepShift) {
+      state.shift = null; state.trucks = []; state.logs = []; state.truckStatus = {};
+    }
+  }
+
+  function role(name, opts) {
+    setRole(name, opts);
     showLine();
-    updateNavUI(); applyRoleUI(); renderAll(); window.renderLine(); sync();
-    return read();
+    updateNavUI(); applyRoleUI(); renderAll();
+    return true;
   }
 
   // Точная копия пути профиля из кеша (core/04-subscriptions.js:455):
   // роль меняется, renderAll НЕ вызывается.
   function roleOnly(name, opts) {
-    opts = opts || {};
-    permissionsLoaded = true;
-    permissionsConfig = JSON.parse(JSON.stringify(DEFAULT_PERMISSIONS));
-    if (opts.tabs) {
-      const prev = permissionsConfig[name] || { actions: opts.actions || [] };
-      permissionsConfig[name] = { tabs: opts.tabs.slice(), actions: opts.actions || prev.actions };
-    }
-    currentUserRole = name; currentUserStatus = 'active';
-    state.shift = null;
-    updateNavUI(); applyRoleUI(); sync();
-    return read();
+    setRole(name, opts);
+    updateNavUI(); applyRoleUI();
+    return true;
   }
+
+  // Роль без вызова обработчиков: нужна только для S13, чтобы доказать, что
+  // именно renderLine (через renderAll) сам приводит экран без смены в порядок.
+  function roleNoApply(name, opts) { setRole(name, opts); return true; }
 
   function loading() {
     permissionsLoaded = false; permissionsConfig = {}; currentUserRole = 'viewer';
     state.shift = null;
-    updateNavUI(); applyRoleUI(); sync();
-    return read();
+    updateNavUI(); applyRoleUI();
+    return true;
   }
 
   function shiftOn(role) {
@@ -244,46 +289,146 @@ HELPER = """(() => {
     state.logs = [{ id: 'l1', truckId: 't1', volume: 12, timestamp: Date.now(), shiftId: 's1' }];
     state.truckStatus = { t1: { onLine: true, shiftId: 's1' }, t2: { onLine: true, shiftId: 's1' } };
     showLine();
-    updateNavUI(); applyRoleUI(); renderAll(); window.renderLine(); sync();
-    return read();
+    updateNavUI(); applyRoleUI(); renderAll();
+    return true;
   }
 
-  // Единственная подмена — источник данных табеля. Сам openTabelV2, entry.mjs
-  // и монтирование настоящие.
-  function host(view) {
+  // Смена закончилась: состояние снимается, дальше работает штатный renderAll.
+  function clearShift() {
+    state.shift = null; state.trucks = []; state.logs = []; state.truckStatus = {};
+    renderAll();
+    return true;
+  }
+
+  // Фактическая видимость кнопок нижней панели против прав. ALL_TABS читается
+  // из настоящего исходника (00-config-state.js), а не из копии в тесте.
+  function navState() {
+    const nav = q('bottomNav');
+    const out = { navVisible: vis(nav), tabs: {} };
+    for (const tab of ALL_TABS) {
+      const id = tab === 'timesheet' ? 'nav-tabel-v2' : 'nav-' + tab;
+      const btn = q(id);
+      out.tabs[tab] = {
+        id: id, exists: !!btn, visible: vis(btn),
+        allowed: tab === 'admin' ? canAdmin() : hasTabAccess(tab)
+      };
+    }
+    return out;
+  }
+
+  // Минимальный источник данных табеля: только чтение записей. Это подмена
+  // данных, не прав: view считает сам вызывающий код по правам.
+  function makeRemote(records) {
+    const map = new Map(records.map(([k, v]) => [k, { revision: 1, data: v }]));
     return {
+      provider: 'ubuntu',
+      async list(objectId) {
+        return [...map.entries()].filter(([k]) => k.startsWith(objectId + '/'))
+          .map(([k, v]) => [k, { revision: v.revision, data: v.data }]);
+      },
+      async read(key) {
+        const v = map.get(key);
+        return v ? { revision: v.revision, data: v.data } : { revision: 0, data: null };
+      },
+      async commit() { return { status: 'ok' }; },
+      async history() { return []; },
+      watch() { return () => {}; },
+      setPollMs() { return true; }
+    };
+  }
+
+  function host(opts) {
+    opts = opts || {};
+    // Как в core/21-nas-runtime.js:1181: вид табеля — это права, а не флаг теста.
+    const view = opts.view === undefined
+      ? (permissionsLoaded && hasTabAccess('timesheet')) : !!opts.view;
+    const h = {
       session: () => ({
         projectId: 'qa-proj', workspaceId: 'qa-ws', uid: currentUid, name: 'QA',
-        role: currentUserRole, active: true, view: view !== false,
-        edit: false, objectId: null, provider: 'ubuntu', runtimeId: 1,
+        role: currentUserRole, active: currentUserStatus === 'active', view: view,
+        edit: hasPermission('timesheet_edit'),
+        objectId: state.shift ? state.shift.objectId : null,
+        provider: 'ubuntu', runtimeId: 1,
         // Штатный формат области хранения NAS: [провайдер, база, пространство, uid].
         providerScope: JSON.stringify(['ubuntu', 'https://samosval-test.iluxa.pro', 'qa-ws', currentUid])
       }),
       objects: [{ id: 'site-a', name: 'Объект А', startDate: '2026-12-14' }],
-      shift: null,
-      snapshot: () => ({ shift: null, trucks: [], statuses: {}, logs: [], audit: [], archive: [] }),
+      get shift() { return state.shift; },
+      snapshot: () => ({ shift: state.shift, trucks: state.trucks, statuses: state.truckStatus,
+                         logs: state.logs, audit: [], archive: [] }),
       workspace: { collection: () => ({ get: async () => ({ docs: [] }) }) },
       readCatalog: async () => ({ equipment: [], people: [] }),
       users: async () => [],
       registerPresenceLeave: () => () => {},
       createObject: async name => ({ id: 'site-new', name })
     };
+    if (opts.sheetAccess) {
+      // Доступ к основному листу выдан штатно: sheetAccess в конфигурации
+      // объекта (sheet-access.mjs). Никаких изменений прав роли.
+      h.remoteFactory = async () => {
+        if (!h.__remote) {
+          const D = await import(new URL('./working-test/tabel-v2/table-domain.mjs',
+            document.baseURI).href);
+          const cfg = D.config({ id: 'site-a', name: 'Объект А', startDate: '2026-12-14' });
+          cfg.sheetAccess = { linked: opts.sheetAccess === 'uid'
+            ? { users: { [currentUid]: true } }
+            : { roles: { [currentUserRole]: true } } };
+          h.__remote = makeRemote([['site-a/config', cfg]]);
+        }
+        return h.__remote;
+      };
+    }
+    return h;
   }
 
-  function stubHost(view) { nasTabelHost = () => host(view); }
+  function stubHost(opts) { nasTabelHost = () => host(opts); }
 
   function tabel() {
     const app = document.querySelector('.tn-app');
+    const main = app ? app.querySelector('main') : null;
+    const mainText = flat(main);
     return {
-      open: !!app && app.getClientRects().length > 0,
+      open: vis(app),
+      mainText: mainText,
+      refusal: !!mainText && /Нет доступа/.test(mainText),
+      shiftContent: !!app && !!app.querySelector('[data-shift-content]'),
+      views: app ? [...app.querySelectorAll('[data-view]')].map(e => (e.innerText || '').trim()) : [],
       lineActive: q('tab-line').classList.contains('active'),
       navTabelActive: q('nav-tabel-v2').classList.contains('active'),
       requestDialog: !!document.querySelector('dialog[open]'),
-      errors: window.__p26errors.slice()
+      instance: !!globalThis.__tabelV2Instance,
+      objectId: globalThis.__tabelV2Instance ? globalThis.__tabelV2Instance.objectId() : null
     };
   }
 
-  window.__p26 = { role, roleOnly, loading, shiftOn, stubHost, read, tabel, sync, showLine };
+  function toast() {
+    const t = q('toast');
+    return t ? { visible: t.classList.contains('show'), text: flat(t) } : null;
+  }
+
+  // Настоящий модуль лобби (50-lobby.js) с настоящим монтированием. Видимость
+  // меняется его же show()/browseAway(), а не ручным hidden.
+  function lobbyStart() {
+    if (window.__wtLobby) return true;
+    const api = WorkingTestLobby.createLobby({
+      doc: document,
+      mount: document.getElementById('lobbyScreen'),
+      headerMount: document.getElementById('shiftHeaderLobby'),
+      returnMount: document.getElementById('lobbyReturnBtn'),
+      currentUser: () => ({ uid: currentUid, displayName: 'QA',
+        role: currentUserRole, status: currentUserStatus }),
+      hasPermission: a => hasPermission(a),
+      autoShow: false,
+      onReturn: () => {}
+    });
+    api.start();
+    api.setShifts([{ id: 's1', name: 'Объект А', type: 'day',
+      joinState: 'member', objectId: 'site-a' }]);
+    return true;
+  }
+
+  window.__p26 = { role, roleOnly, roleNoApply, loading, shiftOn, clearShift,
+    stubHost, read, navState, tabel, toast, showLine, lobbyStart };
   return true;
 })()"""
 
@@ -312,13 +457,16 @@ def extract_element(html, marker):
     return None
 
 
-def source_page():
+def source_page(negative=None):
     """index-working-test.html с актуальными исходниками затронутых модулей.
 
     Сборка не выполняется, файлы не пишутся: подмена живёт в памяти ответа.
     Подставляются ровно три вещи: разметка блока «Смена еще не начата»
     (shell.html), модуль core целиком из исходников (правка в
     core/04-subscriptions.js) и модуль anim-speeds (живой рендер экрана).
+
+    negative='no-apply-sync' убирает из core в памяти вызов
+    syncLineEmptyState из applyRoleUI — только для доказательства RED.
     """
     html = (ROOT / "index-working-test.html").read_text()
     bid = build_id()
@@ -334,6 +482,15 @@ def source_page():
     core_body = "".join((SOURCE / p).read_text() for p in core_module["sources"])
     if "</script" in core_body:
         raise SystemExit("в исходниках core есть '</script' — inline-подмена невозможна")
+
+    if negative == "no-apply-sync":
+        line = "    window.__wtSyncLineEmptyState?.();\n"
+        if core_body.count(line) != 1:
+            raise SystemExit("негативный контроль: ожидался ровно один вызов в applyRoleUI")
+        core_body = core_body.replace(line, "")
+        print("НЕГАТИВНЫЙ КОНТРОЛЬ: вызов syncLineEmptyState убран из applyRoleUI (только в памяти)")
+    elif negative:
+        raise SystemExit("неизвестный негативный контроль: " + negative)
 
     anim_tag = re.search(
         r'<script[^>]*src="\./working-test/build/[0-9a-f]+/anim-speeds\.js"[^>]*></script>', html)
@@ -395,9 +552,13 @@ def main():
     parser.add_argument("--headless", action="store_true", help="без окна")
     parser.add_argument("--chromium", default=None, help="путь к исполняемому файлу Chromium")
     parser.add_argument("--json", default=None, help="куда сохранить измерения (JSON)")
+    parser.add_argument("--negative-control", choices=NEGATIVE_CONTROLS, default=None,
+                        help="RED-контроль цепочки: no-apply-sync (только с --source)")
     args = parser.parse_args()
     if args.source and args.built:
         raise SystemExit("--source и --built взаимоисключающие")
+    if args.negative_control and args.built:
+        raise SystemExit("негативный контроль возможен только с --source")
 
     # Песочница Chromium включена явно и всегда: стенд рассчитан на неё, и
     # «проверить без песочницы» здесь не является допустимым режимом.
@@ -412,13 +573,15 @@ def main():
     if not headless and not os.environ.get("DISPLAY"):
         raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
     mode = "built" if args.built else "source"
+    if args.negative_control:
+        mode += "-" + args.negative_control
     SHOTS = run_shots_dir(mode)
     print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
     print("РЕЖИМ:", mode, "| песочница Chromium: включена")
     print("СНИМКИ:", SHOTS)
 
     use_source = not args.built
-    page_override = source_page() if use_source else None
+    page_override = source_page(args.negative_control) if use_source else None
     if args.built:
         print("СБОРКА:", build_id(), "(собранная страница как есть)")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
@@ -437,42 +600,100 @@ def main():
         if not ok:
             failures.append(name + ": " + message)
 
-    def shot(name, full_page=False):
+    def shot(name, full_page=False, pg=None):
         path = SHOTS / name
-        page.screenshot(path=str(path), full_page=full_page)
+        (pg or page).screenshot(path=str(path), full_page=full_page)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         shots_sha[str(path)] = digest
         return path, digest
+
+    def act(js, wait=450):
+        """Штатное действие + ожидание расписания renderAll→renderLine."""
+        page.evaluate(js)
+        page.wait_for_timeout(wait)
+        return page.evaluate("() => window.__p26.read()")
 
     try:
         with sync_playwright() as play:
             browser = play.chromium.launch(executable_path=args.chromium, headless=headless,
                                            chromium_sandbox=sandbox)
             try:
-                context = browser.new_context(viewport={"width": 393, "height": 852},
-                                              device_scale_factor=3, is_mobile=True,
-                                              has_touch=True, service_workers="block")
+                def open_page(errs, cons, failed):
+                    """Свежий контекст = чистое хранилище табеля.
 
-                def route(route_obj):
-                    url = route_obj.request.url
-                    if url.startswith(base_url) or url.startswith("data:") \
-                            or url.startswith("blob:"):
-                        route_obj.continue_()
-                    else:
-                        external.append(url)
-                        route_obj.abort()
+                    IndexedDB и адреса табеля переживают перезагрузку страницы,
+                    поэтому «чистый лист» делается новым контекстом браузера, а
+                    не удалением баз: живое приложение тут же создаёт их снова
+                    (проверено: deleteDatabase возвращает успех, а база остаётся).
+                    """
+                    context = browser.new_context(viewport={"width": 393, "height": 852},
+                                                  device_scale_factor=3, is_mobile=True,
+                                                  has_touch=True, service_workers="block")
 
-                context.route("**/*", route)
-                page = context.new_page()
-                page.on("pageerror", lambda e: errors.append(str(e)))
-                page.on("console",
-                        lambda m: console_errors.append(m.text) if m.type == "error" else None)
-                page.on("requestfailed",
-                        lambda r: failed_requests.append("%s %s" % (r.url, r.failure)))
-                page.goto(base_url + PAGE_PATH, wait_until="domcontentloaded")
-                page.wait_for_timeout(2500)
-                page.evaluate(SETUP)
-                page.evaluate(HELPER)
+                    def route(route_obj):
+                        url = route_obj.request.url
+                        if url.startswith(base_url) or url.startswith("data:") \
+                                or url.startswith("blob:"):
+                            route_obj.continue_()
+                        else:
+                            external.append(url)
+                            route_obj.abort()
+
+                    context.route("**/*", route)
+                    pg = context.new_page()
+                    pg.on("pageerror", lambda e: errs.append(str(e)))
+                    pg.on("console",
+                          lambda m: cons.append(m.text) if m.type == "error" else None)
+                    pg.on("requestfailed",
+                          lambda r: failed.append("%s %s" % (r.url, r.failure)))
+                    pg.goto(base_url + PAGE_PATH, wait_until="domcontentloaded")
+                    pg.wait_for_timeout(2500)
+                    pg.evaluate(SETUP)
+                    pg.evaluate(HELPER)
+                    return context, pg
+
+                # ===== S2: отказ без доступа к основному листу =====
+                # Отдельный контекст и ПЕРВЫЙ шаг: рабочий табель ниже пишет
+                # конфиг объекта (с выданным sheetAccess) в хранилище, и на той
+                # же странице отказ уже не наступит. Это штатный отказ
+                # workspace.mjs:238 (view true, sheetAccess нет), а не entry.mjs:20.
+                ref_errors, ref_console, ref_failed = [], [], []
+                ref_ctx, ref_page = open_page(ref_errors, ref_console, ref_failed)
+                try:
+                    ref_page.evaluate("""() => window.__p26.role('lopater',
+                        {tabs:['line','report','chat','timesheet']})""")
+                    ref_page.wait_for_timeout(450)
+                    ref_page.evaluate("async () => { await window.__p26.stubHost({sheetAccess:null}); }")
+                    ref_page.evaluate("() => document.getElementById('lineOpenTabelBtn').click()")
+                    ref_page.wait_for_function("() => !!document.querySelector('.tn-app')",
+                                               timeout=15000)
+                    ref_page.wait_for_function("""() => {
+                        const app = document.querySelector('.tn-app');
+                        const main = app && app.querySelector('main');
+                        return !!main && /Нет доступа/.test(main.innerText || '');
+                    }""", timeout=20000)
+                    t2b = ref_page.evaluate("() => window.__p26.tabel()")
+                    results["S2.noSheetAccess"] = t2b
+                    check("S2 отказ листа", t2b["refusal"] is True,
+                          "без sheetAccess нет понятного отказа: %r" % t2b["mainText"])
+                    check("S2 отказ листа", "основному листу" in (t2b["mainText"] or ""),
+                          "отказ не про основной лист: %r" % t2b["mainText"])
+                    check("S2 отказ листа", t2b["requestDialog"] is False,
+                          "форма заявки подменила отказ листа")
+                    check("S2 отказ листа", t2b["lineActive"] is False,
+                          "вкладка «Линия» осталась активной под отказом табеля")
+                    shot("S2-tabel-refusal.png", pg=ref_page)
+                    check("S2 отказ листа", not ref_errors,
+                          "pageerror в шаге отказа: %r" % ref_errors[:3])
+                    check("S2 отказ листа", not ref_console,
+                          "ошибки консоли в шаге отказа листа: %r" % ref_console[:3])
+                    check("S2 отказ листа", not [f for f in ref_failed if base_url in f],
+                          "локальные запросы шага отказа сорвались: %r" % ref_failed[:3])
+                finally:
+                    ref_ctx.close()
+
+                del external[:]
+                context, page = open_page(errors, console_errors, failed_requests)
                 external_boot = list(external)
                 del external[:]
 
@@ -487,8 +708,9 @@ def main():
                     "admin": (True, True, True),
                 }
                 s1 = {}
+                nav_seen = {}
                 for role, exp in expected.items():
-                    r = page.evaluate("r => window.__p26.role(r)", role)
+                    r = act("() => window.__p26.role(%r)" % role)
                     s1[role] = r
                     check("S1 " + role, r["block"] is True,
                           "блок без смены не виден: %r" % r)
@@ -507,11 +729,27 @@ def main():
                               "не сказано, кто открывает смену: %r" % r["note"])
                     check("S1 " + role, r["activeShift"] is False,
                           "при отсутствии смены показан блок активной смены")
+                    # Фактическая видимость кнопок нижней панели по ALL_TABS.
+                    nav = page.evaluate("() => window.__p26.navState()")
+                    nav_seen[role] = nav
+                    check("S1 " + role, nav["navVisible"] is True,
+                          "нижняя панель не видна — сверять нечего: %r" % nav)
+                    for tab, info in nav["tabs"].items():
+                        if not info["exists"]:
+                            # У «Чата» кнопки в панели нет по проекту: это не
+                            # расхождение прав, а отсутствующий элемент.
+                            check("S1 " + role, tab == "chat",
+                                  "у вкладки %s нет кнопки %s" % (tab, info["id"]))
+                            continue
+                        check("S1 " + role, info["visible"] == info["allowed"],
+                              "кнопка %s видна=%r, право=%r"
+                              % (info["id"], info["visible"], info["allowed"]))
                     shot("S1-%s.png" % role)
                 results["S1"] = s1
+                results["S1.nav"] = nav_seen
 
                 # ===== S2: табель без права старта (настройка вкладок роли) =====
-                s2 = page.evaluate("""() => window.__p26.role('lopater',
+                s2 = act("""() => window.__p26.role('lopater',
                     {tabs:['line','report','chat','timesheet']})""")
                 results["S2"] = s2
                 check("S2", s2["start"] is False, "у лопатера появилась кнопка старта")
@@ -552,8 +790,11 @@ def main():
                       "снимок подозрительно мал (пустой экран?): %d байт"
                       % path2.stat().st_size)
 
-                # реальное открытие табеля штатной кнопкой
-                page.evaluate("() => window.__p26.stubHost(true)")
+                # ===== S2: реальное открытие РАБОЧЕГО табеля =====
+                # sheetAccess выдан штатно в конфигурации объекта; view — из
+                # прав (permissionsLoaded && hasTabAccess('timesheet'), как
+                # core/21-nas-runtime.js:1181), а не из флага теста.
+                page.evaluate("async () => { await window.__p26.stubHost({sheetAccess:'role'}); }")
                 clicked = page.evaluate("""() => {
                     const b = document.getElementById('lineOpenTabelBtn');
                     if (!b) return false;
@@ -563,11 +804,29 @@ def main():
                 check("S2", clicked is True, "нет штатной кнопки «Открыть табель»")
                 if clicked:
                     page.wait_for_function("() => !!document.querySelector('.tn-app')", timeout=15000)
+                    # Ждём именно рабочий лист: отказ «Нет доступа к основному
+                    # листу» не считается открытым табелем.
+                    page.wait_for_function("""() => {
+                        const app = document.querySelector('.tn-app');
+                        const main = app && app.querySelector('main');
+                        return !!main && !!app.querySelector('[data-shift-content]')
+                          && !/Нет доступа/.test(main.innerText || '');
+                    }""", timeout=20000)
                     page.wait_for_timeout(600)
                     t2 = page.evaluate("() => window.__p26.tabel()")
                     results["S2.open"] = t2
                     check("S2", t2["open"] is True, "табель не открылся по кнопке")
-                    check("S2", t2["lineActive"] is False, "вкладка «Линия» осталась активной под табелем")
+                    check("S2", t2["refusal"] is False,
+                          "вместо рабочего листа отказ: %r" % t2["mainText"])
+                    check("S2", t2["shiftContent"] is True,
+                          "нет рабочего вида «Смена»: %r" % t2["mainText"])
+                    check("S2", "Смена" in (t2["views"] or []) and "Таблица" in (t2["views"] or []),
+                          "нет вкладок рабочего табеля: %r" % (t2["views"],))
+                    check("S2", t2["instance"] is True, "табель не зарегистрирован как открытый")
+                    check("S2", t2["objectId"] == "site-a",
+                          "открыт не тот объект: %r" % t2["objectId"])
+                    check("S2", t2["lineActive"] is False,
+                          "вкладка «Линия» осталась активной под табелем")
                     check("S2", t2["navTabelActive"] is True, "«Табель» не подсвечен в панели")
                     check("S2", t2["requestDialog"] is False,
                           "вместо табеля открылась форма заявки")
@@ -586,7 +845,7 @@ def main():
                 shot("S10-back.png")
 
                 # ===== S3: без старта и без табеля =====
-                s3 = page.evaluate("() => window.__p26.role('viewer')")
+                s3 = act("() => window.__p26.role('viewer')")
                 results["S3"] = s3
                 check("S3", s3["block"] is True, "блок не виден — снова пустой экран")
                 check("S3", not (s3["start"] or s3["tabel"] or s3["request"]),
@@ -599,7 +858,7 @@ def main():
                 shot("S3-viewer.png")
 
                 # ===== S4: право старта работает как прежде =====
-                s4 = page.evaluate("() => window.__p26.role('foreman')")
+                s4 = act("() => window.__p26.role('foreman')")
                 results["S4"] = s4
                 check("S4", s4["start"] is True, "у прораба нет кнопки старта")
                 modal = page.evaluate("""() => {
@@ -613,19 +872,30 @@ def main():
 
                 # ===== S5: смена роли без renderAll (путь fromCache) =====
                 page.evaluate("() => window.__p26.role('foreman')")
-                s5a = page.evaluate("() => window.__p26.roleOnly('viewer')")
-                s5b = page.evaluate("() => window.__p26.roleOnly('foreman')")
+                page.wait_for_timeout(450)
+                s5a = act("() => window.__p26.roleOnly('viewer')")
+                s5b = act("() => window.__p26.roleOnly('foreman')")
                 results["S5"] = {"toViewer": s5a, "toForeman": s5b}
                 check("S5", s5a["start"] is False and s5a["tabel"] is False,
                       "после смены роли остались действия прежней роли: %r" % s5a)
+                check("S5", s5a["request"] is False,
+                      "после смены роли осталась кнопка заявки: %r" % s5a)
+                check("S5", s5a["navTabel"] is False,
+                      "после смены роли вкладка табеля осталась: %r" % s5a)
                 check("S5", "нажмите кнопку ниже" not in (s5a["note"] or "").lower(),
                       "после смены роли осталась старая подсказка: %r" % s5a["note"])
+                check("S5", "Открыть табель" not in (s5a["blockText"] or ""),
+                      "в тексте осталась кнопка табеля прежней роли: %r" % s5a["blockText"])
                 check("S5", s5a["title"] == "Смена еще не начата",
                       "после смены роли заголовок не обновился: %r" % s5a["title"])
-                check("S5", s5b["start"] is True, "возврат права старта не показал кнопку")
+                check("S5", s5b["start"] is True and s5b["tabel"] is True,
+                      "возврат прав не вернул кнопки: %r" % s5b)
+                check("S5", "Открыть табель" in (s5b["blockText"] or "")
+                      and "Создать заявку" in (s5b["blockText"] or ""),
+                      "у прораба нет обеих кнопок табеля: %r" % s5b["blockText"])
 
                 # ===== S6: права ещё не загружены =====
-                s6 = page.evaluate("() => window.__p26.loading()")
+                s6 = act("() => window.__p26.loading()")
                 results["S6"] = s6
                 check("S6", s6["block"] is True, "пока права грузятся, экран пуст")
                 check("S6", not (s6["start"] or s6["tabel"] or s6["request"]),
@@ -637,7 +907,7 @@ def main():
                 shot("S6-loading.png")
 
                 # ===== S7: активная смена =====
-                s7 = page.evaluate("() => window.__p26.shiftOn('viewer')")
+                s7 = act("() => window.__p26.shiftOn('viewer')")
                 results["S7"] = s7
                 check("S7", s7["block"] is False, "блок без смены виден при активной смене")
                 check("S7", s7["activeShift"] is True, "нет блока активной смены")
@@ -647,28 +917,130 @@ def main():
                 results["S7.cards"] = cards
                 check("S7", cards == TRUCKS, "карточек %d вместо %d" % (cards, TRUCKS))
 
+                # ===== S13: renderAll → scheduleRenderLine → renderLine =====
+                # Активная смена → пустая: состояние снимает тест, рисует
+                # штатный renderAll (renderLine вызывается расписанием core/04).
+                s13a = act("() => window.__p26.clearShift()", wait=700)
+                results["S13.activeToEmpty"] = s13a
+                check("S13", s13a["block"] is True,
+                      "после снятия смены блок не вернулся: %r" % s13a)
+                check("S13", s13a["activeShift"] is False,
+                      "блок активной смены остался после снятия: %r" % s13a)
+                # Роль применена без applyRoleUI: экран обязан привести в
+                # порядок именно renderLine (а не помощник из applyRoleUI).
+                page.evaluate("() => window.__p26.roleNoApply('viewer')")
+                page.evaluate("() => renderAll()")
+                page.wait_for_timeout(700)
+                s13b = page.evaluate("() => window.__p26.read()")
+                results["S13.renderLineOnly"] = s13b
+                check("S13 renderLine", s13b["start"] is False and s13b["tabel"] is False,
+                      "renderLine не убрал действия без прав: %r" % s13b)
+                check("S13 renderLine", s13b["title"] == "Смена еще не начата"
+                      and "прораб" in (s13b["note"] or ""),
+                      "renderLine не обновил текст без смены: %r" % s13b)
+                page.evaluate("() => window.__p26.roleNoApply('foreman')")
+                page.evaluate("() => renderAll()")
+                page.wait_for_timeout(700)
+                s13c = page.evaluate("() => window.__p26.read()")
+                results["S13.renderLineOnlyForeman"] = s13c
+                check("S13 renderLine", s13c["start"] is True and s13c["tabel"] is True,
+                      "renderLine не вернул действия прораба: %r" % s13c)
+                # Смена роли при активной смене через applyRoleUI: состояние
+                # смены не сбрасывается, экран не ломается.
+                page.evaluate("() => window.__p26.shiftOn('foreman')")
+                page.wait_for_timeout(700)
+                s13d = act("() => window.__p26.roleOnly('viewer', {keepShift: true})")
+                results["S13.roleChangeWithShift"] = s13d
+                check("S13 при смене", s13d["shift"] is True and s13d["activeShift"] is True,
+                      "смена роли сбросила активную смену: %r" % s13d)
+                check("S13 при смене", s13d["block"] is False,
+                      "при активной смене показан блок без смены: %r" % s13d)
+                page.evaluate("() => window.__p26.clearShift()")
+                page.wait_for_timeout(700)
+
                 # ===== S8: вкладка «Линия» недоступна роли =====
-                s8 = page.evaluate("""() => window.__p26.role('viewer',
+                s8 = act("""() => window.__p26.role('viewer',
                     {tabs:['report','chat'], actions:['view_card_stats']})""")
                 results["S8"] = s8
                 check("S8", s8["lineAccess"] is False, "линия осталась доступной роли")
                 check("S8", s8["navLine"] is False, "вкладка «Линия» видна без права")
                 check("S8", s8["block"] is False, "экран смены показан роли без линии")
+                # Отзыв «Линии» через applyRoleUI без сброса состояния: роль
+                # остаётся, смена (её нет) не трогается, блок и вкладка скрыты.
+                s13e = act("() => window.__p26.roleOnly('viewer', {tabs:['report','chat']})")
+                results["S13.lineRevoked"] = s13e
+                check("S13 отзыв линии", s13e["block"] is False and s13e["navLine"] is False,
+                      "applyRoleUI не скрыл линию после отзыва: %r" % s13e)
+                check("S13 отзыв линии", s13e["shift"] is False,
+                      "отзыв линии сбросил состояние смены: %r" % s13e)
 
-                # ===== S9: отказ табеля читаемый (entry.mjs:20, логика не менялась) =====
+                # ===== S14: лобби в обе стороны штатным путём =====
                 page.evaluate("() => window.__p26.role('foreman')")
-                page.evaluate("() => window.__p26.stubHost(false)")
-                denial = page.evaluate("() => openTabelV2(false).then(() => window.__p26errors.slice())")
-                results["S9"] = denial
-                check("S9", any("доступ" in m.lower() for m in denial),
-                      "отказ табеля без понятного сообщения: %r" % denial)
+                page.wait_for_timeout(450)
+                page.evaluate("() => window.__p26.lobbyStart()")
+                page.evaluate("() => { window.__wtLobby.show(); window.__wtLobby.render(); }")
+                page.wait_for_timeout(300)
+                s14a = page.evaluate("""() => ({ lobby: window.__p26.read().lobby,
+                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked') })""")
+                page.evaluate("() => renderAll()")
+                page.wait_for_timeout(600)
+                s14b = page.evaluate("() => window.__p26.read()")
+                results["S14"] = {"shown": s14a, "rendered": s14b}
+                check("S14", s14a["lobby"] is True, "лобби не открылось штатным show()")
+                check("S14", s14a["locked"] is True, "нижняя панель не погасила «Линию» в лобби")
+                check("S14", s14b["block"] is False,
+                      "второй блок виден поверх лобби: %r" % s14b)
+                page.evaluate("() => document.getElementById('nav-line').click()")
+                page.wait_for_timeout(700)
+                s14c = page.evaluate("""() => ({ read: window.__p26.read(),
+                    locked: document.getElementById('nav-line').classList.contains('is-lobby-locked') })""")
+                results["S14.left"] = s14c
+                check("S14", s14c["read"]["lobby"] is False,
+                      "нажатие «Линии» не увело из лобби")
+                check("S14", s14c["read"]["block"] is True,
+                      "после выхода из лобби блок не показан: %r" % s14c)
+                check("S14", s14c["locked"] is False, "«Линия» осталась заблокированной")
+                shot("S14-line-from-lobby.png")
+                page.evaluate("() => { if (window.__wtLobby) { window.__wtLobby.destroy(); } }")
+                page.wait_for_timeout(200)
+
+                # ===== S9: отказ без права табеля (entry.mjs:20) =====
+                # showError не подменяется: ожидаем ровно одну ошибку консоли —
+                # её же сообщение — и видимый отказ, а не молчание.
+                page.evaluate("() => window.__p26.role('viewer')")
+                page.wait_for_timeout(450)
+                page.evaluate("async () => { await window.__p26.stubHost({}); }")
+                del console_errors[:]
+                del errors[:]
+                opened9 = page.evaluate("() => openTabelV2(false)")
+                toast9 = page.evaluate("() => window.__p26.toast()")
+                t9 = page.evaluate("() => window.__p26.tabel()")
+                results["S9"] = {"opened": opened9, "toast": toast9,
+                                 "tabel": t9, "console": list(console_errors)}
+                check("S9", opened9 is False, "табель открылся без права")
+                check("S9", t9["open"] is False, "на экране остался табель без права")
+                check("S9", t9["requestDialog"] is False,
+                      "форма заявки подменила отказ")
+                check("S9", bool(toast9) and toast9["visible"] is True,
+                      "отказ не виден человеку: %r" % toast9)
+                check("S9", "Нет доступа к табелю" in ((toast9 or {}).get("text") or ""),
+                      "видимый отказ не про табель: %r" % toast9)
+                check("S9", len(console_errors) == 1,
+                      "ожидалась одна ошибка консоли, получено %r" % (console_errors,))
+                check("S9", bool(console_errors)
+                      and console_errors[0] == "Нет доступа к табелю",
+                      "ошибка консоли не та: %r" % (console_errors,))
+                # Ожидаемая ошибка учтена здесь и снимается из общего счётчика:
+                # S12 проверяет, что сверх неё ошибок нет ни одной.
+                del console_errors[:]
 
                 # ===== S11: ширины 393 и 320 =====
                 page.evaluate("() => window.__p26.role('foreman')")
+                page.wait_for_timeout(450)
                 widths = {}
                 for w, h in ((393, 852), (320, 740)):
                     page.set_viewport_size({"width": w, "height": h})
-                    page.wait_for_timeout(150)
+                    page.wait_for_timeout(250)
                     widths[w] = page.evaluate("""() => ({
                         overflow: document.documentElement.scrollWidth > window.innerWidth,
                         block: window.__p26.read().block,
@@ -709,8 +1081,9 @@ def main():
         for f in failures:
             print(" -", f)
         return 1
-    print("\nPASS: экран без смены объясняет и не обещает; табель открывается по праву; "
-          "матрица ролей совпала; смена роли без renderAll не оставляет старых кнопок")
+    print("\nPASS: экран без смены объясняет и не обещает; табель открывается рабочим листом "
+          "по праву; матрица ролей и навигация совпали; смена роли без renderAll, лобби и "
+          "отказ табеля проходят штатные обработчики")
     if args.json:
         Path(args.json).write_text(json.dumps(results, ensure_ascii=False, indent=2))
     return 0

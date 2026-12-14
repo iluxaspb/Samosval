@@ -37,8 +37,18 @@ function readDefaults() {
   throw new Error('DEFAULT_PERMISSIONS не закрыт');
 }
 
+// ALL_TABS — тоже из настоящего источника (00-config-state.js:356), а не
+// копия в тесте: новая вкладка в приложении обязана появиться и здесь.
+function readAllTabs() {
+  const match = /const ALL_TABS = \[([^\]]*)\];/.exec(configSource);
+  assert.ok(match, 'в 00-config-state.js нет литерала ALL_TABS');
+  const tabs = new Function('return [' + match[1] + ']')();
+  assert.ok(Array.isArray(tabs) && tabs.length >= 9, 'ALL_TABS пуст или короткий');
+  return tabs;
+}
+
 const DEFAULTS = readDefaults();
-const ALL_TABS = ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'chat', 'backup', 'admin'];
+const ALL_TABS = readAllTabs();
 const ROLE_NAMES = Object.keys(DEFAULTS);
 
 function harness(env = {}) {
