@@ -49,11 +49,21 @@
   // ни одно чужое действие не теряется, перерисовка выполняется позже.
   const LINE_HOLD_GRACE_MS = 400;
   let linePointerDown = false, linePointerGraceTimer = null;
+  // Клавиатурное удержание (аудит 106, п.27): у клавиатуры нет pointerup,
+  // поэтому заморозка снимается явным сигналом из core/17 (cancelHold), а
+  // отложенный долг перерисовки выполняется сразу — без 400-мс грейса касания.
+  let lineKeyboardHold = false;
   function lineHoldActive() {
     const holding = (typeof document.querySelector === 'function') ? !!document.querySelector('.holding') : false;
-    return holding || linePointerDown || linePointerGraceTimer !== null;
+    return holding || lineKeyboardHold || linePointerDown || linePointerGraceTimer !== null;
   }
   window.__lineHoldActive = lineHoldActive;
+  window.__lineKeyboardHoldStart = function () { lineKeyboardHold = true; };
+  window.__lineKeyboardHoldEnd = function () {
+    lineKeyboardHold = false;
+    if (linePointerDown || linePointerGraceTimer !== null) return;
+    if (!lineHoldActive() && typeof window.__lineFlushDeferred === 'function') window.__lineFlushDeferred();
+  };
   function linePointerEnd() {
     if (!linePointerDown) return;
     linePointerDown = false;

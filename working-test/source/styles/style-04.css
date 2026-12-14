@@ -326,6 +326,9 @@
     .action-row { display: grid; grid-template-columns: auto 1fr 48px 48px; gap: 6px; }
     .btn { border: none; border-radius: 10px; padding: 10px 10px; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; color: #fff; min-height: 48px; text-align: center; position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.2s ease; }
     .btn:active { transform: scale(0.97); opacity: 0.92; }
+    /* Аудит 106, п.27: клавиатурный фокус основной кнопки линии должен быть
+       виден. Рамка рисуется снаружи и не сдвигает сетку action-row. */
+    .truck-card .action-row .btn:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
     .btn-arrive, .btn-quick, .btn-ttn, .btn-no-return { position: relative; z-index: 1; }
     .btn-arrive::after, .btn-quick::after, .btn-ttn::after, .btn-no-return::after { content: ""; position: absolute; top: 0; left: 0; bottom: 0; right: 0; background: rgba(0, 0, 0, 0.28); width: 0%; z-index: -1; }
     /* «Погрузка» и «Простой» — тёмный текст на светлом фоне (аудит 106, п.22),

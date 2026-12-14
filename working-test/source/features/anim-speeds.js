@@ -662,9 +662,9 @@
       arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" data-load-ts="${LIVE_LOAD_TS}">${LIVE_COOLDOWN}</span></span></button>`;
     } else if (isA) {
       idleText = formatIdleDuration(ctx.now - (st.arriveTimestamp || ctx.now));
-      arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${LIVE_SINCE}">${LIVE_IDLE}</span></span></button>`;
+      arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)" onkeydown="startArriveHold(event, '${t.id}')" onkeyup="cancelHold(this)" onblur="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${LIVE_SINCE}">${LIVE_IDLE}</span></span></button>`;
     } else {
-      arrBtn = `<button class="btn btn-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}>🚛 Приехал</button>`;
+      arrBtn = `<button class="btn btn-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)" onkeydown="startArriveHold(event, '${t.id}')" onkeyup="cancelHold(this)" onblur="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}>🚛 Приехал</button>`;
     }
 
     // Значки векторные (core/35-line-icons.js): в узкой квадратной кнопке
@@ -688,7 +688,7 @@
       + `<div class="info-row info-load"><span class="card-status-label">Загрузился</span><b class="load-age-card" data-timestamp="${LIVE_TS}">${LIVE_LOAD}</b></div>`
       + (isA ? `<div class="info-row info-arrive"><span class="card-arrival-time">${arriveInner}</span>${arriveBy?`<span class="card-arrival-author" title="${arriveBy}">${arriveBy}</span>`:''}</div>` : '');
 
-    const quickTag = `<button class="btn btn-quick" ${!canEditLoad || !isA ? 'disabled' : ''} ${canEditLoad && isA ? `onpointerdown="startQuickLoadHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${loadBtnTxt}</button>`;
+    const quickTag = `<button class="btn btn-quick" ${!canEditLoad || !isA ? 'disabled' : ''} ${canEditLoad && isA ? `onpointerdown="startQuickLoadHold(event, '${t.id}')" onpointerup="cancelHold(this)" onkeydown="startQuickLoadHold(event, '${t.id}')" onkeyup="cancelHold(this)" onblur="cancelHold(this)"` : ''}>${loadBtnTxt}</button>`;
 
     const html = `<div class="truck-card ${isA ? 'arrived' : ''} ${faded ? 'faded' : ''}" data-truck-id="${t.id}">
         <div class="truck-top">
@@ -704,8 +704,8 @@
         <div class="action-row">
           ${arrBtn}
           ${quickTag}
-          <button class="btn btn-ttn ${ttn ? 'active-ttn' : ''}" aria-label="${ttnAria}" ${!canEditTtn || absent ? 'disabled' : ''} ${canEditTtn && !absent ? `onpointerdown="startTtnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${ttnTxt}</button>
-          <button class="btn btn-no-return ${absent ? 'active-no-return' : ''}" aria-label="Самосвал больше не приедет" ${!canEditNoReturn || absent || ttn ? 'disabled' : ''} ${canEditNoReturn && !absent && !ttn ? `onpointerdown="startNoReturnHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''}>${svgNoReturnIcon(absent === true)}</button>
+          <button class="btn btn-ttn ${ttn ? 'active-ttn' : ''}" aria-label="${ttnAria}" ${!canEditTtn || absent ? 'disabled' : ''} ${canEditTtn && !absent ? `onpointerdown="startTtnHold(event, '${t.id}')" onpointerup="cancelHold(this)" onkeydown="startTtnHold(event, '${t.id}')" onkeyup="cancelHold(this)" onblur="cancelHold(this)"` : ''}>${ttnTxt}</button>
+          <button class="btn btn-no-return ${absent ? 'active-no-return' : ''}" aria-label="Самосвал больше не приедет" ${!canEditNoReturn || absent || ttn ? 'disabled' : ''} ${canEditNoReturn && !absent && !ttn ? `onpointerdown="startNoReturnHold(event, '${t.id}')" onpointerup="cancelHold(this)" onkeydown="startNoReturnHold(event, '${t.id}')" onkeyup="cancelHold(this)" onblur="cancelHold(this)"` : ''}>${svgNoReturnIcon(absent === true)}</button>
         </div>
       </div>`;
 

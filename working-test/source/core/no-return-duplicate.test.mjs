@@ -102,6 +102,27 @@ test('выполненное действие: зелёный фон и обща
   }
 });
 
+test('клавиатура: у четырёх основных кнопок линии есть удержание с клавиш и отмена', () => {
+  for (const [fn, start] of [['startArriveHold', 2], ['startQuickLoadHold', 1],
+    ['startTtnHold', 1], ['startNoReturnHold', 1]]) {
+    const needle = "onkeydown=\"" + fn + "(event, '${t.id}')\"";
+    assert.ok(animSrc.split(needle).length - 1 >= start, `anim-speeds.js: нет onkeydown="${fn}" у кнопки`);
+  }
+  assert.ok((animSrc.match(/onkeyup="cancelHold\(this\)"/g) || []).length >= 5,
+    'anim-speeds.js: у кнопок нет отмены по keyup');
+  assert.ok((animSrc.match(/onblur="cancelHold\(this\)"/g) || []).length >= 5,
+    'anim-speeds.js: у кнопок нет отмены по blur');
+  assert.match(actionsSrc, /function holdIsKey\(e\)/, '17: распознавание Enter/пробела');
+  assert.match(actionsSrc, /if \(isKeyboard && e\.repeat\) return;/, '17: автоповтор не новое намерение');
+  assert.match(actionsSrc, /holdSource = isKeyboard \? 'keyboard' : 'pointer'/, '17: источник удержания различается');
+  assert.match(actionsSrc, /window\.__lineKeyboardHoldEnd/, '17: окончание клавиатурного удержания снимает заморозку');
+  assert.match(actionsSrc, /st\.shiftId && activeShift && st\.shiftId !== activeShift/, '17: чужой снимок смены не действует');
+  assert.match(lineUiSrc, /window\.__lineKeyboardHoldEnd = function/, '18: снятие клавиатурной заморозки');
+  // Мёртвый рендер ядра (18-line-ui) для симметрии не трогаем: клавиатура
+  // подключена только в активном anim-speeds.js.
+  assert.doesNotMatch(lineUiSrc, /onkeydown="startArriveHold/);
+});
+
 test('модуль значков объявлен и грузится до рендереров линии', () => {
   const spec = JSON.parse(readFileSync(path.join(here, '..', '..', 'modules.json'), 'utf8'));
   const core = spec.modules.find(m => m.name === 'core');

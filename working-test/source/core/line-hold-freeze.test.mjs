@@ -109,6 +109,32 @@ test("удержание: активный holdTimer (.holding) заморажи
   assert.equal(s.active(), true, "кнопка в состоянии .holding — контейнер не пересобирается");
 });
 
+test("удержание: клавиатурное окончание снимает флаг и сразу выполняет отложенную перерисовку без грейса", () => {
+  const s = setupLineHold();
+  let flushed = 0;
+  s.win.__lineFlushDeferred = () => flushed++;
+  s.win.__lineKeyboardHoldStart();
+  assert.equal(s.active(), true, "клавиатурное удержание замораживает перерисовку");
+  s.win.__lineKeyboardHoldEnd();
+  assert.equal(s.active(), false, "после окончания клавиатурного удержания флаг снят");
+  assert.equal(flushed, 1, "отложенная перерисовка запрошена сразу, без 400-мс грейса касания");
+});
+
+test("удержание: грейс касания 400 мс не сокращён и не сбрасывается клавиатурным сигналом", () => {
+  const s = setupLineHold();
+  let flushed = 0;
+  s.win.__lineFlushDeferred = () => flushed++;
+  s.pointerDown(s.lineTarget());
+  s.pointerUp();
+  assert.equal(s.active(), true, "после pointerup действует грейс");
+  s.win.__lineKeyboardHoldEnd();
+  assert.equal(s.active(), true, "клавиатурный сигнал не снял грейс касания");
+  assert.equal(flushed, 0, "до конца грейса перерисовка не запрошена");
+  s.runGrace();
+  assert.equal(s.active(), false);
+  assert.equal(flushed, 1, "после грейса перерисовка запрошена один раз");
+});
+
 // ===== Отложенное расписание (04-subscriptions) =====
 
 test("линия: при активном удержании перерисовка откладывается и выполняется после", () => {

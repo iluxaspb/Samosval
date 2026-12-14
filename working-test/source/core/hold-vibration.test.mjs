@@ -35,9 +35,10 @@ function holdFragment() {
 function makeHold(overrides = {}) {
   const pulses = [];
   const timers = { intervals: [], timeouts: [] };
+  const exec = [];
   const btn = {
     style: { setProperty() {} },
-    classList: { add() {}, remove() {} },
+    classList: { added: [], removed: [], add(c) { this.added.push(c); }, remove(c) { this.removed.push(c); } },
   };
   const settings = {
     hapticArrive: true,
@@ -52,8 +53,8 @@ function makeHold(overrides = {}) {
     ...overrides.settings,
   };
   const state = {
-    shift: { id: 'shift-1' },
-    truckStatus: { t1: { arriveStatus: true, lastLoadTimestamp: 0 } },
+    shift: { id: 'shift-1', ...(overrides.shift || {}) },
+    truckStatus: { t1: { arriveStatus: true, lastLoadTimestamp: 0, ...(overrides.truckStatus || {}) } },
   };
   const document = {
     addEventListener() {},
@@ -63,18 +64,25 @@ function makeHold(overrides = {}) {
     'window', 'document', 'settings', 'state', 'requireEdit', 'isScrolling',
     'vibrate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
     'showToastEl', 'escapeHtml', 'appNotice',
+    'vibArrive', 'vibLoad', 'vibTtn', 'toggleArrive', 'performLoad', 'toggleTtn', 'toggleNoReturn',
     holdFragment() + '\nreturn { startHold, cancelHold };',
   );
   const api = factory(
-    {}, document, settings, state, () => true, false,
+    overrides.window || {}, document, settings, state, overrides.requireEdit || (() => true), false,
     ms => pulses.push(ms),
-    (fn, ms) => { timers.intervals.push({ fn, ms }); return timers.intervals.length; },
-    () => {},
-    (fn, ms) => { timers.timeouts.push({ fn, ms }); return timers.timeouts.length; },
+    (fn, ms) => { timers.intervals.push({ fn, ms, cleared: false }); return timers.intervals.length; },
+    id => { const it = timers.intervals[id - 1]; if (it) it.cleared = true; },
+    (fn, ms) => { timers.timeouts.push({ fn, ms, cleared: false }); return timers.timeouts.length; },
+    id => { const t = timers.timeouts[id - 1]; if (t) t.cleared = true; },
     () => {}, () => {}, () => {},
+    () => {}, () => {}, () => {},
+    (id) => exec.push({ type: 'arrive', id }),
+    (id) => exec.push({ type: 'load', id }),
+    (id) => exec.push({ type: 'ttn', id }),
+    (id) => exec.push({ type: 'no-return', id }),
   );
-  api.startHold({ currentTarget: btn }, overrides.type || 'load', 't1');
-  return { pulses, timers, api };
+  if (!overrides.noStart) api.startHold({ currentTarget: btn }, overrides.type || 'load', 't1');
+  return { pulses, timers, api, exec, btn };
 }
 
 test('удержание вибрирует сразу и продолжает импульсами, пока кнопка нажата', () => {
@@ -114,4 +122,89 @@ test('длительность импульса ограничена сверх�
 test('у новых установок длинная вибрация включена по умолчанию (25 мс)', () => {
   assert.match(configState, /hapticHold:\s*true/, 'в настройках по умолчанию нет hapticHold: true');
   assert.match(configState, /holdVib:\s*25/, 'в настройках по умолчанию нет holdVib: 25');
+});
+
+test('клавиатура: Enter запускает удержание с вибрацией, окончание гасит серию', () => {
+  const win = {
+    started: 0, ended: 0,
+    __lineKeyboardHoldStart() { this.started++; },
+    __lineKeyboardHoldEnd() { this.ended++; },
+  };
+  const h = makeHold({ noStart: true, window: win });
+  let prevented = false;
+  h.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h.btn,
+    preventDefault() { prevented = true; } }, 'load', 't1');
+  assert.equal(prevented, true, 'keydown не подавил штатный click кнопки');
+  assert.deepEqual(h.pulses, [25], 'клавиатурное удержание не вибрирует');
+  assert.ok(h.btn.classList.added.includes('holding'), 'нет индикатора .holding');
+  assert.equal(h.timers.intervals.length, 1, 'нет серии импульсов вибрации');
+  assert.equal(h.timers.timeouts.length, 1, 'нет таймера удержания');
+  assert.equal(win.started, 1, 'заморозка перерисовки не уведомлена о клавиатурном удержании');
+  h.api.cancelHold(h.btn);
+  assert.equal(h.timers.intervals[0].cleared, true, 'серия вибрации не остановлена');
+  assert.equal(h.timers.timeouts[0].cleared, true, 'таймер удержания не снят');
+  assert.ok(h.btn.classList.removed.includes('holding'), 'индикатор .holding не снят');
+  assert.equal(win.ended, 1, 'окончание клавиатурного удержания не сняло заморозку');
+  assert.equal(h.exec.length, 0, 'короткое нажатие выполнило действие');
+});
+
+test('клавиатура: автоповтор repeat не заводит второй таймер и не отменяет удержание', () => {
+  const h = makeHold({ noStart: true });
+  const ev = { type: 'keydown', key: 'Enter', currentTarget: h.btn, preventDefault() {} };
+  h.api.startHold(ev, 'load', 't1');
+  assert.equal(h.timers.timeouts.length, 1);
+  assert.equal(h.timers.intervals.length, 1);
+  h.api.startHold({ ...ev, repeat: true }, 'load', 't1');
+  assert.equal(h.timers.timeouts.length, 1, 'repeat завёл второй таймер');
+  assert.equal(h.timers.intervals.length, 1, 'repeat завёл вторую серию вибрации');
+  assert.equal(h.btn.classList.removed.includes('holding'), false, 'repeat отменил удержание');
+  h.timers.timeouts[0].fn();
+  assert.deepEqual(h.exec, [{ type: 'load', id: 't1' }], 'полное удержание не выполнило действие');
+  h.api.startHold({ ...ev, repeat: true }, 'load', 't1');
+  assert.equal(h.timers.timeouts.length, 1, 'repeat после срабатывания завёл новый таймер');
+  assert.equal(h.exec.length, 1, 'repeat после срабатывания дал дубль');
+});
+
+test('клавиатура: Escape, Tab и keyup отменяют удержание без записи', () => {
+  for (const key of ['Escape', 'Tab', 'Enter']) {
+    const h = makeHold({ noStart: true });
+    h.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h.btn, preventDefault() {} }, 'load', 't1');
+    if (key === 'Enter') h.api.cancelHold(h.btn);
+    else h.api.startHold({ type: 'keydown', key, currentTarget: h.btn, preventDefault() {} }, 'load', 't1');
+    assert.equal(h.timers.timeouts[0].cleared, true, `${key}: таймер не снят`);
+    assert.equal(h.btn.classList.removed.includes('holding'), true, `${key}: .holding остался`);
+    assert.equal(h.exec.length, 0, `${key}: отмена выполнила действие`);
+  }
+});
+
+test('клавиатура: hs<=0 выполняет действие один раз без таймера и .holding, repeat не дублирует', () => {
+  const h = makeHold({ noStart: true, settings: { holdLoad: 0 } });
+  const ev = { type: 'keydown', key: ' ', currentTarget: h.btn, preventDefault() {} };
+  h.api.startHold(ev, 'load', 't1');
+  assert.deepEqual(h.exec, [{ type: 'load', id: 't1' }], 'hs<=0 не выполнил действие сразу');
+  assert.equal(h.timers.timeouts.length, 0, 'hs<=0 завёл таймер удержания');
+  assert.equal(h.timers.intervals.length, 0, 'hs<=0 завёл вибрацию удержания');
+  assert.equal(h.btn.classList.added.includes('holding'), false, 'hs<=0 показал .holding');
+  h.api.startHold({ ...ev, repeat: true }, 'load', 't1');
+  assert.equal(h.exec.length, 1, 'автоповтор при hs<=0 дал дубль');
+  const neg = makeHold({ noStart: true, settings: { holdLoad: -1 } });
+  neg.api.startHold(ev, 'load', 't1');
+  assert.equal(neg.exec.length, 1, 'отрицательный порог не выполнил действие один раз');
+});
+
+test('клавиатура: смена контекста смены не выполняет действие', () => {
+  let active = 'shift-1';
+  const win = { __wtActiveShiftId: () => active };
+  const h = makeHold({ noStart: true, window: win, truckStatus: { shiftId: 'shift-1' } });
+  h.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h.btn, preventDefault() {} }, 'load', 't1');
+  assert.equal(h.timers.timeouts.length, 1, 'в своей смене удержание не началось');
+  active = 'shift-2';
+  h.timers.timeouts[0].fn();
+  assert.equal(h.exec.length, 0, 'удержание выполнило действие в уже другой смене');
+  assert.equal(h.btn.classList.removed.includes('holding'), true, '.holding остался после смены смены');
+  active = 'shift-2';
+  const h2 = makeHold({ noStart: true, window: win, truckStatus: { shiftId: 'shift-1' } });
+  h2.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h2.btn, preventDefault() {} }, 'load', 't1');
+  assert.equal(h2.timers.timeouts.length, 0, 'при чужом снимке машины удержание началось');
+  assert.equal(h2.exec.length, 0, 'при чужом снимке машины действие выполнено');
 });
