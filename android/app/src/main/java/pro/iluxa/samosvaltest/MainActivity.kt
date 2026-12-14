@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private val generations = java.util.WeakHashMap<WebView, Int>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val recoveryPolicy = WebViewRecoveryPolicy()
+    private val backPolicy = BackPolicy()
     private var pageLoaded = false
     private var activityResumed = false
     private var lastHeartbeatMillis: Long? = null
@@ -58,6 +59,7 @@ class MainActivity : AppCompatActivity() {
                     lastAutomaticRecoveryMillis = SystemClock.elapsedRealtime()
                     lastHeartbeatMillis = null
                     pageLoaded = false
+                    backPolicy.onLoadStarted()
                     splash.visibility = View.VISIBLE
                     splashText.text = "Перезапускаем приложение…"
                     web.loadUrl(Config.BASE + Config.START_PATH)
@@ -97,6 +99,7 @@ class MainActivity : AppCompatActivity() {
     private fun createWebView(): WebView {
         val view = WebView(this)
         webGeneration += 1
+        backPolicy.onWebViewCreated()
         generations[view] = webGeneration
         configureWebView(view)
         bindWebView(view)
@@ -108,6 +111,11 @@ class MainActivity : AppCompatActivity() {
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assetLoader.shouldInterceptRequest(request.url)
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (view !== web || generation != webGeneration) return
+                backPolicy.onLoadStarted()
+            }
 
             override fun onPageFinished(view: WebView, url: String?) {
                 if (view !== web || generation != webGeneration) return
@@ -321,6 +329,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        backPolicy.onNewIntent()
         setIntent(intent)
         handleRoute(intent)
     }
@@ -396,12 +405,40 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else super.onBackPressed()
+        val request = backPolicy.press() ?: return
+        val target = web
+        val generation = webGeneration
+        val script = "(function(){try{return !!(window.__wtCloseTopLayer&&window.__wtCloseTopLayer())}catch(e){return false}})()"
+        runCatching {
+            target.evaluateJavascript(script) { raw ->
+                if (target !== web || generationOf(target) != generation || generation != webGeneration) {
+                    return@evaluateJavascript
+                }
+                when (backPolicy.resolve(request, BackPolicy.parse(raw), target.canGoBack())) {
+                    BackPolicy.Decision.CLOSE_LAYER -> Unit
+                    BackPolicy.Decision.GO_BACK -> runCatching { target.goBack() }
+                    BackPolicy.Decision.FINISH -> legacyExit()
+                    null -> Unit
+                }
+            }
+        }.onFailure {
+            when (backPolicy.resolve(request, BackPolicy.Answer.UNAVAILABLE, target.canGoBack())) {
+                BackPolicy.Decision.GO_BACK -> runCatching { target.goBack() }
+                BackPolicy.Decision.FINISH -> legacyExit()
+                else -> Unit
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyExit() {
+        super.onBackPressed()
     }
 
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        backPolicy.onResume()
         web.onResume()
         scheduleWatchdog()
         web.evaluateJavascript("window.SamosvalShell&&window.dispatchEvent(new Event('samosval-shell-resume'))", null)
@@ -409,6 +446,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         activityResumed = false
+        backPolicy.onPause()
         mainHandler.removeCallbacks(watchdog)
         web.onPause()
         super.onPause()
@@ -416,6 +454,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(watchdog)
+        backPolicy.onDestroy()
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         super.onDestroy()

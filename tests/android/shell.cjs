@@ -692,4 +692,77 @@ check('APK: подпись версии из записи, готовый фай
     'снимок не различает номер оболочки и версию содержимого');
 });
 
+check('№33: Назад закрывает ровно верхний слой штатным путём, без двойного действия', () => {
+  const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
+  const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/BackPolicy.kt');
+  const policyTest = read('android/app/src/test/java/pro/iluxa/samosvaltest/BackPolicyTest.kt');
+  const layer = read('working-test/source/features/back-layer.js');
+  const modules = JSON.parse(read('working-test/modules.json'));
+  const shell = read('working-test/source/shell.html');
+  const report = read('working-test/source/features/bug-report.js');
+  const code = activity.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+  // Чистая JVM-политика и её таблица «результат страницы × история».
+  assert.ok(/class BackPolicy\b/.test(policy), 'нет чистой политики BackPolicy');
+  assert.ok(/enum class Answer\b/.test(policy) && /CLOSED/.test(policy) && /NOTHING/.test(policy) && /UNAVAILABLE/.test(policy),
+    'BackPolicy не различает закрытый слой, отсутствие слоя и недоступность страницы');
+  assert.ok(/fun press\(\)/.test(policy) && /fun resolve\(/.test(policy) && /fun parse\(/.test(policy),
+    'у BackPolicy нет press/resolve/parse');
+  assert.ok(/onLoadStarted/.test(policy) && /onWebViewCreated/.test(policy) && /onPause/.test(policy)
+    && /onResume/.test(policy) && /onNewIntent/.test(policy) && /onDestroy/.test(policy),
+    'BackPolicy не сбрасывает ожидающий ответ на границах загрузки/замены/паузы/уведомления/уничтожения');
+  const testCount = (policyTest.match(/@Test\b/g) || []).length;
+  assert.ok(testCount >= 13, `в BackPolicyTest меньше 13 проверок: ${testCount}`);
+
+  // Назад идёт через страницу, а не сразу в историю/выход.
+  assert.ok(!/if\s*\(\s*web\.canGoBack\(\)\s*\)\s*web\.goBack\(\)/.test(code),
+    'onBackPressed по-прежнему сразу уходит в историю WebView');
+  assert.ok(/backPolicy\.press\(\)/.test(code), 'MainActivity не спрашивает политику нажатия');
+  assert.ok(/__wtCloseTopLayer/.test(code) && /evaluateJavascript/.test(code),
+    'MainActivity не вызывает window.__wtCloseTopLayer через evaluateJavascript');
+  assert.ok(/BackPolicy\.parse\(/.test(code) && /backPolicy\.resolve\(/.test(code),
+    'ответ страницы не разбирается и не проходит через BackPolicy');
+  assert.ok(/Decision\.CLOSE_LAYER/.test(code) && /Decision\.GO_BACK/.test(code) && /Decision\.FINISH/.test(code),
+    'MainActivity не обрабатывает все три решения BackPolicy');
+  assert.ok(/fun legacyExit\(\)/.test(code) && /super\.onBackPressed\(\)/.test(code),
+    'нет прежнего выхода через super.onBackPressed()');
+  assert.ok(/generationOf\(target\)\s*!=\s*generation/.test(code) && /target\s*!==\s*web/.test(code),
+    'запоздалый ответ не проверяет, что WebView всё ещё текущий');
+  assert.ok(/canGoBack\(\)/.test(code), 'решение по истории не использует canGoBack()');
+
+  // Границы ожидающего ответа подключены в реальных точках жизненного цикла.
+  assert.ok(/backPolicy\.onLoadStarted\(\)/.test(code), 'загрузка страницы не сбрасывает старый ответ');
+  assert.ok(/onPageStarted/.test(code), 'нет хука onPageStarted для повторной загрузки того же адреса');
+  assert.ok(/backPolicy\.onWebViewCreated\(\)/.test(code), 'замена WebView не сбрасывает старый ответ');
+  assert.ok(/backPolicy\.onPause\(\)/.test(code) && /backPolicy\.onResume\(\)/.test(code),
+    'пауза/возобновление не сбрасывают старый ответ');
+  assert.ok(/backPolicy\.onNewIntent\(\)/.test(code), 'новое уведомление не сбрасывает старый ответ');
+  assert.ok(/backPolicy\.onDestroy\(\)/.test(code), 'уничтожение activity не сбрасывает старый ответ');
+
+  // Не добавляем новый JS-мост и не меняем потребление маршрута.
+  const bridges = (code.match(/addJavascriptInterface\(/g) || []).length;
+  assert.ok(bridges === 1 && /addJavascriptInterface\(ShellBridge\(this, view\), "SamosvalShell"\)/.test(code),
+    'добавлен лишний addJavascriptInterface или изменён существующий мост');
+  assert.ok(/handleRoute\(intent\)/.test(code) && /intent\?\.removeExtra\("route"\)/.test(code)
+    && /intent\?\.removeExtra\("reportId"\)/.test(code), 'изменено потребление маршрута handleRoute');
+
+  // Веб-путь закрывает верхний слой штатными кнопками, а не скрытием DOM.
+  assert.ok(/__wtCloseTopLayer\s*=\s*function/.test(layer), 'нет window.__wtCloseTopLayer');
+  assert.ok(/__closeActiveConfirmation\(false\)/.test(layer) && !/__closeActiveConfirmation\(true\)/.test(layer),
+    'подтверждение закрывается не через __closeActiveConfirmation(false)');
+  assert.ok(!/\.style\.display\s*=\s*['"]none['"]/.test(layer) && !/\.hidden\s*=\s*true/.test(layer),
+    'слой скрывается прямым изменением DOM');
+  assert.ok(/return true/.test(layer) && /return false/.test(layer), 'функция не сообщает true/false');
+  const backModule = (modules.modules || []).find(m => m.name === 'back-layer');
+  assert.ok(backModule && Array.isArray(backModule.sources) && backModule.sources.includes('features/back-layer.js'),
+    'back-layer не подключён в working-test/modules.json');
+  const hub = shell.indexOf('<!-- TEST-MODULE:settings-hub -->');
+  const back = shell.indexOf('<!-- TEST-MODULE:back-layer -->');
+  assert.ok(hub > 0 && back > hub, 'back-layer не подключён в shell.html после settings-hub');
+
+  // Отмена разметки — штатный исход, а не ошибка подготовки снимка.
+  assert.ok(/resolve\(null\)/.test(report), 'отмена разметки не отделена от сбоя');
+  assert.ok(/dataUrl\s*===\s*null/.test(report), 'takeShot не отличает отмену от пустого снимка');
+});
+
 console.log(`\nвсего проверок: ${passed}`);

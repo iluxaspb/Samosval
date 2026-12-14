@@ -546,12 +546,17 @@
       canvas.addEventListener('pointerup', up);
       canvas.addEventListener('pointercancel', up);
 
-      const finish = result => {
+      // «Отмена» — штатный исход null, а не пустой снимок (''): иначе жалоба
+      // показывала ложную ошибку подготовки скриншота.
+      cancel.addEventListener('click', () => {
+        layer.remove();
+        resolve(null);
+      });
+      done.addEventListener('click', () => {
+        const result = shotFromCanvas(canvas);
         layer.remove();
         resolve(result);
-      };
-      cancel.addEventListener('click', () => finish(''));
-      done.addEventListener('click', () => finish(shotFromCanvas(canvas)));
+      });
       canvas.focus?.();
     });
   }
@@ -640,6 +645,8 @@
       const base = await captureCanvas();
       if (!base) { fail('Скриншот не получился: ' + shotFailReason(shotReason)); return; }
       const dataUrl = mark ? await annotate(base) : shotFromCanvas(base);
+      // Штатная отмена разметки (null) — не ошибка подготовки снимка.
+      if (dataUrl === null) return;
       if (!dataUrl) { fail('Не удалось подготовить скриншот'); return; }
       setShot(dataUrl, mark ? 'обведено вручную' : 'снимок экрана');
     } finally {

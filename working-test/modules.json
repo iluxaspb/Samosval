@@ -487,6 +487,15 @@
         "features/settings-hub.js",
         "features/line-motion-test.js"
       ]
+    },
+    {
+      "block": 101,
+      "kind": "script",
+      "name": "back-layer",
+      "attributes": " id=\"test-back-layer\"",
+      "sources": [
+        "features/back-layer.js"
+      ]
     }
   ]
 }
