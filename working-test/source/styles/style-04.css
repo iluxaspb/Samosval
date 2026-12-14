@@ -397,15 +397,17 @@
     .paper-report-container { background: #fdfdfd; padding: 12px 10px; color: #1e40af; position: relative; transition: zoom 0.3s ease; }
     .paper-report-container.compact { zoom: 0.65; }
 
-    /* Аудит 106, п.29: указатель дополнительных рейсов у правого края листа.
-       Живёт прямо в обёртке прокрутки, но вне .paper-report-container:
-       поэтому не попадает в клон листа, просмотрщик и выгрузку PNG.
-       Абсолютный слой не участвует в потоке и не увеличивает scrollWidth;
-       положение по горизонтали синхронизирует скрипт по scrollLeft. */
+    /* Аудит 106, п.29 (раунд 1): указатель дополнительных рейсов в
+       компактном зарезервированном жёлобе справа от листа. Жёлоб постоянный,
+       поэтому появление и исчезновение указателя не сдвигает содержимое;
+       обёртка прокрутки не растягивается, а сам указатель вне
+       .paper-report-container — не попадает в клон листа, просмотрщик и PNG
+       и не перекрывает текст ни при какой прокрутке. */
+    .paper-hint-host { position: relative; padding-right: 30px; }
     .paper-more-hint {
       position: absolute;
       top: 8px;
-      right: 8px;
+      right: 2px;
       z-index: 30;
       box-sizing: border-box;
       width: 26px;
@@ -418,7 +420,8 @@
       color: #fff;
       font: 700 20px/1 sans-serif;
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: zoom-in;
       user-select: none;
       -webkit-user-select: none;
       -webkit-tap-highlight-color: transparent;

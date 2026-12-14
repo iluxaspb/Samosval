@@ -66,7 +66,6 @@
       if (!hint.hidden) hint.hidden = true;
       return;
     }
-    hint.style.transform = 'translateX(' + Math.max(0, wrapper.scrollLeft) + 'px)';
     if (hint.hidden) hint.hidden = false;
   }
 
@@ -129,11 +128,19 @@
       if (state.table) hintResizeObserver.unobserve(state.table);
       state.mutationObserver.disconnect();
       wrapper.removeEventListener('scroll', state.onScroll);
+      state.hint.removeEventListener('wheel', state.onWheel);
+      state.hint.removeEventListener('click', state.onClick);
+      if (state.hint.isConnected) state.hint.remove();
+      if (state.host && !state.host.querySelector(HINT_WRAPPER_SELECTOR)) {
+        state.host.classList.remove('paper-hint-host');
+      }
       hintStates.delete(wrapper);
     }
     document.querySelectorAll(HINT_WRAPPER_SELECTOR).forEach(wrapper => {
+      const host = wrapper.parentElement;
       let state = hintStates.get(wrapper);
       if (!state) {
+        if (!host) return;
         const hint = document.createElement('div');
         hint.className = 'paper-more-hint';
         hint.setAttribute('data-paper-more', '');
@@ -142,7 +149,23 @@
         hint.textContent = '›';
         hint.hidden = true;
         const onScroll = () => updateScrollHint(wrapper);
+        // Указатель стоит в зарезервированном жёлобе справа от листа: касание
+        // по нему открывает тот же просмотрщик, а горизонтальное колесо
+        // продолжает прокручивать лист.
+        const onWheel = e => {
+          if (!e.deltaX) return;
+          e.preventDefault();
+          wrapper.scrollLeft += e.deltaX;
+        };
+        const onClick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const container = wrapper.querySelector('.paper-report-container');
+          if (container) container.click();
+        };
         wrapper.addEventListener('scroll', onScroll, {passive: true});
+        hint.addEventListener('wheel', onWheel, {passive: false});
+        hint.addEventListener('click', onClick);
         const mutationObserver = new MutationObserver(records => {
           let affected = false;
           for (const record of records) {
@@ -157,18 +180,27 @@
           }
           if (affected && wrapper.isConnected) scheduleScrollHintMeasure(wrapper);
         });
-        state = { hint, onScroll, mutationObserver, wrapperVisible: false, clientWidth: 0,
-          maxRightContent: null, table: null, pending: false };
+        state = { hint, host, onScroll, onWheel, onClick, mutationObserver,
+          wrapperVisible: false, clientWidth: 0, maxRightContent: null, table: null, pending: false };
         hintStates.set(wrapper, state);
         hintResizeObserver.observe(wrapper);
         mutationObserver.observe(wrapper, {childList: true, subtree: true, characterData: true});
       }
+      if (!host) return;
+      if (state.host !== host) {
+        state.hint.remove();
+        state.host = host;
+      }
+      host.classList.add('paper-hint-host');
       const stale = [];
-      for (const child of wrapper.children) {
+      for (const child of host.children) {
         if (child.hasAttribute && child.hasAttribute('data-paper-more') && child !== state.hint) stale.push(child);
       }
+      for (const child of wrapper.children) {
+        if (child.hasAttribute && child.hasAttribute('data-paper-more')) stale.push(child);
+      }
       stale.forEach(node => node.remove());
-      if (state.hint.parentElement !== wrapper) wrapper.insertBefore(state.hint, wrapper.firstChild);
+      if (state.hint.parentElement !== host) host.insertBefore(state.hint, wrapper);
       measureScrollHint(wrapper);
     });
   }
@@ -470,7 +502,7 @@
       // же листа сохраняем; на другую дату или тип листа её не переносим.
       const sheetKey=archiveSnapshot.id+':'+(viewingArchiveGAITable?'gai':'regular');
       const keepScrollLeft=archiveRenderedKey===sheetKey ? (body.querySelector('.paper-scroll-wrapper')?.scrollLeft||0) : 0;
-      body.innerHTML='<div id="archive-paper-wrapper"><div class="paper-scroll-wrapper">'+archiveSnapshot[viewingArchiveGAITable?'gai':'regular']+'</div></div>'+
+      body.innerHTML='<div id="archive-paper-wrapper" class="paper-hint-host"><div class="paper-scroll-wrapper">'+archiveSnapshot[viewingArchiveGAITable?'gai':'regular']+'</div></div>'+
         (gaiAllowed('archive')?'<div class="archive-view-switch"><button type="button" class="archive-toggle-icon">📄</button></div>':'');
       if(keepScrollLeft) {
         const keepWrapper=body.querySelector('.paper-scroll-wrapper');

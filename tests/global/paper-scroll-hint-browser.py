@@ -117,11 +117,15 @@ FIXTURE = r"""(() => {
     logs: state.logs.map(l=>({...l})),
     truckStatus: JSON.parse(JSON.stringify(state.truckStatus))
   };
+  window.__p29Digest = JSON.stringify(state.logs.map(l=>[l.id,l.truckId,l.volume,l.timeStr,
+    l.destination&&l.destination.mode,l.material,l.isGAI]))
+    + '|' + JSON.stringify(state.trucks.map(t=>[t.id,t.brand,t.number,t.isGAI]));
   renderReport();
   return {trucks:state.trucks.length, logs:state.logs.length,
     maxPerTruck:Math.max(...state.trucks.map(t=>state.logs.filter(l=>l.truckId===t.id).length)),
     archiveTrucks:state.archive.map(a=>new Set(a.logs.map(l=>l.truckId)).size),
-    archiveLogs:state.archive.map(a=>a.logs.length)};
+    archiveLogs:state.archive.map(a=>a.logs.length),
+    digest:window.__p29Digest};
 })()"""
 
 RESTORE_BASE = r"""() => {
@@ -142,10 +146,17 @@ ORACLE = r"""(sel) => {
     return {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height}; };
   const wr = wrapper.getBoundingClientRect();
   const wcs = getComputedStyle(wrapper);
+  const borderL = parseFloat(wcs.borderLeftWidth) || 0;
+  const borderR = parseFloat(wcs.borderRightWidth) || 0;
+  const visibleLeft = wr.left + borderL;
+  const visibleRight = wr.right - borderR;
   const wrapperVisible = wrapper.getClientRects().length > 0
     && wcs.display !== 'none' && wcs.visibility !== 'hidden'
     && wr.width > 0 && wr.height > 0 && wrapper.clientWidth > 0;
-  const hints = [...wrapper.children].filter(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
+  const host = wrapper.parentElement;
+  const hostHints = host ? [...host.children].filter(n => n.hasAttribute && n.hasAttribute('data-paper-more')) : [];
+  const wrapperHints = [...wrapper.children].filter(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
+  const hints = hostHints.concat(wrapperHints);
   const hint = hints[0] || null;
   let hintVisible = false, hintRect = null, hintCss = null, hintHit = null;
   if (hint) {
@@ -183,27 +194,98 @@ ORACLE = r"""(sel) => {
     }
   }
   const overflow = wrapper.scrollWidth > wrapper.clientWidth + 1;
-  const expectedVisible = wrapperVisible && cells.length > 0 && maxRight > wr.right + 1;
+  const expectedVisible = wrapperVisible && cells.length > 0 && maxRight > visibleRight + 1;
   const allTripsInsideX = cells.length > 0 && rects.every(c =>
-    c.r.left >= wr.left - 0.5 && c.r.right <= wr.right + 0.5);
-  const lastTripInsideX = !!(lastCell && lastCell.rect.l >= wr.left - 0.5
-    && lastCell.rect.r <= wr.right + 1);
-  const hintInsideWrapper = !!(hint && hintRect && hintVisible
+    c.r.left >= visibleLeft - 0.5 && c.r.right <= visibleRight + 1);
+  const lastTripInsideX = !!(lastCell && lastCell.rect.l >= visibleLeft - 0.5
+    && lastCell.rect.r <= visibleRight + 1);
+  const hr = host ? host.getBoundingClientRect() : null;
+  const hintInGutter = !!(hint && hintRect && hintVisible && hr
+    && hintRect.l >= wr.right - 0.5 && hintRect.r <= hr.right + 0.5
+    && hintRect.t >= wr.top - 0.5 && hintRect.b <= wr.bottom + 0.5);
+  const hintOutsideWrapper = !!(hint && hintRect && hintVisible
+    && (hintRect.r <= wr.left + 0.5 || hintRect.l >= wr.right - 0.5
+        || hintRect.b <= wr.top + 0.5 || hintRect.t >= wr.bottom - 0.5));
+  const hintInWrapperBox = !!(hint && hintRect && hintVisible
     && hintRect.l >= wr.left - 1 && hintRect.r <= wr.right + 1
     && hintRect.t >= wr.top - 1 && hintRect.b <= wr.bottom + 1);
   const hintInViewport = !!(hint && hintRect && hintVisible
     && hintRect.r > 0 && hintRect.l < innerWidth && hintRect.b > 0 && hintRect.t < innerHeight);
+  const hintFullyInViewport = !!(hint && hintRect && hintVisible
+    && hintRect.l >= -0.5 && hintRect.r <= innerWidth + 0.5
+    && hintRect.t >= -0.5 && hintRect.b <= innerHeight + 0.5);
+  let hintClipped = false;
+  if (hint && hintRect) {
+    let p = hint.parentElement;
+    while (p && p !== document.documentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const pr = p.getBoundingClientRect();
+        if (hintRect.l < pr.left - 1 || hintRect.r > pr.right + 1
+            || hintRect.t < pr.top - 1 || hintRect.b > pr.bottom + 1) { hintClipped = true; break; }
+      }
+      p = p.parentElement;
+    }
+  }
+  // Пересечение с реальным текстом листа: прямоугольники непустых текстовых
+  // фрагментов (Range) в видимой области содержимого, а не весь контейнер.
+  const container = wrapper.querySelector('.paper-report-container');
+  const overlapFragments = [];
+  const totalRects = [];
+  let totalOverlap = 0;
+  if (container) {
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const text = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      const inTotal = !!(node.parentElement && node.parentElement.closest
+        && node.parentElement.closest('.paper-total-info'));
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (r.width <= 0.5 || r.height <= 0.5) continue;
+        if (inTotal) totalRects.push({l: r.left, t: r.top, r: r.right, b: r.bottom});
+        const vl = Math.max(r.left, visibleLeft, 0);
+        const vr = Math.min(r.right, visibleRight, innerWidth);
+        const vt = Math.max(r.top, wr.top, 0);
+        const vb = Math.min(r.bottom, wr.bottom, innerHeight);
+        if (vr - vl <= 0.5 || vb - vt <= 0.5) continue;
+        if (hintVisible && hintRect) {
+          const ox = Math.min(vr, hintRect.r) - Math.max(vl, hintRect.l);
+          const oy = Math.min(vb, hintRect.b) - Math.max(vt, hintRect.t);
+          if (ox > 0.5 && oy > 0.5) {
+            overlapFragments.push({text: text.slice(0, 70), ox: Math.round(ox * 10) / 10,
+              oy: Math.round(oy * 10) / 10});
+            if (inTotal) totalOverlap++;
+          }
+        }
+      }
+    }
+  }
+  const totalInfo = container ? container.querySelector('.paper-total-info') : null;
+  const totalFullyVisible = !!(totalInfo && totalRects.length > 0 && totalOverlap === 0
+    && totalRects.every(r => r.l >= visibleLeft - 1 && r.r <= visibleRight + 1
+      && r.t >= -0.5 && r.b <= innerHeight + 0.5));
   return {
     wrapperVisible, wrapperRect: rectOf(wrapper),
-    wrapperCss: {display: wcs.display, visibility: wcs.visibility},
+    wrapperCss: {display: wcs.display, visibility: wcs.visibility,
+      borderRightWidth: borderR, overflowX: wcs.overflowX},
+    visibleLeft, visibleRight,
     scrollWidth: wrapper.scrollWidth, clientWidth: wrapper.clientWidth,
     scrollLeft: wrapper.scrollLeft, maxScroll: Math.max(0, wrapper.scrollWidth - wrapper.clientWidth),
     overflow, tripCells: cells.length,
     maxTripRight: cells.length ? maxRight : null,
     lastTrip: lastCell, allTripsInsideX, lastTripInsideX,
-    expectedVisible, hintVisible, hintRect, hintCss, hintHit, hintInsideWrapper, hintInViewport,
-    hintCount: hints.length,
-    hintParentIsWrapper: !!(hint && hint.parentElement === wrapper),
+    expectedVisible, hintVisible, hintRect, hintCss, hintHit,
+    hintInGutter, hintOutsideWrapper, hintInWrapperBox, hintInViewport, hintFullyInViewport, hintClipped,
+    hostPaddingRight: host ? getComputedStyle(host).paddingRight : null,
+    hintOverlapsCount: overlapFragments.length,
+    hintOverlaps: overlapFragments.slice(0, 6),
+    totalFullyVisible, totalOverlap, totalRectsCount: totalRects.length,
+    hintCount: hostHints.length,
+    hintInHost: !!(hint && host && hint.parentElement === host),
+    hintInsideWrapper: wrapperHints.length > 0,
     hintInsideContainer: !!wrapper.querySelector('.paper-report-container [data-paper-more]'),
     totalHintCount: document.querySelectorAll('[data-paper-more]').length,
     wrapperCount: document.querySelectorAll('.paper-scroll-wrapper').length,
@@ -234,10 +316,14 @@ LAST_TRIP_HIT = r"""(sel) => {
   const r = cell.getBoundingClientRect();
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
   const wr = w.getBoundingClientRect();
+  const cs = getComputedStyle(w);
+  const visibleLeft = wr.left + (parseFloat(cs.borderLeftWidth) || 0);
+  const visibleRight = wr.right - (parseFloat(cs.borderRightWidth) || 0);
   return {text: (node.textContent || '').trim(),
     rect: {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height},
     wrapperRect: {l: wr.left, t: wr.top, r: wr.right, b: wr.bottom},
-    insideX: r.left >= wr.left - 0.5 && r.right <= wr.right + 0.5,
+    visibleLeft, visibleRight,
+    insideX: r.left >= visibleLeft - 0.5 && r.right <= visibleRight + 1,
     hitIsCell: !!(hit && (hit === cell || cell.contains(hit))),
     hitTag: hit ? hit.tagName + '.' + String(hit.className || '').slice(0, 30) : null,
     scrollLeftBefore: before, scrollLeftAfter: w.scrollLeft};
@@ -245,22 +331,32 @@ LAST_TRIP_HIT = r"""(sel) => {
 
 SCROLL_WIDTH_TOGGLE = r"""(sel) => {
   const w = document.querySelector(sel);
-  const hint = w ? [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more')) : null;
+  const host = w ? w.parentElement : null;
+  const hint = host ? [...host.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'))
+    : (w ? [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more')) : null);
   if (!w || !hint) return {missing: true};
+  const cont = w.querySelector('.paper-report-container');
+  const cr0 = cont ? cont.getBoundingClientRect() : null;
   const wasHidden = hint.hidden;
   hint.hidden = true;
-  const hiddenWidth = w.scrollWidth;
+  const hiddenWidth = w.scrollWidth, hiddenClient = w.clientWidth;
+  const crHidden = cont ? cont.getBoundingClientRect() : null;
   hint.hidden = false;
-  const visibleWidth = w.scrollWidth;
+  const visibleWidth = w.scrollWidth, visibleClient = w.clientWidth;
+  const crVisible = cont ? cont.getBoundingClientRect() : null;
   hint.hidden = wasHidden;
-  return {hiddenWidth, visibleWidth, equal: hiddenWidth === visibleWidth};
+  const sameRect = (a, b) => !!a && !!b && Math.abs(a.left - b.left) < 0.01
+    && Math.abs(a.top - b.top) < 0.01 && Math.abs(a.width - b.width) < 0.01;
+  return {hiddenWidth, visibleWidth, hiddenClient, visibleClient,
+    equal: hiddenWidth === visibleWidth && hiddenClient === visibleClient,
+    noShift: sameRect(cr0, crHidden) && sameRect(cr0, crVisible)};
 }"""
 
 VIEWER_INFO = r"""() => {
-  const d = document.querySelector('#summary-sheet-dialog');
+  const d = document.querySelector('#summary-sheet-dialog, #archive-sheet-dialog');
   if (!d) return null;
   const hints = d.querySelectorAll('[data-paper-more], .paper-more-hint');
-  return {dialogOpen: d.open, hintCount: hints.length,
+  return {dialogId: d.id, dialogOpen: d.open, hintCount: hints.length,
     wrappers: d.querySelectorAll('.paper-scroll-wrapper').length,
     hasHint: !!d.querySelector('[data-paper-more]')};
 }"""
@@ -268,8 +364,12 @@ VIEWER_INFO = r"""() => {
 ARCHIVE_SCROLL = r"""() => {
   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
   if (!w) return null;
-  const hint = [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
+  const host = w.parentElement;
+  const hint = host ? [...host.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'))
+    : [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
   const wr = w.getBoundingClientRect();
+  const cs = getComputedStyle(w);
+  const visibleRight = wr.right - (parseFloat(cs.borderRightWidth) || 0);
   const cells = [...w.querySelectorAll('.paper-table tbody .paper-trip-num')]
     .map(n => n.closest('td,th')).filter(Boolean);
   const maxRight = cells.length ? Math.max(...cells.map(c => c.getBoundingClientRect().right)) : null;
@@ -279,8 +379,8 @@ ARCHIVE_SCROLL = r"""() => {
     material: (w.textContent || '').includes('Гранулят Пушкин'),
     total: (w.textContent || '').includes('Общий объ') || (w.textContent || '').includes('Рейсов ГАИ'),
     gai: !!(w.textContent || '').includes('(ГАИ)'),
-    hintCount: [...w.children].filter(n => n.hasAttribute && n.hasAttribute('data-paper-more')).length,
-    expectedVisible: !!(cells.length && maxRight > wr.right + 1),
+    hintCount: host ? [...host.children].filter(n => n.hasAttribute && n.hasAttribute('data-paper-more')).length : 0,
+    expectedVisible: !!(cells.length && maxRight > visibleRight + 1),
     hintVisible: !!(hint && !hint.hidden && hint.getClientRects().length > 0),
     tripCells: cells.length};
 }"""
@@ -386,15 +486,18 @@ def scroll_to(page, sel, frac, wait=180):
     page.wait_for_timeout(wait)
 
 
-def assert_hint(failures, label, data, expect_visible=None, require_hit=False):
+def assert_hint(failures, label, data, expect_visible=None, require_hit=False,
+                require_in_viewport=False):
     """Общие проверки указателя против независимого оракула геометрии."""
     if not data or data.get("missing"):
         failures.append(label + ": обёртка не найдена")
         return
     check(failures, label + "/один-указатель", data["hintCount"] == 1,
           "hintCount=%r" % (data["hintCount"],))
-    check(failures, label + "/указатель-в-обёртке", data.get("hintParentIsWrapper") is True,
-          repr(data.get("hintParentIsWrapper")))
+    check(failures, label + "/указатель-в-хосте", data.get("hintInHost") is True,
+          repr(data.get("hintInHost")))
+    check(failures, label + "/не-в-обёртке", data.get("hintInsideWrapper") is False,
+          repr(data.get("hintInsideWrapper")))
     check(failures, label + "/не-в-листе", data.get("hintInsideContainer") is False,
           repr(data.get("hintInsideContainer")))
     check(failures, label + "/видимость-по-геометрии",
@@ -409,14 +512,24 @@ def assert_hint(failures, label, data, expect_visible=None, require_hit=False):
               "hintVisible=%r ожидалось=%r" % (data["hintVisible"], expect_visible))
     if data["hintVisible"]:
         css = data.get("hintCss") or {}
-        check(failures, label + "/не-перехватывает-касания",
-              css.get("pointerEvents") == "none", repr(css))
-        check(failures, label + "/внутри-обёртки", data.get("hintInsideWrapper") is True,
-              "hintRect=%r wrapperRect=%r" % (data.get("hintRect"), data.get("wrapperRect")))
+        check(failures, label + "/доступен-для-касания",
+              css.get("pointerEvents") == "auto", repr(css))
+        check(failures, label + "/в-жёлобе-вне-обёртки",
+              data.get("hintInGutter") is True and data.get("hintOutsideWrapper") is True,
+              "hintRect=%r wrapperRect=%r hostPadding=%r" % (
+                  data.get("hintRect"), data.get("wrapperRect"), data.get("hostPaddingRight")))
+        check(failures, label + "/не-перекрывает-текст",
+              data.get("hintOverlapsCount") == 0,
+              "пересечений=%r %r" % (data.get("hintOverlapsCount"), data.get("hintOverlaps")))
+        if require_in_viewport:
+            check(failures, label + "/в-окне", data.get("hintFullyInViewport") is True,
+                  "hintRect=%r" % (data.get("hintRect"),))
+        check(failures, label + "/не-замаскирован", data.get("hintClipped") is False,
+              "hintRect=%r" % (data.get("hintRect"),))
         if require_hit:
             hit = data.get("hintHit")
-            check(failures, label + "/hit-тест-сквозь-указатель",
-                  hit is not None and hit.get("isHint") is False and hit.get("inWrapper") is True,
+            check(failures, label + "/hit-тест-указатель-не-замаскирован",
+                  hit is not None and hit.get("isHint") is True,
                   repr(hit))
     else:
         check(failures, label + "/скрыт-реально",
@@ -549,18 +662,21 @@ def main():
                 measured["summary_393_left"] = {k: d0.get(k) for k in
                     ("scrollWidth", "clientWidth", "maxScroll", "overflow", "tripCells",
                      "maxTripRight", "expectedVisible", "hintVisible", "hintCount",
-                     "totalHintCount", "wrapperCount")}
+                     "totalHintCount", "wrapperCount", "hintRect", "wrapperRect",
+                     "hostPaddingRight", "hintOverlapsCount", "totalFullyVisible")}
                 check(failures, "сводка/393/переполнение", d0["overflow"] is True,
                       "scrollWidth=%r clientWidth=%r" % (d0["scrollWidth"], d0["clientWidth"]))
                 check(failures, "сводка/393/в-начале-есть-рейсы-за-краем",
                       d0["expectedVisible"] is True, repr(d0["expectedVisible"]))
-                assert_hint(failures, "сводка/393/начало", d0, expect_visible=True, require_hit=True)
+                assert_hint(failures, "сводка/393/начало", d0, expect_visible=True, require_hit=True, require_in_viewport=True)
                 snap("summary-left-393.png")
 
                 # Указатель не увеличивает scrollWidth обёртки.
                 sw = page.evaluate(SCROLL_WIDTH_TOGGLE, SUMMARY)
                 check(failures, "сводка/393/scrollWidth-без-роста",
                       sw.get("equal") is True, repr(sw))
+                check(failures, "сводка/393/показ-указателя-без-сдвига",
+                      sw.get("noShift") is True, repr(sw))
 
                 # Настоящее колесо над указателем прокручивает лист (жест не перехвачен).
                 if d0.get("hintRect"):
@@ -684,9 +800,13 @@ def main():
                     page.wait_for_timeout(250)
                     scroll_to(page, SUMMARY, 0)
                     dl = oracle(page, SUMMARY)
-                    assert_hint(failures, "ширина/%d/начало" % width, dl, expect_visible=True, require_hit=True)
+                    assert_hint(failures, "ширина/%d/начало" % width, dl, expect_visible=True, require_hit=True, require_in_viewport=True)
                     check(failures, "ширина/%d/переполнение" % width, dl["overflow"] is True,
                           repr(dl.get("scrollWidth")))
+                    check(failures, "ширина/%d/итог-читается" % width,
+                          dl["totalFullyVisible"] is True and dl["hintOverlapsCount"] == 0,
+                          "total=%r overlap=%r rects=%r" % (dl.get("totalFullyVisible"),
+                          dl.get("hintOverlaps"), dl.get("totalRectsCount")))
                     if width in (320, 430):
                         snap("summary-left-%d.png" % width)
                     scroll_to(page, SUMMARY, 1)
@@ -698,6 +818,69 @@ def main():
                     dl2 = oracle(page, SUMMARY)
                     assert_hint(failures, "ширина/%d/возврат" % width, dl2, expect_visible=True)
 
+                # --- 4b. Длинное название объекта: обычная и ГАИ, 320 и 393 ---
+                page.evaluate("""() => {
+                  state.shift = {...state.shift,
+                    objectName:'Строительство развязки «Северный обход», участок 3'};
+                  renderReport();
+                }""")
+                page.wait_for_timeout(300)
+                measured["long_object"] = {}
+                for width in (320, 393):
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(250)
+                    scroll_to(page, SUMMARY, 0)
+                    dlng = oracle(page, SUMMARY)
+                    measured["long_object"]["summary_%d" % width] = {k: dlng.get(k) for k in
+                        ("scrollWidth", "clientWidth", "visibleRight", "hintRect",
+                         "hintOverlapsCount", "totalFullyVisible", "hintInGutter")}
+                    assert_hint(failures, "длинный-объект/сводка/%d/начало" % width, dlng,
+                                expect_visible=True, require_hit=True, require_in_viewport=True)
+                    check(failures, "длинный-объект/сводка/%d/итог-читается" % width,
+                          dlng["totalFullyVisible"] is True and dlng["hintOverlapsCount"] == 0,
+                          "total=%r overlap=%r" % (dlng.get("totalFullyVisible"), dlng.get("hintOverlaps")))
+                    if width == 320:
+                        snap("summary-long-object-320.png")
+                    scroll_to(page, SUMMARY, 0.5)
+                    assert_hint(failures, "длинный-объект/сводка/%d/середина" % width,
+                                oracle(page, SUMMARY), expect_visible=True)
+                    scroll_to(page, SUMMARY, 1)
+                    assert_hint(failures, "длинный-объект/сводка/%d/край" % width,
+                                oracle(page, SUMMARY), expect_visible=False)
+                    scroll_to(page, SUMMARY, 0)
+                page.evaluate("() => toggleReportType()")
+                page.wait_for_timeout(400)
+                for width in (320, 393):
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(250)
+                    scroll_to(page, GAI, 0)
+                    dgl = oracle(page, GAI)
+                    measured["long_object"]["gai_%d" % width] = {k: dgl.get(k) for k in
+                        ("scrollWidth", "clientWidth", "visibleRight", "hintRect",
+                         "hintOverlapsCount", "totalFullyVisible", "hintInGutter")}
+                    assert_hint(failures, "длинный-объект/гаи/%d/начало" % width, dgl,
+                                expect_visible=dgl["expectedVisible"], require_hit=True, require_in_viewport=True)
+                    check(failures, "длинный-объект/гаи/%d/итог-читается" % width,
+                          dgl["totalFullyVisible"] is True and dgl["hintOverlapsCount"] == 0,
+                          "total=%r overlap=%r" % (dgl.get("totalFullyVisible"), dgl.get("hintOverlaps")))
+                    if dgl["overflow"]:
+                        scroll_to(page, GAI, 0.5)
+                        assert_hint(failures, "длинный-объект/гаи/%d/середина" % width,
+                                    oracle(page, GAI), expect_visible=True)
+                        scroll_to(page, GAI, 1)
+                        assert_hint(failures, "длинный-объект/гаи/%d/край" % width,
+                                    oracle(page, GAI), expect_visible=False)
+                        scroll_to(page, GAI, 0)
+                    if width == 320:
+                        snap("gai-long-object-320.png")
+                page.evaluate("() => toggleReportType()")
+                page.wait_for_timeout(400)
+                page.evaluate(RESTORE_BASE)
+                page.wait_for_timeout(300)
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
+                scroll_to(page, SUMMARY, 0)
+
                 # --- 5. Планшет 1024×768: 30×20 всё ещё прокручивается ---
                 page.set_viewport_size({"width": 1024, "height": 768})
                 page.wait_for_timeout(300)
@@ -707,7 +890,7 @@ def main():
                     ("scrollWidth", "clientWidth", "overflow", "expectedVisible", "hintVisible")}
                 check(failures, "планшет/30×20/переполнение", tabl["overflow"] is True,
                       "scrollWidth=%r clientWidth=%r" % (tabl["scrollWidth"], tabl["clientWidth"]))
-                assert_hint(failures, "планшет/30×20/начало", tabl, expect_visible=True, require_hit=True)
+                assert_hint(failures, "планшет/30×20/начало", tabl, expect_visible=True, require_hit=True, require_in_viewport=True)
                 snap("summary-tablet-left.png")
                 scroll_to(page, SUMMARY, 1)
                 tabl_r = oracle(page, SUMMARY)
@@ -889,11 +1072,51 @@ def main():
                 da0 = oracle(page, ARCHIVE)
                 measured["archive_a1_left"] = {k: da0.get(k) for k in
                     ("scrollWidth", "clientWidth", "overflow", "tripCells", "expectedVisible",
-                     "hintVisible", "hintCount", "totalHintCount", "wrapperCount")}
+                     "hintVisible", "hintCount", "totalHintCount", "wrapperCount",
+                     "hintRect", "wrapperRect", "hostPaddingRight", "hintOverlapsCount",
+                     "totalFullyVisible")}
                 check(failures, "архив/a1/переполнение", da0["overflow"] is True,
                       "scrollWidth=%r clientWidth=%r" % (da0["scrollWidth"], da0["clientWidth"]))
-                assert_hint(failures, "архив/a1/начало", da0, expect_visible=True, require_hit=True)
+                assert_hint(failures, "архив/a1/начало", da0, expect_visible=True, require_hit=True, require_in_viewport=True)
+                check(failures, "архив/a1/итог-читается",
+                      da0["totalFullyVisible"] is True and da0["hintOverlapsCount"] == 0,
+                      "total=%r overlap=%r rects=%r" % (da0.get("totalFullyVisible"),
+                      da0.get("hintOverlaps"), da0.get("totalRectsCount")))
                 snap("archive-left-393.png")
+                # Касание по координатам указателя в архиве тоже открывает
+                # просмотрщик; указателя в просмотрщике нет.
+                arch_hint = da0.get("hintRect")
+                if arch_hint:
+                    ax = arch_hint["l"] + arch_hint["w"] / 2
+                    ay = arch_hint["t"] + arch_hint["h"] / 2
+                    page.touchscreen.tap(ax, ay)
+                    page.wait_for_function("() => !!document.querySelector('#archive-sheet-dialog')", timeout=5000)
+                    page.wait_for_timeout(300)
+                    tap_arch = page.evaluate(VIEWER_INFO)
+                    measured["tap_viewer_archive"] = tap_arch
+                    check(failures, "просмотрщик/касание-по-указателю-архива",
+                          tap_arch is not None and tap_arch.get("dialogId") == "archive-sheet-dialog"
+                          and tap_arch["dialogOpen"] is True and tap_arch["hintCount"] == 0
+                          and tap_arch["wrappers"] == 0, repr(tap_arch))
+                    page.keyboard.press("Escape")
+                    page.wait_for_function("() => !document.querySelector('#archive-sheet-dialog')", timeout=5000)
+                    page.wait_for_timeout(250)
+                    scroll_to(page, ARCHIVE, 0)
+                # Просмотр архива открывается щелчком по .paper-report-container
+                # (не по всей обёртке), указателя в просмотрщике нет.
+                page.locator("#modalArchiveBody .paper-report-container").click(position={"x": 80, "y": 60})
+                page.wait_for_function("() => !!document.querySelector('#archive-sheet-dialog')", timeout=5000)
+                page.wait_for_timeout(350)
+                viewer_arch = page.evaluate(VIEWER_INFO)
+                measured["archive_viewer"] = viewer_arch
+                check(failures, "просмотрщик/архив-по-контейнеру-без-указателя",
+                      viewer_arch is not None and viewer_arch.get("dialogId") == "archive-sheet-dialog"
+                      and viewer_arch["dialogOpen"] is True and viewer_arch["hintCount"] == 0
+                      and viewer_arch["wrappers"] == 0, repr(viewer_arch))
+                page.keyboard.press("Escape")
+                page.wait_for_function("() => !document.querySelector('#archive-sheet-dialog')", timeout=5000)
+                page.wait_for_timeout(250)
+                scroll_to(page, ARCHIVE, 0)
                 scroll_to(page, ARCHIVE, 0.5)
                 dam = oracle(page, ARCHIVE)
                 assert_hint(failures, "архив/a1/середина", dam, expect_visible=True, require_hit=True)
@@ -986,7 +1209,7 @@ def main():
                 page.wait_for_timeout(400)
                 scroll_to(page, ARCHIVE, 0)
                 da_reopen = oracle(page, ARCHIVE)
-                assert_hint(failures, "архив/повторное-открытие", da_reopen, expect_visible=True)
+                assert_hint(failures, "архив/повторное-открытие", da_reopen, expect_visible=True, require_in_viewport=True)
                 page.evaluate("() => closeArchiveModal()")
                 page.wait_for_timeout(250)
 
@@ -1007,7 +1230,10 @@ def main():
                 check(failures, "листы/гаи-виден-а-сводка-скрыта",
                       g0["wrapperVisible"] is True and s_hidden["wrapperVisible"] is False,
                       "gai=%r summary=%r" % (g0.get("wrapperVisible"), s_hidden.get("wrapperVisible")))
-                assert_hint(failures, "листы/гаи-начало", g0)
+                assert_hint(failures, "листы/гаи-начало", g0, require_in_viewport=True)
+                check(failures, "листы/гаи-итог-читается",
+                      g0["totalFullyVisible"] is True and g0["hintOverlapsCount"] == 0,
+                      "total=%r overlap=%r" % (g0.get("totalFullyVisible"), g0.get("hintOverlaps")))
                 assert_hint(failures, "листы/сводка-скрыта-вкладкой", s_hidden, expect_visible=False)
                 if g0["overflow"]:
                     scroll_to(page, GAI, 1)
@@ -1037,15 +1263,35 @@ def main():
                 scroll_to(page, SUMMARY, 0)
                 struct = page.evaluate("""() => {
                   const w=document.querySelector('%s');
-                  const hint=[...w.children].find(n=>n.hasAttribute&&n.hasAttribute('data-paper-more'));
+                  const host=w.parentElement;
+                  const hint=[...host.children].find(n=>n.hasAttribute&&n.hasAttribute('data-paper-more'));
                   const cont=w.querySelector('.paper-report-container');
                   return {hintInContainer: !!cont.querySelector('[data-paper-more], .paper-more-hint'),
-                    hintParentIsWrapper: !!(hint && hint.parentElement===w),
+                    hintInWrapper: !!w.querySelector('[data-paper-more], .paper-more-hint'),
+                    hintParentIsHost: !!(hint && hint.parentElement===host),
                     hintInsideTable: !!(w.querySelector('.paper-table [data-paper-more]'))};
                 }""" % SUMMARY)
                 check(failures, "клон/структура-указателя",
-                      struct["hintInContainer"] is False and struct["hintParentIsWrapper"] is True
+                      struct["hintInContainer"] is False and struct["hintInWrapper"] is False
+                      and struct["hintParentIsHost"] is True
                       and struct["hintInsideTable"] is False, repr(struct))
+                # Касание по координатам указателя открывает просмотрщик (не заперто).
+                s0 = oracle(page, SUMMARY)
+                if s0.get("hintRect"):
+                    hx0 = s0["hintRect"]["l"] + s0["hintRect"]["w"] / 2
+                    hy0 = s0["hintRect"]["t"] + s0["hintRect"]["h"] / 2
+                    page.touchscreen.tap(hx0, hy0)
+                    page.wait_for_function("() => !!document.querySelector('#summary-sheet-dialog')", timeout=5000)
+                    page.wait_for_timeout(300)
+                    tap_viewer = page.evaluate(VIEWER_INFO)
+                    measured["tap_viewer"] = tap_viewer
+                    check(failures, "просмотрщик/касание-по-указателю",
+                          tap_viewer is not None and tap_viewer["dialogOpen"] is True
+                          and tap_viewer["hintCount"] == 0, repr(tap_viewer))
+                    page.keyboard.press("Escape")
+                    page.wait_for_function("() => !document.querySelector('#summary-sheet-dialog')", timeout=5000)
+                    page.wait_for_timeout(200)
+                    scroll_to(page, SUMMARY, 0)
                 # Открыть просмотрщик щелчком по листу (левее указателя).
                 page.locator(SUMMARY).click(position={"x": 80, "y": 60})
                 page.wait_for_function("() => !!document.querySelector('#summary-sheet-dialog')", timeout=5000)
@@ -1110,7 +1356,8 @@ def main():
                 # указателем и с принудительно скрытым даёт тот же SHA-256.
                 page.evaluate("""() => {
                   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
-                  const hint = w && [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
+                  const host = w && w.parentElement;
+                  const hint = host && [...host.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
                   if (hint) hint.style.display = 'none';
                   window.__lastSave = null; exportArchivePNG();
                 }""")
@@ -1118,7 +1365,8 @@ def main():
                 arch_hidden = page.evaluate(EXPORT_INFO)["captured"]
                 page.evaluate("""() => {
                   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
-                  const hint = w && [...w.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
+                  const host = w && w.parentElement;
+                  const hint = host && [...host.children].find(n => n.hasAttribute && n.hasAttribute('data-paper-more'));
                   if (hint) hint.style.display = '';
                 }""")
                 downloads_log.append({"kind": "archive", "tag": "hint-hidden", **arch_hidden})
@@ -1138,7 +1386,15 @@ def main():
                 page.evaluate("() => closeArchiveModal()")
                 page.wait_for_timeout(250)
 
-                # --- 13. Итоговые счётчики ---
+                # --- 13. Данные не изменились и итоговые счётчики ---
+                data_after = page.evaluate("""() => ({
+                  digest: JSON.stringify(state.logs.map(l=>[l.id,l.truckId,l.volume,l.timeStr,
+                    l.destination&&l.destination.mode,l.material,l.isGAI]))
+                    + '|' + JSON.stringify(state.trucks.map(t=>[t.id,t.brand,t.number,t.isGAI])),
+                  trucks: state.trucks.length, logs: state.logs.length})""")
+                check(failures, "данные/не-изменены",
+                      data_after["digest"] == fixture["digest"] and data_after["trucks"] == 30
+                      and data_after["logs"] == 600, repr({k: v for k, v in data_after.items() if k != "digest"}))
                 check(failures, "ошибки-страницы", not page_errors, repr(page_errors[:5]))
                 check(failures, "ошибки-консоли", not console_errors, repr(console_errors[:5]))
                 check(failures, "внешние-запросы", not external_requests, repr(external_requests[:5]))
