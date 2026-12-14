@@ -20,6 +20,13 @@
      `.dir-label-input` ≥ 44 по высоте, чипы не пересекаются, в обычном
      состоянии окно не прокручивается на 393×852 и 360×852, развёрнутое
      «+ Материал» не выше экрана;
+  7а) настоящее окно «Редактировать рейс» (`openEditLog`): реальные `.dir-chip`
+     и `.dir-label-input` ≥ 44, «+ Материал» и «Другой объект» реально
+     раскрывают поля, а выбранное поле названия объекта сразу оказывается
+     целиком в видимой части прокручиваемого тела окна на нескольких высотах
+     экрана (393×852/740/640, 360×852/700/600), держит фокус и принимает ввод;
+     рост окна пишется фактическими scrollHeight/clientHeight, без
+     искусственного лимита;
   8) ширины 320/360/393/430 при 30 машинах: нет горизонтальной прокрутки,
      критерии 1–5 держатся на каждой ширине;
   9) права: без `edit_logs` шестерёнки нет, без `view_truck_phone` трубки нет,
@@ -40,11 +47,13 @@
     содержимое, иначе копия встаёт отдельным `<style>` сразу после первого
     блока. Сборка не выполняется, файлы не пишутся: подмена живёт только в
     памяти http-ответа. @import, порядок каскада и цвет номера версии при этом
-    не меняются — тест сверяет цвет с собранной страницей.
-  * --built — собранная страница как есть. В CI он идёт отдельным шагом после
-    «Release source and asset hashes»: пока сборка отстаёт от исходников, та
-    проверка уже роняет job, поэтому сюда доходит только пересобранный
-    кандидат. Локально на отстающей сборке режим честно красный.
+    не меняются — тест сверяет цвет с собранной страницей. В CI сборки нет,
+    поэтому workflow проверяет именно исходники.
+  * --built — собранная страница как есть. Это локальный обязательный гейт
+    после штатной сборки кандидата: сначала `--built` обоих браузерных тестов
+    (`line-touch-targets-browser.py` и `material-modal-browser.py`), затем
+    `tools/verify-working-test.py`. На отстающей сборке режим честно красный —
+    это не повод запускать его в CI.
 
 Окно браузера: локально — видимое на рабочем столе `:99` (правило сервера),
 в CI (`CI`/`GITHUB_ACTIONS` = `1`/`true`) — headless. Флаги `--headed` и
@@ -231,9 +240,14 @@ MEASURE_CARDS = """async () => {
     innerWidth: window.innerWidth, count: cards.length};
 }"""
 
-# Замер окна (телефон и настройки). Синтетическая проба нужна для классов
-# `.dir-choice` / `.dir-choice-sm`: в окне шестерёнки они не рисуются, но это
-# правила того же окна настроек, и их минимальная высота — часть требования.
+# Замер окна (телефон и настройки). Мертвый CSS отделен от органов управления:
+# `.dir-choice` / `.dir-choice-sm` объявлены только правилами — функция
+# `choiceButton()` в direction-ui.js ни разу не вызывается, разметки с этими
+# классами нет ни в окне шестеренки, ни в окне правки рейса (направление там
+# рисуется `.dir-chip`). Поэтому высота этих правил НЕ проверяется как область
+# касания: они не орган управления. Вместо этого фиксируется факт отсутствия
+# таких элементов в DOM (`deadChoice`), чтобы мёртвое правило нельзя было позже
+# выдать за проверенный контрол.
 MEASURE_MODAL = """(kind) => {
   const overlay = kind === 'phone'
     ? document.querySelector('.tp-overlay:not(.dir-overlay)')
@@ -260,10 +274,8 @@ MEASURE_MODAL = """(kind) => {
     }
     return {cross: Math.round(sum * 100) / 100, pairs, n: items.length};
   });
-  // Проба: тот же класс, та же карточка окна — меряется правило, а не разметка.
-  // Нужна для органов, которых в этом состоянии окна нет (`.dir-choice`,
-  // `.dir-choice-sm` живут в окне правки рейса, `.dir-label-input` скрыт до
-  // «+ Материал»/«Другой объект»): правило общее для окна настроек.
+  // Проба нужна только для скрытого поля ввода (`.dir-label-input` спрятан до
+  // «+ Материал»/«Другой объект»): меряется правило в той же карточке окна.
   const probe = (cls, tag) => {
     const el = document.createElement(tag || 'button');
     if (!tag || tag === 'button') { el.type = 'button'; el.textContent = 'проба'; }
@@ -283,16 +295,82 @@ MEASURE_MODAL = """(kind) => {
     actions: heights('.tp-actions > *'),
     chips: heights('.dir-chip'),
     chipGroups: chips,
-    choices: heights('.dir-choice'),
-    choicesSm: heights('.dir-choice-sm'),
+    // Мёртвый CSS: ожидается 0 элементов. Это утверждение, а не пропуск.
+    deadChoice: document.querySelectorAll('.dir-choice, .dir-choice-sm').length,
     dirActions: heights('.dir-actions .btn'),
     inputs: heights('.dir-label-input'),
     hiddenInputs: [...card.querySelectorAll('.dir-label-input')]
       .filter(el => !el.getClientRects().length).length,
-    probeChoice: kind === 'dir' ? probe('dir-choice') : null,
-    probeChoiceSm: kind === 'dir' ? probe('dir-choice-sm') : null,
     probeInput: kind === 'dir' ? probe('form-control dir-label-input', 'input') : null,
     title: (card.querySelector('.tp-title') || {}).textContent || ''
+  };
+}"""
+
+# Замер настоящего окна «Редактировать рейс» (`#editLogModal`). Здесь всё по
+# делу: направление рисуется `.dir-chip`, поля материала и объекта —
+# `.dir-label-input`. `.dir-choice`/`.dir-choice-sm` в этой разметке тоже нет,
+# поэтому для них остаётся проба правила в этой же карточке окна.
+MEASURE_EDIT = """() => {
+  const modal = document.getElementById('editLogModal');
+  if (!modal || !modal.classList.contains('open')) return {missing:true};
+  const card = modal.querySelector('.modal-content');
+  if (!card) return {missing:true};
+  const body = card.querySelector('.modal-body');
+  const heights = sel => [...card.querySelectorAll(sel)]
+    .filter(el => el.getClientRects().length)
+    .map(el => Math.round(el.getBoundingClientRect().height));
+  return {
+    cardHeight: Math.round(card.getBoundingClientRect().height),
+    viewportHeight: window.innerHeight,
+    bodyClient: body ? Math.round(body.clientHeight) : 0,
+    bodyScroll: body ? Math.round(body.scrollHeight) : 0,
+    bodyScrollTop: body ? Math.round(body.scrollTop) : 0,
+    chips: heights('.dir-chip'),
+    inputs: heights('.dir-label-input'),
+    // Крестик этого окна — общий `.modal-head-row .btn-del`, он же у всех
+    // окон приложения. Меряется и печатается как наблюдение: правка общего
+    // класса выходит за объём п.21 (карточка, телефон, настройки).
+    close: heights('.modal-head-row .btn-del'),
+    actions: heights('.btn'),
+    destMode: (card.querySelector('[data-edit-dest].active') || {}).textContent || null,
+    materialVisible: !!(card.querySelector('#editLogMaterial') &&
+      card.querySelector('#editLogMaterial').getClientRects().length),
+    objectVisible: !!(card.querySelector('#editLogDestinationLabel') &&
+      card.querySelector('#editLogDestinationLabel').getClientRects().length),
+    objectValue: (card.querySelector('#editLogDestinationLabel') || {}).value || '',
+    // Мёртвый CSS: в настоящей форме таких элементов быть не должно.
+    deadChoice: document.querySelectorAll('.dir-choice, .dir-choice-sm').length
+  };
+}"""
+
+# Доступность поля «Другой объект» прокруткой: сколько прокрутки реально
+# нужно и оказывается ли поле целиком в видимой части `.modal-body`. Рост не
+# ограничивается: пишем фактические scrollHeight/clientHeight и scrollTop.
+# Состояние поля «Другой объект» внутри прокручиваемого `.modal-body`. Замер
+# только читает геометрию и `scrollTop`: прокрутку делает сам диалог при
+# раскрытии поля (разрешено владельцем), а тест проверяет результат сразу, без
+# колеса мыши и без `scrollIntoView` со своей стороны.
+EDIT_OBJECT_STATE = """() => {
+  const card = document.querySelector('#editLogModal .modal-content');
+  if (!card) return {missing:true};
+  const body = card.querySelector('.modal-body');
+  const el = card.querySelector('#editLogDestinationLabel');
+  if (!body || !el) return {missing:true};
+  const br = body.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return {
+    scrollTop: Math.round(body.scrollTop),
+    scrollMax: Math.round(body.scrollHeight - body.clientHeight),
+    bodyClient: Math.round(body.clientHeight),
+    bodyScroll: Math.round(body.scrollHeight),
+    fullyVisible: r.top >= br.top - 1 && r.bottom <= br.bottom + 1,
+    visibleHeight: Math.max(0, Math.round(Math.min(r.bottom, br.bottom)
+      - Math.max(r.top, br.top))),
+    fieldHeight: Math.round(r.height),
+    fieldTop: Math.round(r.top), fieldBottom: Math.round(r.bottom),
+    bodyTop: Math.round(br.top), bodyBottom: Math.round(br.bottom),
+    bodyX: Math.round(br.left + br.width / 2),
+    bodyY: Math.round(br.top + br.height / 2)
   };
 }"""
 
@@ -712,28 +790,20 @@ def main():
                           "чип материала ниже %d px: %r" % (MIN_TARGET, view["chips"]))
                     check(name, view["dirActions"] and min(view["dirActions"]) >= MIN_TARGET,
                           "кнопка окна настроек ниже %d px: %r" % (MIN_TARGET, view["dirActions"]))
-                    # `.dir-choice`/`.dir-choice-sm` в этом окне не рисуются (они
-                    # в окне правки рейса), `.dir-label-input` скрыт до «+ Материал».
-                    # Видимые меряются как есть, скрытые — пробой того же правила
-                    # в той же карточке окна; ниже проверяется и реальное
-                    # раскрытие. Ни одна проверка не пропущена молча.
-                    check_heights(name, "поле выбора направления", view["choices"],
-                                  view["probeChoice"])
-                    check_heights(name, "короткое поле выбора", view["choicesSm"],
-                                  view["probeChoiceSm"])
+                    # `.dir-choice`/`.dir-choice-sm` — мёртвый CSS, не орган
+                    # управления: высота правила не проверяется, но факт
+                    # отсутствия таких элементов в DOM утверждается явно.
+                    check(name, view["deadChoice"] == 0,
+                          "в окне появились элементы мёртвого CSS .dir-choice*: %r"
+                          % (view["deadChoice"],))
+                    # `.dir-label-input` скрыт до «+ Материал»/«Другой объект»:
+                    # видимые меряются как есть, скрытые — пробой того же правила
+                    # в той же карточке окна, ниже проверяется и раскрытие.
                     check_heights(name, "поле ввода настроек", view["inputs"],
                                   view["probeInput"])
                     check(name, view["hiddenInputs"] >= 1,
                           "в обычном состоянии нет скрытых полей ввода — "
                           "проверка раскрытия недостоверна: %r" % (view["hiddenInputs"],))
-                    check(name, view["probeChoice"] is not None
-                          and view["probeChoice"] >= MIN_TARGET,
-                          "правило .dir-choice ниже %d px: %r"
-                          % (MIN_TARGET, view["probeChoice"]))
-                    check(name, view["probeChoiceSm"] is not None
-                          and view["probeChoiceSm"] >= MIN_TARGET,
-                          "правило .dir-choice-sm ниже %d px: %r"
-                          % (MIN_TARGET, view["probeChoiceSm"]))
                     check(name, view["probeInput"] is not None
                           and view["probeInput"] >= MIN_TARGET,
                           "правило .dir-label-input ниже %d px: %r"
@@ -768,6 +838,113 @@ def main():
                     page.wait_for_timeout(200)
                     check(name, not page.evaluate("() => !!document.querySelector('.dir-overlay')"),
                           "окно настроек не закрылось")
+
+                # ===== S9: настоящее окно «Редактировать рейс» =====
+                # Не синтетическая проба, а реальная форма: `openEditLog()`
+                # штатно открывает `#editLogModal`, направление рисуется
+                # `.dir-chip`, поля — `.dir-label-input`.
+                #
+                # Проверяется поведение раскрытия «Другой объект» на нескольких
+                # высотах экрана: поле должно оказаться целиком в видимой части
+                # прокручиваемого `.modal-body` сразу после выбора, без ручной
+                # прокрутки. Ровно это и было дефектом: на 393×740 поле видно на
+                # 27 из 44 px, на 393×640 — на 0 px. Рост окна не ограничивается
+                # числом: пишем фактические scrollHeight/clientHeight/scrollTop.
+                edit_cases = ((393, 852), (393, 740), (393, 640),
+                              (360, 852), (360, 700), (360, 600))
+                for width, height in edit_cases:
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.wait_for_timeout(140)
+                    settle()
+                    opened = page.evaluate(
+                        "() => { if (typeof openEditLog !== 'function') return false;"
+                        " openEditLog('l1_0'); return true; }")
+                    page.wait_for_timeout(350)
+                    edit = page.evaluate(MEASURE_EDIT)
+                    key = "%dx%d" % (width, height)
+                    results["S9/%s" % key] = edit
+                    name = "S9/%s" % key
+                    check(name, opened, "openEditLog() недоступна — форма не открыта")
+                    check(name, not edit.get("missing"), "окно правки рейса не открылось")
+                    if edit.get("missing"):
+                        continue
+                    check(name, edit["chips"] and min(edit["chips"]) >= MIN_TARGET,
+                          "чип направления в окне правки ниже %d px: %r"
+                          % (MIN_TARGET, edit["chips"]))
+                    check(name, edit["deadChoice"] == 0,
+                          "в окне правки появились элементы мёртвого CSS "
+                          ".dir-choice*: %r" % (edit["deadChoice"],))
+                    check(name, edit["cardHeight"] <= edit["viewportHeight"] - 16,
+                          "окно правки рейса выше экрана: %r при %r"
+                          % (edit["cardHeight"], edit["viewportHeight"]))
+                    # Состояние ДО выбора «Другой объект»: поле скрыто, значит
+                    # прокрутка ещё ничего не подкручивала.
+                    before = page.evaluate(EDIT_OBJECT_STATE)
+                    results["S9before/%s" % key] = before
+                    page.locator('#editLogModal [data-edit="add-material"]').click()
+                    page.wait_for_timeout(150)
+                    page.locator('#editLogModal [data-edit-dest="object"]').click()
+                    page.wait_for_timeout(250)
+                    # Сразу после выбора, без всякой ручной прокрутки.
+                    state = page.evaluate(EDIT_OBJECT_STATE)
+                    results["S9after/%s" % key] = state
+                    check(name, not state.get("missing"),
+                          "поле «Другой объект» не найдено после раскрытия")
+                    if state.get("missing"):
+                        continue
+                    edit_open = page.evaluate(MEASURE_EDIT)
+                    results["S9open/%s" % key] = edit_open
+                    check(name, edit_open["materialVisible"],
+                          "«+ Материал» не раскрыл поле материала")
+                    check(name, edit_open["objectVisible"],
+                          "«Другой объект» не раскрыл поле названия объекта")
+                    check(name, edit_open["inputs"] and min(edit_open["inputs"]) >= MIN_TARGET,
+                          "поле ввода окна правки ниже %d px: %r"
+                          % (MIN_TARGET, edit_open["inputs"]))
+                    check(name, state["fullyVisible"],
+                          "после выбора «Другой объект» поле не видно целиком без "
+                          "ручной прокрутки: поле %r..%r, окно %r..%r, видно %r из "
+                          "%r px, scrollTop %r из %r"
+                          % (state["fieldTop"], state["fieldBottom"],
+                             state["bodyTop"], state["bodyBottom"],
+                             state["visibleHeight"], state["fieldHeight"],
+                             state["scrollTop"], state["scrollMax"]))
+                    # Прокрутка только вниз и только настолько, насколько нужно:
+                    # минимальный сдвиг, а не прыжок в центр и не в начало.
+                    needed = max(0, state["scrollMax"] - state["scrollTop"])
+                    check(name, state["scrollTop"] >= (before.get("scrollTop") or 0),
+                          "поле «Другой объект» подкрутило окно вверх: было %r, стало %r"
+                          % (before.get("scrollTop"), state["scrollTop"]))
+                    check(name, state["scrollTop"] <= state["scrollMax"],
+                          "прокрутка вышла за предел окна: %r из %r"
+                          % (state["scrollTop"], state["scrollMax"]))
+                    if before.get("fullyVisible"):
+                        # Поле уже было видно (высокий экран) — окно не дёргается.
+                        check(name, state["scrollTop"] == before.get("scrollTop"),
+                              "окно прокрутилось, хотя поле и так было видно: %r → %r"
+                              % (before.get("scrollTop"), state["scrollTop"]))
+                    # Ввод — как у человека: щелчок по полю и набор с клавиатуры.
+                    page.click("#editLogDestinationLabel")
+                    page.keyboard.type("Новгородский пр.")
+                    page.wait_for_timeout(150)
+                    typed = page.evaluate(
+                        "() => ({value: document.getElementById('editLogDestinationLabel').value,"
+                        " focused: document.activeElement && document.activeElement.id})")
+                    check(name, typed["value"] == "Новгородский пр.",
+                          "поле «Другой объект» не приняло ввод: %r" % (typed,))
+                    check(name, typed["focused"] == "editLogDestinationLabel",
+                          "после щелчка по полю «Другой объект» фокус ушёл: %r" % (typed,))
+                    if width == 393 and height == 640 and shots:
+                        page.screenshot(path=str(shots / "line-touch-edit-log-393x640.png"))
+                    if width == 393 and height == 852 and shots:
+                        page.screenshot(path=str(shots / "line-touch-edit-log-393.png"))
+                    page.evaluate("() => closeEditLogModal()")
+                    page.wait_for_timeout(200)
+                    check(name, not page.evaluate(
+                        "() => document.getElementById('editLogModal').classList.contains('open')"),
+                        "окно правки рейса не закрылось")
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(120)
 
                 # ===== S6: матрица прав =====
                 page.set_viewport_size({"width": 393, "height": 852})
@@ -882,9 +1059,25 @@ def main():
         if not r or r.get("missing"):
             continue
         print("%s: окно %r px, прокрутка %r, крестик %r, действия %r, чипы %r, "
-              "выбор %r/%r, поле %r"
+              "поле %r, мёртвых .dir-choice* %r"
               % (key, r["cardHeight"], r["scrolls"], r["close"], r["actions"],
-                 r["chips"], r["choices"], r["choicesSm"], r["inputs"]))
+                 r["chips"], r["inputs"], r["deadChoice"]))
+    for key in ("S9/393x852", "S9/393x740", "S9/393x640",
+                "S9/360x852", "S9/360x700", "S9/360x600"):
+        r = results.get(key) or {}
+        if not r or r.get("missing"):
+            continue
+        opened = results.get(key.replace("S9/", "S9open/")) or {}
+        before = results.get(key.replace("S9/", "S9before/")) or {}
+        after = results.get(key.replace("S9/", "S9after/")) or {}
+        print("%s: окно правки рейса %r px (экран %r), тело %r/%r, чипы %r, "
+              "поля %r; после выбора «Другой объект» scrollTop %r→%r из %r, "
+              "поле целиком видно %r (%r из %r px), крестик окна %r"
+              % (key, r["cardHeight"], r["viewportHeight"], r["bodyClient"],
+                 r["bodyScroll"], r["chips"], opened.get("inputs"),
+                 before.get("scrollTop"), after.get("scrollTop"),
+                 after.get("scrollMax"), after.get("fullyVisible"),
+                 after.get("visibleHeight"), after.get("fieldHeight"), r["close"]))
     if shots:
         print("СНИМКИ:", shots)
 

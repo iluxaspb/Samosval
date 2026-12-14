@@ -1498,7 +1498,17 @@
       button.classList.toggle('active', button.dataset.editDest === mode);
     });
     var label = group.querySelector('#editLogDestinationLabel');
-    if (label) label.hidden = mode !== 'object';
+    if (!label) return;
+    var wasHidden = label.hidden;
+    label.hidden = mode !== 'object';
+    // Пункт 21 (аудит 106): поле названия объекта раскрывается ниже кнопок и на
+    // невысоком экране оказывается за краем прокручиваемого тела окна — человек
+    // выбирает «Другой объект» и не видит, куда печатать. Подводим в видимую
+    // часть только это поле, и только в момент раскрытия: `block:'nearest'`
+    // прокручивает минимально, вёрстка и остальное поведение окна не меняются.
+    if (mode === 'object' && wasHidden && typeof label.scrollIntoView === 'function') {
+      label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
   function editMaterialChipsHtml(current) {
@@ -1766,11 +1776,16 @@
       '.dir-chip:active{background:rgba(148,163,184,0.18)}',
       '.dir-chip.active{background:rgba(34,197,94,0.18);border-color:var(--success);color:#dcfce7;box-shadow:0 0 0 1px var(--success) inset}',
       '.dir-chip-add{flex:0 0 auto;color:#93c5fd;border-style:dashed}',
-      '.dir-choice{display:block;width:100%;min-height:44px;margin-bottom:6px;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font-size:13.5px;font-weight:600;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}',
+      // `.dir-choice` / `.dir-choice-sm` — мёртвый CSS: функция `choiceButton()`
+      // объявлена, но нигде не вызывается, разметки с этими классами нет ни в
+      // окне шестерёнки, ни в окне правки рейса. Пункт 21 их не трогает: это не
+      // орган управления, и увеличивать его «для порядка» значило бы выдать
+      // мёртвое правило за проверенный контрол. Оставлены как на BASE.
+      '.dir-choice{display:block;width:100%;min-height:42px;margin-bottom:6px;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--text);font-size:13.5px;font-weight:600;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}',
       '.dir-choice:active{background:rgba(148,163,184,0.18)}',
       '.dir-choice.active{background:rgba(34,197,94,0.18);border-color:var(--success);color:#dcfce7;box-shadow:0 0 0 1px var(--success) inset}',
       '.dir-choice-row{display:flex;gap:6px}',
-      '.dir-choice-sm{flex:1 1 0;min-height:44px;padding:6px 6px;margin-bottom:0;text-align:center;font-size:12.5px}',
+      '.dir-choice-sm{flex:1 1 0;min-height:38px;padding:6px 6px;margin-bottom:0;text-align:center;font-size:12.5px}',
       '.dir-label-input{margin-top:6px;padding:8px 10px;min-height:44px;font-size:13px}',
       '.dir-error{min-height:14px;font-size:11.5px;color:#fca5a5;margin:0 0 6px}',
       '.dir-actions{flex-wrap:wrap;gap:6px}',

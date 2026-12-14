@@ -153,23 +153,12 @@ jobs:
           python3 -u tests/global/line-stats-single-pass-browser.py --source
           # Аудит 106, пункт 21: области касания телефона и шестерёнки на
           # карточке «Линии» и органов окон «Телефон водителя»/«Настройки» —
-          # от 44×44 без перекрытия. Здесь меряются исходники (--source):
-          # правка живёт в working-test/source, а собранная страница проверяется
-          # отдельным шагом ниже, уже после пересборки кандидата.
+          # от 44×44 без перекрытия. В CI меряются исходники (--source): правка
+          # живёт в working-test/source, а собранная страница в этом workflow не
+          # пересобирается. Режим --built обязателен локально после штатной
+          # сборки кандидата — оба теста, с записью хеша сборки в отчёт.
           python3 -u tests/global/line-touch-targets-browser.py --source
           python3 -u tests/direction/material-modal-browser.py --source
-      - name: Chromium acceptance of the rebuilt candidate (built page)
-        # Только для собранного кандидата. Шаг стоит после «Release source and
-        # asset hashes»: если сборка отстаёт от исходников, та проверка уже
-        # уронила job, и сюда управление не доходит. Поэтому здесь допустимо
-        # мерить именно собранную страницу — она равна исходникам только после
-        # пересборки. До пересборки --built в CI не запускается (он честно
-        # красный: пороги 44 px появились в исходниках).
-        run: |
-          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
-          test -x "$BROWSER_PATH"
-          python3 -u tests/global/line-touch-targets-browser.py --built --chromium "$BROWSER_PATH"
-          python3 -u tests/direction/material-modal-browser.py --built
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
