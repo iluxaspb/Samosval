@@ -52,6 +52,12 @@
   14ж список переупорядочили, запись не менялась — одна команда с прежней версией;
   14и осознанный повтор: человек открывает вопрос заново, видит 14 м³ и
      подтверждает — команда уходит именно с 14 м³;
+  14к восстановленные архивные смены: их рейсы попадают в «похожие», номер
+     рейса считается внутри своей смены, совпавшие записи разных смен
+     различаются строкой «Смена: активная/восстановленная»;
+  14л направление рейса входит в версию: неизменные local/object удаляются
+     ровно одной командой, переход в default и правка названия объекта
+     блокируются;
   15 отсутствующий id: ошибка «Рейс не найден», окна нет, команд нет;
   16 базовая deleteLog без переопределения (страница без fix-log-delete.js):
      тот же текст вопроса, та же команда по id; отсутствующий id — ошибка
@@ -59,6 +65,8 @@
      так же без команды (в BASE база после вопроса молча ничего не делала);
   17 запись изменилась, пока открыт вопрос о входе в чужую смену: вход проходит,
      но удаления нет — версию проверяет само NAS-действие (второе ожидание);
+  17б направление сменилось local -> default в том же втором ожидании: команды
+     нет, предупреждение называет направление;
   18 ноль pageerror, ноль посторонних ошибок консоли, ноль неудачных и внешних
      запросов, предел 30×20 не нарушен.
 
@@ -247,6 +255,18 @@ def build_module(name, base_dir=None):
 def sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
+def shots_dir(tag):
+    """Снимки каждого режима — в своём подкаталоге.
+
+    RED (--from), GREEN (--source) и --built раньше писали один и тот же файл:
+    прогон по копии BASE затирал зелёное свидетельство, и ссылка в отчёте
+    начинала показывать противоположное. Теперь имя каталога зависит от режима:
+    снимки разных прогонов не перезаписывают друг друга.
+    """
+    path = Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) / tag
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
 
 def make_handler(source_bodies=None):
     page_html = (ROOT / "index-working-test.html").read_text()
@@ -408,6 +428,11 @@ def main():
     args = parser.parse_args()
     if args.source and args.built:
         raise SystemExit("--source и --built взаимоисключающие")
+    shots_tag = ("built" if args.built else
+                 "source" if not args.from_dir else
+                 "from-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", Path(args.from_dir).name or "copy"))
+    SHOTS = shots_dir(shots_tag)
+    print("СНИМКИ:", SHOTS)
 
     sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
     ci = (os.environ.get("CI", "").lower() in ("1", "true")
@@ -508,7 +533,7 @@ def main():
                 open_delete(page, "log_a")
                 dlg_a = dialog(page)
                 print("вопрос A:", json.dumps(dlg_a, ensure_ascii=False))
-                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                page.screenshot(path=str(SHOTS /
                                          "report-delete-confirm-a.png"),
                                 clip={"x": 0, "y": 0, "width": 393, "height": 620})
                 check("A: действие", dlg_a["message"].startswith("Удалить рейс из журнала?"),
@@ -675,7 +700,7 @@ def main():
                 open_delete(page, "log_e")
                 dlg_e = dialog(page)
                 print("вопрос E:", json.dumps(dlg_e, ensure_ascii=False))
-                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                page.screenshot(path=str(SHOTS /
                                          "report-delete-confirm-long.png"),
                                 clip={"x": 0, "y": 0, "width": 393, "height": 852})
                 check("E: дробь", "12.5 м³" in dlg_e["message"], repr(dlg_e["message"]))
@@ -714,7 +739,7 @@ def main():
                 open_delete(page, "log_j")
                 dlg_j = dialog(page)
                 print("вопрос J:", json.dumps(dlg_j, ensure_ascii=False))
-                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                page.screenshot(path=str(SHOTS /
                                          "report-delete-confirm-very-long.png"),
                                 clip={"x": 0, "y": 0, "width": 393, "height": 852})
                 check("J: кнопки в экране", dlg_j["actions"] is not None
@@ -881,7 +906,7 @@ def main():
                   return {top:r.top,left:r.left,right:r.right,bottom:r.bottom,
                           width:innerWidth,height:innerHeight};
                 }""")
-                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                page.screenshot(path=str(SHOTS /
                                          "report-delete-changed-panel.png"),
                                 clip={"x": 0, "y": 0, "width": 393, "height": 852})
                 check("изменён: окно ошибки в экране", panel_box is not None
@@ -1044,6 +1069,129 @@ def main():
                           (repeat_cmds[0].get("expected") or {}).get("volume") == 14,
                           repr(repeat_cmds[0].get("expected")))
 
+                # 14к. Восстановленные архивные смены. Журнал показывает их рейсы
+                # (core/09-reports.js:86), но getLogs() фильтрует по активной
+                # смене. Раньше такие записи не попадали в «похожие»: две погрузки
+                # одной машины в одну минуту с тем же объёмом давали одинаковый
+                # вопрос. Теперь «похожие» берутся из всего видимого журнала, номер
+                # рейса считается внутри своей смены, а совпавшие записи разных
+                # смен различаются строкой смены.
+                print("ШАГ 14к", flush=True)
+                page.evaluate("""() => {
+                  state.trucks.push({id:'t8', brand:'Газ', number:'с111сс777', defaultVol:10});
+                  const ts=(h,m,s)=>new Date(2026,11,14,h,m,s).getTime();
+                  const mk=(id,shiftId,timeStr,secs)=>({id, truckId:'t8',
+                    truckName:'Газ с111сс777', volume:10, timeStr, timestamp:ts(9,0,secs),
+                    shiftId, createdBy:'Оператор Один', createdByEmail:'one@example.test',
+                    comment:''});
+                  const active=[mk('log_w1','shift_foreign','09:00',10)];
+                  const r1=[mk('log_w2','shift_r1','09:00',10), mk('log_w3','shift_r1','11:00',20)];
+                  const r2=[mk('log_w4','shift_r2','09:00',10)];
+                  state.logs.push(...active,...r1,...r2);
+                  state.restoredShifts.push(
+                    {shift:{id:'shift_r1', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-13'}, logs:r1, provenance:null},
+                    {shift:{id:'shift_r2', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-12'}, logs:r2, provenance:null});
+                  renderReport();
+                }""")
+
+                def read_question(rid):
+                    clear_toast(page)
+                    open_delete(page, rid)
+                    message = dialog(page)["message"]
+                    click_modal(page, ".pcm-btn-cancel")
+                    clear_toast(page)
+                    return message
+
+                q_w1 = read_question("log_w1")
+                q_w2 = read_question("log_w2")
+                q_w4 = read_question("log_w4")
+                q_w3 = read_question("log_w3")
+                print("вопрос W1:", json.dumps(q_w1, ensure_ascii=False))
+                print("вопрос W2:", json.dumps(q_w2, ensure_ascii=False))
+                print("вопрос W4:", json.dumps(q_w4, ensure_ascii=False))
+                check("W1: смена активная", "Смена: активная" in q_w1, repr(q_w1))
+                check("W1: номер своей смены", "Рейс № 1 из 1 этой машины" in q_w1, repr(q_w1))
+                check("W2: восстановленная", "Смена: восстановленная от 2026-12-13" in q_w2,
+                      repr(q_w2))
+                check("W2: номер внутри своей смены", "Рейс № 1 из 2 этой машины" in q_w2,
+                      repr(q_w2))
+                check("W4: другая восстановленная",
+                      "Смена: восстановленная от 2026-12-12" in q_w4, repr(q_w4))
+                check("W1 и W2 различаются", q_w1 != q_w2, repr([q_w1, q_w2]))
+                check("W2 и W4 различаются", q_w2 != q_w4, repr([q_w2, q_w4]))
+                check("W3: без двойника", "11:00" in q_w3 and "Внёс" not in q_w3, repr(q_w3))
+
+                # 14л. Направление рейса входит в версию (server reportVersion):
+                # неизменные local/object проходят ровно одной командой, а переход
+                # в default и правка названия объекта блокируются. Старая сверка
+                # теряла label и на повторном снимке считала local/default
+                # одинаковыми, поэтому неизменённый local ложно блокировался, а
+                # настоящая смена направления могла уйти на удаление.
+                print("ШАГ 14л", flush=True)
+                page.evaluate("""() => {
+                  state.trucks.push({id:'t9', brand:'КамАЗ', number:'у222уу777', defaultVol:10});
+                  const ts=(h,m,s)=>new Date(2026,11,14,h,m,s).getTime();
+                  const mk=(id,destination)=>({id, truckId:'t9', truckName:'КамАЗ у222уу777',
+                    volume:10, timeStr:'16:00', timestamp:ts(16,0,10),
+                    shiftId:'shift_foreign', destination, createdBy:'Оператор Один',
+                    createdByEmail:'one@example.test', comment:''});
+                  state.logs.push(mk('log_v1',{mode:'local'}),
+                    mk('log_v2',{mode:'object',label:'Площадка А'}),
+                    mk('log_v3',{mode:'local'}),
+                    mk('log_v4',{mode:'object',label:'Площадка А'}),
+                    mk('log_v5',{mode:'local'}));
+                  renderReport();
+                }""")
+
+                def run_dest_case(rid, mutate, expect_command, expected_dest, msg_part):
+                    clear_toast(page)
+                    open_delete(page, rid)
+                    shown = dialog(page)["message"]
+                    if mutate:
+                        page.evaluate(mutate, rid)
+                    before = page.evaluate(SNAPSHOT)
+                    click_modal(page, ".pcm-btn-confirm")
+                    wait_pending(page)
+                    page.wait_for_timeout(400)
+                    after = page.evaluate(SNAPSHOT)
+                    panel = error_panel(page)
+                    cmds = after["submits"][len(before["submits"]):]
+                    print(rid, "команды:", json.dumps(cmds, ensure_ascii=False),
+                          "окно:", repr(panel))
+                    if expect_command:
+                        check(rid + ": одна команда", len(cmds) == 1, repr(cmds))
+                        if len(cmds) == 1:
+                            dest = (cmds[0].get("expected") or {}).get("destination")
+                            check(rid + ": направление", dest == expected_dest, repr(dest))
+                        check(rid + ": без предупреждения", not panel, repr(panel))
+                    else:
+                        check(rid + ": без команды", not cmds, repr(cmds))
+                        check(rid + ": предупреждение", bool(msg_part) and msg_part in panel,
+                              repr(panel))
+                        check(rid + ": без успеха", "удалён" not in after["toast"],
+                              repr(after["toast"]))
+                        close_error_panel(page)
+                    return shown
+
+                run_dest_case("log_v1", None, True, {"mode": "local"}, None)
+                run_dest_case("log_v2", None, True,
+                              {"mode": "object", "label": "Площадка А"}, None)
+                run_dest_case(
+                    "log_v3",
+                    """(id) => { state.logs.find(l => l.id === id).destination = {mode:'default'}; }""",
+                    False, None, "направление: было по месту, стало по умолчанию")
+                run_dest_case(
+                    "log_v4",
+                    """(id) => { state.logs.find(l => l.id === id).destination =
+                        {mode:'object', label:'Площадка Б'}; }""",
+                    False, None,
+                    "название объекта: было «Площадка А», стало «Площадка Б»")
+                run_dest_case(
+                    "log_v5",
+                    """(id) => { const at = state.logs.findIndex(l => l.id === id);
+                        state.logs[at] = Object.assign({}, state.logs[at]); }""",
+                    True, {"mode": "local"}, None)
+
                 # 15. Отсутствующий id.
                 print("ШАГ 15", flush=True)
                 clear_toast(page)
@@ -1176,6 +1324,55 @@ def main():
                 check("гонка входа: запись на месте",
                       any(l["id"] == "log_a" for l in race_join["logs"]),
                       repr([l["id"] for l in race_join["logs"]]))
+
+                # 17б. Направление изменилось, пока открыт вопрос о входе в чужую
+                # смену (второе ожидание). Запись была local, стала default: по
+                # старым снимкам оба значения сходились к default, и удаление
+                # уходило по чужой версии. Теперь сверка видит смену направления.
+                race2_page = new_page(context)
+                race2_page.goto(base_url + PAGE, wait_until="domcontentloaded")
+                race2_page.wait_for_timeout(1500)
+                race2_page.evaluate(FIXTURE)
+                race2_page.evaluate("""() => {
+                  state.logs.find(l => l.id === 'log_a').destination = {mode:'local'};
+                  renderReport();
+                }""")
+                clear_toast(race2_page)
+                open_delete(race2_page, "log_a")
+                race2_shown = dialog(race2_page)["message"]
+                check("гонка направления: вопрос про рейс",
+                      race2_shown.startswith("Удалить рейс из журнала?")
+                      and "Мерседес к123хм199" in race2_shown, repr(race2_shown))
+                before_race2 = race2_page.evaluate(SNAPSHOT)
+                click_modal(race2_page, ".pcm-btn-confirm")
+                race2_page.wait_for_timeout(250)
+                # В рабочей версии окно входа появляется: запись ещё не менялась.
+                # В BASE сверка ложно срабатывала сразу (снимок терял local), и
+                # окна входа не было — это тоже провал, но ниже он виден по
+                # отсутствию строки «направление» в предупреждении.
+                race2_join = race2_page.evaluate("() => !!document.querySelector('.pcm-overlay')")
+                if race2_join:
+                    race2_page.evaluate("""() => {
+                      state.logs.find(l => l.id === 'log_a').destination = {mode:'default'};
+                    }""")
+                    click_modal(race2_page, ".pcm-btn-confirm")
+                    wait_pending(race2_page)
+                    race2_page.wait_for_timeout(500)
+                race2 = race2_page.evaluate(SNAPSHOT)
+                race2_panel = error_panel(race2_page)
+                race2_cmds = race2["submits"][len(before_race2["submits"]):]
+                print("гонка направления:", json.dumps(race2_cmds, ensure_ascii=False),
+                      repr(race2_panel))
+                check("гонка направления: без команды", not race2_cmds, repr(race2_cmds))
+                check("гонка направления: предупреждение",
+                      "направление" in race2_panel
+                      and "по месту" in race2_panel and "по умолчанию" in race2_panel,
+                      repr(race2_panel))
+                check("гонка направления: без успеха", "удалён" not in race2["toast"],
+                      repr(race2["toast"]))
+                check("гонка направления: запись на месте",
+                      any(l["id"] == "log_a" for l in race2["logs"]),
+                      repr([l["id"] for l in race2["logs"]]))
 
                 # Предел 30×20.
                 for name, snap in (("страница 1", missing), ("страница 2", base_missing),

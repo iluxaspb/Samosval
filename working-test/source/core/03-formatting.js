@@ -87,13 +87,37 @@
     const name = resolveUserDisplayName(log && log.createdByEmail, log && log.createdBy);
     return name && name !== '—' ? name : '';
   }
+  // Направление рейса одной строкой: default / local / object:<метка>. Та же
+  // форма, что у серверного destinationKey. Принимает и запись (destination —
+  // объект), и снимок deleteTripVersion (destination — уже строка), поэтому
+  // снимок можно сверять повторно: local не превращается в default, а метка
+  // объекта не теряется.
+  function deleteTripDestinationKey(log) {
+    const raw = log && log.destination;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (raw.mode === 'object') {
+        return 'object:' + String(raw.label == null ? '' : raw.label).trim();
+      }
+      return raw.mode === 'local' ? 'local' : 'default';
+    }
+    const text = String(raw == null ? '' : raw).trim();
+    if (text === 'local') return 'local';
+    if (text.indexOf('object:') === 0) return 'object:' + text.slice(7).trim();
+    return 'default';
+  }
+  // Понятное человеку название направления — для предупреждения об изменении.
+  function deleteTripDestinationLabel(log) {
+    const key = deleteTripDestinationKey(log);
+    if (key === 'local') return 'по месту';
+    if (key.indexOf('object:') === 0) return 'объект «' + key.slice(7) + '»';
+    return 'по умолчанию';
+  }
   // Версия записи на момент вопроса — только значения, без ссылки на объект:
   // запись могут изменить на месте, и тогда ссылка показала бы уже другие
   // данные. Сверка нужна после каждого ожидания (окно вопроса и окно входа в
   // смену): человек подтверждает показанную версию, а не произвольную будущую.
   function deleteTripVersion(log) {
     const l = log || {};
-    const destination = l.destination && typeof l.destination === 'object' ? l.destination : {};
     return {
       volume: l.volume === null || l.volume === undefined ? '' : String(l.volume),
       timestamp: Number(l.timestamp) || 0,
@@ -102,7 +126,7 @@
       truckId: String(l.truckId == null ? '' : l.truckId),
       shiftId: String(l.shiftId == null ? '' : l.shiftId),
       material: String(l.material == null ? '' : l.material).trim(),
-      destination: String(destination.mode || 'default')
+      destination: deleteTripDestinationKey(log)
     };
   }
   // '' — запись та же. Иначе понятное предупреждение: что именно изменилось и
@@ -113,16 +137,57 @@
     if (a.timeStr !== b.timeStr || a.timestamp !== b.timestamp) diff.push('время: было ' + deleteTripTimeLabel(before) + ', стало ' + deleteTripTimeLabel(now));
     if (a.truckId !== b.truckId) diff.push('машина: было ' + deleteTripTruckLabel(before) + ', стало ' + deleteTripTruckLabel(now));
     if (a.shiftId !== b.shiftId) diff.push('смена записи изменилась');
-    if (a.comment !== b.comment || a.material !== b.material || a.destination !== b.destination) diff.push('данные рейса изменились');
+    if (a.destination !== b.destination) {
+      // Смена названия объекта при том же режиме — тоже смена версии рейса.
+      if (a.destination.indexOf('object:') === 0 && b.destination.indexOf('object:') === 0) {
+        diff.push('название объекта: было «' + a.destination.slice(7) + '», стало «' + b.destination.slice(7) + '»');
+      } else {
+        diff.push('направление: было ' + deleteTripDestinationLabel(before) + ', стало ' + deleteTripDestinationLabel(now));
+      }
+    }
+    if (a.comment !== b.comment || a.material !== b.material) diff.push('данные рейса изменились');
     if (!diff.length) return '';
     return 'Рейс изменился, пока вы читали вопрос (' + diff.join('; ') + '). Проверьте запись и повторите удаление';
   }
+  // Журнал показывает и рейсы восстановленных архивных смен (core/09-reports.js),
+  // а getLogs() — только активную смену. Для вопроса берём весь видимый журнал:
+  // иначе у восстановленных записей «похожих» нет, секунды и автор не появятся
+  // никогда, и две погрузки одной машины в одну минуту снова дают одинаковый
+  // вопрос — ровно тот случай, который пункт требует различать.
+  function deleteTripVisibleLogs() {
+    const active = (typeof getLogs === 'function' ? getLogs() : (state.logs || [])) || [];
+    const seen = new Set(active.map(l => l && l.id));
+    const restored = (state.restoredShifts || [])
+      .flatMap(r => (r && r.logs) || [])
+      .filter(l => l && !seen.has(l.id));
+    return active.concat(restored);
+  }
+  // Смена записи: активная или восстановленная (дата и объект). Нужна, когда
+  // одинаковые на вид рейсы принадлежат разным сменам: номер рейса считается
+  // внутри своей смены и у них может совпасть.
+  function deleteTripShiftLabel(log) {
+    const shiftId = String((log && log.shiftId) || '');
+    if (state.shift && String(state.shift.id || '') === shiftId) return 'Смена: активная';
+    const row = (state.restoredShifts || []).find(r => r && r.shift
+      && String(r.shift.id || '') === shiftId);
+    if (row) {
+      const shift = row.shift;
+      const date = String(shift.startDate || '').trim();
+      const object = typeof objectTitle === 'function'
+        ? objectTitle(shift.objectId, shift.objectName)
+        : String(shift.objectName || '').trim();
+      return 'Смена: восстановленная' + (date ? ' от ' + date : '')
+        + (object ? ' · ' + object : '');
+    }
+    return 'Смена: ' + (shiftId || 'неизвестна');
+  }
   function deleteTripConfirmText(log) {
     const truck = deleteTripTruckLabel(log), baseTime = deleteTripTimeLabel(log), volume = deleteTripVolumeLabel(log);
+    const visible = deleteTripVisibleLogs();
     // Похожая запись: та же машина, та же минута и тот же объём. Тогда минуты
     // мало — показываем доступные секунды, иначе вопрос одинаков для двух
     // разных погрузок.
-    const sameLine = getLogs().filter(other => other && (!log || other.id !== log.id)
+    const sameLine = visible.filter(other => other && (!log || other.id !== log.id)
       && deleteTripTruckLabel(other) === truck
       && deleteTripTimeLabel(other) === baseTime
       && deleteTripVolumeLabel(other) === volume);
@@ -132,11 +197,19 @@
       const author = deleteTripAuthor(log);
       if (author) lines.push('Внёс: ' + author);
       if (sameLine.some(other => deleteTripAuthor(other) === author)) {
-        const trips = getLogs().filter(other => other && other.truckId === (log && log.truckId))
+        // Номер рейса — внутри своей смены: у восстановленной смены свой журнал
+        // этой машины, и считать её рейсы вместе с активной сменой нельзя.
+        const shiftId = String((log && log.shiftId) || '');
+        const trips = visible.filter(other => other && other.truckId === (log && log.truckId)
+            && String(other.shiftId || '') === shiftId)
           .sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)
             || String(a.id).localeCompare(String(b.id)));
         const index = trips.findIndex(other => other.id === (log && log.id));
         if (index >= 0) lines.push('Рейс № ' + (index + 1) + ' из ' + trips.length + ' этой машины');
+        // Одинаковые рейсы разных смен различаются строкой смены.
+        if (sameLine.some(other => String(other.shiftId || '') !== shiftId)) {
+          lines.push(deleteTripShiftLabel(log));
+        }
       }
     }
     return lines.join('\n');
