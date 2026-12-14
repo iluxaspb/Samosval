@@ -36,6 +36,143 @@
   document.head.append(style);
   document.body.classList.add('summary-viewer-on');
 
+  // ===== Аудит 106, п.29: указатель дополнительных рейсов =====
+  // Один слой на каждую обёртку прокрутки. Правую границу занятой колонки
+  // рейсов считаем один раз при отрисовке/изменении размера/состава листа;
+  // при прокрутке только сравниваем её с scrollLeft — без обхода сотен
+  // ячеек на каждый сдвиг. Указатель живёт вне .paper-report-container,
+  // поэтому не попадает в клон листа, просмотрщик и выгрузку PNG.
+  const HINT_WRAPPER_SELECTOR = '.paper-scroll-wrapper';
+  const HINT_TRIP_SELECTOR = '.paper-table tbody .paper-trip-num';
+  const hintStates = new Map();
+  let hintResizeObserver = null;
+
+  function findHintWrapper(node) {
+    let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    while (el) {
+      if (hintStates.has(el)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function updateScrollHint(wrapper) {
+    const state = hintStates.get(wrapper);
+    if (!state) return;
+    const hint = state.hint;
+    const show = state.wrapperVisible && state.maxRightContent !== null
+      && (state.maxRightContent - wrapper.scrollLeft > state.clientWidth + 1);
+    if (!show) {
+      if (!hint.hidden) hint.hidden = true;
+      return;
+    }
+    hint.style.transform = 'translateX(' + Math.max(0, wrapper.scrollLeft) + 'px)';
+    if (hint.hidden) hint.hidden = false;
+  }
+
+  function measureScrollHint(wrapper) {
+    const state = hintStates.get(wrapper);
+    if (!state || !wrapper.isConnected) return;
+    const style = getComputedStyle(wrapper);
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const visible = wrapper.getClientRects().length > 0
+      && style.display !== 'none' && style.visibility !== 'hidden'
+      && wrapper.clientWidth > 0 && wrapperRect.width > 0;
+    let maxRightContent = null;
+    if (visible) {
+      const cells = wrapper.querySelectorAll(HINT_TRIP_SELECTOR);
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i].closest('td,th');
+        if (!cell) continue;
+        const rect = cell.getBoundingClientRect();
+        const right = rect.right - wrapperRect.left + wrapper.scrollLeft;
+        if (maxRightContent === null || right > maxRightContent) maxRightContent = right;
+      }
+    }
+    state.wrapperVisible = visible;
+    state.clientWidth = wrapper.clientWidth;
+    state.maxRightContent = maxRightContent;
+    const table = wrapper.querySelector('.paper-table');
+    if (state.table !== table) {
+      if (state.table) hintResizeObserver?.unobserve(state.table);
+      state.table = table;
+      if (table) hintResizeObserver?.observe(table);
+    }
+    updateScrollHint(wrapper);
+  }
+
+  function scheduleScrollHintMeasure(wrapper) {
+    const state = hintStates.get(wrapper);
+    if (!state || state.pending) return;
+    state.pending = true;
+    requestAnimationFrame(() => {
+      state.pending = false;
+      if (wrapper.isConnected) measureScrollHint(wrapper);
+    });
+  }
+
+  function syncScrollHints() {
+    if (!hintResizeObserver) {
+      hintResizeObserver = new ResizeObserver(entries => {
+        const seen = new Set();
+        for (const entry of entries) {
+          const wrapper = findHintWrapper(entry.target);
+          if (!wrapper || seen.has(wrapper) || !wrapper.isConnected) continue;
+          seen.add(wrapper);
+          measureScrollHint(wrapper);
+        }
+      });
+    }
+    for (const [wrapper, state] of hintStates) {
+      if (wrapper.isConnected) continue;
+      hintResizeObserver.unobserve(wrapper);
+      if (state.table) hintResizeObserver.unobserve(state.table);
+      state.mutationObserver.disconnect();
+      wrapper.removeEventListener('scroll', state.onScroll);
+      hintStates.delete(wrapper);
+    }
+    document.querySelectorAll(HINT_WRAPPER_SELECTOR).forEach(wrapper => {
+      let state = hintStates.get(wrapper);
+      if (!state) {
+        const hint = document.createElement('div');
+        hint.className = 'paper-more-hint';
+        hint.setAttribute('data-paper-more', '');
+        hint.setAttribute('data-html2canvas-ignore', 'true');
+        hint.setAttribute('aria-hidden', 'true');
+        hint.textContent = '›';
+        hint.hidden = true;
+        const onScroll = () => updateScrollHint(wrapper);
+        wrapper.addEventListener('scroll', onScroll, {passive: true});
+        const mutationObserver = new MutationObserver(records => {
+          let affected = false;
+          for (const record of records) {
+            if (record.type === 'childList') {
+              const nodes = [];
+              record.addedNodes.forEach(n => nodes.push(n));
+              record.removedNodes.forEach(n => nodes.push(n));
+              if (nodes.length && nodes.every(n => n === hint)) continue;
+            }
+            affected = true;
+            break;
+          }
+          if (affected && wrapper.isConnected) scheduleScrollHintMeasure(wrapper);
+        });
+        state = { hint, onScroll, mutationObserver, wrapperVisible: false, clientWidth: 0,
+          maxRightContent: null, table: null, pending: false };
+        hintStates.set(wrapper, state);
+        hintResizeObserver.observe(wrapper);
+        mutationObserver.observe(wrapper, {childList: true, subtree: true, characterData: true});
+      }
+      const stale = [];
+      for (const child of wrapper.children) {
+        if (child.hasAttribute && child.hasAttribute('data-paper-more') && child !== state.hint) stale.push(child);
+      }
+      stale.forEach(node => node.remove());
+      if (state.hint.parentElement !== wrapper) wrapper.insertBefore(state.hint, wrapper.firstChild);
+      measureScrollHint(wrapper);
+    });
+  }
+
   // Same cancellation rules as the benchmark Summary button. This binds only
   // archive's newly created button; summary-hold.js owns the original control.
   function bindHold(button, callback, canRun) {
@@ -340,6 +477,9 @@
         if(keepWrapper) keepWrapper.scrollLeft=keepScrollLeft;
       }
       archiveRenderedKey=sheetKey;
+      // Указатель пересчитывается уже после восстановления позиции: повтор
+      // того же листа на правом краю не должен показать стрелку снова.
+      try { syncScrollHints(); } catch (_) {}
       // Плашка архива и история ревизий — отдельные секции модалки, их рисует
       // общий рендерер core/10. Этот замороженный просмотр подменяет
       // renderArchiveModalContent, поэтому без явного вызова секции оставались
@@ -366,6 +506,7 @@
         loadArchiveMaterialName(record);
       }
       viewingArchiveId=id; renderFrozenArchive(); host.classList.add('open');
+      try { syncScrollHints(); } catch (_) {}
     };
     window.renderArchiveModalContent=function(record) {
       if(!allowed('archive') || !record)return;
@@ -445,4 +586,17 @@
       finally {worker?.prop?.overlay?.remove();holder.remove();if(button)button.disabled=false;}
     };
   }
+  // Обёртка renderReport ставится после direction-ui: к этому моменту лист
+  // уже разложен по направлениям, и геометрия крайней колонки окончательная.
+  if (typeof window.renderReport === 'function' && !window.renderReport.__paperHintWrapped) {
+    const originalRenderReport = window.renderReport;
+    const wrappedRenderReport = function () {
+      const result = originalRenderReport.apply(this, arguments);
+      try { syncScrollHints(); } catch (_) {}
+      return result;
+    };
+    wrappedRenderReport.__paperHintWrapped = true;
+    window.renderReport = wrappedRenderReport;
+  }
+  try { syncScrollHints(); } catch (_) {}
 })();

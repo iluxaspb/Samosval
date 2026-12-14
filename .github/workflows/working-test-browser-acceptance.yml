@@ -241,6 +241,15 @@ jobs:
           # страница в этом workflow не пересобирается. Снимки — в отдельном
           # каталоге на запуск; выгрузка PNG сверяется по размеру и SHA-256.
           python3 -u tests/global/paper-sticky-truck-browser.py --source --shots "/tmp/opencode/shots/paper-sticky-truck-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 29: указатель дополнительных рейсов у правого края
+          # виден, только пока правее края есть занятая клетка рейса, не
+          # увеличивает scrollWidth, не перехватывает касание, скрыт при
+          # отсутствии переполнения/рейсов и не попадает в клон листа,
+          # просмотрщик и выгрузку PNG. В CI меряются исходники (--source):
+          # правка живёт в styles/style-04.css и features/paper-viewer.js, а
+          # собранная страница в этом workflow не пересобирается. Снимки — в
+          # отдельном каталоге на запуск; PNG сверяются по размеру и SHA-256.
+          python3 -u tests/global/paper-scroll-hint-browser.py --source --shots "/tmp/opencode/shots/paper-scroll-hint-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -397,6 +397,34 @@
     .paper-report-container { background: #fdfdfd; padding: 12px 10px; color: #1e40af; position: relative; transition: zoom 0.3s ease; }
     .paper-report-container.compact { zoom: 0.65; }
 
+    /* Аудит 106, п.29: указатель дополнительных рейсов у правого края листа.
+       Живёт прямо в обёртке прокрутки, но вне .paper-report-container:
+       поэтому не попадает в клон листа, просмотрщик и выгрузку PNG.
+       Абсолютный слой не участвует в потоке и не увеличивает scrollWidth;
+       положение по горизонтали синхронизирует скрипт по scrollLeft. */
+    .paper-more-hint {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 30;
+      box-sizing: border-box;
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: rgba(30, 64, 175, 0.92);
+      color: #fff;
+      font: 700 20px/1 sans-serif;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .paper-more-hint[hidden] { display: none !important; }
+
     .paper-header { display: flex; flex-direction: column; align-items: flex-start; border-bottom: 2px dashed #999; padding-bottom: 8px; margin-bottom: 8px; }
     .paper-object-name { font-family: sans-serif; font-size: 14px; font-weight: bold; color: #555; margin-bottom: 4px; }
     .paper-date-vol-row { display: flex; align-items: center; gap: 12px; width: 100%; }
