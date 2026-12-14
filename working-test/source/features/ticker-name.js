@@ -56,7 +56,7 @@
       }
       #statusTicker .ticker-time {
         flex-shrink: 0 !important;
-        font-size: 9px !important;
+        font-size: 10px !important;
         padding: 0 4px !important;
         margin-left: auto !important;
       }

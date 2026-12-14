@@ -93,7 +93,7 @@
       justify-content: center !important; gap: 3px !important; overflow: hidden !important;
     }
     .truck-card .info-row {
-      font-size: 11px !important; line-height: 1.2 !important;
+      font-size: 12px !important; line-height: 1.2 !important;
       white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
       color: var(--muted) !important; display: flex !important; align-items: center !important; gap: 4px !important;
     }
@@ -113,8 +113,11 @@
       padding: 4px 6px !important; font-size: 11px !important; font-weight: 700 !important;
       overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; line-height: 1.1 !important;
     }
-    .truck-card .btn-arrive .idle-timer { font-size: 14px !important; }
-    .truck-card .btn-arrive .idle-label { font-size: 8px !important; }
+    .truck-card .btn-arrive .idle-timer { font-size: 16px !important; }
+    /* «Ходка» — тот же таймер по смыслу, но разметка давала inline 14px.
+       Правило перекрывает inline и держит оба таймера одного размера. */
+    .truck-card .btn-arrive .cooldown-timer { font-size: 16px !important; }
+    .truck-card .btn-arrive .idle-label { font-size: 10px !important; }
     /* Значки — векторные (core/35-line-icons.js), поэтому размер задаётся не
        в font-size: значок растягивается на всю площадь кнопки (сама кнопка
        46×46 не меняется), цвет внутри SVG задан самим значком. */
@@ -210,13 +213,14 @@
       .truck-card .truck-plate-wrap .ru-plate{flex-shrink:0!important;white-space:nowrap!important}
       .truck-card .truck-info{gap:5px!important;overflow:visible!important;align-self:stretch!important}
       .truck-card .truck-info .info-row{white-space:normal!important;overflow:visible!important;line-height:1.25!important;min-width:0!important}
-      .truck-card .truck-info .info-trip{flex-wrap:wrap!important;font-size:11px!important;gap:3px!important}
+      .truck-card .truck-info .info-trip{flex-wrap:wrap!important;font-size:12px!important;gap:3px!important}
       .truck-card .truck-info .info-load,.truck-card .truck-info .info-arrive{display:flex!important;flex-direction:column!important;align-items:flex-start!important;gap:1px!important;padding:4px 6px!important;border-radius:7px!important}
       .truck-card .truck-info .info-load{background:rgba(56,189,248,.08)!important}
-      .truck-card .card-status-label{color:var(--muted)!important;font-size:10px!important;font-weight:500!important}
+      .truck-card .card-status-label{color:var(--muted)!important;font-size:11px!important;font-weight:500!important}
       .truck-card .load-age-card{font-size:12px!important;overflow-wrap:normal!important}
-      .truck-card .truck-info .info-arrive{background:rgba(245,158,11,.08)!important;font-size:11px!important}
-      .truck-card .card-arrival-author{font-size:10px!important;color:var(--muted)!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;font-weight:500!important}
+      .truck-card .truck-info .info-arrive{background:rgba(245,158,11,.08)!important;font-size:12px!important}
+      .truck-card .card-arrival-time{font-size:12px!important}
+      .truck-card .card-arrival-author{font-size:11px!important;color:var(--muted)!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;font-weight:500!important}
       @media(max-width:360px){
         .truck-card .truck-identity{flex-basis:132px!important;width:132px!important}
         .truck-card .truck-brand{max-width:132px!important}
@@ -224,7 +228,11 @@
         .truck-card .truck-plate-wrap .ru-plate-main{font-size:18px!important;padding:0 4px!important}
         .truck-card .truck-plate-wrap .ru-plate-main .plate-letter{font-size:18px!important}
         .truck-card .truck-plate-wrap .ru-plate-main .plate-digit{font-size:19px!important;letter-spacing:1px!important}
-        .truck-card .load-age-card{font-size:11px!important}
+        /* D4: таймер 16 px на 320 px. Ослабляем только зазоры и отступы
+           строки действий; высота кнопок 44 и ширина значков 46 не меняются. */
+        .truck-card .load-age-card{font-size:12px!important}
+        .truck-card .action-row{gap:3px!important}
+        .truck-card .action-row .btn{padding:4px 4px!important}
       }
     `;
   document.head.appendChild(css);
@@ -648,7 +656,7 @@
     // должен запирать машину в этом статусе.
     if (inC && !absent) {
       cooldownText = formatIdleDuration(ctx.cyc - (ctx.now - lastL));
-      arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" style="font-size:14px;" data-load-ts="${LIVE_LOAD_TS}">${LIVE_COOLDOWN}</span></span></button>`;
+      arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" data-load-ts="${LIVE_LOAD_TS}">${LIVE_COOLDOWN}</span></span></button>`;
     } else if (isA) {
       idleText = formatIdleDuration(ctx.now - (st.arriveTimestamp || ctx.now));
       arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive ? `onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"` : ''} ${!canEditArrive ? 'disabled' : ''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${LIVE_SINCE}">${LIVE_IDLE}</span></span></button>`;

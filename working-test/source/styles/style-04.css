@@ -283,7 +283,7 @@
     .ticker-left.active { transform: translateX(0); opacity: 1; }
     .ticker-left.leave { transform: translateX(100%); opacity: 0; }
 
-    .ticker-time { font-size: 9.5px; font-weight: 700; background: rgba(0, 0, 0, 0.22); padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+    .ticker-time { font-size: 10px; font-weight: 700; background: rgba(0, 0, 0, 0.22); padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
     .btn-undo { background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.4); color: #fff; font-size: 13px; font-weight: 900; width: 26px; height: 24px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 0.15s; }
     .btn-undo:active { background: rgba(0, 0, 0, 0.6); }
 
@@ -350,7 +350,7 @@
     .btn-arrive.active-arrive:not(:disabled) .idle-label { opacity: 1; }
     .btn-arrive:disabled, .btn-quick:disabled, .btn-ttn:disabled, .btn-no-return:disabled { background: #475569; color: #cbd5e1; border-color: transparent; cursor: not-allowed; opacity: 0.6; pointer-events: none; }
 
-    .idle-label { font-size: 9px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
+    .idle-label { font-size: 10px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
     .idle-timer { font-size: 16px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: 0.5px; }
 
     /* Аудит 106, п.22: «Погрузка» — тёмный текст на зелёном. Белый давал 2,28
@@ -435,7 +435,7 @@
 
     .log-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; transition: border-color 0.2s ease, background 0.2s ease; }
     .audit-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; }
-    .audit-time { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+    .audit-time { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
     .log-info { font-size: 14px; }
     .log-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
     .log-comment { font-size: 12px; color: var(--warning); margin-top: 4px; font-style: italic; }
