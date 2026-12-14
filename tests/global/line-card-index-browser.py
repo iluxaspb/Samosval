@@ -116,7 +116,6 @@ ANIM_MODULE = "features/anim-speeds.js"
 
 TRUCKS = 30
 TRIPS = 20
-MAX_TRUCKS = 30
 MAX_TRIPS = 20
 R12_REPEATS = 5  # пункт 12: минимум 5 повторов для медианы и p90
 
@@ -166,263 +165,267 @@ if FIX_P6 == FIX or FIX_P6.count("n===1?19:20") != 1:
     raise SystemExit("не удалось подготовить FIX_P6: шаблон 20 рейсов не найден ровно один раз")
 
 
-class LineLimitError(ValueError):
-    """Нарушение предела плана: не больше 30 машин и 20 рейсов на машину."""
-
-
-def validate_counts(truck_ids, per_truck, planned_truck=None, context=""):
-    """Чистая числовая проверка состава линии ДО записи/генерации данных.
-
-    Проверяет не общую сумму, а число машин и рейсы КАЖДОЙ машины, включая
-    планируемую вставку (она считается в копии и не меняет входные словари).
-    """
-    ids = [t["id"] if isinstance(t, dict) else t for t in truck_ids]
-    if len(ids) > MAX_TRUCKS:
-        raise LineLimitError("%s: машин на линии %d > %d" % (context, len(ids), MAX_TRUCKS))
-    if len(set(ids)) != len(ids):
-        raise LineLimitError("%s: повторяется идентификатор машины" % context)
-    known = set(ids)
-    counts = {}
-    for tid, n in per_truck.items():
-        if tid not in known:
-            raise LineLimitError("%s: записи для машины %r вне линии" % (context, tid))
-        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
-            raise LineLimitError("%s: неверное число рейсов у %r: %r" % (context, tid, n))
-        counts[tid] = n
-        if n > MAX_TRIPS:
-            raise LineLimitError("%s: у %s %d рейсов > %d" % (context, tid, n, MAX_TRIPS))
-    for tid in ids:
-        counts.setdefault(tid, 0)
-    if planned_truck is not None:
-        if planned_truck not in known:
-            raise LineLimitError("%s: планируемая запись для машины %r вне линии"
-                                 % (context, planned_truck))
-        before = counts[planned_truck]
-        after = before + 1
-        if after > MAX_TRIPS:
-            raise LineLimitError(
-                "%s: у %s %d → %d рейсов > %d; планируемая вставка остановлена ДО записи"
-                % (context, planned_truck, before, after, MAX_TRIPS))
-        counts_after = dict(counts)
-        counts_after[planned_truck] = after
-    else:
-        before = after = None
-        counts_after = dict(counts)
-    for tid, n in counts_after.items():
-        if n > MAX_TRIPS:
-            raise LineLimitError("%s: после планируемой вставки у %s %d рейсов > %d"
-                                 % (context, tid, n, MAX_TRIPS))
-    return {
-        "context": context,
-        "trucks": len(ids),
-        "trips_before": sum(counts.values()),
-        "trips_after": sum(counts_after.values()),
-        "max_trips_before": max(counts.values()) if counts else 0,
-        "max_trips_after": max(counts_after.values()) if counts_after else 0,
-        "target": planned_truck,
-        "target_before": before,
-        "target_after": after,
-        "per_truck_after": counts_after,
+# Один и тот же JS-предикат предела (30 машин × 20 рейсов на каждую) для
+# числовых негативных проверок ДО генерации данных и непосредственно перед
+# вставкой рейса в P6. Проверяет точный состав линии, числа каждой машины до и
+# после планируемой вставки, лимит и ожидаемые итоги (id и записи).
+LIMIT_CHECK_JS = r"""
+function checkLineLimits(input) {
+  const maxTrucks = input.maxTrucks == null ? 30 : input.maxTrucks;
+  const maxTrips = input.maxTrips == null ? 20 : input.maxTrips;
+  const lineId = input.lineId || 's';
+  const errors = [];
+  const activeIds = (input.activeIds || []).slice();
+  const activeSet = new Set(activeIds);
+  if (activeIds.length > maxTrucks) {
+    errors.push('машин на линии ' + activeIds.length + ' > ' + maxTrucks);
+  }
+  if (activeSet.size !== activeIds.length) {
+    errors.push('повторяется идентификатор машины');
+  }
+  if (input.expectedIds) {
+    const want = Array.from(input.expectedIds).slice().sort().join(',');
+    const got = activeIds.slice().sort().join(',');
+    if (want !== got) errors.push('состав машин не совпадает: ' + got + ' вместо ' + want);
+  }
+  const per = {};
+  activeIds.forEach(id => { per[id] = 0; });
+  let records = 0;
+  const seenIds = new Set();
+  (input.logs || []).forEach((l, i) => {
+    if (!l || typeof l !== 'object') { errors.push('запись #' + i + ' не объект'); return; }
+    if (l.id) seenIds.add(l.id);
+    const recLine = l.lineId != null ? l.lineId : (l.shiftId != null ? l.shiftId : lineId);
+    if (recLine !== lineId) return;
+    const tid = l.truckId;
+    if (!tid) { errors.push('запись #' + i + ' без truckId'); return; }
+    if (!activeSet.has(tid)) {
+      errors.push('запись #' + i + ' для машины ' + tid + ' вне линии');
+      return;
     }
+    per[tid]++;
+    records++;
+  });
+  for (const id of activeIds) {
+    if (per[id] > maxTrips) errors.push('у ' + id + ' ' + per[id] + ' рейсов > ' + maxTrips);
+  }
+  const perAfter = Object.assign({}, per);
+  let recordsAfter = records;
+  const planned = input.planned || null;
+  if (planned) {
+    const ptid = planned.truckId;
+    const pline = planned.lineId != null ? planned.lineId
+      : (planned.shiftId != null ? planned.shiftId : lineId);
+    if (pline !== lineId) errors.push('планируемая запись не для линии ' + lineId);
+    if (!ptid) errors.push('планируемая запись без truckId');
+    else if (!activeSet.has(ptid)) {
+      errors.push('планируемая запись для машины ' + ptid + ' вне линии');
+    } else {
+      if (planned.id && seenIds.has(planned.id)) {
+        errors.push('планируемая запись повторяет id ' + planned.id);
+      }
+      const before = per[ptid];
+      const after = before + 1;
+      if (after > maxTrips) {
+        errors.push('у ' + ptid + ' ' + before + ' → ' + after + ' рейсов > ' + maxTrips
+          + '; планируемая вставка остановлена ДО записи');
+      }
+      perAfter[ptid] = after;
+      recordsAfter = records + 1;
+    }
+  }
+  for (const id of activeIds) {
+    if (perAfter[id] > maxTrips) {
+      errors.push('после вставки у ' + id + ' ' + perAfter[id] + ' рейсов > ' + maxTrips);
+    }
+  }
+  if (input.expectedBefore) {
+    for (const id of activeIds) {
+      if (input.expectedBefore[id] != null && per[id] !== input.expectedBefore[id]) {
+        errors.push('до вставки у ' + id + ' ' + per[id] + ' рейсов вместо '
+          + input.expectedBefore[id]);
+      }
+    }
+    for (const id of Object.keys(input.expectedBefore)) {
+      if (!activeSet.has(id)) errors.push('в ожидаемом составе нет машины ' + id);
+    }
+  }
+  if (input.expectedRecordsBefore != null && records !== input.expectedRecordsBefore) {
+    errors.push('до вставки записей ' + records + ' вместо ' + input.expectedRecordsBefore);
+  }
+  if (input.expectedAfter) {
+    for (const id of activeIds) {
+      if (input.expectedAfter[id] != null && perAfter[id] !== input.expectedAfter[id]) {
+        errors.push('после вставки у ' + id + ' ' + perAfter[id] + ' рейсов вместо '
+          + input.expectedAfter[id]);
+      }
+    }
+    for (const id of Object.keys(input.expectedAfter)) {
+      if (!activeSet.has(id)) errors.push('в ожидаемом составе нет машины ' + id);
+    }
+  }
+  if (input.expectedRecordsAfter != null && recordsAfter !== input.expectedRecordsAfter) {
+    errors.push('после вставки записей ' + recordsAfter + ' вместо ' + input.expectedRecordsAfter);
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    activeTrucks: activeIds.length,
+    recordsBefore: records,
+    recordsAfter,
+    perTruckBefore: per,
+    perTruckAfter: perAfter,
+    maxBefore: Math.max(0, ...Object.values(per)),
+    maxAfter: Math.max(0, ...Object.values(perAfter)),
+    plannedTruck: planned ? planned.truckId : null
+  };
+}
+"""
 
-
-def validate_line_limits(truck_ids, logs, planned_trip=None, line_id="s", context=""):
-    """Числовая проверка реального состава записей линии ДО вставки.
-
-    Считаются все записи линии, независимо от статуса: подтверждённые,
-    ожидающие/офлайн (status/offlinePending), а также записи других окон той же
-    линии. Чужая смена/линия отбрасывается только при явной фильтрации по
-    line_id. Входные списки не изменяются.
-    """
-    ids = [t["id"] if isinstance(t, dict) else t for t in truck_ids]
-    known = set(ids)
-    per = {}
-    records = 0
-    pending_records = 0
-    for idx, rec in enumerate(logs):
-        if not isinstance(rec, dict):
-            raise LineLimitError("%s: запись #%d не является объектом" % (context, idx))
-        rec_line = rec.get("lineId", rec.get("shiftId", line_id)) or line_id
-        if rec_line != line_id:
-            continue
-        tid = rec.get("truckId")
-        if not tid:
-            raise LineLimitError("%s: запись #%d без truckId" % (context, idx))
-        if tid not in known:
-            raise LineLimitError("%s: запись #%d ссылается на машину %r вне линии"
-                                 % (context, idx, tid))
-        per[tid] = per.get(tid, 0) + 1
-        records += 1
-        if rec.get("offlinePending") or rec.get("offline") or rec.get("status") == "pending":
-            pending_records += 1
-    planned_truck = None
-    if planned_trip is not None:
-        if not isinstance(planned_trip, dict):
-            raise LineLimitError("%s: планируемая запись не является объектом" % context)
-        planned_line = planned_trip.get("lineId", planned_trip.get("shiftId", line_id)) or line_id
-        if planned_line != line_id:
-            raise LineLimitError("%s: планируемая запись не для линии %s" % (context, line_id))
-        planned_truck = planned_trip.get("truckId")
-        if not planned_truck:
-            raise LineLimitError("%s: планируемая запись без truckId" % context)
-        if planned_truck not in known:
-            raise LineLimitError("%s: планируемая запись для машины %r вне линии"
-                                 % (context, planned_truck))
-    result = validate_counts(ids, per, planned_truck=planned_truck, context=context)
-    result.update({
-        "line": line_id,
-        "records": records,
-        "pending_records": pending_records,
-        "logs_unchanged": len(logs),
-    })
-    return result
-
-
-def preflight_fixture(context, trips_for):
-    """Проверить входные числа фикстуры ДО генерации данных в браузере."""
-    ids = ["t%d" % n for n in range(1, TRUCKS + 1)]
-    counts = {tid: trips_for(n) for n, tid in enumerate(ids, start=1)}
-    info = validate_counts(ids, counts, context=context)
-    print("ПРЕДЕЛЫ (до генерации): %s — машин %d, рейсов %d, максимум на машину %d (≤ %d×%d)"
-          % (context, info["trucks"], info["trips_before"],
-             info["max_trips_before"], MAX_TRUCKS, MAX_TRIPS))
-    return info
-
-
-def numeric_limit_selftest():
-    """Чисто числовой негативный контроль: превышение планируется, но не пишется."""
-    ids30 = ["t%d" % n for n in range(1, MAX_TRUCKS + 1)]
-    counts20 = {tid: MAX_TRIPS for tid in ids30}
-    snapshot = dict(counts20)
-    passed = 0
-
-    # 1. Старое намерение P6 на BASE 751389b0: t1 уже имеет 20, +1 даёт 21.
-    try:
-        validate_counts(ids30, counts20, planned_truck="t1",
-                        context="старое намерение P6 (751389b0)")
-    except LineLimitError as exc:
-        refused_old = str(exc)
-    else:
-        raise AssertionError("числовой контроль пропустил старое намерение P6 (20→21)")
-    if counts20 != snapshot:
-        raise AssertionError("планирование изменило входные данные")
-    print("ЧИСЛОВОЙ КОНТРОЛЬ: отказ ДО записи —", refused_old)
-    passed += 1
-
-    # 2. Штатный P6: t1 = 19, планируемая вставка даёт ровно 20 и разрешена.
-    counts19 = dict(counts20)
-    counts19["t1"] = 19
-    before19 = dict(counts19)
-    ok = validate_counts(ids30, counts19, planned_truck="t1", context="P6 19→20")
-    if not (ok["target_before"] == 19 and ok["target_after"] == 20
-            and ok["max_trips_after"] == 20 and counts19 == before19):
-        raise AssertionError("штатная вставка P6 посчитана неверно: %r" % (ok,))
-    print("ЧИСЛОВОЙ КОНТРОЛЬ: P6 t1 19→20 разрешено, машин %d, максимум %d, данные не изменены"
-          % (ok["trucks"], ok["max_trips_after"]))
-    passed += 1
-
-    # 3. Общая сумма 600 не спасает: t1=21, t2=19 всё равно отказ по каждой машине.
-    counts_bad = dict(counts20)
-    counts_bad["t1"] = 21
-    counts_bad["t2"] = 19
-    if sum(counts_bad.values()) != MAX_TRUCKS * MAX_TRIPS:
-        raise AssertionError("контрольная сумма должна остаться 600")
-    try:
-        validate_counts(ids30, counts_bad, context="t1=21, t2=19 при сумме 600")
-    except LineLimitError as exc:
-        print("ЧИСЛОВОЙ КОНТРОЛЬ: сумма 600 не маскирует превышение —", exc)
-    else:
-        raise AssertionError("проверка общей суммы пропустила t1=21")
-    passed += 1
-
-    # 4. Больше 30 машин — отказ до создания линии.
-    ids31 = ["t%d" % n for n in range(1, MAX_TRUCKS + 2)]
-    try:
-        validate_counts(ids31, {tid: 0 for tid in ids31}, context="31 машина")
-    except LineLimitError as exc:
-        print("ЧИСЛОВОЙ КОНТРОЛЬ: 31 машина —", exc)
-    else:
-        raise AssertionError("пропущено превышение числа машин")
-    passed += 1
-
-    # 5. Офлайн/ожидающие записи считаются наравне с подтверждёнными; вставка не пишется.
-    offline_logs = [
-        {"id": "p%d" % i, "truckId": "t1", "shiftId": "s",
-         "status": "pending", "offlinePending": True} for i in range(MAX_TRIPS)
-    ] + [
-        {"id": "l%d" % i, "truckId": "t2", "shiftId": "s"} for i in range(MAX_TRIPS)
-    ]
-    logs_snapshot = [dict(row) for row in offline_logs]
-    try:
-        validate_line_limits(ids30, offline_logs,
-                             planned_trip={"truckId": "t1", "shiftId": "s"},
-                             context="офлайн-запись t1 20→21")
-    except LineLimitError as exc:
-        print("ЧИСЛОВОЙ КОНТРОЛЬ: офлайн/ожидающие записи учтены —", exc)
-    else:
-        raise AssertionError("офлайн-запись не учтена в пределе")
-    if offline_logs != logs_snapshot:
-        raise AssertionError("негативный контроль изменил список записей")
-    passed += 1
-
-    # 6. Параллельные окна: оба планируют +1 от 19; первое получает 20, второе — отказ.
-    shared = dict(counts20)
-    shared["t1"] = 19
-    first = validate_counts(ids30, shared, planned_truck="t1", context="окно А 19→20")
-    shared_after_first = dict(shared)
-    shared_after_first["t1"] = first["target_after"]
-    try:
-        validate_counts(ids30, shared_after_first, planned_truck="t1",
-                        context="окно Б 20→21")
-    except LineLimitError as exc:
-        print("ЧИСЛОВОЙ КОНТРОЛЬ: параллельное окно получило отказ —", exc)
-    else:
-        raise AssertionError("параллельное окно пропустило 21-й рейс")
-    if shared_after_first["t1"] != 20:
-        raise AssertionError("после первого окна должно быть 20")
-    passed += 1
-
-    # 7. Линии считаются раздельно: чужая линия не маскирует предел своей.
-    two_lines = ([{"id": "s1_%d" % i, "truckId": "t1", "shiftId": "s"}
-                  for i in range(19)]
-                 + [{"id": "s2_%d" % i, "truckId": "t1", "shiftId": "s2"}
-                    for i in range(MAX_TRIPS)])
-    snapshot_two = [dict(row) for row in two_lines]
-    ok_s = validate_line_limits(ids30, two_lines,
-                                planned_trip={"truckId": "t1", "shiftId": "s"},
-                                line_id="s", context="линия s 19→20")
-    if ok_s["target_after"] != 20 or ok_s["records"] != 19:
-        raise AssertionError("линия s посчитана неверно: %r" % (ok_s,))
-    try:
-        validate_line_limits(ids30, two_lines,
-                             planned_trip={"truckId": "t1", "shiftId": "s2"},
-                             line_id="s2", context="линия s2 20→21")
-    except LineLimitError as exc:
-        print("ЧИСЛОВОЙ КОНТРОЛЬ: предел своей линии не зависит от соседней —", exc)
-    else:
-        raise AssertionError("предел линии s2 пропустил 21-й рейс")
-    if two_lines != snapshot_two:
-        raise AssertionError("проверка линий изменила записи")
-    passed += 1
-
-    print("ЧИСЛОВОЙ КОНТРОЛЬ ПРЕДЕЛОВ: %d/%d OK; данные приложения не создавались" % (passed, passed))
-
-
-def preflight_fixture_p6():
-    return preflight_fixture("P6 FIX t1=19", lambda n: 19 if n == 1 else 20)
-
-
-def preflight_r12(kind, n, m):
-    ids = ["t%d" % i for i in range(1, n + 1)]
-    counts = {tid: m - 1 for tid in ids}
-    other_idx = 3 if kind == "short" else min(n, n // 2 + 5)
-    info = validate_counts(ids, counts, planned_truck="t%d" % other_idx,
-                           context="R12 %s-%dx%d (setup n×(m−1), +1 к t%d)"
-                           % (kind, n, m, other_idx))
-    print("ПРЕДЕЛЫ (до генерации): R12 %s-%dx%d — машин %d, до %d, после +1 максимум %d"
-          % (kind, n, m, info["trucks"], info["max_trips_before"],
-             info["max_trips_after"]))
-    return info
+NUMERIC_CHECKS_JS = r"""
+  const ids30 = Array.from({length: 30}, (_, i) => 't' + (i + 1));
+  const counts = (t1, rest, ids) => {
+    const out = {};
+    (ids || ids30).forEach(id => { out[id] = rest; });
+    if (t1 != null) out.t1 = t1;
+    return out;
+  };
+  const makeLogs = (per, lineId, idPrefix) => {
+    const out = [];
+    Object.keys(per).forEach(id => {
+      for (let i = 0; i < per[id]; i++) {
+        out.push({id: (idPrefix || 'l') + '_' + id + '_' + i, truckId: id,
+          shiftId: lineId || 's'});
+      }
+    });
+    return out;
+  };
+  const lines = [];
+  const results = [];
+  const test = (name, input, wantOk, wantText) => {
+    const snapshot = JSON.stringify(input);
+    const r = checkLineLimits(input);
+    const unchanged = JSON.stringify(input) === snapshot;
+    const ok = r.ok === wantOk && unchanged
+      && (!wantText || r.errors.some(e => e.indexOf(wantText) >= 0));
+    results.push({name, ok});
+    lines.push('ЧИСЛОВОЙ КОНТРОЛЬ: ' + (ok ? 'OK' : 'ПРОВАЛ') + ' — ' + name
+      + (r.ok ? '' : ' [' + r.errors.join('; ') + ']'));
+    return r;
+  };
+  const exp19 = counts(19, 20);
+  const exp20 = counts(20, 20);
+  const logs20 = makeLogs(exp20);
+  const logs19 = makeLogs(exp19);
+  // 1. Старое намерение P6 на BASE 751389b0: t1=20, +1 -> 21.
+  test('старое намерение P6 20→21 остановлено ДО записи',
+    {activeIds: ids30, logs: logs20,
+     planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'}},
+    false, '20 → 21');
+  // 2. Штатный P6: точные id t1..t30, t1=19, остальные по 20, 599 -> 600.
+  test('P6 t1 19→20 разрешено (30 машин, 599→600, максимум 20)',
+    {activeIds: ids30, logs: logs19,
+     planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'},
+     expectedIds: ids30, expectedBefore: exp19, expectedRecordsBefore: 599,
+     expectedAfter: exp20, expectedRecordsAfter: 600}, true);
+  // 3. Общая сумма 600 не маскирует t1=21.
+  const badSum = counts(20, 20);
+  badSum.t1 = 21;
+  badSum.t2 = 19;
+  test('сумма 600 не маскирует t1=21',
+    {activeIds: ids30, logs: makeLogs(badSum)}, false, '21 рейсов > 20');
+  // 4. Больше 30 машин — отказ.
+  test('31 машина остановлена до генерации',
+    {activeIds: ids30.concat(['t31']), logs: []}, false, '> 30');
+  // 5. Офлайн/ожидающие записи считаются наравне с подтверждёнными.
+  const offlineLogs = [];
+  for (let i = 0; i < 20; i++) {
+    offlineLogs.push({id: 'p' + i, truckId: 't1', shiftId: 's',
+      status: 'pending', offlinePending: true});
+  }
+  for (let i = 0; i < 20; i++) {
+    offlineLogs.push({id: 'l' + i, truckId: 't2', shiftId: 's'});
+  }
+  test('офлайн/ожидающие записи t1 20→21 учтены',
+    {activeIds: ids30, logs: offlineLogs,
+     planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'}},
+    false, '20 → 21');
+  // 6. Линии считаются раздельно.
+  const twoLines = makeLogs(exp19, 's', 's1').concat(makeLogs(exp20, 's2', 's2'));
+  test('линия s 19→20 разрешена при 20 рейсах в соседней линии s2',
+    {activeIds: ids30, logs: twoLines, lineId: 's',
+     planned: {id: 'lx', truckId: 't1', shiftId: 's'}}, true);
+  test('линия s2 20→21 остановлена при 19 рейсах в соседней линии s',
+    {activeIds: ids30, logs: twoLines, lineId: 's2',
+     planned: {id: 'lx', truckId: 't1', shiftId: 's2'}},
+    false, '20 → 21');
+  // 7. Недостача: пропал рейс у t2 (t2=19, всего 598) — точные числа обязательны.
+  const missTrip = counts(19, 20);
+  missTrip.t2 = 19;
+  test('недостача рейса у t2 (598 вместо 599) отклонена по точным числам',
+    {activeIds: ids30, logs: makeLogs(missTrip),
+     planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'},
+     expectedIds: ids30, expectedBefore: exp19, expectedRecordsBefore: 599,
+     expectedAfter: exp20, expectedRecordsAfter: 600},
+    false, 't2 19 рейсов вместо 20');
+  // 8. Недостача: машина t30 с рейсами пропала из линии (29 машин, 579 записей).
+  const ids29 = ids30.slice(0, 29);
+  const missTruck = counts(19, 20, ids29);
+  test('пропала машина t30 с рейсами — отклонено по точному составу',
+    {activeIds: ids29, logs: makeLogs(missTruck),
+     planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'},
+     expectedIds: ids30, expectedBefore: exp19, expectedRecordsBefore: 599,
+     expectedAfter: exp20, expectedRecordsAfter: 600},
+    false, 'состав машин не совпадает');
+  // 9. Запись ссылается на машину вне линии.
+  const outsideLogs = makeLogs(exp19).concat(
+    [{id: 'l30_extra', truckId: 't30', shiftId: 's'}]);
+  test('запись для машины вне линии отклонена',
+    {activeIds: ids29, logs: outsideLogs, expectedIds: ids29},
+    false, 'вне линии');
+  const passed = results.filter(r => r.ok).length;
+  lines.push('ЧИСЛОВОЙ КОНТРОЛЬ ПРЕДЕЛОВ: ' + passed + '/' + results.length
+    + ' OK; данные приложения не создавались');
+  // Предполётные числа фикстур ДО генерации — той же checkLineLimits.
+  const pre = (name, n, per, plannedTruck) => {
+    const ids = Array.from({length: n}, (_, i) => 't' + (i + 1));
+    const p = {};
+    ids.forEach(id => { p[id] = per; });
+    const r = checkLineLimits({activeIds: ids, logs: makeLogs(p),
+      planned: plannedTruck ? {id: 'l_extra', truckId: plannedTruck, shiftId: 's'} : null});
+    lines.push('ПРЕДЕЛЫ (до генерации): ' + name + ' — машин ' + r.activeTrucks
+      + ', до ' + r.recordsBefore + ', после +1 максимум ' + r.maxAfter
+      + (r.ok ? ' (OK)' : ' (ПРОВАЛ: ' + r.errors.join('; ') + ')'));
+    results.push({name: name, ok: r.ok});
+  };
+  pre('FIX S1–S9/P1–P5', 30, 20, null);
+  const p6pre = checkLineLimits({activeIds: ids30, logs: logs19,
+    planned: {id: 'l1_extra', truckId: 't1', shiftId: 's'},
+    expectedIds: ids30, expectedBefore: exp19, expectedRecordsBefore: 599,
+    expectedAfter: exp20, expectedRecordsAfter: 600});
+  lines.push('ПРЕДЕЛЫ (до генерации): P6 FIX t1=19 — машин ' + p6pre.activeTrucks
+    + ', до ' + p6pre.recordsBefore + ', после +1 максимум ' + p6pre.maxAfter
+    + (p6pre.ok ? ' (OK)' : ' (ПРОВАЛ: ' + p6pre.errors.join('; ') + ')'));
+  results.push({name: 'P6 FIX t1=19', ok: p6pre.ok});
+  const preR12 = (kind, n, m) => {
+    const ids = Array.from({length: n}, (_, i) => 't' + (i + 1));
+    const per = {};
+    ids.forEach(id => { per[id] = m - 1; });
+    const other = 't' + (kind === 'short' ? 3 : Math.min(n, Math.floor(n / 2) + 5));
+    const r = checkLineLimits({activeIds: ids, logs: makeLogs(per),
+      planned: {id: 'l_extra', truckId: other, shiftId: 's'}});
+    lines.push('ПРЕДЕЛЫ (до генерации): R12 ' + kind + '-' + n + 'x' + m
+      + ' — машин ' + r.activeTrucks + ', до ' + r.recordsBefore
+      + ', после +1 максимум ' + r.maxAfter
+      + (r.ok ? ' (OK)' : ' (ПРОВАЛ: ' + r.errors.join('; ') + ')'));
+    results.push({name: 'R12 ' + kind + '-' + n + 'x' + m, ok: r.ok});
+  };
+  preR12('short', 30, 20);
+  preR12('long', 30, 20);
+  preR12('short', 10, 10);
+  preR12('long', 10, 10);
+  return {ok: results.every(r => r.ok), lines};
+"""
 
 
 # Измерительная обвязка. Наблюдатель стоит на childList самого списка, поэтому
@@ -802,17 +805,6 @@ def main():
         raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
     print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
 
-    # RED и предполётная числовая проверка: только входные числа, без браузера
-    # и без создания данных приложения. Старое намерение P6 (20→21) обязано
-    # получить отказ ДО записи; штатные составы (FIX 30×20, P6 30×(t1=19),
-    # R12 30×20 и 10×10) укладываются в предел 30×20.
-    numeric_limit_selftest()
-    preflight_fixture("FIX S1–S9/P1–P5", lambda n: TRIPS)
-    preflight_fixture_p6()
-    for kind, n, m in (("short", 30, 20), ("long", 30, 20),
-                       ("short", 10, 10), ("long", 10, 10)):
-        preflight_r12(kind, n, m)
-
     page_override = source_page(args.module) if (args.source or args.module) else None
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -845,6 +837,15 @@ def main():
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(base_url + PAGE_PATH, wait_until="domcontentloaded")
                 page.wait_for_timeout(2500)
+                # RED и предполётные числовые проверки ДО генерации данных:
+                # тот же JS-предикат checkLineLimits, что и перед push в P6,
+                # на синтетических числах; состояние приложения не меняется.
+                numeric = page.evaluate(
+                    "() => {\n" + LIMIT_CHECK_JS + "\n" + NUMERIC_CHECKS_JS + "\n}")
+                for line in numeric["lines"]:
+                    print(line)
+                if not numeric["ok"]:
+                    failures.append("числовой контроль пределов: есть провалы")
                 page.evaluate(FIX)
                 page.evaluate(HELPER)
                 page.evaluate("() => window.__lt.settleNow()")
@@ -1277,10 +1278,11 @@ def main():
                   const logs = getLogs();
                   const per = {};
                   logs.forEach(l => { per[l.truckId] = (per[l.truckId] || 0) + 1; });
+                  const ids = getActiveLineIds();
                   const t1 = document.querySelector(
                     '.truck-card[data-truck-id="t1"] .info-trip');
                   const firstB = t1 && t1.querySelector('b');
-                  return {active: getActiveLineIds().length, records: logs.length,
+                  return {ids, active: ids.length, records: logs.length,
                     t1: per['t1'] || 0,
                     max: Math.max.apply(null, Object.values(per)),
                     per,
@@ -1288,6 +1290,14 @@ def main():
                     firstB: firstB ? firstB.textContent.trim() : null};
                 }""")
                 results["P6_pre"] = p6_pre
+                expected_p6_ids = ["t%d" % n for n in range(1, TRUCKS + 1)]
+                expected_p6_per = {tid: (19 if tid == "t1" else 20)
+                                   for tid in expected_p6_ids}
+                check("P6 подготовка", p6_pre["ids"] == expected_p6_ids,
+                      "перед P6 состав машин не t1…t30: %r" % p6_pre["ids"])
+                check("P6 подготовка", p6_pre["per"] == expected_p6_per,
+                      "перед P6 числа рейсов не (t1=19, остальные 20): %r"
+                      % p6_pre["per"])
                 check("P6 подготовка", p6_pre["active"] == TRUCKS,
                       "перед P6 на линии %d машин вместо %d"
                       % (p6_pre["active"], TRUCKS))
@@ -1307,7 +1317,7 @@ def main():
 
                 # P6: ключ описывает все поля разметки — каждое изменение
                 # обязано перестроить карточку (иначе ранний выход оставит старое).
-                p6 = page.evaluate("""async () => {
+                p6 = page.evaluate("async () => {\n" + LIMIT_CHECK_JS + """
                   const list = document.getElementById('trucksLineList');
                   const card = () => list.querySelector('.truck-card[data-truck-id="t1"]');
                   const out = [];
@@ -1382,50 +1392,27 @@ def main():
                   const tripBeforeText = tripBeforeNode
                     ? tripBeforeNode.textContent.replace(/\\s+/g, ' ').trim() : null;
                   const activeIds = getActiveLineIds();
-                  const activeSet = new Set(activeIds);
                   const logsBefore = getLogs();
-                  const perBefore = {};
-                  logsBefore.forEach(l => {
-                    perBefore[l.truckId] = (perBefore[l.truckId] || 0) + 1;
-                  });
                   const t1LogsBefore = logsBefore.filter(l => l.truckId === 't1');
                   const volBefore = t1LogsBefore.reduce(
                     (s, l) => s + (Number(l.volume) || 0), 0);
                   const planned = {id: 'l1_extra', truckId: 't1', volume: 7,
                     timestamp: Date.now() + 500000, shiftId: 's'};
-                  const plannedPer = Object.assign({}, perBefore);
-                  plannedPer[planned.truckId] = (plannedPer[planned.truckId] || 0) + 1;
-                  const outside = Object.keys(perBefore).filter(id => !activeSet.has(id));
-                  const maxBefore = Math.max(0, ...Object.values(perBefore));
-                  const maxPlanned = Math.max(0, ...Object.values(plannedPer));
-                  const expectedBefore = '19-й рейс · ' + volBefore + ' м³';
-                  const expectedAfter = '20-й рейс · ' + (volBefore + 7) + ' м³';
-                  const precheck = {
-                    activeTrucks: activeIds.length,
-                    trucksOk: activeIds.length <= 30,
-                    recordsBefore: logsBefore.length,
-                    outsideRecords: outside,
-                    recordsOnLine: outside.length === 0,
-                    t1Before: perBefore['t1'] || 0,
-                    t1Exact: (perBefore['t1'] || 0) === 19,
-                    perTruckBefore: perBefore,
-                    maxBefore,
-                    limitsBeforeOk: Object.values(perBefore).every(n => n <= 20),
-                    plannedTruck: planned.truckId,
-                    plannedShiftOk: planned.shiftId === state.shift.id,
-                    plannedIdNew: !logsBefore.some(l => l.id === planned.id),
-                    t1After: plannedPer['t1'],
-                    maxAfter: maxPlanned,
-                    limitsAfterOk: Object.values(plannedPer).every(n => n <= 20),
-                    labelBeforeFirst: tripBeforeFirst,
-                    labelBeforeText: tripBeforeText,
-                    labelBeforeOk: tripBeforeFirst === '19-й рейс'
-                      && tripBeforeText === expectedBefore
-                  };
-                  const allowed = precheck.trucksOk && precheck.recordsOnLine
-                    && precheck.t1Exact && precheck.limitsBeforeOk
-                    && precheck.plannedShiftOk && precheck.plannedIdNew
-                    && precheck.limitsAfterOk && precheck.labelBeforeOk;
+                  const expectedIds = Array.from({length: 30}, (_, i) => 't' + (i + 1));
+                  const expectedBefore = {};
+                  const expectedAfter = {};
+                  expectedIds.forEach(id => {
+                    expectedBefore[id] = id === 't1' ? 19 : 20;
+                    expectedAfter[id] = 20;
+                  });
+                  const precheck = checkLineLimits({
+                    activeIds, logs: logsBefore, planned, lineId: state.shift.id,
+                    expectedIds, expectedBefore, expectedRecordsBefore: 599,
+                    expectedAfter, expectedRecordsAfter: 600
+                  });
+                  const labelBeforeOk = tripBeforeFirst === '19-й рейс'
+                    && tripBeforeText === '19-й рейс · ' + volBefore + ' м³';
+                  const allowed = precheck.ok && labelBeforeOk;
                   if (allowed) {
                     state.logs.push(planned);
                     await window.__lt.render();
@@ -1441,31 +1428,36 @@ def main():
                   const tripAfterText = tripAfterNode
                     ? tripAfterNode.textContent.replace(/\\s+/g, ' ').trim() : null;
                   const logsAfter = getLogs();
-                  const perAfter = {};
-                  logsAfter.forEach(l => {
-                    perAfter[l.truckId] = (perAfter[l.truckId] || 0) + 1;
-                  });
-                  const maxAfter = Math.max(0, ...Object.values(perAfter));
+                  const postcheck = allowed ? checkLineLimits({
+                    activeIds: getActiveLineIds(), logs: logsAfter,
+                    lineId: state.shift.id,
+                    expectedIds, expectedBefore: expectedAfter,
+                    expectedRecordsBefore: 600
+                  }) : null;
                   const tripDetail = {
-                    ok: allowed && !!tripAfterCard && tripAfterCard !== tripBeforeCard
+                    ok: allowed && !!postcheck && postcheck.ok
+                      && !!tripAfterCard && tripAfterCard !== tripBeforeCard
                       && tripAfterFirst === '20-й рейс'
-                      && tripAfterText === expectedAfter
-                      && (perAfter['t1'] || 0) === 20
-                      && maxAfter <= 20
-                      && logsAfter.length === logsBefore.length + 1,
+                      && tripAfterText === '20-й рейс · ' + (volBefore + 7) + ' м³',
                     added: allowed,
                     limits: {maxTrucks: 30, maxTrips: 20},
-                    before: {trucks: activeIds.length, records: logsBefore.length,
-                      t1: precheck.t1Before, max: maxBefore,
+                    before: {trucks: precheck.activeTrucks,
+                      records: precheck.recordsBefore,
+                      t1: precheck.perTruckBefore['t1'] || 0, max: precheck.maxBefore,
                       label: tripBeforeText, firstB: tripBeforeFirst},
-                    planned: {truck: planned.truckId, t1After: plannedPer['t1'],
-                      maxAfter: maxPlanned, withinLimit: precheck.limitsAfterOk},
-                    after: {trucks: activeIds.length, records: logsAfter.length,
-                      t1: perAfter['t1'] || 0, max: maxAfter,
-                      label: tripAfterText, firstB: tripAfterFirst},
-                    perTruckBefore: perBefore,
-                    perTruckAfter: perAfter,
-                    precheck
+                    planned: {truck: planned.truckId,
+                      t1After: precheck.perTruckAfter['t1'],
+                      maxAfter: precheck.maxAfter, withinLimit: precheck.ok},
+                    after: postcheck ? {
+                      trucks: postcheck.activeTrucks,
+                      records: postcheck.recordsBefore,
+                      t1: postcheck.perTruckBefore['t1'] || 0,
+                      max: postcheck.maxBefore,
+                      label: tripAfterText, firstB: tripAfterFirst} : null,
+                    perTruckBefore: precheck.perTruckBefore,
+                    perTruckAfter: postcheck
+                      ? postcheck.perTruckBefore : precheck.perTruckAfter,
+                    precheck, postcheck, labelBeforeOk
                   };
                   out.push({name: 'trip',
                     replaced: !!tripBeforeCard && !!tripAfterCard
