@@ -713,8 +713,13 @@
     .trash-item .info { flex: 1; font-size: 12px; color: var(--muted); }
     .trash-item .info b { color: var(--text); }
 
-    nav { position: fixed; bottom: 0; left: 0; right: 0; height: 56px; background: var(--card); border-top: 1px solid var(--border); display: flex; overflow-x: auto; z-index: 10060; scrollbar-width: none; }
+    nav { position: fixed; bottom: 0; left: 0; right: 18px; height: 56px; background: var(--card); border-top: 1px solid var(--border); display: flex; overflow-x: auto; z-index: 10060; scrollbar-width: none; }
     nav::-webkit-scrollbar { display: none; }
+    /* Указатель прокрутки нижнего меню живёт в постоянном правом жёлобе 18 px
+       вне полосы прокрутки: не перекрывает кнопки и не растягивает scrollWidth. */
+    #navScrollHint { position: fixed; right: 0; bottom: 0; width: 18px; height: 56px; z-index: 10061; display: flex; align-items: center; justify-content: center; padding: 0; margin: 0; border: none; border-top: 1px solid var(--border); border-left: 1px solid var(--border); background: var(--card); color: var(--primary); font-size: 20px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; box-shadow: -6px 0 10px -6px rgba(0, 0, 0, 0.45); }
+    #navScrollHint.is-off { opacity: 0; visibility: hidden; pointer-events: none; }
+    #navScrollHint:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
     .nav-btn { background: none; border: none; color: var(--muted); padding: 4px 10px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transition: color 0.2s ease, background 0.2s ease, transform 0.15s ease; flex: 1; min-width: 54px; position: relative; }
     .nav-btn:active { transform: scale(0.94); }
     .nav-btn.hidden { display: none; }
@@ -729,6 +734,7 @@
        нижнее меню вместе с собой — занята половина экрана. Пока клавиатура
        открыта, меню прячется, а полноэкранный табель занимает её место. */
     body.kb-open nav { display: none !important; }
+    body.kb-open #navScrollHint { display: none !important; }
     body.kb-open .tn-app { bottom: 0 !important; height: 100dvh !important; }
 
     .toast {

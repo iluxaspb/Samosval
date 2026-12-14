@@ -192,6 +192,7 @@
   function onLobbyReturn() {
     try { if (globalThis.__tabelV2Instance) globalThis.__tabelV2Instance.hide(); } catch (_) { /* уже скрыт */ }
     document.querySelectorAll('.nav-btn').forEach(e => e.classList.remove('active'));
+    updateNavScrollHint();
   }
   // Нижнее меню в лобби: «Линия» неактивна, пока смена не выбрана. Нажатие
   // показывает «Сначала войдите в смену» и не уводит с приветственного экрана.
@@ -1572,12 +1573,170 @@
     const tab = document.getElementById('tab-' + name); if (tab) tab.classList.add('active');
     const nav = prev && prev.nav && prev.name === name && document.contains(prev.nav)
       ? prev.nav : document.getElementById('nav-' + name);
-    if (nav) nav.classList.add('active');
+    if (nav) { nav.classList.add('active'); revealNavButton(nav); }
+    else updateNavScrollHint();
     // Сохранённый раздел тоже возвращаем: иначе обновление страницы снова
     // пыталось бы открыть запрещённую админку.
     try { if (window.WorkingTestLastTab) window.WorkingTestLastTab.saveTab(window.localStorage, name); } catch (error) { /* не критично */ }
     window.scrollTo(0, 0);
   }
+  // ===== Нижнее меню: указатель прокрутки и видимость выбранной вкладки =====
+  // Указатель #navScrollHint живёт в постоянном правом жёлобе вне #bottomNav,
+  // поэтому не перекрывает кнопки и не растягивает прокрутку меню или страницы.
+  let navLastSignature = '';
+  let navRevealPending = false;
+  let navWasHidden = false;
+
+  function navBar() { return document.getElementById('bottomNav'); }
+
+  function navBarVisible(nav) {
+    if (!nav || !nav.isConnected) return false;
+    const cs = getComputedStyle(nav);
+    return cs.display !== 'none' && cs.visibility !== 'hidden'
+      && nav.clientWidth > 0 && nav.clientHeight > 0;
+  }
+
+  function navButtonVisible(btn) {
+    if (!btn || !btn.isConnected) return false;
+    if (btn.classList.contains('perm-blocked') || btn.classList.contains('hidden') || btn.hidden) return false;
+    const cs = getComputedStyle(btn);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    const rect = btn.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function updateNavScrollHint() {
+    const nav = navBar();
+    const hint = document.getElementById('navScrollHint');
+    if (!nav || !hint) return;
+    // Пока полоса скрыта клавиатурой или ещё не разложена, нулевые размеры
+    // не считаем отсутствием прокрутки: состояние обновится после показа.
+    if (!navBarVisible(nav)) return;
+    const overflow = nav.scrollWidth > nav.clientWidth + 1;
+    const hiddenRight = overflow && nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+    hint.classList.toggle('is-off', !hiddenRight);
+    hint.setAttribute('aria-hidden', hiddenRight ? 'false' : 'true');
+    hint.tabIndex = hiddenRight ? 0 : -1;
+  }
+
+  function navSignature(nav) {
+    const btns = Array.from(nav.querySelectorAll('.nav-btn'));
+    return nav.clientWidth + '|' + btns.map(b => (navButtonVisible(b) ? '' : '-') + b.id).join(',');
+  }
+
+  function revealNavButton(btn) {
+    const nav = navBar();
+    if (!nav || !btn) return false;
+    if (!navBarVisible(nav) || !navButtonVisible(btn)) {
+      navRevealPending = true;
+      return false;
+    }
+    const nr = nav.getBoundingClientRect();
+    const bandLeft = nr.left;
+    const bandRight = nr.left + nav.clientWidth;
+    const br = btn.getBoundingClientRect();
+    let delta = 0;
+    if (br.left < bandLeft - 0.5) delta = br.left - bandLeft;
+    else if (br.right > bandRight + 0.5) delta = br.right - bandRight;
+    if (Math.abs(delta) > 0.5) {
+      const max = Math.max(0, nav.scrollWidth - nav.clientWidth);
+      nav.scrollLeft = Math.max(0, Math.min(max, nav.scrollLeft + delta));
+    }
+    navRevealPending = false;
+    updateNavScrollHint();
+    return true;
+  }
+
+  function syncNavLayout(forceReveal) {
+    const nav = navBar();
+    if (!nav) return;
+    if (!navBarVisible(nav)) { navWasHidden = true; return; }
+    if (navWasHidden) { navWasHidden = false; forceReveal = true; navLastSignature = ''; }
+    const sig = navSignature(nav);
+    if (forceReveal || navRevealPending || sig !== navLastSignature) {
+      navLastSignature = sig;
+      const active = nav.querySelector('.nav-btn.active');
+      if (active && navButtonVisible(active)) revealNavButton(active);
+    }
+    updateNavScrollHint();
+  }
+
+  window.__wtNavOrderChanged = function () {
+    navLastSignature = '';
+    syncNavLayout(true);
+  };
+
+  function initNavMenuUi() {
+    const nav = navBar();
+    const hint = document.getElementById('navScrollHint');
+    if (nav && !nav.__wtNavScrollWired) {
+      nav.__wtNavScrollWired = true;
+      nav.addEventListener('scroll', updateNavScrollHint, { passive: true });
+    }
+    if (hint && !hint.__wtNavHintWired) {
+      hint.__wtNavHintWired = true;
+      hint.addEventListener('wheel', function (event) {
+        const bar = navBar();
+        if (!bar) return;
+        const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+        if (!delta) return;
+        event.preventDefault();
+        bar.scrollLeft += delta;
+      }, { passive: false });
+      let gesture = null;
+      hint.addEventListener('click', function () {
+        if (hint.__wtNavSwiped) { hint.__wtNavSwiped = false; return; }
+        const bar = navBar();
+        if (!bar) return;
+        bar.scrollLeft += Math.max(54, Math.round(bar.clientWidth * 0.5));
+      });
+      hint.addEventListener('pointerdown', function (event) {
+        const bar = navBar();
+        if (!bar) return;
+        gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, scroll: bar.scrollLeft, moved: false };
+        try { hint.setPointerCapture(event.pointerId); } catch (_) { /* не критично */ }
+      });
+      hint.addEventListener('pointermove', function (event) {
+        if (!gesture || event.pointerId !== gesture.id) return;
+        const dx = event.clientX - gesture.x;
+        const dy = event.clientY - gesture.y;
+        if (Math.abs(dx) > 6 && Math.abs(dx) >= Math.abs(dy)) {
+          gesture.moved = true;
+          const bar = navBar();
+          if (bar) bar.scrollLeft = gesture.scroll - dx;
+        }
+      });
+      const endGesture = function (event) {
+        if (!gesture || (event && event.pointerId !== gesture.id)) return;
+        const moved = gesture.moved;
+        gesture = null;
+        if (moved) {
+          hint.__wtNavSwiped = true;
+          setTimeout(function () { hint.__wtNavSwiped = false; }, 450);
+        }
+      };
+      hint.addEventListener('pointerup', endGesture);
+      hint.addEventListener('pointercancel', endGesture);
+      hint.addEventListener('lostpointercapture', endGesture);
+    }
+    if (nav && typeof MutationObserver !== 'undefined' && !nav.__wtNavObs) {
+      nav.__wtNavObs = new MutationObserver(function () { syncNavLayout(false); });
+      nav.__wtNavObs.observe(nav, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['style', 'class', 'hidden']
+      });
+    }
+    if (nav && typeof ResizeObserver !== 'undefined' && !nav.__wtNavResizeObs) {
+      nav.__wtNavResizeObs = new ResizeObserver(function () { syncNavLayout(false); });
+      nav.__wtNavResizeObs.observe(nav);
+    }
+    if (document.body && typeof MutationObserver !== 'undefined' && !document.body.__wtNavBodyObs) {
+      document.body.__wtNavBodyObs = new MutationObserver(function () { syncNavLayout(false); });
+      document.body.__wtNavBodyObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+    syncNavLayout(false);
+  }
+
   // Отказ приходит из двух мест (switchTab и switchAdminTab, 05-authentication.js):
   // закрываем админку и показываем сообщение один раз, пока она открыта.
   function denyAdminAccess() {
@@ -1651,7 +1810,17 @@
     // Табель — обычная вкладка: при уходе на другую кнопку панели он закрывается.
     if (name !== 'tabel-v2' && globalThis.__tabelV2Instance) { try { globalThis.__tabelV2Instance.hide(); } catch(e){} }
     let t = document.getElementById('tab-'+name); if(t) t.classList.add('active');
-    if(btn) btn.classList.add('active');
+    let activeNavBtn = btn;
+    if (!activeNavBtn && name) {
+      const byName = document.getElementById('nav-' + name);
+      if (byName && byName.classList.contains('nav-btn')) activeNavBtn = byName;
+    }
+    if (activeNavBtn) {
+      activeNavBtn.classList.add('active');
+      revealNavButton(activeNavBtn);
+    } else {
+      updateNavScrollHint();
+    }
     // Жалоба №32 (04.12.2026): запоминаем раздел, чтобы после обновления
     // вернуться туда же, а не всегда на «Линию».
     try { if (window.WorkingTestLastTab) window.WorkingTestLastTab.saveTab(window.localStorage, name); } catch (error) { /* не критично */ }
@@ -1742,7 +1911,8 @@
       document.querySelectorAll('.tab-content').forEach(e=>e.classList.remove('active'));
       // Табель подсвечивается в нижней панели, остальные вкладки гаснут.
       document.querySelectorAll('.nav-btn').forEach(e=>e.classList.remove('active'));
-      const nb = document.getElementById('nav-tabel-v2'); if (nb) nb.classList.add('active');
+      const nb = document.getElementById('nav-tabel-v2'); if (nb) { nb.classList.add('active'); revealNavButton(nb); }
+      else updateNavScrollHint();
       return true;
     } catch (error) { showError(error.message || 'Табель не открылся'); return false; } finally { hideTabelOpeningIndicator(); tabelV2Opening = false; }
   }
@@ -1798,4 +1968,10 @@
     if(tabelBackgroundStarting||tabelV2Opening||!permissionsLoaded||currentUserStatus!=='active'||!hasTabAccess('timesheet'))return;
     tabelBackgroundStarting=true;
     import(new URL('./working-test/tabel-v2/entry.mjs',document.baseURI).href).then(m=>m.background(tabelV2Host())).catch(e=>console.warn('Табель: фоновая очередь',e.message)).finally(()=>{tabelBackgroundStarting=false;});
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', initNavMenuUi, { once: true });
+  } else {
+    initNavMenuUi();
   }

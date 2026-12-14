@@ -4,6 +4,7 @@
 
   const ORDER_KEY = 'wt_nav_order_v2';
   const DEFAULT_ORDER = ['nav-line', 'nav-report', 'nav-archive', 'nav-trucks', 'nav-analytics', 'nav-admin', 'nav-backup'];
+  const KNOWN_IDS = new Set([...DEFAULT_ORDER, 'nav-tabel-v2']);
 
   function getNav() { return document.getElementById('bottomNav'); }
   function getAllBtns() {
@@ -24,23 +25,40 @@
     try { localStorage.setItem(ORDER_KEY, JSON.stringify(arr)); } catch(e) {}
   }
 
+  function notifyOrderChanged() {
+    if (typeof window.__wtNavOrderChanged === 'function') window.__wtNavOrderChanged();
+  }
+
   function applyOrder() {
     const nav = getNav();
     if (!nav) return;
     const order = readOrder();
-    if (!order || !order.length) return; // не настроено — не трогаем
 
     const btns = getAllBtns();
     const map = {};
     btns.forEach(b => map[b.id] = b);
 
     const result = [];
-    // Сначала по сохранённому порядку
-    order.forEach(id => {
-      if (map[id]) { result.push(map[id]); delete map[id]; }
+    if (order && order.length) {
+      // Сначала по сохранённому порядку
+      order.forEach(id => {
+        if (map[id]) { result.push(map[id]); delete map[id]; }
+      });
+    } else {
+      // Без настройки штатный порядок не меняем, но кнопки плагинов
+      // (неизвестные меню) уводим в конец, не трогая «Табель» и остальных.
+      btns.forEach(b => {
+        if (KNOWN_IDS.has(b.id)) { result.push(b); delete map[b.id]; }
+      });
+    }
+    // Оставшиеся штатные (например, «Табель») — перед неизвестными (плагинами).
+    const restKnown = [];
+    const restUnknown = [];
+    Object.values(map).forEach(b => {
+      if (KNOWN_IDS.has(b.id)) restKnown.push(b);
+      else restUnknown.push(b);
     });
-    // Оставшиеся (новые кнопки/плагины) — в конец
-    Object.values(map).forEach(b => result.push(b));
+    result.push(...restKnown, ...restUnknown);
 
     // Проверяем, нужна ли перестановка
     const currentIds = btns.map(b => b.id).join(',');
@@ -49,6 +67,7 @@
 
     // Переставляем
     result.forEach(b => nav.appendChild(b));
+    notifyOrderChanged();
   }
 
   function buildOrderList() {
@@ -135,7 +154,14 @@
         DEFAULT_ORDER.forEach(id => {
           if (map[id]) { nav.appendChild(map[id]); delete map[id]; }
         });
-        Object.values(map).forEach(b => nav.appendChild(b));
+        const restKnown = [];
+        const restUnknown = [];
+        Object.values(map).forEach(b => {
+          if (KNOWN_IDS.has(b.id)) restKnown.push(b);
+          else restUnknown.push(b);
+        });
+        [...restKnown, ...restUnknown].forEach(b => nav.appendChild(b));
+        notifyOrderChanged();
       }
       render();
       if (window.showToastEl) window.showToastEl('↺ Порядок сброшен по умолчанию', false);
