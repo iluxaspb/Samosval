@@ -89,6 +89,10 @@
   let renderLineDataKey = null;
   function renderLine() {
     let sc = document.getElementById('startShiftContainer'), ac = document.getElementById('activeShiftContainer'), cb = document.getElementById('changeObjBtn');
+    // ВНИМАНИЕ: эта функция не установлена в window.renderLine и не рисует
+    // экран — живой рендер и вид экрана без смены живут в anim-speeds.js
+    // (renderLine → syncLineEmptyState, аудит 106, п.26). Логику здесь не
+    // дублируем, чтобы не расходиться с действующим экраном.
     if (!state.shift) { sc.style.display = (hasPermission('start_shift') || hasTabAccess('timesheet')) ? 'block' : 'none'; ac.style.display = 'none'; cb.style.display = 'none'; return; }
     sc.style.display = 'none'; ac.style.display = 'block'; cb.style.display = hasPermission('edit_line') ? 'inline-block' : 'none';
     let c = document.getElementById('trucksLineList'), oldP = {};

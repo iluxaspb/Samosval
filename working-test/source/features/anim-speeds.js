@@ -781,6 +781,71 @@
     lineCardIndex.forEach((rec, id) => { if (!used.has(id)) lineCardIndex.delete(id); });
   }
 
+  // ===== Экран без смены (аудит 106, п.26) =====
+  //
+  // Раньше видимость блока «Смена еще не начата» зависела от одного права
+  // `start_shift`. У роли с табелем, но без права старта (лопатер или
+  // наблюдатель с выданной вкладкой) вкладка «Линия» оставалась пустой:
+  // блок скрыт, кнопка старта скрыта, а кнопка «Создать заявку» невидима
+  // вместе с блоком. Ни объяснения, ни пути в разрешённый табель.
+  //
+  // Здесь блок говорит словами, что смены нет и кто её открывает, и держит
+  // только те действия, на которые есть право. Права не меняются: функция
+  // читает те же hasPermission/hasTabAccess, что и раньше.
+  //
+  // Текст не обещает отсутствующей кнопки: строка «нажмите кнопку ниже»
+  // осталась только там, где кнопка старта действительно есть. Пока права не
+  // загружены (permissionsLoaded === false), hasTabAccess('timesheet') ещё
+  // false — это не отказ, поэтому показываем нейтральное ожидание, а не
+  // «нет доступа» и не кнопки.
+  const LINE_EMPTY_TEXT = {
+    loading: ['Проверяю права доступа…', 'Это займёт пару секунд.'],
+    canStart: ['Смена еще не начата', 'Выберите объект и начните смену — машины появятся на линии.'],
+    tabelOnly: ['Смена еще не начата', 'Смену открывает прораб или мастер. Табель можно открыть и без смены: там часы, материалы и заявки.'],
+    none: ['Смена еще не начата', 'Открыть смену может прораб или мастер. Когда он её откроет, машины появятся здесь.']
+  };
+  function lineEmptyKind() {
+    if (!permissionsLoaded) return 'loading';
+    if (hasPermission('start_shift')) return 'canStart';
+    if (hasTabAccess('timesheet')) return 'tabelOnly';
+    return 'none';
+  }
+  // Единственное место, которое решает вид экрана без смены. Вызывается из
+  // renderLine и из applyRoleUI (core/04): профиль из кеша обновляет роль без
+  // renderAll, и подсказка не должна остаться от прежней роли.
+  function syncLineEmptyState() {
+    const sc = document.getElementById('startShiftContainer');
+    if (!sc) return null;
+    const ac = document.getElementById('activeShiftContainer');
+    const cb = document.getElementById('changeObjBtn');
+    if (state.shift) { sc.style.display = 'none'; return 'shift'; }
+    if (ac) ac.style.display = 'none';
+    if (cb) cb.style.display = 'none';
+    // Вкладка «Линия» недоступна роли — экран смены ей не показываем вовсе.
+    if (permissionsLoaded && !hasTabAccess('line')) { sc.style.display = 'none'; return 'no-line'; }
+    // Лобби уже объясняет, что смены нет: второй такой экран под ним не нужен.
+    const lobby = document.getElementById('lobbyScreen');
+    if (lobby && lobby.hidden === false) { sc.style.display = 'none'; return 'lobby'; }
+    const kind = lineEmptyKind();
+    const text = LINE_EMPTY_TEXT[kind];
+    const title = document.getElementById('startShiftTitle');
+    const note = document.getElementById('startShiftNote');
+    if (title && title.textContent !== text[0]) title.textContent = text[0];
+    if (note && note.textContent !== text[1]) note.textContent = text[1];
+    const canTabel = permissionsLoaded && hasTabAccess('timesheet');
+    const startBtn = document.getElementById('startShiftBtn');
+    const tabelBtn = document.getElementById('lineOpenTabelBtn');
+    const requestBtn = document.getElementById('tabelCreateRequestBtn');
+    if (startBtn) startBtn.style.display = kind === 'canStart' ? '' : 'none';
+    // «Открыть табель» — путь в действующий табель через штатную навигацию;
+    // «Создать заявку» открытием табеля не считается и без права не видна.
+    if (tabelBtn) tabelBtn.style.display = canTabel ? '' : 'none';
+    if (requestBtn) requestBtn.style.display = canTabel ? '' : 'none';
+    sc.style.display = 'block';
+    return kind;
+  }
+  window.__wtSyncLineEmptyState = syncLineEmptyState;
+
   window.renderLine = function() {
     // Аудит 106, п.12: поступление данных отделено от анимации.
     //
@@ -806,9 +871,8 @@
     const cb = document.getElementById('changeObjBtn');
 
     if (!state.shift) {
-      sc.style.display = hasPermission('start_shift') ? 'block' : 'none';
-      ac.style.display = 'none';
-      cb.style.display = 'none';
+      // П.26: вид экрана без смены решает одно место — syncLineEmptyState.
+      syncLineEmptyState();
       lineCardIndex.clear();
       lineRenderKey = null;
       return;

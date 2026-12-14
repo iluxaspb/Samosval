@@ -206,10 +206,15 @@
 <div class="container">
   <div id="tab-line" class="tab-content active">
     <div id="viewOnlyBanner" class="view-only-banner" style="display:none;">👁 Режим просмотра — действия недоступны</div>
+    <!-- Аудит 106, п.26: экран без смены говорит, что происходит и кто может
+         открыть смену, и показывает только те действия, на которые есть право.
+         Текст и видимость кнопок ставит syncLineEmptyState (anim-speeds.js) по
+         тем же hasPermission/hasTabAccess — сами права не меняются. -->
     <div id="startShiftContainer" class="start-shift-intro" style="display: none;">
-      <div class="start-shift-title">Смена еще не начата</div>
-      <p class="start-shift-note">Нажмите кнопку ниже, чтобы выбрать или создать объект и начать новую смену.</p>
+      <div class="start-shift-title" id="startShiftTitle">Смена еще не начата</div>
+      <p class="start-shift-note" id="startShiftNote">Выберите объект и начните смену — машины появятся на линии.</p>
       <button class="btn btn-quick btn-start-shift" id="startShiftBtn" onclick="openStartShiftModal()">🚀 Начать смену</button>
+      <button class="btn btn-secondary btn-create-request" id="lineOpenTabelBtn" onclick="openTabelV2(false)">▦ Открыть табель</button>
       <button class="btn btn-secondary btn-create-request" id="tabelCreateRequestBtn" onclick="openTabelV2(false,true)">＋ Создать заявку</button>
     </div>
     <div id="activeShiftContainer" style="display: none;">

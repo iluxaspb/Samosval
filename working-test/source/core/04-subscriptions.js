@@ -533,4 +533,9 @@
     const headerExtra = document.getElementById('headerExtraContent'); if (headerExtra) headerExtra.style.display = hasPermission('view_header') ? '' : 'none';
     const gaiToggleContainer = document.getElementById('gaiReportToggleContainer');
     if (gaiToggleContainer) { const canGai = hasPermission('view_gai_report'); gaiToggleContainer.style.display = canGai ? 'flex' : 'none'; if (!canGai) showGAITable = false; }
+    // Аудит 106, п.26: экран без смены зависит от тех же прав, что и кнопки
+    // выше. Профиль из кеша (fromCache) обновляет роль здесь, без renderAll, а
+    // загрузка/сбой прав тоже приходят сюда — подсказка и действия не должны
+    // остаться от прежней роли или от ещё не загруженных прав.
+    window.__wtSyncLineEmptyState?.();
   }
