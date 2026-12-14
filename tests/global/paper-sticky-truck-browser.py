@@ -572,6 +572,11 @@ def count_magenta(img, x0, x1, y0, y1):
     return hits
 
 
+def wait_two_raf(page):
+    """Ждёт два кадра отрисовки, не меняя прокрутку и данные."""
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
+
+
 def check_rendered_borders(page, failures, prefix, wrapper, rows, fractions, shots=None, shot_tag=None):
     """Попиксельная проверка отрисованных вертикальных границ №|самосвал и самосвал|рейсы."""
     for frac in fractions:
@@ -594,6 +599,7 @@ def check_rendered_borders(page, failures, prefix, wrapper, rows, fractions, sho
                       "scrollLeft=%r target=%r" % (geom["scrollLeft"], target))
             # Снимок всего видимого окна и обрезка по геометрии в координатах
             # окна (getBoundingClientRect), без догадок о системе координат clip.
+            wait_two_raf(page)
             full = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
             img = full.crop((clip["x"], clip["y"],
                              clip["x"] + clip["width"], clip["y"] + clip["height"]))
@@ -620,6 +626,7 @@ def check_rendered_borders(page, failures, prefix, wrapper, rows, fractions, sho
             # справа от границы они обязаны быть — иначе проба не сработала.
             page.evaluate("(sel) => { const w = document.querySelector(sel);"
                           " if (w) w.classList.add('p28-bleed-probe'); }", wrapper)
+            wait_two_raf(page)
             probe_full = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
             page.evaluate("(sel) => { const w = document.querySelector(sel);"
                           " if (w) w.classList.remove('p28-bleed-probe'); }", wrapper)
