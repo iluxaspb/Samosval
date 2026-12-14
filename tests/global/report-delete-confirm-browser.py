@@ -36,18 +36,30 @@
      в экране 393×852, горизонтальной прокрутки нет;
   10б предельно длинный текст (длинная марка, длинный автор, двойник записи):
      карточка и кнопки остаются в экране 393×852, горизонтальной прокрутки нет;
+  10в время журнала поправлено вручную (timeStr «15:40», отметка 10:00): чужой
+     час не подставляется, близкие записи различаются номером рейса;
   11 рейс F: нет времени и объёма — честно «время неизвестно»/«объём неизвестен»;
   12 рейс G: HTML в данных показывается текстом, в окне нет узлов img, нет XSS;
   13 список изменился во время диалога (выбранный рейс исчез, на его место встал
      соседний): подтверждение не удаляет соседа, ноль команд, ошибка «Рейс не найден»;
-  14 список изменился во время диалога (у выбранного рейса новый объём):
-     команда уходит по тому же id с актуальными данными (volume 14), а не со старыми;
+  14 запись изменили на месте, пока человек читал вопрос (было 10 м³, стало 14):
+     команда не уходит, есть предупреждение «Рейс изменился… повторите», нет
+     ложного успеха, запись на месте;
+  14б то же при замене объекта новым с тем же id;
+  14в/14г/14д сменились смена / машина / время записи — так же без команды;
+  14е изменился ДРУГОЙ рейс — выбранный удаляется ровно одной командой с прежней
+     версией;
+  14ж список переупорядочили, запись не менялась — одна команда с прежней версией;
+  14и осознанный повтор: человек открывает вопрос заново, видит 14 м³ и
+     подтверждает — команда уходит именно с 14 м³;
   15 отсутствующий id: ошибка «Рейс не найден», окна нет, команд нет;
   16 базовая deleteLog без переопределения (страница без fix-log-delete.js):
      тот же текст вопроса, та же команда по id; отсутствующий id — ошибка
-     «Рейс не найден» без окна и без команд (в BASE база после вопроса молча
-     ничего не делала — это записано в отчёте пункта);
-  17 ноль pageerror, ноль посторонних ошибок консоли, ноль неудачных и внешних
+     «Рейс не найден» без окна и без команд; изменение записи во время вопроса —
+     так же без команды (в BASE база после вопроса молча ничего не делала);
+  17 запись изменилась, пока открыт вопрос о входе в чужую смену: вход проходит,
+     но удаления нет — версию проверяет само NAS-действие (второе ожидание);
+  18 ноль pageerror, ноль посторонних ошибок консоли, ноль неудачных и внешних
      запросов, предел 30×20 не нарушен.
 
 Режимы:
@@ -225,18 +237,11 @@ SNAPSHOT = """() => {
 }"""
 
 
-def build_core(base_dir=None):
+def build_module(name, base_dir=None):
     spec = json.loads((APP / "modules.json").read_text())
     modules = {m["name"]: m for m in spec["modules"]}
     root = Path(base_dir) if base_dir else SOURCE
-    return "".join((root / p).read_text() for p in modules["core"]["sources"])
-
-
-def build_fix_log_delete(base_dir=None):
-    spec = json.loads((APP / "modules.json").read_text())
-    modules = {m["name"]: m for m in spec["modules"]}
-    root = Path(base_dir) if base_dir else SOURCE
-    return "".join((root / p).read_text() for p in modules["fix-log-delete"]["sources"])
+    return "".join((root / p).read_text() for p in modules[name]["sources"])
 
 
 def sha(text):
@@ -271,13 +276,15 @@ def make_handler(source_bodies=None):
                 self.send_text(base_html, "text/html; charset=utf-8")
                 return
             if source_bodies is not None:
-                if path.endswith("/core.js"):
-                    self.send_text(source_bodies["core"], "application/javascript; charset=utf-8")
-                    return
-                if path.endswith("/fix-log-delete.js"):
-                    self.send_text(source_bodies["fix-log-delete"],
-                                   "application/javascript; charset=utf-8")
-                    return
+                # Подменяются ВСЕ модули, которые участвуют в проверке, включая
+                # окно подтверждения (pretty-confirm) и appConfirm
+                # (confirm-bridge): иначе проверка меряла бы окно из старой
+                # сборки и не увидела бы правок в нём.
+                for name in ("core", "fix-log-delete", "pretty-confirm", "confirm-bridge"):
+                    if path.endswith("/" + name + ".js"):
+                        self.send_text(source_bodies[name],
+                                       "application/javascript; charset=utf-8")
+                        return
             super().do_GET()
 
     return Handler
@@ -339,6 +346,27 @@ def dialog(page):
     }""")
 
 
+def error_panel(page):
+    """Текст видимого окна ошибки: showError для длинного текста показывает
+    панель, а не короткий тост (core/18-line-ui.js: showErrorPanel)."""
+    return page.evaluate("""() => {
+      const panel = document.getElementById('errorPanel');
+      if (!panel || !panel.classList.contains('open')) return '';
+      const text = panel.querySelector('.error-panel-text');
+      return text ? text.innerText : '';
+    }""")
+
+
+def close_error_panel(page):
+    page.evaluate("""() => {
+      const panel = document.getElementById('errorPanel');
+      if (!panel || !panel.classList.contains('open')) return;
+      const close = panel.querySelector('.error-panel-close');
+      if (close) close.click();
+    }""")
+    page.wait_for_timeout(120)
+
+
 def open_delete(page, log_id):
     page.evaluate("""(id) => {
       const button = document.querySelector('#logsContainer .btn-del[onclick*="' + id + '"]');
@@ -396,8 +424,9 @@ def main():
     source_bodies = None
     if not args.built:
         source_dir = Path(args.from_dir) if args.from_dir else SOURCE
-        source_bodies = {"core": build_core(args.from_dir),
-                         "fix-log-delete": build_fix_log_delete(args.from_dir)}
+        source_bodies = {name: build_module(name, args.from_dir)
+                         for name in ("core", "fix-log-delete", "pretty-confirm",
+                                      "confirm-bridge")}
         print("РЕЖИМ: исходники", source_dir)
         for name, body in source_bodies.items():
             print("ИСХОДНИК %-14s SHA-256: %s (%d байт)"
@@ -415,6 +444,10 @@ def main():
     console_errors = []
     failed_requests = []
     allowed_console = {"Рейс не найден"}
+    # Предупреждение об изменённой записи печатается в консоль через showError
+    # (это ожидаемая ветка, а не сбой страницы).
+    def is_allowed_console(text):
+        return text in allowed_console or text.startswith("Рейс изменился")
 
     def check(name, ok, message):
         if not ok:
@@ -424,7 +457,7 @@ def main():
         page = context.new_page()
         page.on("pageerror", lambda e: errors.append(str(e).split("\n")[0]))
         page.on("console", lambda m: console_errors.append(m.text)
-                if m.type == "error" and m.text not in allowed_console else None)
+                if m.type == "error" and not is_allowed_console(m.text) else None)
         page.on("requestfailed", lambda r: failed_requests.append(r.url))
 
         def route(route_obj):
@@ -704,6 +737,50 @@ def main():
                   renderReport();
                 }""")
 
+                # 10в. Время журнала вручную поправлено: timeStr «15:40», а
+                # отметка — 10:00. Показывать 10:00:12 нельзя (это другой час),
+                # поэтому остаётся читаемый timeStr, а близкие записи различаются
+                # номером рейса этой машины за смену.
+                print("ШАГ 10в", flush=True)
+                clear_toast(page)
+                page.evaluate("""() => {
+                  state.trucks.push({id:'t7', brand:'Маз', number:'е999ее199', defaultVol:10});
+                  const base = {truckId:'t7', truckName:'Маз е999ее199', volume:10,
+                    timeStr:'15:40', shiftId:'shift_foreign', createdBy:'Оператор Один',
+                    createdByEmail:'one@example.test', comment:''};
+                  state.logs.push(Object.assign({}, base, {id:'log_m1',
+                    timestamp:new Date(2026,11,14,10,0,12).getTime()}));
+                  state.logs.push(Object.assign({}, base, {id:'log_m2',
+                    timestamp:new Date(2026,11,14,10,0,47).getTime()}));
+                  renderReport();
+                }""")
+                open_delete(page, "log_m1")
+                dlg_m1 = dialog(page)
+                print("вопрос M1:", json.dumps(dlg_m1, ensure_ascii=False))
+                check("M1: время журнала", "15:40" in dlg_m1["message"],
+                      repr(dlg_m1["message"]))
+                check("M1: чужого часа нет", "10:00" not in dlg_m1["message"],
+                      repr(dlg_m1["message"]))
+                check("M1: различитель", "Рейс № 1 из 2 этой машины" in dlg_m1["message"],
+                      repr(dlg_m1["message"]))
+                click_modal(page, ".pcm-btn-cancel")
+                clear_toast(page)
+                open_delete(page, "log_m2")
+                dlg_m2 = dialog(page)
+                print("вопрос M2:", json.dumps(dlg_m2, ensure_ascii=False))
+                check("M2: время журнала", "15:40" in dlg_m2["message"],
+                      repr(dlg_m2["message"]))
+                check("M2: чужого часа нет", "10:00" not in dlg_m2["message"],
+                      repr(dlg_m2["message"]))
+                check("M2: отличается от M1", dlg_m2["message"] != dlg_m1["message"],
+                      repr([dlg_m1["message"], dlg_m2["message"]]))
+                click_modal(page, ".pcm-btn-cancel")
+                page.evaluate("""() => {
+                  state.logs = state.logs.filter(l => l.id !== 'log_m1' && l.id !== 'log_m2');
+                  state.trucks = state.trucks.filter(t => t.id !== 't7');
+                  renderReport();
+                }""")
+
                 # 11. Неполные данные.
                 print("ШАГ 11", flush=True)
                 clear_toast(page)
@@ -749,12 +826,32 @@ def main():
                       repr([l["id"] for l in race["logs"]]))
                 check("гонка: ошибка", "Рейс не найден" in race["toast"], repr(race["toast"]))
 
-                # 14. Список изменился: у выбранного рейса новый объём.
+                # 13б. Готовим машину для проверок версии: свои рейсы, чтобы
+                # изменения не задевали уже проверенные записи.
+                page.evaluate("""() => {
+                  state.trucks.push({id:'t6', brand:'Камаз', number:'н555кк777', defaultVol:10});
+                  const add = (id, extra) => state.logs.push(Object.assign({
+                    id, truckId:'t6', truckName:'Камаз н555кк777', volume:10,
+                    timeStr:'14:00', timestamp:new Date(2026,11,14,14,0,10).getTime(),
+                    shiftId:'shift_foreign', createdBy:'Оператор Один',
+                    createdByEmail:'one@example.test', comment:''}, extra || {}));
+                  add('log_k1'); add('log_k2'); add('log_k3'); add('log_k4');
+                  add('log_k5'); add('log_k6'); add('log_k7'); add('log_k8');
+                  renderReport();
+                }""")
+
+                # 14. Запись изменили на месте, пока человек читал вопрос.
+                # Подтверждение относилось к показанной версии (10 м³), а в
+                # списке уже 14 м³ — это другой факт. Команда не уходит, человек
+                # получает понятное предупреждение проверить запись заново,
+                # ложного успеха нет.
                 print("ШАГ 14", flush=True)
                 clear_toast(page)
-                open_delete(page, "log_h")
+                open_delete(page, "log_k1")
+                shown_k1 = dialog(page)["message"]
+                check("изменён: показано 10 м³", "10 м³" in shown_k1, repr(shown_k1))
                 page.evaluate("""() => {
-                  const log = state.logs.find(l => l.id === 'log_h');
+                  const log = state.logs.find(l => l.id === 'log_k1');
                   log.volume = 14;
                 }""")
                 before_edit = page.evaluate(SNAPSHOT)
@@ -762,14 +859,190 @@ def main():
                 wait_pending(page)
                 page.wait_for_timeout(500)
                 edited = page.evaluate(SNAPSHOT)
+                edited_panel = error_panel(page)
                 new_cmds = edited["submits"][len(before_edit["submits"]):]
-                print("рейс изменён:", json.dumps(edited, ensure_ascii=False))
-                check("правка: одна команда", len(new_cmds) == 1, repr(new_cmds))
-                if len(new_cmds) == 1:
-                    check("правка: id", new_cmds[0].get("logId") == "log_h", repr(new_cmds[0]))
-                    check("правка: свежий объём",
-                          (new_cmds[0].get("expected") or {}).get("volume") == 14,
-                          repr(new_cmds[0].get("expected")))
+                print("рейс изменён на месте:", json.dumps(edited, ensure_ascii=False))
+                print("окно ошибки:", repr(edited_panel))
+                check("изменён: без команды", not new_cmds, repr(new_cmds))
+                check("изменён: предупреждение", "Рейс изменился" in edited_panel
+                      and "повторите" in edited_panel, repr(edited_panel))
+                check("изменён: что изменилось", "объём" in edited_panel
+                      and "10 м³" in edited_panel and "14 м³" in edited_panel,
+                      repr(edited_panel))
+                check("изменён: без успеха", "удалён" not in edited["toast"],
+                      repr(edited["toast"]))
+                check("изменён: запись на месте", any(l["id"] == "log_k1" and l["volume"] == 14
+                                                     for l in edited["logs"]),
+                      repr([l for l in edited["logs"] if l["id"] == "log_k1"]))
+                panel_box = page.evaluate("""() => {
+                  const panel = document.getElementById('errorPanel');
+                  if (!panel) return null;
+                  const r = panel.getBoundingClientRect();
+                  return {top:r.top,left:r.left,right:r.right,bottom:r.bottom,
+                          width:innerWidth,height:innerHeight};
+                }""")
+                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                                         "report-delete-changed-panel.png"),
+                                clip={"x": 0, "y": 0, "width": 393, "height": 852})
+                check("изменён: окно ошибки в экране", panel_box is not None
+                      and panel_box["top"] >= 0 and panel_box["left"] >= 0
+                      and panel_box["bottom"] <= panel_box["height"]
+                      and panel_box["right"] <= panel_box["width"], repr(panel_box))
+                close_error_panel(page)
+
+                # 14б. Запись заменили новым объектом с тем же id и другим объёмом.
+                print("ШАГ 14б", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k2")
+                page.evaluate("""() => {
+                  state.logs = state.logs.map(l => l.id === 'log_k2'
+                    ? Object.assign({}, l, {volume: 14}) : l);
+                }""")
+                before_replace = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                replaced = page.evaluate(SNAPSHOT)
+                replace_cmds = replaced["submits"][len(before_replace["submits"]):]
+                replace_panel = error_panel(page)
+                check("замена объекта: без команды", not replace_cmds, repr(replace_cmds))
+                check("замена объекта: предупреждение",
+                      "Рейс изменился" in replace_panel, repr(replace_panel))
+                check("замена объекта: запись на месте",
+                      any(l["id"] == "log_k2" for l in replaced["logs"]),
+                      repr([l["id"] for l in replaced["logs"]]))
+                close_error_panel(page)
+
+                # 14в. У записи сменилась смена — удалять её этой командой нельзя.
+                print("ШАГ 14в", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k3")
+                page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_k3');
+                  log.shiftId = 'shift_other';
+                }""")
+                before_shift = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(400)
+                shift_changed = page.evaluate(SNAPSHOT)
+                shift_cmds = shift_changed["submits"][len(before_shift["submits"]):]
+                shift_panel = error_panel(page)
+                check("смена изменилась: без команды", not shift_cmds, repr(shift_cmds))
+                check("смена изменилась: предупреждение",
+                      "Рейс изменился" in shift_panel and "смена" in shift_panel,
+                      repr(shift_panel))
+                close_error_panel(page)
+
+                # 14г. У записи сменилась машина.
+                print("ШАГ 14г", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k4")
+                page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_k4');
+                  log.truckId = 't2';
+                }""")
+                before_truck = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(400)
+                truck_changed = page.evaluate(SNAPSHOT)
+                truck_cmds = truck_changed["submits"][len(before_truck["submits"]):]
+                truck_panel = error_panel(page)
+                check("машина изменилась: без команды", not truck_cmds, repr(truck_cmds))
+                check("машина изменилась: предупреждение",
+                      "Рейс изменился" in truck_panel and "машина" in truck_panel,
+                      repr(truck_panel))
+                close_error_panel(page)
+
+                # 14д. У записи сменилось время.
+                print("ШАГ 14д", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k5")
+                page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_k5');
+                  log.timeStr = '15:00';
+                }""")
+                before_time = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(400)
+                time_changed = page.evaluate(SNAPSHOT)
+                time_cmds = time_changed["submits"][len(before_time["submits"]):]
+                time_panel = error_panel(page)
+                check("время изменилось: без команды", not time_cmds, repr(time_cmds))
+                check("время изменилось: предупреждение",
+                      "Рейс изменился" in time_panel and "время" in time_panel,
+                      repr(time_panel))
+                close_error_panel(page)
+
+                # 14е. Изменился ДРУГОЙ рейс — выбранный удаляется как обычно.
+                print("ШАГ 14е", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k6")
+                page.evaluate("""() => {
+                  const other = state.logs.find(l => l.id === 'log_k7');
+                  other.volume = 17;
+                }""")
+                before_other = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                other_changed = page.evaluate(SNAPSHOT)
+                other_cmds = other_changed["submits"][len(before_other["submits"]):]
+                print("другой рейс изменён:", json.dumps(other_cmds, ensure_ascii=False))
+                check("другой рейс: одна команда", len(other_cmds) == 1, repr(other_cmds))
+                if len(other_cmds) == 1:
+                    check("другой рейс: id", other_cmds[0].get("logId") == "log_k6",
+                          repr(other_cmds[0]))
+                    check("другой рейс: версия",
+                          (other_cmds[0].get("expected") or {}).get("volume") == 10,
+                          repr(other_cmds[0].get("expected")))
+
+                # 14ж. Список переупорядочили, сама запись не менялась — удаление
+                # проходит с прежней версией.
+                print("ШАГ 14ж", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k8")
+                page.evaluate("() => { state.logs = state.logs.slice().reverse(); }")
+                before_order = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                reordered = page.evaluate(SNAPSHOT)
+                order_cmds = reordered["submits"][len(before_order["submits"]):]
+                print("перестановка:", json.dumps(order_cmds, ensure_ascii=False))
+                check("перестановка: одна команда", len(order_cmds) == 1, repr(order_cmds))
+                if len(order_cmds) == 1:
+                    check("перестановка: id", order_cmds[0].get("logId") == "log_k8",
+                          repr(order_cmds[0]))
+                    check("перестановка: версия",
+                          (order_cmds[0].get("expected") or {}).get("volume") == 10,
+                          repr(order_cmds[0].get("expected")))
+
+                # 14и. Осознанный повтор: после предупреждения человек открывает
+                # вопрос заново, видит 14 м³ и подтверждает — тогда команда уходит
+                # именно с 14 м³.
+                print("ШАГ 14и", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_k1")
+                repeat_dlg = dialog(page)
+                check("повтор: показано 14 м³", "14 м³" in repeat_dlg["message"],
+                      repr(repeat_dlg["message"]))
+                before_repeat = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                repeated = page.evaluate(SNAPSHOT)
+                repeat_cmds = repeated["submits"][len(before_repeat["submits"]):]
+                print("осознанный повтор:", json.dumps(repeat_cmds, ensure_ascii=False))
+                check("повтор: одна команда", len(repeat_cmds) == 1, repr(repeat_cmds))
+                if len(repeat_cmds) == 1:
+                    check("повтор: id", repeat_cmds[0].get("logId") == "log_k1",
+                          repr(repeat_cmds[0]))
+                    check("повтор: версия 14",
+                          (repeat_cmds[0].get("expected") or {}).get("volume") == 14,
+                          repr(repeat_cmds[0].get("expected")))
 
                 # 15. Отсутствующий id.
                 print("ШАГ 15", flush=True)
@@ -842,8 +1115,71 @@ def main():
                 check("база нет записи: без успеха", "удалён" not in base_missing["toast"],
                       repr(base_missing["toast"]))
 
+                # Изменение в базовой реализации: то же правило — показанную
+                # версию не подменяют.
+                clear_toast(base_page)
+                open_delete(base_page, "log_c")
+                base_shown = dialog(base_page)["message"]
+                base_page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_c');
+                  log.volume = 14;
+                }""")
+                before_base_edit = base_page.evaluate(SNAPSHOT)
+                click_modal(base_page, ".pcm-btn-confirm")
+                wait_pending(base_page)
+                base_page.wait_for_timeout(400)
+                base_edited = base_page.evaluate(SNAPSHOT)
+                base_edit_cmds = base_edited["submits"][len(before_base_edit["submits"]):]
+                print("база, рейс изменён:", json.dumps(base_edit_cmds, ensure_ascii=False))
+                base_edit_panel = error_panel(base_page)
+                check("база изменён: показано 10 м³", "10 м³" in base_shown, repr(base_shown))
+                check("база изменён: без команды", not base_edit_cmds, repr(base_edit_cmds))
+                check("база изменён: предупреждение",
+                      "Рейс изменился" in base_edit_panel, repr(base_edit_panel))
+                close_error_panel(base_page)
+
+                # ===== Страница 3: запись изменилась, пока открыт вопрос о входе
+                # в чужую смену. Здесь работает только проверка в NAS-действии:
+                # своя проверка deleteLog уже прошла, а вход в смену — второе
+                # ожидание перед построением expected.
+                race_page = new_page(context)
+                race_page.goto(base_url + PAGE, wait_until="domcontentloaded")
+                race_page.wait_for_timeout(1500)
+                race_setup = race_page.evaluate(FIXTURE)
+                check("гонка входа: чужая смена", race_setup["required"],
+                      repr(race_setup))
+                clear_toast(race_page)
+                open_delete(race_page, "log_a")
+                race_shown = dialog(race_page)["message"]
+                check("гонка входа: показано 10 м³", "10 м³" in race_shown, repr(race_shown))
+                click_modal(race_page, ".pcm-btn-confirm")
+                wait_modal(race_page, "Войти в смену?")
+                race_page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_a');
+                  log.volume = 14;
+                }""")
+                before_race_join = race_page.evaluate(SNAPSHOT)
+                click_modal(race_page, ".pcm-btn-confirm")
+                wait_pending(race_page)
+                race_page.wait_for_timeout(500)
+                race_join = race_page.evaluate(SNAPSHOT)
+                race_join_cmds = race_join["submits"][len(before_race_join["submits"]):]
+                print("гонка входа:", json.dumps(race_join_cmds, ensure_ascii=False))
+                check("гонка входа: вошёл один раз", race_join["joins"] == 1
+                      and race_join["member"], repr([race_join["joins"], race_join["member"]]))
+                race_join_panel = error_panel(race_page)
+                check("гонка входа: без команды", not race_join_cmds, repr(race_join_cmds))
+                check("гонка входа: предупреждение",
+                      "Рейс изменился" in race_join_panel, repr(race_join_panel))
+                check("гонка входа: без успеха", "удалён" not in race_join["toast"],
+                      repr(race_join["toast"]))
+                check("гонка входа: запись на месте",
+                      any(l["id"] == "log_a" for l in race_join["logs"]),
+                      repr([l["id"] for l in race_join["logs"]]))
+
                 # Предел 30×20.
-                for name, snap in (("страница 1", missing), ("страница 2", base_missing)):
+                for name, snap in (("страница 1", missing), ("страница 2", base_missing),
+                                   ("страница 3", race_join)):
                     per = {}
                     for log in snap["logs"]:
                         per[log["truckId"]] = per.get(log["truckId"], 0) + 1

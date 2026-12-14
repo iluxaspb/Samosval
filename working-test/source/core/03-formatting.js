@@ -63,16 +63,16 @@
   function deleteTripTimeLabel(log, withSeconds) {
     const ts = deleteTripTimestamp(log);
     const clock = String((log && log.timeStr) || '').trim();
-    if (withSeconds && ts) {
-      const d = new Date(ts);
-      return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
-    }
-    if (clock) return clock;
     if (ts) {
       const d = new Date(ts);
-      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      const hhmm = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      // Секунды уточняют время, только когда отметка совпадает с журналом по
+      // часам и минутам. Если timeStr поправили вручную или часовой пояс другой,
+      // из отметки получился бы ДРУГОЙ час — это не уточнение, а подмена.
+      if (withSeconds && (!clock || hhmm === clock)) return hhmm + ':' + pad2(d.getSeconds());
+      return clock || hhmm;
     }
-    return 'время неизвестно';
+    return clock || 'время неизвестно';
   }
   function deleteTripTruckLabel(log) {
     const truck = findTruck(log && log.truckId);
@@ -86,6 +86,36 @@
   function deleteTripAuthor(log) {
     const name = resolveUserDisplayName(log && log.createdByEmail, log && log.createdBy);
     return name && name !== '—' ? name : '';
+  }
+  // Версия записи на момент вопроса — только значения, без ссылки на объект:
+  // запись могут изменить на месте, и тогда ссылка показала бы уже другие
+  // данные. Сверка нужна после каждого ожидания (окно вопроса и окно входа в
+  // смену): человек подтверждает показанную версию, а не произвольную будущую.
+  function deleteTripVersion(log) {
+    const l = log || {};
+    const destination = l.destination && typeof l.destination === 'object' ? l.destination : {};
+    return {
+      volume: l.volume === null || l.volume === undefined ? '' : String(l.volume),
+      timestamp: Number(l.timestamp) || 0,
+      timeStr: String(l.timeStr == null ? '' : l.timeStr),
+      comment: String(l.comment == null ? '' : l.comment),
+      truckId: String(l.truckId == null ? '' : l.truckId),
+      shiftId: String(l.shiftId == null ? '' : l.shiftId),
+      material: String(l.material == null ? '' : l.material).trim(),
+      destination: String(destination.mode || 'default')
+    };
+  }
+  // '' — запись та же. Иначе понятное предупреждение: что именно изменилось и
+  // что делать дальше. Удаление по чужой версии не выполняется.
+  function deleteTripChangedMessage(before, now) {
+    const a = deleteTripVersion(before), b = deleteTripVersion(now), diff = [];
+    if (a.volume !== b.volume) diff.push('объём: было ' + deleteTripVolumeLabel(before) + ', стало ' + deleteTripVolumeLabel(now));
+    if (a.timeStr !== b.timeStr || a.timestamp !== b.timestamp) diff.push('время: было ' + deleteTripTimeLabel(before) + ', стало ' + deleteTripTimeLabel(now));
+    if (a.truckId !== b.truckId) diff.push('машина: было ' + deleteTripTruckLabel(before) + ', стало ' + deleteTripTruckLabel(now));
+    if (a.shiftId !== b.shiftId) diff.push('смена записи изменилась');
+    if (a.comment !== b.comment || a.material !== b.material || a.destination !== b.destination) diff.push('данные рейса изменились');
+    if (!diff.length) return '';
+    return 'Рейс изменился, пока вы читали вопрос (' + diff.join('; ') + '). Проверьте запись и повторите удаление';
   }
   function deleteTripConfirmText(log) {
     const truck = deleteTripTruckLabel(log), baseTime = deleteTripTimeLabel(log), volume = deleteTripVolumeLabel(log);

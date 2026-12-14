@@ -116,15 +116,20 @@
     showToastEl('✅ Рейс обновлен', false);
   }
   // Удаление рейса: запись ищется ДО вопроса (в вопросе — машина, время, объём
-  // из deleteTripConfirmText) и повторно ПОСЛЕ подтверждения. Второй поиск по
-  // id не даёт удалить соседнюю запись, если список изменился, пока человек
-  // читал вопрос; исчезнувшая запись — понятная ошибка, а не молчание.
+  // из deleteTripConfirmText), её версия запоминается, а после подтверждения
+  // сверяется. Изменённую запись не удаляем: подтверждение относилось к другой
+  // версии. Пропавшая запись — понятная ошибка, а не удаление соседней.
   async function deleteLog(id) {
     if (!requireEdit('edit_logs')) return;
     const found = state.logs.find(x => x.id === id);
     if (!found) { showError('Рейс не найден'); return; }
+    const before = deleteTripVersion(found);
     if (!(await appConfirm(deleteTripConfirmText(found)))) return;
-    if(isNasRuntime()){try{const log=state.logs.find(x=>x.id===id);if(!log){showError('Рейс не найден');return;}const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); tf(refs.logs.doc(id).delete());
+    const log = state.logs.find(x => x.id === id);
+    if (!log) { showError('Рейс не найден'); return; }
+    const changed = deleteTripChangedMessage(before, log);
+    if (changed) { showError(changed); return; }
+    if(isNasRuntime()){try{const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); tf(refs.logs.doc(id).delete());
   }
 
   // === ВОССТАНОВЛЕННЫЕ АРХИВНЫЕ СМЕНЫ (правки параллельно с активной линией) ===

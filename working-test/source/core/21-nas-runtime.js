@@ -1030,7 +1030,19 @@
     return await window.ensureShiftJoined(id);
   }
   async function nasReportAction(type,log,data){
+    // Подтверждённое удаление рейса: человек подтвердил ПОКАЗАННУЮ версию
+    // записи. Пока открыто окно «Войти в смену?», список могли изменить на
+    // месте или заменить запись — тогда expected собрался бы из чужих данных.
+    // Сверяем значения, снятые до ожидания; проверка только для report.delete,
+    // маршруты и остальные операции не меняются.
+    const deleteBefore=type==='report.delete'&&log&&log.id&&typeof deleteTripVersion==='function'?deleteTripVersion(log):null;
     if(!(await nasShiftWriteAllowed(log?.shiftId)))return {outcome:'cancelled'};
+    if(deleteBefore){
+      const live=(state.logs||[]).find(x=>x.id===log.id);
+      if(!live)throw Error('Рейс не найден');
+      const changed=deleteTripChangedMessage(deleteBefore,live);
+      if(changed)throw Error(changed);
+    }
     // Рейс восстановленной архивной смены живёт в restored_context_logs, а не в
     // line_logs активной линии: v1-команда report.* его не найдёт, а при
     // совпадении id адресовала бы чужую смену. Правка и удаление идут

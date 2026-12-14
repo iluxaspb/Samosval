@@ -49,13 +49,14 @@
   // ===== Переопределяем deleteLog =====
   // Запись ищется ДО вопроса: подтверждение показывает машину, время, объём и
   // точное действие (общий текст — core/03-formatting.js, deleteTripConfirmText).
-  // После подтверждения запись ищется снова по тому же id: если список успел
-  // измениться, удаляется именно выбранный рейс, а исчезнувшая запись даёт
-  // понятную ошибку вместо удаления соседней.
+  // Версия записи запоминается до вопроса и сверяется после подтверждения:
+  // человек подтверждает показанную версию, поэтому изменённую запись не
+  // удаляем, а просим проверить заново. Пропавшая запись даёт понятную ошибку.
   window.deleteLog = async function(id) {
     if (typeof requireEdit === 'function' && !requireEdit('edit_logs')) return;
     const found = state.logs.find(l => l.id === id);
     if (!found) { if (typeof showError === 'function') showError('Рейс не найден'); return; }
+    const before = typeof deleteTripVersion === 'function' ? deleteTripVersion(found) : null;
     // Общий текст подтверждения живёт в core/03-formatting.js. Проверка типа —
     // та же осторожность, что и у requireEdit/showError выше: файл должен
     // работать и в окружении без ядра (узкие стенды), где вопроса достаточно.
@@ -64,6 +65,10 @@
     if (!(await appConfirm(question))) return;
     const log = state.logs.find(l => l.id === id);
     if (!log) { if (typeof showError === 'function') showError('Рейс не найден'); return; }
+    if (before && typeof deleteTripChangedMessage === 'function') {
+      const changed = deleteTripChangedMessage(before, log);
+      if (changed) { if (typeof showError === 'function') showError(changed); return; }
+    }
 
     // Рабочая версия всегда NAS: удаление рейса — серверная команда Ubuntu.
     // «Отмена» окна «Войти в смену?» приходит как {outcome:'cancelled'}: рейс не
