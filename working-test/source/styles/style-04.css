@@ -305,9 +305,15 @@
     .truck-card.faded > .last-load-info { opacity: 0.35; filter: grayscale(50%); }
     /* Кнопки «Приехал» и «Погрузка» гаснут как раньше, а служебные ТТН и
        «больше не приедет» остаются яркими: на них держится отметка
-       «действие выполнено», и зелёный не должен выглядеть серым. */
-    .truck-card.faded .action-row > .btn-arrive,
-    .truck-card.faded .action-row > .btn-quick { opacity: 0.35; filter: grayscale(50%); }
+       «действие выполнено», и зелёный не должен выглядеть серым.
+       Аудит 106, п.22 (раунд 1, F3): гасим только НЕДОСТУПНЫЕ действия.
+       У машины «приехал + больше не приедет» карточка `.arrived.faded`, но
+       «Погрузка» и «Простой» включены — гасить их нельзя: при opacity .35
+       контраст падал до 1,98 и 1,71. Погашенными остаются выключенные
+       «Погрузка»/«Простой» и обычный «Приехал». */
+    .truck-card.faded .action-row > .btn-arrive:not(.active-arrive),
+    .truck-card.faded .action-row > .btn-arrive.active-arrive:disabled,
+    .truck-card.faded .action-row > .btn-quick:disabled { opacity: 0.35; filter: grayscale(50%); }
     .absent-mark { color: #ef4444; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
     .truck-card.faded .absent-mark { color: #f87171; }
 
@@ -325,8 +331,10 @@
     /* «Погрузка» и «Простой» — тёмный текст на светлом фоне (аудит 106, п.22),
        поэтому отпечаток удержания у них светлеет: тёмный отпечаток под тёмным
        текстом съедал контраст (замер на BASE: 4,21 и 5,65 вместо нормы).
-       Служебные ТТН и «не приедет» с белым значком сохраняют тёмный отпечаток. */
-    .btn-quick::after, .btn-arrive.active-arrive::after { background: rgba(255, 255, 255, 0.28); }
+       Служебные ТТН и «не приедет» с белым значком сохраняют тёмный отпечаток.
+       Раунд 1, F4: только внутри карточки — общий `.btn-quick` используется и
+       вне линии (shell.html), у тех кнопок отпечаток остаётся прежним. */
+    .truck-card .btn-quick::after, .btn-arrive.active-arrive::after { background: rgba(255, 255, 255, 0.28); }
     .btn-arrive.holding::after, .btn-quick.holding::after, .btn-ttn.holding::after, .btn-no-return.holding::after { width: 100%; transition: width var(--hold-duration, 0.5s) linear; }
 
     .btn-arrive { background: var(--warning); color: #000; font-size: 12px; padding: 8px 10px; }
@@ -336,8 +344,10 @@
     .btn-arrive.active-arrive { background: #d97706; color: #111; border: 1px solid #fcd34d; padding: 4px 8px; }
     /* Подпись «Простой» в этом состоянии без дополнительного .85: вместе с
        .92 нажатия накопленная прозрачность .78 давала 4,04 — ниже нормы.
-       Иерархию держит размер (8 px против 14 px), а не прозрачность. */
-    .btn-arrive.active-arrive .idle-label { opacity: 1; }
+       Иерархию держит размер (8 px против 14 px), а не прозрачность.
+       Раунд 1: только для включённой кнопки — у выключенной подпись остаётся
+       прежней (.85), стиль disabled пунктом не меняется. */
+    .btn-arrive.active-arrive:not(:disabled) .idle-label { opacity: 1; }
     .btn-arrive:disabled, .btn-quick:disabled, .btn-ttn:disabled, .btn-no-return:disabled { background: #475569; color: #cbd5e1; border-color: transparent; cursor: not-allowed; opacity: 0.6; pointer-events: none; }
 
     .idle-label { font-size: 9px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
@@ -345,8 +355,12 @@
 
     /* Аудит 106, п.22: «Погрузка» — тёмный текст на зелёном. Белый давал 2,28
        (обычное) и 2,42 (:active); тёмный — 8,29 и 6,57. Цвет фона не меняется:
-       --success общий для всего приложения. */
-    .btn-quick { background: var(--success); color: #111; font-size: 14px; }
+       --success общий для всего приложения.
+       Раунд 1, F4: окраска только у кнопки на карточке линии. Общий
+       `.btn-quick` живёт и в shell.html (вход, смена, Excel, «Добавить»),
+       там текст остаётся белым как на BASE. */
+    .btn-quick { background: var(--success); font-size: 14px; }
+    .truck-card .btn-quick { color: #111; }
     /* Обе служебные кнопки: серый фон в спокойном состоянии, зелёный — когда
        действие выполнено. Значок векторный и занимает всю площадь кнопки
        (сама кнопка 46×46 не расширяется), поэтому размер задан в процентах. */
@@ -857,17 +871,10 @@
     .flex-gap-10 { display:flex;gap:10px; }
 
     /* === Сброс таймера ходки (перенесено из features/reset-hold.js) === */
-    /* Кнопка Ходка в кулдауне для админа — выглядит как у лопатёров.
-       Аудит 106, п.22: селектор усилен до `.truck-card …`, иначе серый
-       disabled из anim-speeds (`.truck-card .btn:disabled`, там тоже
-       !important) перебивал цвет и оставлял 3,54/3,00 — ниже 4,5. Это не
-       !important-война: правило одно и живёт здесь, а текст на время
-       удержания должен читаться. Прозрачность .6 сохранена — кнопка
-       остаётся «погашенной», от выключенной её отличает только фиолетовый
-       индикатор удержания. */
-    .truck-card .action-row > .btn-arrive.admin-can-hold {
+    /* Кнопка Ходка в кулдауне для админа — выглядит как у лопатёров */
+    .btn-arrive.admin-can-hold {
       background: #475569 !important;
-      color: #fff !important;
+      color: #94a3b8 !important;
       opacity: 0.6 !important;
       cursor: pointer !important;
       pointer-events: auto !important;
@@ -877,21 +884,14 @@
       user-select: none !important;
       -webkit-user-select: none !important;
     }
-    /* Подпись «Ходка» гасится своей opacity .85 — вместе с .6 кнопки это
-       опускало текст до 3,00. Здесь она полная: 4,80 при том же фоне. */
-    .truck-card .btn-arrive.admin-can-hold .idle-label { opacity: 1; }
-    /* Прогресс-бар удержания — фиолетовый. Аудит 106, п.22: полоса внизу
-       кнопки, а не заливка под текстом — заливка rgba(139,92,246,.6) лежала
-       под цифрами и роняла контраст до 1,66. Индикатор остаётся видимым. */
+    /* Прогресс-бар удержания — фиолетовый */
     .btn-arrive.admin-can-hold::after {
       content: "" !important;
       position: absolute !important;
-      top: auto !important;
+      top: 0 !important;
       left: 0 !important;
-      right: 0 !important;
       bottom: 0 !important;
-      height: 4px !important;
-      background: rgba(139, 92, 246, 0.9) !important;
+      background: rgba(139, 92, 246, 0.6) !important;
       width: 0% !important;
       z-index: 0 !important;
       pointer-events: none !important;
