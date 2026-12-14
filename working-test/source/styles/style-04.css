@@ -742,9 +742,11 @@
 #admin-backend-settings .admin-settings-note{line-height:1.5}
 
     /* ===== Телефон водителя: иконка на карточке Линии и окно ===== */
-    .truck-phone-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 28px; padding: 0; flex: 0 0 auto; border-radius: 999px; border: 1px solid var(--border); background: rgba(59,130,246,0.14); color: #93c5fd; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; -webkit-tap-highlight-color: transparent; }
+    /* Аудит 106, п.21: область касания трубки — не меньше 44×44 (было 28×28).
+       Значок внутри остаётся мелким: растёт кружок, а не рисунок. */
+    .truck-phone-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; flex: 0 0 auto; border-radius: 999px; border: 1px solid var(--border); background: rgba(59,130,246,0.14); color: #93c5fd; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; -webkit-tap-highlight-color: transparent; }
     .truck-phone-btn:active { background: rgba(59,130,246,0.28); transform: scale(0.94); }
-    .truck-phone-btn svg { width: 16px; height: 16px; display: block; }
+    .truck-phone-btn svg { width: 18px; height: 18px; display: block; }
     /* Есть номер в базе — иконка зелёная (успех из палитры приложения). */
     .truck-phone-btn.tp-has-phone { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: var(--success); }
     .truck-phone-btn.tp-has-phone:active { background: rgba(34,197,94,0.3); }
@@ -756,7 +758,9 @@
     .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
     .tp-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .tp-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
-    .tp-close { flex: 0 0 auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    /* Аудит 106, п.21: крестик закрытия — общий для окна телефона и окна
+       настроек, область касания 44×44 (было 40×40). */
+    .tp-close { flex: 0 0 auto; width: 44px; height: 44px; min-width: 44px; min-height: 44px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     .tp-close:active { background: var(--card); }
     .tp-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
     .tp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 14px; }

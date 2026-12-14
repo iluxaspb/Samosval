@@ -6,16 +6,62 @@
   2) «+ Материал» открывает поле, введённое название уходит в команду;
   3) сохранение кладёт в журнал одну команду direction с направлением, материалом
      и охватом;
-  4) окно компактное: помещается на экран телефона, чипы и кнопки не ниже 34 px.
+  4) окно компактное: помещается на экран телефона, чипы и кнопки не ниже 44 px
+     (аудит 106, п.21: область касания органов окна настроек — от 44 px).
+
+Режимы:
+  * --source (по умолчанию) — собранная страница, но модуль
+    `features/direction-ui.js` подставлен из текущего исходника, а
+    `styles/style-04.css` — на место первого блока стилей (сборка не выполняется).
+  * --built — собранная страница как есть; на коммите, где сборка отстаёт от
+    исходников, режим ожидаемо красный (порог 44 px появился в исходниках).
 """
+import argparse
 import http.server
 import json
+import re
 import threading
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "working-test"
+SOURCE = APP / "source"
+PAGE_PATH = "/index-working-test.html"
+
+
+def source_page():
+    """Страница с direction-ui и style-04 из исходников (без сборки).
+
+    Стили: если первый блок `<style>` побайтно совпадает со
+    `styles/style-04.css`, заменяется его содержимое в том же месте; иначе копия
+    вставляется сразу после первого блока. В конец `<head>` не вставляем — там
+    копия перебила бы по порядку более поздние правила (цвет номера версии).
+    """
+    html = (ROOT / "index-working-test.html").read_text()
+    tag = re.search(
+        r'<script[^>]*src="\./working-test/build/[0-9a-f]+/direction-ui\.js"[^>]*></script>',
+        html)
+    if not tag:
+        raise SystemExit("в index-working-test.html не найден тег модуля direction-ui")
+    body = (SOURCE / "features/direction-ui.js").read_text()
+    if "</script" in body:
+        raise SystemExit("в исходнике direction-ui есть '</script' — inline-подмена невозможна")
+    html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
+
+    css = (SOURCE / "styles/style-04.css").read_text()
+    if "</style" in css:
+        raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
+    first = html.find("<style")
+    close = html.find("</style>", first)
+    if first < 0 or close < 0:
+        raise SystemExit("в index-working-test.html нет первого блока стилей")
+    inner = html[html.find(">", first) + 1:close]
+    if inner.strip() == css.strip():
+        return html[:html.find(">", first) + 1] + "\n" + css + "\n" + html[close:]
+    return (html[:close + len("</style>")] + '\n  <style id="source-style-04">\n'
+            + css + "\n  </style>" + html[close + len("</style>"):])
 
 FIX = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;
@@ -60,6 +106,15 @@ MEASURE = """() => {
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", action="store_true",
+                        help="подставить direction-ui и style-04 из исходников (по умолчанию)")
+    parser.add_argument("--built", action="store_true",
+                        help="собранная страница как есть")
+    args = parser.parse_args()
+    use_source = not args.built
+    override = source_page() if use_source else None
+
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
             super().__init__(*a, directory=str(ROOT), **kw)
@@ -67,8 +122,24 @@ def main():
         def log_message(self, *a):
             pass
 
+        def do_GET(self):
+            path, _, query = self.path.partition("?")
+            if override is not None and path == PAGE_PATH and "src=1" in query:
+                body = override.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d%s%s" % (server.server_port, PAGE_PATH,
+                                       "?src=1" if use_source else "")
+    print("РЕЖИМ:", "исходники direction-ui + style-04" if use_source
+          else "собранная страница как есть")
     failures = []
     try:
         with sync_playwright() as play:
@@ -79,8 +150,7 @@ def main():
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.goto(f"http://127.0.0.1:{server.server_port}/index-working-test.html",
-                          wait_until="domcontentloaded")
+                page.goto(url, wait_until="domcontentloaded")
                 page.wait_for_timeout(2500)
                 page.evaluate(FIX)
                 page.wait_for_timeout(500)
@@ -106,10 +176,10 @@ def main():
                         failures.append("окно выше экрана: " + repr(view["cardHeight"]))
                     if view["scrolls"]:
                         failures.append("окно прокручивается в обычном состоянии")
-                    if view["chipHeight"] < 34:
-                        failures.append("чип ниже 34 px: " + repr(view["chipHeight"]))
-                    if any(h < 38 for h in view["actionHeights"]):
-                        failures.append("кнопка ниже 38 px: " + repr(view["actionHeights"]))
+                    if view["chipHeight"] < 44:
+                        failures.append("чип ниже 44 px: " + repr(view["chipHeight"]))
+                    if any(h < 44 for h in view["actionHeights"]):
+                        failures.append("кнопка ниже 44 px: " + repr(view["actionHeights"]))
 
                 # «+ Материал» → ввод названия → сохранение.
                 page.locator('.dir-overlay [data-dir="add-material"]').click()
