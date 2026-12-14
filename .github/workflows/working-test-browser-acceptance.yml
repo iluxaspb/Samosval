@@ -162,6 +162,13 @@ jobs:
           # сборки кандидата — оба теста, с записью хеша сборки в отчёт.
           python3 -u tests/global/line-touch-targets-browser.py --source
           python3 -u tests/direction/material-modal-browser.py --source
+          # Аудит 106, пункт 22: контраст «Погрузки» и «Простоя» не ниже 4,5:1
+          # во всех активных состояниях (обычное, :active, удержание,
+          # admin-holding) — по пикселю отрисованного кадра, а не по номиналу
+          # color/background. В CI меряются исходники (--source): цвет живёт в
+          # style-04.css, отпечаток удержания и disabled — в anim-speeds.js,
+          # а собранная страница в этом workflow не пересобирается.
+          python3 -u tests/global/line-btn-contrast-browser.py --source
           # Окно «Редактировать рейс»: чипы и поля ввода от 44 px и
           # автопрокрутка к «Другой объект» (аудит 106, п.21). В CI — исходники
           # (--source), как и у двух проверок выше.

@@ -322,16 +322,31 @@
     .btn:active { transform: scale(0.97); opacity: 0.92; }
     .btn-arrive, .btn-quick, .btn-ttn, .btn-no-return { position: relative; z-index: 1; }
     .btn-arrive::after, .btn-quick::after, .btn-ttn::after, .btn-no-return::after { content: ""; position: absolute; top: 0; left: 0; bottom: 0; right: 0; background: rgba(0, 0, 0, 0.28); width: 0%; z-index: -1; }
+    /* «Погрузка» и «Простой» — тёмный текст на светлом фоне (аудит 106, п.22),
+       поэтому отпечаток удержания у них светлеет: тёмный отпечаток под тёмным
+       текстом съедал контраст (замер на BASE: 4,21 и 5,65 вместо нормы).
+       Служебные ТТН и «не приедет» с белым значком сохраняют тёмный отпечаток. */
+    .btn-quick::after, .btn-arrive.active-arrive::after { background: rgba(255, 255, 255, 0.28); }
     .btn-arrive.holding::after, .btn-quick.holding::after, .btn-ttn.holding::after, .btn-no-return.holding::after { width: 100%; transition: width var(--hold-duration, 0.5s) linear; }
 
     .btn-arrive { background: var(--warning); color: #000; font-size: 12px; padding: 8px 10px; }
-    .btn-arrive.active-arrive { background: #d97706; color: #fff; border: 1px solid #fcd34d; padding: 4px 8px; }
+    /* Аудит 106, п.22: «Простой» — тёмный текст на янтарном фоне. Белый на
+       #d97706 давал 3,19 (таймер) и 2,71 (подпись), тёмный — 5,93 в обоих.
+       Приём уже действует у «Приехал» (#000 на --warning), палитра не меняется. */
+    .btn-arrive.active-arrive { background: #d97706; color: #111; border: 1px solid #fcd34d; padding: 4px 8px; }
+    /* Подпись «Простой» в этом состоянии без дополнительного .85: вместе с
+       .92 нажатия накопленная прозрачность .78 давала 4,04 — ниже нормы.
+       Иерархию держит размер (8 px против 14 px), а не прозрачность. */
+    .btn-arrive.active-arrive .idle-label { opacity: 1; }
     .btn-arrive:disabled, .btn-quick:disabled, .btn-ttn:disabled, .btn-no-return:disabled { background: #475569; color: #cbd5e1; border-color: transparent; cursor: not-allowed; opacity: 0.6; pointer-events: none; }
 
     .idle-label { font-size: 9px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
     .idle-timer { font-size: 16px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: 0.5px; }
 
-    .btn-quick { background: var(--success); font-size: 14px; }
+    /* Аудит 106, п.22: «Погрузка» — тёмный текст на зелёном. Белый давал 2,28
+       (обычное) и 2,42 (:active); тёмный — 8,29 и 6,57. Цвет фона не меняется:
+       --success общий для всего приложения. */
+    .btn-quick { background: var(--success); color: #111; font-size: 14px; }
     /* Обе служебные кнопки: серый фон в спокойном состоянии, зелёный — когда
        действие выполнено. Значок векторный и занимает всю площадь кнопки
        (сама кнопка 46×46 не расширяется), поэтому размер задан в процентах. */
@@ -842,10 +857,17 @@
     .flex-gap-10 { display:flex;gap:10px; }
 
     /* === Сброс таймера ходки (перенесено из features/reset-hold.js) === */
-    /* Кнопка Ходка в кулдауне для админа — выглядит как у лопатёров */
-    .btn-arrive.admin-can-hold {
+    /* Кнопка Ходка в кулдауне для админа — выглядит как у лопатёров.
+       Аудит 106, п.22: селектор усилен до `.truck-card …`, иначе серый
+       disabled из anim-speeds (`.truck-card .btn:disabled`, там тоже
+       !important) перебивал цвет и оставлял 3,54/3,00 — ниже 4,5. Это не
+       !important-война: правило одно и живёт здесь, а текст на время
+       удержания должен читаться. Прозрачность .6 сохранена — кнопка
+       остаётся «погашенной», от выключенной её отличает только фиолетовый
+       индикатор удержания. */
+    .truck-card .action-row > .btn-arrive.admin-can-hold {
       background: #475569 !important;
-      color: #94a3b8 !important;
+      color: #fff !important;
       opacity: 0.6 !important;
       cursor: pointer !important;
       pointer-events: auto !important;
@@ -855,14 +877,21 @@
       user-select: none !important;
       -webkit-user-select: none !important;
     }
-    /* Прогресс-бар удержания — фиолетовый */
+    /* Подпись «Ходка» гасится своей opacity .85 — вместе с .6 кнопки это
+       опускало текст до 3,00. Здесь она полная: 4,80 при том же фоне. */
+    .truck-card .btn-arrive.admin-can-hold .idle-label { opacity: 1; }
+    /* Прогресс-бар удержания — фиолетовый. Аудит 106, п.22: полоса внизу
+       кнопки, а не заливка под текстом — заливка rgba(139,92,246,.6) лежала
+       под цифрами и роняла контраст до 1,66. Индикатор остаётся видимым. */
     .btn-arrive.admin-can-hold::after {
       content: "" !important;
       position: absolute !important;
-      top: 0 !important;
+      top: auto !important;
       left: 0 !important;
+      right: 0 !important;
       bottom: 0 !important;
-      background: rgba(139, 92, 246, 0.6) !important;
+      height: 4px !important;
+      background: rgba(139, 92, 246, 0.9) !important;
       width: 0% !important;
       z-index: 0 !important;
       pointer-events: none !important;
