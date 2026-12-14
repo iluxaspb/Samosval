@@ -56,7 +56,9 @@
 import argparse
 import hashlib
 import http.server
+import io
 import json
+import math
 import os
 import re
 import struct
@@ -65,6 +67,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,9 +97,15 @@ FIXTURE = r"""(() => {
   state.shift={id:'s',objectId:'o',objectName:'Сетевая ул.',startDate:'13.12.2026'};
   state.trucks=[]; state.logs=[]; state.truckStatus={};
   const longBrand='Мерседес-Бенц Актрос';
+  // По №23: слитная марка ровно 20 символов без пробелов.
+  const solidBrand='МЕРСЕДЕСБЕНЦАКТРОСМП';
+  // Предел сервера (control-rules.mjs:15): марка до 150 символов. В форме
+  // shell.html maxlength нет, поэтому такой пример законный. Проверяется
+  // отдельным сценарием «широкая марка», чтобы не искажать остальные замеры.
+  window.__p28HugeBrand='САМОСВАЛ'.repeat(18)+'АБВГДЕ';
   for(let n=1;n<=30;n++){
     const id='t'+n, isGAI=(n===30);
-    const brand = n===1 ? longBrand : ('Мерседес '+n);
+    const brand = n===1 ? longBrand : n===3 ? solidBrand : ('Мерседес '+n);
     const number = 'а'+String(100+n)+'вс777';
     state.trucks.push({id,brand,number,defaultVol:30,isGAI});
     state.truckStatus[id]={onLine:true,shiftId:'s',cycleRevision:1,ttnRevision:0};
@@ -125,7 +134,8 @@ FIXTURE = r"""(() => {
   return {trucks:state.trucks.length, logs:state.logs.length,
     maxPerTruck:Math.max(...state.trucks.map(t=>state.logs.filter(l=>l.truckId===t.id).length)),
     archiveTrucks:state.archive.map(a=>new Set(a.logs.map(l=>l.truckId)).size),
-    archiveLogs:state.archive.map(a=>a.logs.length)};
+    archiveLogs:state.archive.map(a=>a.logs.length),
+    brandLens:[longBrand.length, solidBrand.length, window.__p28HugeBrand.length]};
 })()"""
 
 # Полная геометрия листа при заданных долях прокрутки. Каждая строка сначала
@@ -187,12 +197,20 @@ INSPECT = r"""(opts) => {
     .filter(tr => !tr.classList.contains('paper-dir-divider') && !tr.classList.contains('paper-dir-row'));
   const dirRows = [...table.querySelectorAll('tbody tr.paper-dir-row')];
   const dividerRows = [...table.querySelectorAll('tbody tr.paper-dir-divider')];
+  const brandRow = marker => topRows.find(tr => {
+    const b = tr.querySelector('.paper-truck-brand');
+    return b && (b.textContent || '').trim().indexOf(marker) === 0;
+  });
   const rowRefs = [];
   if (topRows.length) {
     rowRefs.push(['top-first', topRows[0]]);
     if (topRows.length > 2) rowRefs.push(['top-middle', topRows[Math.floor(topRows.length / 2)]]);
     if (topRows.length > 1) rowRefs.push(['top-last', topRows[topRows.length - 1]]);
   }
+  const solidRow = brandRow('МЕРСЕДЕСБЕНЦАКТРОС');
+  if (solidRow) rowRefs.push(['solid-brand', solidRow]);
+  const hugeRow = brandRow('САМОСВАЛСАМОСВАЛ');
+  if (hugeRow) rowRefs.push(['huge-brand', hugeRow]);
   dirRows.forEach((row, i) => rowRefs.push(['dir-' + i, row]));
   const container = wrapper.querySelector('.paper-report-container');
   const res = {
@@ -248,6 +266,8 @@ INSPECT = r"""(opts) => {
       const brandInfo = brand ? (() => { const b = box(brand); b.insideTruck = b.rect.l >= mt.rect.l - 1 && b.rect.r <= mt.rect.r + 1
           && b.rect.t >= mt.rect.t - 1 && b.rect.b <= mt.rect.b + 1;
         b.noClip = brand.scrollWidth <= brand.clientWidth + 1;
+        b.noHeightClip = brand.scrollHeight <= brand.clientHeight + 1;
+        b.textLen = (brand.textContent || '').trim().length;
         return b; })() : null;
       const plateInfo = plate ? (() => { const b = box(plate); b.insideTruck = b.rect.l >= mt.rect.l - 1 && b.rect.r <= mt.rect.r + 1
           && b.rect.t >= mt.rect.t - 1 && b.rect.b <= mt.rect.b + 1;
@@ -269,6 +289,84 @@ INSPECT = r"""(opts) => {
   return res;
 }"""
 
+# Позиция для попиксельной проверки отрисованных границ: скролл на долю,
+# нужная строка (или шапка) в видимой части окна и прямоугольники в координатах
+# страницы. Никаких жёстких координат: всё берётся из актуальной геометрии.
+PIXEL_POS = r"""(opts) => {
+  const wrapper = document.querySelector(opts.wrapper);
+  if (!wrapper) return {missing: true};
+  const table = wrapper.querySelector('.paper-table');
+  if (!table) return {missingTable: true};
+  const rectOf = el => { const r = el.getBoundingClientRect();
+    return {l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height}; };
+  const centerVertically = row => {
+    const chain = [];
+    for (let p = row.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 1) chain.push(p);
+    }
+    for (const p of chain) {
+      const pr = p.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      p.scrollTop += (rr.top + rr.height / 2) - (pr.top + pr.height / 2);
+    }
+    const rr = row.getBoundingClientRect();
+    const se = document.scrollingElement || document.documentElement;
+    if (se && se.scrollHeight > se.clientHeight + 1) {
+      window.scrollBy(0, (rr.top + rr.height / 2) - window.innerHeight / 2);
+    }
+  };
+  const scrollAncestorsTop = node => {
+    for (let p = node.parentElement; p; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowY === 'auto' || cs.overflowY === 'scroll') p.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+  };
+  const headerRow = table.querySelector('thead tr');
+  const topRows = [...table.querySelectorAll('tbody tr')]
+    .filter(tr => !tr.classList.contains('paper-dir-divider') && !tr.classList.contains('paper-dir-row'));
+  const dirRows = [...table.querySelectorAll('tbody tr.paper-dir-row')];
+  const brandRow = marker => topRows.find(tr => {
+    const b = tr.querySelector('.paper-truck-brand');
+    return b && (b.textContent || '').trim().indexOf(marker) === 0;
+  });
+  const max = Math.max(0, wrapper.scrollWidth - wrapper.clientWidth);
+  wrapper.scrollLeft = Math.round(max * opts.frac);
+  let cells, rowRect;
+  if (opts.row === 'header') {
+    scrollAncestorsTop(wrapper);
+    const hr = headerRow.getBoundingClientRect();
+    if (hr.top < 0 || hr.bottom > window.innerHeight) window.scrollBy(0, hr.top - 80);
+    cells = [...headerRow.children].slice(0, 3);
+    rowRect = rectOf(headerRow);
+  } else {
+    let row = null;
+    if (opts.row === 'top-first') row = topRows[0];
+    else if (opts.row === 'top-middle') row = topRows[Math.floor(topRows.length / 2)];
+    else if (opts.row === 'top-last') row = topRows[topRows.length - 1];
+    else if (opts.row === 'solid-brand') row = brandRow('МЕРСЕДЕСБЕНЦАКТРОС');
+    else if (opts.row === 'huge-brand') row = brandRow('САМОСВАЛСАМОСВАЛ');
+    else if (/^dir-(\d+)$/.test(opts.row)) row = dirRows[Number(opts.row.split('-')[1])];
+    if (!row) return {missingRow: opts.row};
+    centerVertically(row);
+    const truck = row.querySelector('td.truck-cell');
+    cells = [row.children[0], truck, truck ? truck.nextElementSibling : null].filter(Boolean);
+    rowRect = rectOf(row);
+  }
+  const wr = rectOf(wrapper);
+  const cellRects = cells.map(rectOf);
+  const top = Math.min(rowRect.t, ...cellRects.map(c => c.t));
+  const bottom = Math.max(rowRect.b, ...cellRects.map(c => c.b));
+  const clip = {
+    x: Math.max(0, Math.floor(wr.l)),
+    y: Math.max(0, Math.floor(top - 4)),
+    r: Math.min(window.innerWidth, Math.ceil(wr.r)),
+    b: Math.min(window.innerHeight, Math.ceil(bottom + 4))
+  };
+  return {wrapper: wr, row: rowRect, cells: cellRects, scrollLeft: wrapper.scrollLeft, max,
+    clip: {x: clip.x, y: clip.y, width: Math.max(0, clip.r - clip.x), height: Math.max(0, clip.b - clip.y)}};
+}"""
+
 # Проверка прокрутки колесом/жестом: положение действительно меняется.
 WHEEL_PROBE = r"""() => {
   const wrapper = document.querySelector('#paperReportWrapper .paper-scroll-wrapper');
@@ -279,8 +377,12 @@ WHEEL_PROBE = r"""() => {
 ARCHIVE_SCROLL = r"""() => {
   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
   if (!w) return null;
+  const total = document.querySelector('#modalArchiveBody .paper-total-info');
   return {left: w.scrollLeft, max: Math.max(0, w.scrollWidth - w.clientWidth),
+    scrollWidth: w.scrollWidth, clientWidth: w.clientWidth,
     overflow: w.scrollWidth > w.clientWidth + 1,
+    gai: typeof viewingArchiveGAITable !== 'undefined' ? !!viewingArchiveGAITable : null,
+    total: total ? (total.textContent || '').replace(/\s+/g, ' ').trim() : '',
     wrapper: !!w, material: [...document.querySelectorAll('#modalArchiveBody .paper-direction-line')]
       .map(x => (x.textContent || '').replace(/\s+/g, ' ').trim()).join(' | '),
     title: (document.getElementById('modalArchiveTitle') || {}).textContent || ''};
@@ -413,6 +515,163 @@ def check(failures, name, ok, message=""):
         failures.append(name + (": " + message if message else ""))
 
 
+def _neutral_dark(px, limit=210, spread=28):
+    return max(px) < limit and (max(px) - min(px)) <= spread
+
+
+def _magenta(px):
+    """Пиксель с пурпурным оттенком: метка текста колонок рейсов в пробе утечки."""
+    return px[0] - px[1] > 40 and px[2] - px[1] > 40
+
+
+# Проба утечки: текст колонок рейсов временно пурпурный. Синий цвет законен и
+# у номера в столбце «№», и у объёма в столбце машины, поэтому «синие пиксели»
+# не отличить от собственного текста; пурпурного же в закреплённых столбцах
+# быть не может. Класс вешается на обёртку только на время замера.
+BLEED_PROBE_CSS = (
+    ".p28-bleed-probe tbody td:not(:first-child):not(.truck-cell),"
+    ".p28-bleed-probe tbody td:not(:first-child):not(.truck-cell) *,"
+    ".p28-bleed-probe thead th:nth-child(n+3) { color: #ff00ff !important; }"
+    # Собственный текст закреплённых столбцов на время пробы прозрачен:
+    # иначе субпиксельное сглаживание синих букв само даёт пурпурные края.
+    ".p28-bleed-probe tbody td:first-child,"
+    ".p28-bleed-probe tbody td.truck-cell,"
+    ".p28-bleed-probe tbody td:first-child *,"
+    ".p28-bleed-probe tbody td.truck-cell * { color: transparent !important; }"
+)
+
+
+def analyze_boundary_image(img, geom, boundary_x, y0, y1, clip_x, clip_y):
+    """Доля строк с тёмной нейтральной линией у границы."""
+    px = img.load()
+    w, h = img.size
+    bx_f = boundary_x - clip_x
+    b0 = int(math.floor(bx_f))
+    dark_hits = 0
+    total = 0
+    for y in range(max(0, y0), min(h, y1)):
+        total += 1
+        found = False
+        for x in range(b0 - 2, b0 + 2):
+            if 0 <= x < w and _neutral_dark(px[x, y]):
+                found = True
+        if found:
+            dark_hits += 1
+    return dark_hits / total if total else 0.0
+
+
+def count_magenta(img, x0, x1, y0, y1):
+    """Число пурпурных пикселей в прямоугольнике (координаты обрезанного снимка)."""
+    px = img.load()
+    w, h = img.size
+    hits = 0
+    for y in range(max(0, y0), min(h, y1)):
+        for x in range(max(0, x0), min(w, x1)):
+            if _magenta(px[x, y]):
+                hits += 1
+    return hits
+
+
+def check_rendered_borders(page, failures, prefix, wrapper, rows, fractions, shots=None, shot_tag=None):
+    """Попиксельная проверка отрисованных вертикальных границ №|самосвал и самосвал|рейсы."""
+    for frac in fractions:
+        for row_label in rows:
+            tag = "%s/граница-пиксели/@%s/%s" % (prefix, frac, row_label)
+            geom = page.evaluate(PIXEL_POS, {"wrapper": wrapper, "frac": frac, "row": row_label})
+            if not geom or geom.get("missing") or geom.get("missingTable"):
+                failures.append(tag + ": нет обёртки/таблицы")
+                continue
+            if geom.get("missingRow"):
+                failures.append(tag + ": не найдена строка")
+                continue
+            clip = geom["clip"]
+            if clip["width"] < 20 or clip["height"] < 6:
+                failures.append(tag + ": слишком маленький фрагмент %r" % (clip,))
+                continue
+            if geom["max"] > 0 and frac > 0:
+                target = round(geom["max"] * frac)
+                check(failures, tag + "/прокрутка", abs(geom["scrollLeft"] - target) <= 1,
+                      "scrollLeft=%r target=%r" % (geom["scrollLeft"], target))
+            # Снимок всего видимого окна и обрезка по геометрии в координатах
+            # окна (getBoundingClientRect), без догадок о системе координат clip.
+            full = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+            img = full.crop((clip["x"], clip["y"],
+                             clip["x"] + clip["width"], clip["y"] + clip["height"]))
+            if shots is not None and shot_tag and frac == 1 and row_label in ("top-first", "solid-brand", "huge-brand"):
+                img.save(str(shots / ("%s-%s-%s.png" % (shot_tag, row_label, str(frac).replace(".", "_")))))
+            cells = geom["cells"]
+            if len(cells) < 3:
+                failures.append(tag + ": нет трёх клеток (№, самосвал, рейс)")
+                continue
+            y0 = int(round(geom["row"]["t"] - clip["y"])) + 3
+            y1 = int(round(geom["row"]["b"] - clip["y"])) - 3
+            if y1 - y0 < 2:
+                failures.append(tag + ": строка слишком низкая для проверки (%r)" % (geom["row"]["h"],))
+                continue
+            for bi, bname in ((0, "№|самосвал"), (1, "самосвал|рейсы")):
+                bx = cells[bi]["r"]
+                frac_dark = analyze_boundary_image(img, geom, bx, y0, y1, clip["x"], clip["y"])
+                check(failures, tag + "/" + bname + "-линия",
+                      frac_dark >= 0.95,
+                      "доля тёмных строк %.2f, x=%.1f, клип=%r, строка=%r, прокрутка=%r"
+                      % (frac_dark, bx, clip, geom.get("row"), geom.get("scrollLeft")))
+            # Проба утечки: в закреплённых столбцах (№ и самосвал, левее второй
+            # границы) пурпурных пикселей быть не должно; в колонках рейсов
+            # справа от границы они обязаны быть — иначе проба не сработала.
+            page.evaluate("(sel) => { const w = document.querySelector(sel);"
+                          " if (w) w.classList.add('p28-bleed-probe'); }", wrapper)
+            probe_full = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+            page.evaluate("(sel) => { const w = document.querySelector(sel);"
+                          " if (w) w.classList.remove('p28-bleed-probe'); }", wrapper)
+            probe_img = probe_full.crop((clip["x"], clip["y"],
+                                         clip["x"] + clip["width"], clip["y"] + clip["height"]))
+            sticky_x0 = int(math.floor(cells[0]["l"] - clip["x"]))
+            sticky_x1 = int(math.floor(cells[1]["r"] - clip["x"])) - 2
+            trip_x0 = int(math.floor(cells[1]["r"] - clip["x"])) + 2
+            leak = count_magenta(probe_img, sticky_x0, sticky_x1, y0, y1)
+            probe_hits = count_magenta(probe_img, trip_x0, clip["width"], y0, y1)
+            check(failures, tag + "/без-просвета", leak == 0,
+                  "пурпурных пикселей чужого текста в закреплённых столбцах: %d" % leak)
+            check(failures, tag + "/проба-красит-рейсы", probe_hits > 0,
+                  "проба не окрасила колонки рейсов (x=%d..%d)" % (trip_x0, clip["width"]))
+
+
+def reset_mobile_scale(page):
+    """Сбрасывает масштаб мобильной страницы после set_viewport_size.
+
+    В is_mobile-контексте Chromium иногда оставляет увеличенный layout viewport
+    (innerWidth больше ширины экрана) после смены размера окна. Сброс масштаба
+    штатным способом возвращает страницу к ширине экрана.
+    """
+    page.set_viewport_size({"width": 1, "height": 1})
+    page.wait_for_timeout(50)
+    page.evaluate("() => { window.scrollTo(0, 0); }")
+    page.wait_for_timeout(50)
+
+
+def row_widths(data, label="solid-brand"):
+    """Ширины закреплённой ячейки машины и последнего рейса на максимуме прокрутки."""
+    if not data or not data.get("positions"):
+        return None
+    right = data["positions"][-1]
+    row = next((r for r in right.get("rows", []) if r.get("label") == label), None)
+    if not row or not row.get("truck") or not row.get("lastTrip"):
+        return None
+    tr = row["truck"]["rect"]
+    lt = row["lastTrip"]["rect"]
+    out = {"truck": {"l": tr["l"], "r": tr["r"], "w": tr["w"]},
+           "lastTrip": {"l": lt["l"], "r": lt["r"], "w": lt["w"]},
+           "scrollLeft": right.get("actual"), "maxScroll": data.get("maxScroll"),
+           "scrollWidth": data.get("scrollWidth"), "clientWidth": data.get("clientWidth")}
+    if row.get("brand"):
+        br = row["brand"]["rect"]
+        out["brand"] = {"w": br["w"], "h": br["h"], "lines_h": br["h"]}
+    if row.get("plate"):
+        pr = row["plate"]["rect"]
+        out["plate"] = {"l": pr["l"], "r": pr["r"], "w": pr["w"], "h": pr["h"]}
+    return out
+
+
 def inspect_surface(failures, prefix, data, fractions=(0, 0.5, 1), expect_overflow=True,
                     require_last_trip_at_right=True, expect_trips=20,
                     expect_last_trip_text="20"):
@@ -455,8 +714,13 @@ def inspect_surface(failures, prefix, data, fractions=(0, 0.5, 1), expect_overfl
             check(failures, label + "/insideY", th["insideY"], "rect=%r" % (th["rect"],))
             check(failures, label + "/hit", th["hitSelf"], "hit=%r" % (th["hitTag"],))
             check(failures, label + "/opaque", th["bgAlpha"] >= 0.99, "bg=%r" % (th["bg"],))
-            check(failures, label + "/border", all(w > 0 for w in th["borderW"]) and
-                  all(s not in ("none", "hidden") for s in th["borderS"]),
+            # Рамки в separate-режиме рисует сама клетка: у первой шапки все
+            # четыре стороны, у второй — верх/право/низ (слева границу рисует
+            # правая рамка первой клетки). Отрисовку проверяет PIXEL_POS.
+            sides = (0, 1, 2, 3) if i == 0 else (0, 1, 2)
+            check(failures, label + "/border",
+                  all(th["borderW"][k] > 0 for k in sides)
+                  and all(th["borderS"][k] not in ("none", "hidden") for k in sides),
                   "w=%r s=%r" % (th["borderW"], th["borderS"]))
             if expect_overflow:
                 check(failures, label + "/sticky", th["position"] == "sticky", "position=%r" % (th["position"],))
@@ -482,8 +746,10 @@ def inspect_surface(failures, prefix, data, fractions=(0, 0.5, 1), expect_overfl
                 check(failures, label + "/" + nm + "/insideY", m["insideY"], "rect=%r" % (m["rect"],))
                 check(failures, label + "/" + nm + "/hit", m["hitSelf"], "hit=%r" % (m["hitTag"],))
                 check(failures, label + "/" + nm + "/opaque", m["bgAlpha"] >= 0.99, "bg=%r" % (m["bg"],))
-                check(failures, label + "/" + nm + "/border", all(w > 0 for w in m["borderW"]) and
-                      all(s not in ("none", "hidden") for s in m["borderS"]),
+                sides = (1, 2, 3) if nm == "no" else (1, 2)
+                check(failures, label + "/" + nm + "/border",
+                      all(m["borderW"][k] > 0 for k in sides)
+                      and all(m["borderS"][k] not in ("none", "hidden") for k in sides),
                       "w=%r s=%r" % (m["borderW"], m["borderS"]))
                 if expect_overflow:
                     check(failures, label + "/" + nm + "/sticky", m["position"] == "sticky",
@@ -497,6 +763,8 @@ def inspect_surface(failures, prefix, data, fractions=(0, 0.5, 1), expect_overfl
                 check(failures, label + "/brand-inside", row["brand"]["insideTruck"],
                       "brand=%r truck=%r" % (row["brand"]["rect"], mt["rect"]))
                 check(failures, label + "/brand-no-clip", row["brand"]["noClip"],
+                      "brand %r" % (row["brand"],))
+                check(failures, label + "/brand-no-height-clip", row["brand"].get("noHeightClip") is True,
                       "brand %r" % (row["brand"],))
             if row.get("plate"):
                 check(failures, label + "/plate-inside", row["plate"]["insideTruck"],
@@ -564,6 +832,7 @@ def main():
     base_url = "http://127.0.0.1:%d" % server.server_port
     page_url = base_url + PAGE_PATH + ("?src=1" if use_source else "")
 
+    print("ЗАПУСК: headless=%s sandbox=True DISPLAY=%r" % (headless, os.environ.get("DISPLAY")))
     failures = []
     page_errors = []
     console_errors = []
@@ -572,6 +841,7 @@ def main():
     downloads_log = []
     measured = {"mode": "built" if args.built else ("from:" + str(args.from_dir) if args.from_dir else "source"),
                 "sources": digests, "style_mode": style_mode, "sandbox": True,
+                "launch": {"headless": headless, "display": os.environ.get("DISPLAY")},
                 "loopback": base_url, "limits": {"max_trucks": 30, "max_trips_per_truck": 20}}
 
     def route_request(route_obj):
@@ -614,6 +884,12 @@ def main():
                 page.wait_for_timeout(500)
 
                 fixture = page.evaluate(FIXTURE)
+                page.evaluate("""(css) => {
+                  const s = document.createElement('style');
+                  s.id = 'p28BleedProbe';
+                  s.textContent = css;
+                  document.head.appendChild(s);
+                }""", BLEED_PROBE_CSS)
                 print("ФИКСТУРА:", json.dumps(fixture, ensure_ascii=False))
                 check(failures, "фикстура/машин", fixture["trucks"] <= 30, repr(fixture["trucks"]))
                 check(failures, "фикстура/рейсов-на-машину", fixture["maxPerTruck"] <= 20,
@@ -623,6 +899,8 @@ def main():
                       repr(fixture["archiveTrucks"]))
                 check(failures, "фикстура/архив-рейсов", all(n <= 30 * 20 for n in fixture["archiveLogs"]),
                       repr(fixture["archiveLogs"]))
+                check(failures, "фикстура/марки-20-20-150", fixture.get("brandLens") == [20, 20, 150],
+                      repr(fixture.get("brandLens")))
                 page.wait_for_timeout(400)
 
                 # --- Сводка обычная 393×852 ---
@@ -631,6 +909,7 @@ def main():
                 measured["summary_regular"] = {k: data.get(k) for k in
                     ("scrollWidth", "clientWidth", "maxScroll", "overflow", "zoom", "counts", "dividers")}
                 inspect_surface(failures, "сводка", data, expect_overflow=True)
+                measured["summary_regular_widths"] = row_widths(data)
                 if data.get("counts"):
                     check(failures, "сводка/строк-направлений", data["counts"]["dirRows"] == 2,
                           "dirRows=%r" % data["counts"]["dirRows"])
@@ -649,6 +928,13 @@ def main():
                               repr(first["plate"]["text"]))
                     else:
                         failures.append("сводка: нет строки с длинной маркой/знаком")
+
+                # Отрисованные границы (пиксели, не computed border): №|самосвал
+                # и самосвал|рейсы на начале, середине и краю, в шапке и строках.
+                check_rendered_borders(page, failures, "сводка", "#paperReportWrapper .paper-scroll-wrapper",
+                                       ("header", "top-first", "top-middle", "top-last",
+                                        "solid-brand", "dir-0"),
+                                       (0, 0.5, 1), shots=shots, shot_tag="граница-сводка")
 
                 # Реальная прокрутка колесом: липкие столбцы не блокируют её.
                 probe = page.evaluate(WHEEL_PROBE)
@@ -672,6 +958,8 @@ def main():
                 if gai.get("counts"):
                     check(failures, "гаи/строк", gai["counts"]["totalRows"] == 1,
                           "totalRows=%r" % gai["counts"]["totalRows"])
+                check_rendered_borders(page, failures, "гаи", "#gaiReportWrapper .paper-scroll-wrapper",
+                                       ("header", "top-first"), (0, 0.5, 1))
                 page.evaluate("() => { showGAITable = false; renderReport(); }")
                 page.wait_for_timeout(300)
 
@@ -689,6 +977,183 @@ def main():
                         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
                     check(failures, "ширина-%d/страница-без-горизонтали" % width, doc_overflow <= 1,
                           "overflow=%r" % doc_overflow)
+                    if width == 320:
+                        check_rendered_borders(page, failures, "ширина-320",
+                                               "#paperReportWrapper .paper-scroll-wrapper",
+                                               ("header", "top-first", "solid-brand"),
+                                               (0, 1))
+                        if shots:
+                            page.evaluate("""() => {
+                              const w = document.querySelector('#paperReportWrapper .paper-scroll-wrapper');
+                              w.scrollLeft = w.scrollWidth - w.clientWidth;
+                              w.scrollIntoView({block: 'start'});
+                            }""")
+                            page.wait_for_timeout(150)
+                            page.screenshot(path=str(shots / "summary-320-right.png"), full_page=False)
+                            page.evaluate("() => { document.querySelector('#paperReportWrapper .paper-scroll-wrapper').scrollLeft = 0; }")
+
+                # --- Архив на 320: узкий экран и широкая марка (замечание о ширине) ---
+                page.set_viewport_size({"width": 320, "height": 568})
+                page.wait_for_timeout(150)
+                page.evaluate("() => openArchiveModal('a1')")
+                page.wait_for_timeout(400)
+                arch320 = page.evaluate(INSPECT, {"wrapper": "#modalArchiveBody .paper-scroll-wrapper",
+                                                  "fractions": [0, 0.5, 1]})
+                measured["archive_320"] = {k: arch320.get(k) for k in
+                    ("scrollWidth", "clientWidth", "maxScroll", "overflow", "zoom", "counts")}
+                inspect_surface(failures, "архив-320", arch320, expect_overflow=True)
+                measured["archive_320_widths"] = row_widths(arch320)
+                check_rendered_borders(page, failures, "архив-320",
+                                       "#modalArchiveBody .paper-scroll-wrapper",
+                                       ("header", "top-first", "solid-brand"),
+                                       (0, 1), shots=shots, shot_tag="граница-архив-320")
+                if shots:
+                    page.evaluate("""() => {
+                      const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
+                      w.scrollLeft = w.scrollWidth - w.clientWidth;
+                    }""")
+                    page.wait_for_timeout(150)
+                    page.screenshot(path=str(shots / "archive-320-right.png"), full_page=False)
+                page.evaluate("() => closeArchiveModal()")
+                page.wait_for_timeout(200)
+
+                # --- Риск ширины: законная марка 150 символов (предел сервера) ---
+                # В форме shell.html maxlength нет. Такая марка не должна
+                # раздувать закреплённую ячейку, закрывать 20-й рейс или
+                # вытеснять госномер; перенос разрешён, обрезка — нет.
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
+                # Живой журнал рейсов ниже листа — не часть п.28: с законной
+                # маркой в 150 символов его строки сами раздвигают страницу и
+                # в мобильном окне Chromium растягивает область раскладки
+                # (innerWidth 1572 при экране 393), искажая замеры листа.
+                # Прячем журнал на время сценария и возвращаем после.
+                page.evaluate("""() => {
+                  const huge = window.__p28HugeBrand;
+                  const logs = document.getElementById('logsContainer');
+                  if (logs) { logs.dataset.p28Display = logs.style.display; logs.style.display = 'none'; }
+                  state.trucks.find(t => t.id === 't4').brand = huge;
+                  state.logs.forEach(l => { if (l.truckId === 't4') l.truckName = huge + ' а104вс777'; });
+                  // Архив печатает сохранённое имя из записи смены.
+                  state.archive.forEach(a => a.logs.forEach(l => {
+                    if (l.truckId === 't4') l.truckName = huge + ' а104вс777';
+                  }));
+                  renderReport();
+                }""")
+                page.wait_for_timeout(300)
+                for width, height in ((393, 852), (320, 568)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.wait_for_timeout(200)
+                    hdata = page.evaluate(INSPECT, {"wrapper": "#paperReportWrapper .paper-scroll-wrapper",
+                                                    "fractions": [0, 0.5, 1]})
+                    measured["huge_brand_%d" % width] = {k: hdata.get(k) for k in
+                        ("scrollWidth", "clientWidth", "maxScroll", "overflow", "zoom", "counts")}
+                    inspect_surface(failures, "марка-150/%d" % width, hdata, expect_overflow=True)
+                    measured["huge_brand_%d_widths" % width] = row_widths(hdata, "huge-brand")
+                    hdoc_info = page.evaluate("""() => {
+                      const out = [];
+                      for (const el of document.querySelectorAll('body *')) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2)) {
+                          out.push([el.tagName + '.' + String(el.className || '').slice(0, 30),
+                            Math.round(r.left), Math.round(r.right), Math.round(r.width)]);
+                        }
+                      }
+                      const wr = document.querySelector('#paperReportWrapper .paper-scroll-wrapper');
+                      const wrr = wr ? wr.getBoundingClientRect() : null;
+                      const res = {overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        inner: [window.innerWidth, window.innerHeight],
+                        doc: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+                        wrapper: wrr ? [wrr.left, wrr.right, wrr.width] : null,
+                        wide: out.slice(0, 12)};
+                      return res;
+                    }""")
+                    measured["huge_brand_%d_doc" % width] = hdoc_info
+                    hdoc = hdoc_info["overflow"]
+                    wr = hdoc_info.get("wrapper")
+                    check(failures, "марка-150/%d/страница-без-горизонтали" % width,
+                          hdoc <= 1 and bool(wr) and wr[1] <= hdoc_info["inner"][0] + 1,
+                          "overflow=%r info=%r" % (hdoc, hdoc_info))
+                    if hdata.get("positions"):
+                        right = hdata["positions"][-1]
+                        row = next((r for r in right["rows"] if r["label"] == "huge-brand"), None)
+                        if row and row.get("brand") and row.get("plate") and row.get("truck"):
+                            check(failures, "марка-150/%d/видна-целиком" % width,
+                                  row["brand"]["noClip"] and row["brand"].get("noHeightClip")
+                                  and row["brand"]["insideTruck"]
+                                  and row["brand"].get("textLen", 0) >= 150,
+                                  "brand=%r" % (row["brand"],))
+                            check(failures, "марка-150/%d/ячейка-не-закрывает-рейс" % width,
+                                  row["truck"]["rect"]["r"] < row["lastTrip"]["rect"]["l"]
+                                  and row["truck"]["rect"]["w"] <= 260,
+                                  "truck.r=%r w=%r last.l=%r" % (row["truck"]["rect"]["r"],
+                                                                 row["truck"]["rect"]["w"],
+                                                                 row["lastTrip"]["rect"]["l"]))
+                            check(failures, "марка-150/%d/знак-не-вытеснен" % width,
+                                  row["plate"]["insideTruck"] and row["plate"]["hitSelf"],
+                                  "plate=%r" % (row["plate"],))
+                        else:
+                            failures.append("марка-150/%d: нет строки с широкой маркой" % width)
+                    check_rendered_borders(page, failures, "марка-150/%d" % width,
+                                           "#paperReportWrapper .paper-scroll-wrapper",
+                                           ("header", "huge-brand", "top-first"), (0, 1),
+                                           shots=shots if width == 320 else None,
+                                           shot_tag="граница-марка-150")
+                    if shots and width == 320:
+                        page.evaluate("""() => {
+                          const w = document.querySelector('#paperReportWrapper .paper-scroll-wrapper');
+                          w.scrollLeft = w.scrollWidth - w.clientWidth;
+                          w.scrollIntoView({block: 'start'});
+                        }""")
+                        page.wait_for_timeout(150)
+                        page.screenshot(path=str(shots / "summary-320-huge-right.png"), full_page=False)
+                        page.evaluate("() => { document.querySelector('#paperReportWrapper .paper-scroll-wrapper').scrollLeft = 0; }")
+                # Архив с широкой маркой на 393.
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(150)
+                page.evaluate("() => openArchiveModal('a1')")
+                page.wait_for_timeout(400)
+                harch = page.evaluate(INSPECT, {"wrapper": "#modalArchiveBody .paper-scroll-wrapper",
+                                                "fractions": [0, 0.5, 1]})
+                measured["huge_brand_archive"] = {k: harch.get(k) for k in
+                    ("scrollWidth", "clientWidth", "maxScroll", "overflow", "zoom", "counts")}
+                inspect_surface(failures, "марка-150/архив", harch, expect_overflow=True)
+                measured["huge_brand_archive_widths"] = row_widths(harch, "huge-brand")
+                if harch.get("positions"):
+                    right = harch["positions"][-1]
+                    row = next((r for r in right["rows"] if r["label"] == "huge-brand"), None)
+                    if row and row.get("brand") and row.get("truck") and row.get("lastTrip"):
+                        check(failures, "марка-150/архив/видна-целиком",
+                              row["brand"]["noClip"] and row["brand"].get("noHeightClip")
+                              and row["brand"]["insideTruck"],
+                              "brand=%r" % (row["brand"],))
+                        check(failures, "марка-150/архив/ячейка-не-закрывает-рейс",
+                              row["truck"]["rect"]["r"] < row["lastTrip"]["rect"]["l"]
+                              and row["truck"]["rect"]["w"] <= 260,
+                              "truck.r=%r w=%r last.l=%r" % (row["truck"]["rect"]["r"],
+                                                             row["truck"]["rect"]["w"],
+                                                             row["lastTrip"]["rect"]["l"]))
+                    else:
+                        failures.append("марка-150/архив: нет строки с широкой маркой")
+                check_rendered_borders(page, failures, "марка-150/архив",
+                                       "#modalArchiveBody .paper-scroll-wrapper",
+                                       ("header", "huge-brand"), (0, 1),
+                                       shots=shots, shot_tag="граница-марка-150-архив")
+                page.evaluate("() => closeArchiveModal()")
+                page.wait_for_timeout(200)
+                page.evaluate("""() => {
+                  state.trucks.find(t => t.id === 't4').brand = 'Мерседес 4';
+                  state.logs.forEach(l => { if (l.truckId === 't4') l.truckName = 'Мерседес 4 а104вс777'; });
+                  state.archive.forEach(a => a.logs.forEach(l => {
+                    if (l.truckId === 't4') l.truckName = 'Мерседес 4 а104вс777';
+                  }));
+                  const logs = document.getElementById('logsContainer');
+                  if (logs) { logs.style.display = logs.dataset.p28Display || ''; delete logs.dataset.p28Display; }
+                  renderReport();
+                }""")
+                page.wait_for_timeout(300)
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
 
                 # Планшет 1024×768: страница ограничена колонкой 600 px,
                 # поэтому лист всё ещё шире обёртки; проверяем ту же геометрию.
@@ -699,10 +1164,15 @@ def main():
                 measured["tablet"] = {k: tdata.get(k) for k in
                     ("scrollWidth", "clientWidth", "maxScroll", "overflow", "counts")}
                 inspect_surface(failures, "планшет", tdata, expect_overflow=True)
+                reset_mobile_scale(page)
                 page.set_viewport_size({"width": 393, "height": 852})
                 page.wait_for_timeout(200)
+                check(failures, "сброс-масштаба/ширина-окна",
+                      page.evaluate("() => [window.innerWidth, document.documentElement.clientWidth]")[1] <= 393,
+                      repr(page.evaluate("() => [window.innerWidth, document.documentElement.clientWidth]")))
 
                 # --- Случай без переполнения: планшет 1024×768, одна машина, один рейс ---
+                reset_mobile_scale(page)
                 page.set_viewport_size({"width": 1024, "height": 768})
                 page.wait_for_timeout(150)
                 page.evaluate("""() => {
@@ -753,6 +1223,10 @@ def main():
                               repr(first["brand"]["text"]))
                     else:
                         failures.append("архив: нет строки с длинной маркой/знаком")
+                check_rendered_borders(page, failures, "архив", "#modalArchiveBody .paper-scroll-wrapper",
+                                       ("header", "top-first", "top-middle", "top-last",
+                                        "solid-brand", "dir-0"),
+                                       (0, 0.5, 1), shots=shots, shot_tag="граница-архив")
 
                 # Живой архив: прокрутка к максимуму, затем повторный показ того же листа.
                 page.evaluate("""() => {
@@ -761,13 +1235,15 @@ def main():
                 }""")
                 page.wait_for_timeout(150)
                 before = page.evaluate(ARCHIVE_SCROLL)
-                check(failures, "архив/до-повтора-прокручен", before and before["left"] > 0,
+                check(failures, "архив/до-повтора-прокручен",
+                      before and before["left"] > 0 and before["overflow"] and before["max"] > 0,
                       repr(before))
                 page.evaluate("() => openArchiveModal('a1')")
                 page.wait_for_timeout(250)
                 after_same = page.evaluate(ARCHIVE_SCROLL)
                 check(failures, "архив/повтор-сохраняет-позицию",
-                      after_same and abs(after_same["left"] - before["left"]) <= 1,
+                      after_same and abs(after_same["left"] - before["left"]) <= 1
+                      and after_same["overflow"] and after_same["gai"] is False,
                       "было=%r стало=%r" % (before and before["left"], after_same and after_same["left"]))
 
                 # Запоздалое название материала: перерисовка того же листа не сбрасывает позицию.
@@ -789,48 +1265,89 @@ def main():
                           row.get("truck") and row["truck"]["insideX"] and row["truck"]["hitSelf"],
                           "truck=%r" % (row.get("truck"),))
 
-                # Смена типа листа не переносит прокрутку.
+                # Смена типа листа не переносит прокрутку. Позицию меряем сразу
+                # после переключения, до INSPECT: сам INSPECT обнуляет scrollLeft.
+                page.evaluate("""() => {
+                  const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
+                  w.scrollLeft = w.scrollWidth - w.clientWidth;
+                }""")
+                page.wait_for_timeout(100)
+                regular_before = page.evaluate(ARCHIVE_SCROLL)
+                check(failures, "архив/до-смены-типа-прокручен",
+                      regular_before and regular_before["left"] > 0 and regular_before["overflow"]
+                      and regular_before["max"] > 0 and regular_before["gai"] is False
+                      and "Общий объ" in regular_before["total"],
+                      repr(regular_before))
                 page.evaluate("() => toggleArchiveReportType()")
                 page.wait_for_timeout(350)
+                gai_after_toggle = page.evaluate(ARCHIVE_SCROLL)
+                check(failures, "архив/гаи-сброс-позиции",
+                      gai_after_toggle and gai_after_toggle["left"] == 0
+                      and gai_after_toggle["overflow"] and gai_after_toggle["max"] > 0
+                      and gai_after_toggle["gai"] is True
+                      and "ГАИ" in gai_after_toggle["total"]
+                      and "13.12.2026" in gai_after_toggle["title"],
+                      "до=%r после=%r" % (regular_before, gai_after_toggle))
                 gai_arch = page.evaluate(INSPECT, {"wrapper": "#modalArchiveBody .paper-scroll-wrapper",
                                                    "fractions": [0, 0.5, 1]})
                 inspect_surface(failures, "архив-гаи", gai_arch, expect_overflow=True)
-                check(failures, "архив/гаи-сброс-позиции",
-                      page.evaluate(ARCHIVE_SCROLL)["left"] == 0,
-                      repr(page.evaluate(ARCHIVE_SCROLL)))
+                check_rendered_borders(page, failures, "архив-гаи",
+                                       "#modalArchiveBody .paper-scroll-wrapper",
+                                       ("header", "top-first"), (0, 0.5, 1))
                 page.evaluate("""() => {
                   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
                   w.scrollLeft = Math.round((w.scrollWidth - w.clientWidth) / 2);
                 }""")
                 page.wait_for_timeout(100)
                 gai_mid = page.evaluate(ARCHIVE_SCROLL)
+                check(failures, "архив/до-возврата-типа-прокручен",
+                      gai_mid and gai_mid["left"] > 0 and gai_mid["overflow"]
+                      and gai_mid["gai"] is True, repr(gai_mid))
                 page.evaluate("() => toggleArchiveReportType()")
                 page.wait_for_timeout(350)
                 back_regular = page.evaluate(ARCHIVE_SCROLL)
                 check(failures, "архив/возврат-типа-сброс-позиции",
-                      back_regular and back_regular["left"] == 0,
+                      back_regular and back_regular["left"] == 0 and back_regular["overflow"]
+                      and back_regular["max"] > 0 and back_regular["gai"] is False
+                      and "Общий объ" in back_regular["total"],
                       "gai_mid=%r regular=%r" % (gai_mid, back_regular))
 
-                # Другая дата не получает чужую прокрутку.
+                # Другая дата не получает чужую прокрутку; и на ней есть
+                # переполнение, поэтому ноль — не вынужденный.
                 page.evaluate("""() => {
                   const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
                   w.scrollLeft = w.scrollWidth - w.clientWidth;
                 }""")
                 page.wait_for_timeout(100)
                 a1_scrolled = page.evaluate(ARCHIVE_SCROLL)
+                check(failures, "архив/до-смены-даты-прокручен",
+                      a1_scrolled and a1_scrolled["left"] > 0 and a1_scrolled["overflow"]
+                      and a1_scrolled["max"] > 0 and a1_scrolled["gai"] is False
+                      and "13.12.2026" in a1_scrolled["title"], repr(a1_scrolled))
                 page.evaluate("() => openArchiveModal('a2')")
                 page.wait_for_timeout(350)
                 a2_state = page.evaluate(ARCHIVE_SCROLL)
                 check(failures, "архив/другая-дата-сброс-позиции",
-                      a2_state and a2_state["left"] == 0,
+                      a2_state and a2_state["left"] == 0 and a2_state["overflow"]
+                      and a2_state["max"] > 0 and a2_state["gai"] is False,
                       "a1=%r a2=%r" % (a1_scrolled and a1_scrolled["left"], a2_state))
                 check(failures, "архив/другая-дата-заголовок",
                       a2_state and "12.12.2026" in a2_state["title"], repr(a2_state and a2_state["title"]))
+                page.evaluate("""() => {
+                  const w = document.querySelector('#modalArchiveBody .paper-scroll-wrapper');
+                  w.scrollLeft = w.scrollWidth - w.clientWidth;
+                }""")
+                page.wait_for_timeout(100)
+                a2_scrolled = page.evaluate(ARCHIVE_SCROLL)
+                check(failures, "архив/другая-дата-прокручивается",
+                      a2_scrolled and a2_scrolled["left"] > 0, repr(a2_scrolled))
                 page.evaluate("() => openArchiveModal('a1')")
                 page.wait_for_timeout(350)
                 back_a1 = page.evaluate(ARCHIVE_SCROLL)
                 check(failures, "архив/возврат-даты-сброс-позиции",
-                      back_a1 and back_a1["left"] == 0, repr(back_a1))
+                      back_a1 and back_a1["left"] == 0 and back_a1["overflow"]
+                      and back_a1["max"] > 0 and "13.12.2026" in back_a1["title"],
+                      repr(back_a1))
                 page.evaluate("() => closeArchiveModal()")
                 page.wait_for_timeout(250)
 
@@ -868,7 +1385,23 @@ def main():
                     # Масштаб + и колесо, затем «Лист целиком» возвращает исходный.
                     fit_label = viewer["scaleLabel"]
                     fit_transform = viewer["transform"]
-                    page.locator("#summary-sheet-dialog button[data-action='in']").click()
+                    # Кнопка «+»: настоящий hit test в её центре и щелчок мышью
+                    # без автопрокрутки страницы (она сама была бы дефектом).
+                    plus = page.evaluate("""() => {
+                      const b = document.querySelector('#summary-sheet-dialog button[data-action="in"]');
+                      if (!b) return null;
+                      const r = b.getBoundingClientRect();
+                      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                      const hit = document.elementFromPoint(cx, cy);
+                      return {cx, cy, w: r.width, h: r.height,
+                        hit: !!(hit && (hit === b || b.contains(hit))),
+                        inView: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight};
+                    }""")
+                    check(failures, "просмотрщик/кнопка-плюс-видима",
+                          plus and plus["hit"] and plus["inView"] and plus["w"] >= 44 and plus["h"] >= 44,
+                          repr(plus))
+                    if plus and plus["hit"]:
+                        page.mouse.click(plus["cx"], plus["cy"])
                     page.wait_for_timeout(150)
                     zoomed = page.evaluate(VIEWER_INFO)
                     check(failures, "просмотрщик/увеличение",
@@ -886,7 +1419,19 @@ def main():
                     after_drag = page.evaluate(VIEWER_INFO)["transform"]
                     check(failures, "просмотрщик/перемещение", after_drag != before_drag,
                           "было=%r стало=%r" % (before_drag, after_drag))
-                    page.locator("#summary-sheet-dialog button[data-action='fit']").click()
+                    fit_btn = page.evaluate("""() => {
+                      const b = document.querySelector('#summary-sheet-dialog button[data-action="fit"]');
+                      if (!b) return null;
+                      const r = b.getBoundingClientRect();
+                      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                      const hit = document.elementFromPoint(cx, cy);
+                      return {cx, cy, hit: !!(hit && (hit === b || b.contains(hit))),
+                        inView: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight};
+                    }""")
+                    check(failures, "просмотрщик/кнопка-лист-целиком-видима",
+                          fit_btn and fit_btn["hit"] and fit_btn["inView"], repr(fit_btn))
+                    if fit_btn and fit_btn["hit"]:
+                        page.mouse.click(fit_btn["cx"], fit_btn["cy"])
                     page.wait_for_timeout(200)
                     refit = page.evaluate(VIEWER_INFO)
                     check(failures, "просмотрщик/лист-целиком-возврат",
@@ -925,7 +1470,19 @@ def main():
                 page.locator("#paperReportWrapper .paper-scroll-wrapper").click(position={"x": 80, "y": 60})
                 page.wait_for_function("() => !!document.querySelector('#summary-sheet-dialog')", timeout=5000)
                 page.wait_for_timeout(300)
-                page.locator("#summary-sheet-dialog button[data-action='in']").click()
+                plus2 = page.evaluate("""() => {
+                  const b = document.querySelector('#summary-sheet-dialog button[data-action="in"]');
+                  if (!b) return null;
+                  const r = b.getBoundingClientRect();
+                  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+                  const hit = document.elementFromPoint(cx, cy);
+                  return {cx, cy, hit: !!(hit && (hit === b || b.contains(hit))),
+                    inView: r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight};
+                }""")
+                check(failures, "выгрузка/кнопка-плюс-видима",
+                      plus2 and plus2["hit"] and plus2["inView"], repr(plus2))
+                if plus2 and plus2["hit"]:
+                    page.mouse.click(plus2["cx"], plus2["cy"])
                 page.wait_for_timeout(150)
                 page.keyboard.press("Escape")
                 page.wait_for_function("() => !document.querySelector('#summary-sheet-dialog')", timeout=5000)

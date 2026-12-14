@@ -418,6 +418,27 @@
        листа целиком и выгрузка PNG (без обёртки) остаются прежними. */
     .paper-scroll-wrapper .paper-table {
       --paper-sticky-no-width: 26px;
+      --paper-sticky-truck-width: 180px;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    /* Аудит 106, п.28 (раунд 1): при collapse рамки липких ячеек рисует слой
+       таблицы — при прокрутке вертикали пропадают, а соседний текст виден
+       под краем. В separate рамки и непрозрачный фон принадлежат самой
+       ячейке и остаются с ней. Сетка та же 1.5px: правая и нижняя линии у
+       клетки, левая — у первой колонки, верхняя — у шапки. Разделитель
+       направлений (colspan) сюда не входит и остаётся сплошной полосой. */
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > th,
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > td {
+      border: 0;
+      border-right: 1.5px solid #2d2d2d;
+      border-bottom: 1.5px solid #2d2d2d;
+    }
+    .paper-scroll-wrapper .paper-table thead tr:first-child > th {
+      border-top: 1.5px solid #2d2d2d;
+    }
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > :first-child {
+      border-left: 1.5px solid #2d2d2d;
     }
     .paper-scroll-wrapper .paper-table thead th:first-child,
     .paper-scroll-wrapper .paper-table tbody tr:not(.paper-dir-divider) > td:first-child {
@@ -441,6 +462,15 @@
       left: var(--paper-sticky-no-width);
       z-index: 20;
       background: #fdfdfd;
+      /* Широкая марка (до 150 символов по правилам сервера) не должна
+         раздувать закреплённую клетку и закрывать 20-й рейс или знак:
+         клетка ограничена, длинный текст переносится, без обрезки. */
+      box-sizing: border-box;
+      width: var(--paper-sticky-truck-width);
+      min-width: var(--paper-sticky-truck-width);
+      max-width: var(--paper-sticky-truck-width);
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     /* Современный лист (сводка, ГАИ, замороженный архив): вторая шапка —
        «Самосвал», она липнет на той же границе, что и ячейки машин.
