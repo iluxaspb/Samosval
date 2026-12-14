@@ -168,18 +168,29 @@
   function deleteTripShiftLabel(log) {
     const shiftId = String((log && log.shiftId) || '');
     if (state.shift && String(state.shift.id || '') === shiftId) return 'Смена: активная';
-    const row = (state.restoredShifts || []).find(r => r && r.shift
-      && String(r.shift.id || '') === shiftId);
-    if (row) {
-      const shift = row.shift;
-      const date = String(shift.startDate || '').trim();
-      const object = typeof objectTitle === 'function'
-        ? objectTitle(shift.objectId, shift.objectName)
-        : String(shift.objectName || '').trim();
-      return 'Смена: восстановленная' + (date ? ' от ' + date : '')
-        + (object ? ' · ' + object : '');
+    const rows = state.restoredShifts || [];
+    const row = rows.find(r => r && r.shift && String(r.shift.id || '') === shiftId);
+    if (!row) return 'Смена: неизвестна';
+    const shift = row.shift;
+    const date = String(shift.startDate || '').trim();
+    const titleOf = s => (typeof objectTitle === 'function'
+      ? objectTitle(s.objectId, s.objectName)
+      : String(s.objectName || '').trim());
+    const object = titleOf(shift);
+    let label = 'Смена: восстановленная' + (date ? ' от ' + date : '')
+      + (object ? ' · ' + object : '');
+    // Две восстановленные смены одного объекта в один день (например, дневная и
+    // ночная) выглядят в журнале одинаково. Тип не угадываем по часам и не
+    // печатаем технические идентификаторы: различаем порядковым номером в
+    // списке карточек, как его видит пользователь (core/09-reports.js выводит
+    // карточки в порядке state.restoredShifts). Если смена одна — не добавляем.
+    const same = rows.filter(r => r && r.shift
+      && String(r.shift.startDate || '').trim() === date && titleOf(r.shift) === object);
+    if (same.length > 1) {
+      const order = same.findIndex(r => String(r.shift.id || '') === shiftId);
+      label += ' · смена № ' + (order + 1) + ' из ' + same.length;
     }
-    return 'Смена: ' + (shiftId || 'неизвестна');
+    return label;
   }
   function deleteTripConfirmText(log) {
     const truck = deleteTripTruckLabel(log), baseTime = deleteTripTimeLabel(log), volume = deleteTripVolumeLabel(log);

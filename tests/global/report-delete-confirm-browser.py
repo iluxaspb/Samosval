@@ -54,7 +54,9 @@
      подтверждает — команда уходит именно с 14 м³;
   14к восстановленные архивные смены: их рейсы попадают в «похожие», номер
      рейса считается внутри своей смены, совпавшие записи разных смен
-     различаются строкой «Смена: активная/восстановленная»;
+     различаются строкой «Смена: активная/восстановленная», а две одинаковые
+     погрузки внутри одной смены — номером рейса; две восстановленные смены
+     одного объекта в один день — порядковым номером в списке карточек;
   14л направление рейса входит в версию: неизменные local/object удаляются
      ровно одной командой, переход в default и правка названия объекта
      блокируются;
@@ -1085,12 +1087,20 @@ def main():
                     shiftId, createdBy:'Оператор Один', createdByEmail:'one@example.test',
                     comment:''});
                   const active=[mk('log_w1','shift_foreign','09:00',10)];
-                  const r1=[mk('log_w2','shift_r1','09:00',10), mk('log_w3','shift_r1','11:00',20)];
+                  // r1: две одинаковые погрузки (w2 и w5) внутри одной смены —
+                  // различаются номером рейса; плюс третья в другое время.
+                  const r1=[mk('log_w2','shift_r1','09:00',10), mk('log_w3','shift_r1','11:00',20),
+                            mk('log_w5','shift_r1','09:00',10)];
+                  // r2 и r3: две восстановленные смены одного объекта в один день,
+                  // без сведений о типе, с одинаковым номером и количеством рейсов
+                  // (по одной погрузке) — различитель только порядок в списке карточек.
                   const r2=[mk('log_w4','shift_r2','09:00',10)];
-                  state.logs.push(...active,...r1,...r2);
+                  const r3=[mk('log_w6','shift_r3','09:00',10)];
+                  state.logs.push(...active,...r1,...r2,...r3);
                   state.restoredShifts.push(
                     {shift:{id:'shift_r1', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-13'}, logs:r1, provenance:null},
-                    {shift:{id:'shift_r2', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-12'}, logs:r2, provenance:null});
+                    {shift:{id:'shift_r2', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-12'}, logs:r2, provenance:null},
+                    {shift:{id:'shift_r3', objectId:'o1', objectName:'Чужая смена', startDate:'2026-12-12'}, logs:r3, provenance:null});
                   renderReport();
                 }""")
 
@@ -1104,19 +1114,32 @@ def main():
 
                 q_w1 = read_question("log_w1")
                 q_w2 = read_question("log_w2")
+                q_w5 = read_question("log_w5")
                 q_w4 = read_question("log_w4")
+                q_w6 = read_question("log_w6")
                 q_w3 = read_question("log_w3")
                 print("вопрос W1:", json.dumps(q_w1, ensure_ascii=False))
                 print("вопрос W2:", json.dumps(q_w2, ensure_ascii=False))
+                print("вопрос W5:", json.dumps(q_w5, ensure_ascii=False))
                 print("вопрос W4:", json.dumps(q_w4, ensure_ascii=False))
+                print("вопрос W6:", json.dumps(q_w6, ensure_ascii=False))
                 check("W1: смена активная", "Смена: активная" in q_w1, repr(q_w1))
                 check("W1: номер своей смены", "Рейс № 1 из 1 этой машины" in q_w1, repr(q_w1))
                 check("W2: восстановленная", "Смена: восстановленная от 2026-12-13" in q_w2,
                       repr(q_w2))
-                check("W2: номер внутри своей смены", "Рейс № 1 из 2 этой машины" in q_w2,
+                check("W2: номер внутри своей смены", "Рейс № 1 из 3 этой машины" in q_w2,
                       repr(q_w2))
+                check("W2: простой случай без номера смены", "смена №" not in q_w2, repr(q_w2))
+                check("W5: второй номер той же смены",
+                      "Рейс № 2 из 3 этой машины" in q_w5, repr(q_w5))
+                check("W2 и W5 различаются", q_w2 != q_w5, repr([q_w2, q_w5]))
                 check("W4: другая восстановленная",
                       "Смена: восстановленная от 2026-12-12" in q_w4, repr(q_w4))
+                check("W4: номер смены в списке",
+                      "смена № 1 из 2" in q_w4, repr(q_w4))
+                check("W6: номер смены в списке",
+                      "смена № 2 из 2" in q_w6, repr(q_w6))
+                check("W4 и W6 различаются", q_w4 != q_w6, repr([q_w4, q_w6]))
                 check("W1 и W2 различаются", q_w1 != q_w2, repr([q_w1, q_w2]))
                 check("W2 и W4 различаются", q_w2 != q_w4, repr([q_w2, q_w4]))
                 check("W3: без двойника", "11:00" in q_w3 and "Внёс" not in q_w3, repr(q_w3))
