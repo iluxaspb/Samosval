@@ -28,7 +28,14 @@
      целиком в видимой части прокручиваемого тела окна на нескольких высотах
      экрана (393×852/740/640, 360×852/700/600), держит фокус и принимает ввод;
      рост окна пишется фактическими scrollHeight/clientHeight, без
-     искусственного лимита;
+     искусственного лимита. Каждый вьюпорт начинается с ЧИСТОГО окна: тест
+     закрывает его, удаляет внедрённую `#editLogDirectionGroup` и обнуляет
+     `scrollTop` тела — иначе повторное `openEditLog()` оставляло бы раскрытое
+     поле и прокрутку предыдущего сценария, и числа «до/после» были бы
+     заражены. На чистом открытии в DOM два `#editLogMaterial`: это
+     pre-existing дефект продукта (вне объёма п.21, отдельная заметка), поэтому
+     тест требует постоянного числа `EDIT_MATERIAL_FRESH`, одного ВИДИМОГО поля
+     материала и ровно двух видимых `.dir-label-input` после раскрытия;
   8) ширины 320/360/393/430 при 30 машинах: нет горизонтальной прокрутки,
      критерии 1–5 держатся на каждой ширине;
   9) права: без `edit_logs` шестерёнки нет, без `view_truck_phone` трубки нет,
@@ -90,6 +97,14 @@ WIDTHS = (320, 360, 393, 430)
 MIN_TARGET = 44      # область касания
 MIN_GAP = 8          # зазор между соседними кнопками строки
 MIN_CARD = 154       # минимальная высота карточки не уменьшена
+# Сколько `#editLogMaterial` появляется на ЧИСТОМ окне правки рейса за одно
+# `openEditLog()`. Их два, и это pre-existing дефект продукта, а не теста:
+# `injectEditDirectionField()` создаёт группу с полем, а `fillEditDestination()`
+# тут же перерисовывает блок материала и вставляет своё поле, оставляя первое
+# в DOM (скрытым). Дефект не входит в объём п.21 и здесь НЕ исправляется —
+# тест лишь требует, чтобы это число было одинаковым в каждом сценарии и не
+# росло от повторных открытий. Живое (видимое) поле материала всегда одно.
+EDIT_MATERIAL_FRESH = 2
 
 # Фикстура: 30 машин, у двух по 20 рейсов (предел 30×20).
 #   t2 — длинный бренд (проверка 320 px и переноса подписи);
@@ -338,6 +353,14 @@ MEASURE_EDIT = """() => {
     destMode: (card.querySelector('[data-edit-dest].active') || {}).textContent || null,
     materialVisible: !!(card.querySelector('#editLogMaterial') &&
       card.querySelector('#editLogMaterial').getClientRects().length),
+    // Сколько полей материала в окне всего и сколько из них видно. Всего —
+    // ровно EDIT_MATERIAL_FRESH на чистом окне (pre-existing дубль id в
+    // продукте, см. константу); видно всегда одно. Второе число — то, чем
+    // человек реально пользуется, первое — защита от накопления дублей.
+    materials: card.querySelectorAll('#editLogMaterial').length,
+    materialsVisible: [...card.querySelectorAll('#editLogMaterial')]
+      .filter(el => el.getClientRects().length).length,
+    groups: document.querySelectorAll('#editLogDirectionGroup').length,
     objectVisible: !!(card.querySelector('#editLogDestinationLabel') &&
       card.querySelector('#editLogDestinationLabel').getClientRects().length),
     objectValue: (card.querySelector('#editLogDestinationLabel') || {}).value || '',
@@ -372,6 +395,30 @@ EDIT_OBJECT_STATE = """() => {
     bodyTop: Math.round(br.top), bodyBottom: Math.round(br.bottom),
     bodyX: Math.round(br.left + br.width / 2),
     bodyY: Math.round(br.top + br.height / 2)
+  };
+}"""
+
+# Приведение окна правки рейса к чистому состоянию перед каждым сценарием.
+# Зачем: `openEditLog()` каждый раз заново наполняет `#editLogDirectionGroup`,
+# причём повторное открытие оставляет в группе прежние поля материала (одно из
+# них может остаться РАСКРЫТЫМ с прошлого сценария) и прежний `scrollTop` тела
+# окна. Из-за этого второй и следующие замеры шли не с чистого листа: видимое
+# поле материала было не тем, что считал тест, а `scrollTop` стартовал не с 0 —
+# числа «до/после» были заражены предыдущим вьюпортом. Здесь окно закрывается,
+# внедрённая группа удаляется целиком и прокрутка тела обнуляется, поэтому
+# каждый сценарий начинает с одного и того же состояния.
+RESET_EDIT = """() => {
+  try { if (typeof closeEditLogModal === 'function') closeEditLogModal(); } catch (e) {}
+  const modal = document.getElementById('editLogModal');
+  if (modal) modal.classList.remove('open');
+  document.querySelectorAll('#editLogDirectionGroup').forEach(el => el.remove());
+  const body = document.querySelector('#editLogModal .modal-content .modal-body');
+  if (body) body.scrollTop = 0;
+  return {
+    groups: document.querySelectorAll('#editLogDirectionGroup').length,
+    materials: document.querySelectorAll('#editLogMaterial').length,
+    open: !!(modal && modal.classList.contains('open')),
+    bodyScrollTop: body ? Math.round(body.scrollTop) : null
   };
 }"""
 
@@ -858,18 +905,43 @@ def main():
                     page.set_viewport_size({"width": width, "height": height})
                     page.wait_for_timeout(140)
                     settle()
+                    # Чистое окно: закрыть, убрать внедрённую группу, обнулить
+                    # прокрутку тела. Без этого следующий вьюпорт наследовал
+                    # раскрытое поле и scrollTop предыдущего (см. RESET_EDIT).
+                    fresh = page.evaluate(RESET_EDIT)
+                    key = "%dx%d" % (width, height)
+                    name = "S9/%s" % key
+                    results["S9fresh/%s" % key] = fresh
+                    check(name, not fresh["open"], "окно правки рейса не закрылось перед сценарием")
+                    check(name, fresh["groups"] == 0,
+                          "перед сценарием осталась внедрённая группа: %r" % (fresh["groups"],))
+                    check(name, fresh["materials"] == 0,
+                          "перед сценарием остались поля материала: %r" % (fresh["materials"],))
+                    check(name, fresh["bodyScrollTop"] in (0, None),
+                          "перед сценарием тело окна не в начале: scrollTop %r"
+                          % (fresh["bodyScrollTop"],))
                     opened = page.evaluate(
                         "() => { if (typeof openEditLog !== 'function') return false;"
                         " openEditLog('l1_0'); return true; }")
                     page.wait_for_timeout(350)
                     edit = page.evaluate(MEASURE_EDIT)
-                    key = "%dx%d" % (width, height)
                     results["S9/%s" % key] = edit
-                    name = "S9/%s" % key
                     check(name, opened, "openEditLog() недоступна — форма не открыта")
                     check(name, not edit.get("missing"), "окно правки рейса не открылось")
                     if edit.get("missing"):
                         continue
+                    # Изоляция по факту: одно окно, одна группа, поля материала
+                    # ровно столько, сколько даёт чистое открытие (pre-existing
+                    # дубль id в продукте — EDIT_MATERIAL_FRESH), и видно из них
+                    # одно. Число не должно расти от сценария к сценарию.
+                    check(name, edit["groups"] == 1,
+                          "групп направления %r вместо 1" % (edit["groups"],))
+                    check(name, edit["materials"] == EDIT_MATERIAL_FRESH,
+                          "полей материала %r вместо %r (накопление дублей)"
+                          % (edit["materials"], EDIT_MATERIAL_FRESH))
+                    check(name, edit["materialsVisible"] == 0,
+                          "поле материала показано до «+ Материал»: видно %r"
+                          % (edit["materialsVisible"],))
                     check(name, edit["chips"] and min(edit["chips"]) >= MIN_TARGET,
                           "чип направления в окне правки ниже %d px: %r"
                           % (MIN_TARGET, edit["chips"]))
@@ -880,9 +952,13 @@ def main():
                           "окно правки рейса выше экрана: %r при %r"
                           % (edit["cardHeight"], edit["viewportHeight"]))
                     # Состояние ДО выбора «Другой объект»: поле скрыто, значит
-                    # прокрутка ещё ничего не подкручивала.
+                    # прокрутка ещё ничего не подкручивала — и, главное, она не
+                    # унаследована от предыдущего вьюпорта.
                     before = page.evaluate(EDIT_OBJECT_STATE)
                     results["S9before/%s" % key] = before
+                    check(name, before["scrollTop"] == 0,
+                          "окно правки открылось не с начала: scrollTop %r из %r"
+                          % (before["scrollTop"], before["scrollMax"]))
                     page.locator('#editLogModal [data-edit="add-material"]').click()
                     page.wait_for_timeout(150)
                     page.locator('#editLogModal [data-edit-dest="object"]').click()
@@ -903,6 +979,19 @@ def main():
                     check(name, edit_open["inputs"] and min(edit_open["inputs"]) >= MIN_TARGET,
                           "поле ввода окна правки ниже %d px: %r"
                           % (MIN_TARGET, edit_open["inputs"]))
+                    # Ожидаемое число полей в раскрытом окне: материал и объект —
+                    # ровно два видимых `.dir-label-input`, живое поле материала
+                    # одно, а всего полей материала столько же, сколько на чистом
+                    # открытии (дубли не накопились за прошедшие сценарии).
+                    check(name, len(edit_open["inputs"]) == 2,
+                          "видимых полей ввода %r вместо 2: %r"
+                          % (len(edit_open["inputs"]), edit_open["inputs"]))
+                    check(name, edit_open["materialsVisible"] == 1,
+                          "видимых полей материала %r вместо 1"
+                          % (edit_open["materialsVisible"],))
+                    check(name, edit_open["materials"] == EDIT_MATERIAL_FRESH,
+                          "полей материала после раскрытия %r вместо %r"
+                          % (edit_open["materials"], EDIT_MATERIAL_FRESH))
                     check(name, state["fullyVisible"],
                           "после выбора «Другой объект» поле не видно целиком без "
                           "ручной прокрутки: поле %r..%r, окно %r..%r, видно %r из "
@@ -1072,11 +1161,16 @@ def main():
         opened = results.get(key.replace("S9/", "S9open/")) or {}
         before = results.get(key.replace("S9/", "S9before/")) or {}
         after = results.get(key.replace("S9/", "S9after/")) or {}
-        print("%s: окно правки рейса %r px (экран %r), тело %r/%r, чипы %r, "
-              "поля %r; после выбора «Другой объект» scrollTop %r→%r из %r, "
+        fresh = results.get(key.replace("S9/", "S9fresh/")) or {}
+        print("%s: старт чистый %r (групп/полей материала/scrollTop), окно правки "
+              "рейса %r px (экран %r), тело %r/%r, чипы %r, поля %r, полей материала "
+              "%r (видно %r); после выбора «Другой объект» scrollTop %r→%r из %r, "
               "поле целиком видно %r (%r из %r px), крестик окна %r"
-              % (key, r["cardHeight"], r["viewportHeight"], r["bodyClient"],
+              % (key, (fresh.get("groups"), fresh.get("materials"),
+                       fresh.get("bodyScrollTop")),
+                 r["cardHeight"], r["viewportHeight"], r["bodyClient"],
                  r["bodyScroll"], r["chips"], opened.get("inputs"),
+                 opened.get("materials"), opened.get("materialsVisible"),
                  before.get("scrollTop"), after.get("scrollTop"),
                  after.get("scrollMax"), after.get("fullyVisible"),
                  after.get("visibleHeight"), after.get("fieldHeight"), r["close"]))
