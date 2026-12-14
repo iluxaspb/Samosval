@@ -56,19 +56,21 @@ function makeHold(overrides = {}) {
     shift: { id: 'shift-1', ...(overrides.shift || {}) },
     truckStatus: { t1: { arriveStatus: true, lastLoadTimestamp: 0, ...(overrides.truckStatus || {}) } },
   };
+  const listeners = {};
   const document = {
-    addEventListener() {},
+    addEventListener(type, fn) { listeners[type] = fn; },
     querySelector() { return null; },
   };
   const factory = new Function(
-    'window', 'document', 'settings', 'state', 'requireEdit', 'isScrolling',
+    'window', 'document', 'settings', 'state', 'requireEdit',
     'vibrate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
     'showToastEl', 'escapeHtml', 'appNotice',
     'vibArrive', 'vibLoad', 'vibTtn', 'toggleArrive', 'performLoad', 'toggleTtn', 'toggleNoReturn',
-    holdFragment() + '\nreturn { startHold, cancelHold };',
+    'let isScrolling = false;\n' + holdFragment()
+      + '\nreturn { startHold, cancelHold, getScrolling: () => isScrolling, setScrolling: v => { isScrolling = v; } };',
   );
   const api = factory(
-    overrides.window || {}, document, settings, state, overrides.requireEdit || (() => true), false,
+    overrides.window || {}, document, settings, state, overrides.requireEdit || (() => true),
     ms => pulses.push(ms),
     (fn, ms) => { timers.intervals.push({ fn, ms, cleared: false }); return timers.intervals.length; },
     id => { const it = timers.intervals[id - 1]; if (it) it.cleared = true; },
@@ -82,7 +84,7 @@ function makeHold(overrides = {}) {
     (id) => exec.push({ type: 'no-return', id }),
   );
   if (!overrides.noStart) api.startHold({ currentTarget: btn }, overrides.type || 'load', 't1');
-  return { pulses, timers, api, exec, btn };
+  return { pulses, timers, api, exec, btn, listeners };
 }
 
 test('удержание вибрирует сразу и продолжает импульсами, пока кнопка нажата', () => {
@@ -207,4 +209,27 @@ test('клавиатура: смена контекста смены не вып
   h2.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h2.btn, preventDefault() {} }, 'load', 't1');
   assert.equal(h2.timers.timeouts.length, 0, 'при чужом снимке машины удержание началось');
   assert.equal(h2.exec.length, 0, 'при чужом снимке машины действие выполнено');
+});
+
+
+test('касание: touchend/touchcancel снимают блокировку прокрутки, отпускание одного пальца — нет', () => {
+  const h = makeHold({ noStart: true });
+  const touch = (type, ys) => h.listeners[type]({
+    touches: ys.map(y => ({ clientY: y, clientX: 0 })),
+  });
+  touch('touchstart', [100]);
+  touch('touchmove', [40]);
+  assert.equal(h.api.getScrolling(), true, 'жест >10 px не выставил isScrolling');
+  touch('touchend', [40]);
+  assert.equal(h.api.getScrolling(), true, 'отпускание одного из двух пальцев сняло блокировку прокрутки');
+  touch('touchend', []);
+  assert.equal(h.api.getScrolling(), false, 'touchend без оставшихся пальцев не снял isScrolling');
+  touch('touchstart', [100]);
+  touch('touchmove', [40]);
+  touch('touchcancel', [40]);
+  assert.equal(h.api.getScrolling(), true, 'touchcancel с оставшимся пальцем снял блокировку');
+  touch('touchcancel', []);
+  assert.equal(h.api.getScrolling(), false, 'touchcancel без оставшихся пальцев не снял isScrolling');
+  h.api.startHold({ type: 'keydown', key: 'Enter', currentTarget: h.btn, preventDefault() {} }, 'load', 't1');
+  assert.equal(h.timers.timeouts.length, 1, 'после завершённого жеста клавиатурное удержание не началось');
 });

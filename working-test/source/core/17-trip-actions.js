@@ -78,6 +78,12 @@
   }
   document.addEventListener('touchstart', e=>{ if(e.touches?.length) { touchStartY = e.touches[0].clientY; touchStartX = e.touches[0].clientX; isScrolling = false; } }, {passive:true});
   document.addEventListener('touchmove', e=>{ if(e.touches?.length) { if(Math.abs(e.touches[0].clientY - touchStartY) > 10 || Math.abs(e.touches[0].clientX - touchStartX) > 10) { isScrolling = true; let b=document.querySelector('.holding'); if(b) cancelHold(b); } } }, {passive:true});
+  // Конец жеста касания (аудит 106, п.27, I1): флаг прокрутки ставился touchmove,
+  // а сбрасывался только новым touchstart — после жеста клавиатурное удержание
+  // не начиналось до следующего касания. Снимаем флаг только когда на экране
+  // не осталось ни одного пальца: отпускание одного из нескольких — не конец жеста.
+  document.addEventListener('touchend', e=>{ if(!e.touches || e.touches.length === 0) isScrolling = false; }, {passive:true});
+  document.addEventListener('touchcancel', e=>{ if(!e.touches || e.touches.length === 0) isScrolling = false; }, {passive:true});
   // Снятие удержания гасит всё сразу: таймер, серию вибрации и подсветку.
   // Клавиатурное удержание дополнительно снимает заморозку перерисовки линии:
   // у клавиатуры нет pointerup, поэтому отложенный долг scheduleRenderLine

@@ -45,6 +45,12 @@
       с тем же id — на границе очереди нет команды до и после keyup (и при
       смене полосы во время удержания, и при смене после срабатывания).
   S12 редактирование текста и прокрутка вне кнопок не сломаны.
+  S13 (I1) после настоящего жеста прокрутки касанием (>10 px) и его
+      завершения touchend/touchcancel клавиатура снова работает без нового
+      касания и сброса фикстуры: короткое нажатие не пишет, полное Enter и
+      пробел — один раз, hs<=0 — один раз; активная прокрутка по-прежнему
+      блокирует запись, прерывает удержание и не оставляет таймера/вибрации;
+      отпускание одного из нескольких пальцев не считается концом жеста.
 
 Окно браузера: локально — видимое на рабочем столе `:99` (правило сервера),
 в CI (`CI`/`GITHUB_ACTIONS`) — headless. Флаги `--headed`/`--headless` задают
@@ -1671,6 +1677,449 @@ def main():
                 check_delta("S12", before)
                 print("S12: текст %r, прокрутка %r" % (typed2, scroll_y))
 
+                # ===== S13 (I1): клавиатура после завершённого жеста прокрутки =====
+                # Настоящий доверенный жест прокрутки через CDP Input.dispatchTouchEvent:
+                # touchStart в неинтерактивной области → touchMove >10 px → touchEnd/
+                # touchCancel. После завершения жеста НЕ делаем reset(), НЕ зовём
+                # touchstart и НЕ подменяем isScrolling вручную — только Tab и клавиши.
+                before = counts()
+                s13 = {}
+                s13_sel = '.truck-card[data-truck-id="t2"] .btn-arrive'
+
+                def s13_wire():
+                    page.evaluate("""() => {
+                      if (!window.__s13Wired) {
+                        window.__s13Wired = true;
+                        window.__s13Touch = [];
+                        for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
+                          document.addEventListener(type, e => {
+                            const t = e.touches && e.touches[0];
+                            window.__s13Touch.push({type, isTrusted:!!e.isTrusted,
+                              touches:e.touches ? e.touches.length : 0,
+                              changed:e.changedTouches ? e.changedTouches.length : 0,
+                              y: t ? t.clientY : null});
+                          }, true);
+                        }
+                      }
+                      window.__s13Touch.length = 0;
+                    }""")
+
+                def s13_gesture(end_kind="touchEnd"):
+                    """Настоящий жест прокрутки касанием: сдвиг пальца на 80 px."""
+                    s13_wire()
+                    page.evaluate("() => window.scrollTo(0, 0)")
+                    page.wait_for_timeout(60)
+                    y0 = page.evaluate("() => window.scrollY")
+                    cdp.send("Input.dispatchTouchEvent", {
+                        "type": "touchStart", "touchPoints": [
+                            {"x": 200, "y": 110, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                    page.wait_for_timeout(50)
+                    for ty in (90, 60, 30):
+                        cdp.send("Input.dispatchTouchEvent", {
+                            "type": "touchMove", "touchPoints": [
+                                {"x": 200, "y": ty, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                        page.wait_for_timeout(50)
+                    if end_kind == "touchCancel":
+                        cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                    else:
+                        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                    page.wait_for_timeout(350)
+                    ev = page.evaluate("() => window.__s13Touch.slice()")
+                    y1 = page.evaluate("() => window.scrollY")
+                    cnt = {t: sum(1 for e in ev if e["type"] == t)
+                           for t in ("touchstart", "touchmove", "touchend", "touchcancel")}
+                    info = {"events": ev, "counts": cnt,
+                            "allTrusted": bool(ev) and all(e["isTrusted"] for e in ev),
+                            "scrollY0": y0, "scrollY1": y1,
+                            "scrollDelta": y1 - y0,
+                            "isScrolling": page.evaluate("() => isScrolling")}
+                    check("S13", cnt["touchstart"] >= 1 and cnt["touchmove"] >= 1
+                          and cnt["touchend" if end_kind == "touchEnd" else "touchcancel"] >= 1
+                          and info["allTrusted"],
+                          "жест не дал доверенных touch-событий (%s): %r"
+                          % (end_kind, cnt))
+                    check("S13", info["scrollDelta"] > 10,
+                          "жест не прокрутил страницу больше 10 px: scrollY %r→%r"
+                          % (y0, y1))
+                    return info
+
+                def s13_tab_to(selector, max_tabs=120):
+                    """Tab до кнопки без blur(), scrollTo() и reset()."""
+                    seen = []
+                    for i in range(max_tabs):
+                        page.keyboard.press("Tab")
+                        page.wait_for_timeout(25)
+                        info = page.evaluate(INFO)
+                        seen.append({"card": info.get("card"), "cls": info.get("cls"),
+                                     "id": info.get("id"), "tag": info.get("tag")})
+                        ok = page.evaluate("""(sel) => {
+                          const a = document.activeElement;
+                          return !!(a && a.matches && a.matches(sel));
+                        }""", selector)
+                        if ok:
+                            return i + 1, seen
+                    return 0, seen
+
+                def s13_state():
+                    p = probe()
+                    return {
+                        "queue": p["queue"], "exec": p["exec"], "vib": p["vib"],
+                        "clicks": p["clicks"], "keys": p["keys"], "holding": p["holding"],
+                        "focus": page.evaluate(INFO),
+                        "isScrolling": page.evaluate("() => isScrolling"),
+                        "lineHoldActive": page.evaluate("() => window.__lineHoldActive()"),
+                        "scrollY": page.evaluate("() => window.scrollY"),
+                    }
+
+                def s13_focus_ready(label):
+                    n, stops = s13_tab_to(s13_sel)
+                    info = page.evaluate(INFO)
+                    cls_tokens = (info.get("cls") or "").split()
+                    check("S13", n > 0 and info.get("card") == "t2" and "btn-arrive" in cls_tokens,
+                          "%s: Tab не дошёл до t2 .btn-arrive: n=%r focus=%r stops=%r"
+                          % (label, n, info, stops[-6:]))
+                    if n > 0:
+                        check("S13", info.get("focusVisible") and info.get("hit")
+                              and info.get("outlineStyle") == "solid"
+                              and float((info.get("outlineWidth") or "0").replace("px", "")) >= MIN_OUTLINE,
+                              "%s: фокус на кнопке не виден: %r" % (label, info))
+                    return n, info, stops
+
+                def s13_key_hold(label, key_pw, key_cdp, action_type, hs_zero=False):
+                    """Короткое (если порог > 0) и полное удержание клавишей после жеста."""
+                    reset()
+                    if hs_zero:
+                        page.evaluate("() => { settings.holdArrive = 0; }")
+                    g = s13_gesture("touchEnd")
+                    n, info, stops = s13_focus_ready(label)
+                    if n == 0:
+                        return {"gesture": g, "focus": info}
+                    p0 = s13_state()
+                    if hs_zero:
+                        page.keyboard.down(key_pw)
+                        page.wait_for_timeout(80)
+                        p1 = s13_state()
+                        cdp_repeat(cdp, key_cdp)
+                        page.wait_for_timeout(80)
+                        cdp_repeat(cdp, key_cdp)
+                        page.wait_for_timeout(80)
+                        p2 = s13_state()
+                        page.keyboard.up(key_pw)
+                        page.wait_for_timeout(150)
+                        p3 = s13_state()
+                        check("S13", len(p1["queue"]) - len(p0["queue"]) == 1,
+                              "%s: hs<=0 не выполнил действие сразу один раз: %r"
+                              % (label, p1["queue"]))
+                        if p1["queue"]:
+                            q = p1["queue"][-1]
+                            check("S13", q["type"] == action_type and q["id"] == "t2",
+                                  "%s: hs<=0 не та команда: %r" % (label, q))
+                        check("S13", not p1["holding"],
+                              "%s: hs<=0 показал .holding: %r" % (label, p1["holding"]))
+                        # Вибрация самого действия при hs<=0 допустима (один вызов),
+                        # но серии удержания быть не должно: после действия она не растёт.
+                        check("S13", p2["vib"] == p1["vib"] and p3["vib"] == p1["vib"],
+                              "%s: hs<=0 завёл серию вибрации удержания: vib %r→%r→%r"
+                              % (label, p1["vib"], p2["vib"], p3["vib"]))
+                        check("S13", len(p2["queue"]) == 1 and len(p3["queue"]) == 1,
+                              "%s: автоповтор/keyup при hs<=0 дали дубль: %r / %r"
+                              % (label, p2["queue"], p3["queue"]))
+                        check("S13", p3["clicks"] == 0,
+                              "%s: hs<=0 настоящий клик не подавлен: %r" % (label, p3["clicks"]))
+                        return {"gesture": g, "focus": info, "hsZero": True,
+                                "queue": p3["queue"], "clicks": p3["clicks"],
+                                "scrollY": p3["scrollY"]}
+                    # Короткое нажатие 120 мс при положительном пороге — без записи.
+                    page.keyboard.down(key_pw)
+                    page.wait_for_timeout(SHORT_MS)
+                    page.keyboard.up(key_pw)
+                    page.wait_for_timeout(AFTER_MS)
+                    p1 = s13_state()
+                    check("S13", len(p1["queue"]) == len(p0["queue"]) and not p1["holding"],
+                          "%s: короткое нажатие после жеста записало/удержало: queue=%r holding=%r"
+                          % (label, p1["queue"], p1["holding"]))
+                    # Полное удержание — ровно одна команда своего типа.
+                    page.keyboard.down(key_pw)
+                    page.wait_for_timeout(HOLD_MS + 160)
+                    p2 = s13_state()
+                    delta = len(p2["queue"]) - len(p1["queue"])
+                    check("S13", delta == 1,
+                          "%s: полное удержание после жеста дало %d команд вместо 1: %r"
+                          % (label, delta, p2["queue"]))
+                    if delta == 1:
+                        q = p2["queue"][-1]
+                        check("S13", q["type"] == action_type and q["id"] == "t2",
+                              "%s: команда не та: %r (ждали %s/t2)" % (label, q, action_type))
+                    check("S13", not p2["holding"] and p2["lineHoldActive"] is False,
+                          "%s: после срабатывания остался .holding/заморозка: %r / %r"
+                          % (label, p2["holding"], p2["lineHoldActive"]))
+                    page.keyboard.up(key_pw)
+                    page.wait_for_timeout(150)
+                    p3 = s13_state()
+                    check("S13", len(p3["queue"]) == len(p2["queue"]),
+                          "%s: keyup добавил команду (%d → %d)"
+                          % (label, len(p2["queue"]), len(p3["queue"])))
+                    check("S13", p3["clicks"] == 0,
+                          "%s: настоящий клик от клавиши не подавлен: %r" % (label, p3["clicks"]))
+                    kd = [k for k in p3["keys"] if k["type"] == "keydown"
+                          and k["card"] == "t2" and "btn-arrive" in (k["cls"] or "").split()
+                          and k["key"] == ("Enter" if key_pw == "Enter" else " ")]
+                    check("S13", kd and all(k["prevented"] for k in kd),
+                          "%s: keydown не отменил штатный click: %r" % (label, kd[:2]))
+                    return {"gesture": g, "focus": info, "tabs": n,
+                            "queue": p3["queue"], "clicks": p3["clicks"],
+                            "scrollY": p3["scrollY"]}
+
+                # S13A/B/C: touchend + Enter / пробел (короткое и полное), hs<=0.
+                s13["enter"] = s13_key_hold("S13 touchend+Enter", "Enter", "Enter", "arrive")
+                s13["space"] = s13_key_hold("S13 touchend+Space", "Space", "Space", "arrive")
+                s13["hs0enter"] = s13_key_hold("S13 touchend+hs0+Enter", "Enter", "Enter", "arrive", hs_zero=True)
+                s13["hs0space"] = s13_key_hold("S13 touchend+hs0+Space", "Space", "Space", "arrive", hs_zero=True)
+                # S13D: touchcancel тоже завершает жест — Enter и пробел работают.
+                s13["cancel"] = {}
+                for key_label, key_pw, key_cdp in (("Enter", "Enter", "Enter"), ("Space", "Space", "Space")):
+                    reset()
+                    g = s13_gesture("touchCancel")
+                    n, info, stops = s13_focus_ready("S13 touchcancel+%s" % key_label)
+                    if n == 0:
+                        s13["cancel"][key_label] = {"gesture": g, "focus": info}
+                        continue
+                    p0 = s13_state()
+                    page.keyboard.down(key_pw)
+                    page.wait_for_timeout(SHORT_MS)
+                    page.keyboard.up(key_pw)
+                    page.wait_for_timeout(AFTER_MS)
+                    p1 = s13_state()
+                    check("S13", len(p1["queue"]) == len(p0["queue"]) and not p1["holding"],
+                          "S13 touchcancel+%s: короткое нажатие записало: %r"
+                          % (key_label, p1["queue"]))
+                    page.keyboard.down(key_pw)
+                    page.wait_for_timeout(HOLD_MS + 160)
+                    p2 = s13_state()
+                    check("S13", len(p2["queue"]) - len(p1["queue"]) == 1
+                          and p2["queue"][-1]["type"] == "arrive",
+                          "S13 touchcancel+%s: полное удержание не дало одну arrive: %r"
+                          % (key_label, p2["queue"]))
+                    page.keyboard.up(key_pw)
+                    page.wait_for_timeout(150)
+                    p3 = s13_state()
+                    check("S13", len(p3["queue"]) == 1 and p3["clicks"] == 0,
+                          "S13 touchcancel+%s: keyup/click дали дубль: %r / %r"
+                          % (key_label, p3["queue"], p3["clicks"]))
+                    s13["cancel"][key_label] = {"gesture": g, "focus": info, "tabs": n,
+                                                "queue": p3["queue"]}
+                reset()
+                g = s13_gesture("touchCancel")
+                page.evaluate("() => { settings.holdArrive = 0; }")
+                n, info, stops = s13_focus_ready("S13 touchcancel+hs0")
+                if n > 0:
+                    p0 = s13_state()
+                    page.keyboard.down("Enter")
+                    page.wait_for_timeout(80)
+                    p1 = s13_state()
+                    cdp_repeat(cdp, "Enter")
+                    page.wait_for_timeout(80)
+                    page.keyboard.up("Enter")
+                    page.wait_for_timeout(150)
+                    p2 = s13_state()
+                    check("S13", len(p1["queue"]) - len(p0["queue"]) == 1
+                          and len(p2["queue"]) == 1 and not p1["holding"],
+                          "S13 touchcancel+hs0: не ровно одно действие без .holding: %r / %r"
+                          % (p1["queue"], p2["queue"]))
+                    s13["cancelHs0"] = {"gesture": g, "queue": p2["queue"]}
+                else:
+                    s13["cancelHs0"] = {"gesture": g, "focus": info}
+
+                # S13E: активная прокрутка (палец ещё на экране) по-прежнему блокирует
+                # клавиатурное удержание; после touchend — снова работает.
+                reset()
+                s13_wire()
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(60)
+                y0 = page.evaluate("() => window.scrollY")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+                    {"x": 200, "y": 110, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                page.wait_for_timeout(50)
+                for ty in (90, 60, 30):
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                        {"x": 200, "y": ty, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                    page.wait_for_timeout(50)
+                page.wait_for_timeout(100)
+                y_mid = page.evaluate("() => window.scrollY")
+                check("S13", y_mid - y0 > 10,
+                      "S13 активная прокрутка: страница не сдвинулась: %r→%r" % (y0, y_mid))
+                n, info, stops = s13_focus_ready("S13 активная прокрутка")
+                p_active0 = s13_state()
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(HOLD_MS + 160)
+                p_active1 = s13_state()
+                check("S13", len(p_active1["queue"]) == 0 and not p_active1["holding"],
+                      "S13 активная прокрутка: удержание записало команду/показало .holding: %r / %r"
+                      % (p_active1["queue"], p_active1["holding"]))
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(120)
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                page.wait_for_timeout(350)
+                p_after_end = s13_state()
+                check("S13", p_after_end["queue"] == [] and p_after_end["holding"] == [],
+                      "S13 активная прокрутка: после touchend появилась запись без клавиши: %r"
+                      % (p_after_end,))
+                # Без reset и нового touchstart: та же кнопка в фокусе, полное Enter работает.
+                if page.evaluate("""() => !(document.activeElement && document.activeElement.matches
+                      && document.activeElement.matches('.truck-card[data-truck-id="t2"] .btn-arrive'))"""):
+                    s13_tab_to(s13_sel)
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(HOLD_MS + 160)
+                p_active2 = s13_state()
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(150)
+                check("S13", len(p_active2["queue"]) == 1 and p_active2["queue"][0]["type"] == "arrive",
+                      "S13 активная прокрутка: после завершения жеста Enter не сработал: %r"
+                      % (p_active2["queue"],))
+                s13["activeScroll"] = {
+                    "scrollDelta": y_mid - y0, "duringQueue": p_active1["queue"],
+                    "duringHolding": p_active1["holding"], "afterEndQueue": p_active2["queue"],
+                    "tabs": n}
+
+                # S13F: активная прокрутка прерывает уже идущее клавиатурное удержание,
+                # таймер и вибрация не зависают.
+                reset()
+                n, stops = s13_tab_to(s13_sel)
+                check("S13", n > 0, "S13 прерывание удержания: Tab не дошёл до кнопки")
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(140)
+                p_hold = s13_state()
+                check("S13", len(p_hold["holding"]) == 1 and p_hold["vib"] >= 1,
+                      "S13 прерывание: удержание не началось/не вибрирует: %r vib=%r"
+                      % (p_hold["holding"], p_hold["vib"]))
+                s13_wire()
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+                    {"x": 200, "y": 110, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                page.wait_for_timeout(40)
+                for ty in (90, 60, 30):
+                    cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                        {"x": 200, "y": ty, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                    page.wait_for_timeout(40)
+                page.wait_for_timeout(120)
+                p_cut = s13_state()
+                check("S13", not p_cut["holding"],
+                      "S13 прерывание: активная прокрутка не сняла .holding: %r" % (p_cut["holding"],))
+                vib_cut = p_cut["vib"]
+                page.wait_for_timeout(520)
+                p_wait = s13_state()
+                check("S13", len(p_wait["queue"]) == 0 and len(p_wait["exec"]) == 0,
+                      "S13 прерывание: после прокрутки таймер всё равно выполнил действие: %r / %r"
+                      % (p_wait["queue"], p_wait["exec"]))
+                check("S13", p_wait["vib"] == vib_cut,
+                      "S13 прерывание: серия вибрации продолжилась после отмены: %r→%r"
+                      % (vib_cut, p_wait["vib"]))
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(100)
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                page.wait_for_timeout(350)
+                p_cut_end = s13_state()
+                check("S13", p_cut_end["queue"] == [] and p_cut_end["vib"] == vib_cut,
+                      "S13 прерывание: keyup/touchend дали запись или вибрацию: %r vib %r→%r"
+                      % (p_cut_end["queue"], vib_cut, p_cut_end["vib"]))
+                if page.evaluate("""() => !(document.activeElement && document.activeElement.matches
+                      && document.activeElement.matches('.truck-card[data-truck-id="t2"] .btn-arrive'))"""):
+                    s13_tab_to(s13_sel)
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(HOLD_MS + 160)
+                p_cut_retry = s13_state()
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(150)
+                check("S13", len(p_cut_retry["queue"]) == 1,
+                      "S13 прерывание: повторное удержание после жеста не сработало: %r"
+                      % (p_cut_retry["queue"],))
+                s13["interrupt"] = {"holdingBefore": len(p_hold["holding"]),
+                                    "vibBefore": p_hold["vib"], "vibCut": vib_cut,
+                                    "vibAfterWait": p_wait["vib"],
+                                    "retryQueue": p_cut_retry["queue"]}
+
+                # S13G: отпускание одного из нескольких пальцев — не конец жеста.
+                reset()
+                s13_wire()
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(60)
+                y0 = page.evaluate("() => window.scrollY")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+                    {"x": 200, "y": 110, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1},
+                    {"x": 220, "y": 300, "id": 2, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                page.wait_for_timeout(50)
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                    {"x": 200, "y": 30, "id": 1, "radiusX": 2, "radiusY": 2, "force": 1},
+                    {"x": 220, "y": 300, "id": 2, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                page.wait_for_timeout(80)
+                y1 = page.evaluate("() => window.scrollY")
+                check("S13", y1 - y0 > 10,
+                      "S13 два пальца: жест не прокрутил страницу: %r→%r" % (y0, y1))
+                # Отпускаем первый палец, второй остаётся на экране.
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [
+                    {"x": 220, "y": 300, "id": 2, "radiusX": 2, "radiusY": 2, "force": 1}]})
+                page.wait_for_timeout(200)
+                ev_partial = page.evaluate("() => window.__s13Touch.slice()")
+                last_end = [e for e in ev_partial if e["type"] == "touchend"][-1:]
+                check("S13", last_end and last_end[0]["touches"] == 1,
+                      "S13 два пальца: отпускание одного не оставило второй палец: %r"
+                      % (last_end,))
+                n, info, stops = s13_focus_ready("S13 два пальца (один остался)")
+                p_one = s13_state()
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(HOLD_MS + 160)
+                p_one_after = s13_state()
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(120)
+                check("S13", len(p_one_after["queue"]) == 0 and not p_one_after["holding"],
+                      "S13 два пальца: при оставшемся пальце клавиша записала: %r"
+                      % (p_one_after["queue"],))
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                page.wait_for_timeout(350)
+                ev_all = page.evaluate("() => window.__s13Touch.slice()")
+                last_end_all = [e for e in ev_all if e["type"] == "touchend"][-1:]
+                check("S13", last_end_all and last_end_all[0]["touches"] == 0,
+                      "S13 два пальца: последний touchend не обнулил touches: %r"
+                      % (last_end_all,))
+                if page.evaluate("""() => !(document.activeElement && document.activeElement.matches
+                      && document.activeElement.matches('.truck-card[data-truck-id="t2"] .btn-arrive'))"""):
+                    s13_tab_to(s13_sel)
+                page.keyboard.down("Enter")
+                page.wait_for_timeout(HOLD_MS + 160)
+                p_all_after = s13_state()
+                page.keyboard.up("Enter")
+                page.wait_for_timeout(150)
+                check("S13", len(p_all_after["queue"]) == 1,
+                      "S13 два пальца: после отпускания всех пальцев Enter не сработал: %r"
+                      % (p_all_after["queue"],))
+                s13["twoFingers"] = {"scrollDelta": y1 - y0,
+                                     "partialTouches": last_end[0]["touches"] if last_end else None,
+                                     "queueWithOneFinger": p_one_after["queue"],
+                                     "queueAfterAllLifted": p_all_after["queue"]}
+
+                results["S13"] = s13
+                check_delta("S13", before)
+                g13 = s13.get("enter", {}).get("gesture") or {}
+                f13 = s13.get("enter", {}).get("focus") or {}
+                print("S13: жест=%r фокус=%r"
+                      % ({"counts": g13.get("counts"),
+                          "allTrusted": g13.get("allTrusted"),
+                          "scrollY0": g13.get("scrollY0"),
+                          "scrollY1": g13.get("scrollY1"),
+                          "scrollDelta": g13.get("scrollDelta"),
+                          "isScrollingПослеЖеста": g13.get("isScrolling")},
+                         {"card": f13.get("card"), "cls": f13.get("cls"),
+                          "focusVisible": f13.get("focusVisible"),
+                          "outlineStyle": f13.get("outlineStyle"),
+                          "outlineWidth": f13.get("outlineWidth")}))
+                print("S13: enter=%r space=%r hs0=%r cancel=%r active=%r interrupt=%r two=%r"
+                      % (s13.get("enter", {}).get("queue"),
+                         s13.get("space", {}).get("queue"),
+                         s13.get("hs0enter", {}).get("queue"),
+                         {k: v.get("queue") for k, v in s13.get("cancel", {}).items()},
+                         s13.get("activeScroll"),
+                         s13.get("interrupt"),
+                         s13.get("twoFingers")))
+
                 # ===== Итог прогона =====
                 final_counts = counts()
                 print("СЧЁТЧИКИ ЗА ВЕСЬ ПРОГОН: pageerror=%d console=%d external=%d bad=%d failed=%d"
@@ -1719,7 +2168,7 @@ def main():
         for item in failures:
             print("  - " + item)
         raise SystemExit(1)
-    print("\nВСЕ СЦЕНАРИИ ПРОЙДЕНЫ: S1–S12 (клавиатура и удержание на «Линии»)")
+    print("\nВСЕ СЦЕНАРИИ ПРОЙДЕНЫ: S1–S13 (клавиатура и удержание на «Линии»)")
     raise SystemExit(0)
 
 
