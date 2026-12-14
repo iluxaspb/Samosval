@@ -130,7 +130,7 @@ object BundleManager {
         data class Updated(
             val build: String,
             val version: String,
-            /** Фактические байты сети (при сжатии — сжатые): их платит владелец. */
+            /** Байты тела HTTP-ответов (при gzip — сжатые; без HTTP-заголовков и TLS). */
             val downloadedBytes: Long,
             /** Проверенные разжатые байты, взятые с телефона. */
             val reusedBytes: Long
@@ -264,13 +264,13 @@ object BundleManager {
             prune(ctx, keep = remote)
             Log.i(
                 TAG,
-                "bundle updated: $remote (скачано по сети ${bytes.downloadedBytes} Б, " +
+                "bundle updated: $remote (тело HTTP-ответов ${bytes.downloadedBytes} Б, " +
                     "взято с телефона ${bytes.reusedBytes} Б)"
             )
             Log.d(
                 TAG,
-                "bundle bytes: сеть ${bytes.downloadedBytes} Б, разжато из сети " +
-                    "${bytes.receivedBytes} Б, с телефона ${bytes.reusedBytes} Б"
+                "bundle bytes: тело HTTP-ответов ${bytes.downloadedBytes} Б, " +
+                    "разжато ${bytes.receivedBytes} Б, с телефона ${bytes.reusedBytes} Б"
             )
             Result.Updated(remote, version, bytes.downloadedBytes, bytes.reusedBytes)
         } catch (e: Exception) {
@@ -308,7 +308,7 @@ object BundleManager {
         }
     }
 
-    /** Что дала загрузка: SHA-256 разжатого содержимого и фактические байты сети. */
+    /** Что дала загрузка: SHA-256 разжатого содержимого и размер тела HTTP-ответа. */
     private data class Download(val sha256: String, val networkBytes: Long)
 
     /**
@@ -316,8 +316,8 @@ object BundleManager {
      * SHA исходного файла). Просим gzip: текстовые файлы в 3-4 раза меньше,
      * на мобильной сети это заметно. Если сервер отдал без сжатия — читаем как есть.
      *
-     * Байты сети считаются по тому, что реально прочитано из сокета: при gzip
-     * это сжатые байты, то есть ровно то, что оплачивает владелец.
+     * Считаются прочитанные байты тела HTTP-ответа: при gzip это сжатое тело,
+     * без HTTP-заголовков, TLS и сетевых протокольных накладных расходов.
      */
     private fun httpDownloadTo(url: String, out: File): Download {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -358,8 +358,8 @@ object BundleManager {
     }
 
     /**
-     * Поток с подсчётом прочитанных из сокета байтов. Для gzip считается
-     * сжатый размер, для несжатого ответа — размер файла.
+     * Поток с подсчётом прочитанных байтов тела HTTP-ответа. Для gzip считается
+     * сжатый размер тела, для несжатого ответа — размер файла. Заголовки и TLS не входят.
      */
     private class CountingStream(input: java.io.InputStream) : java.io.FilterInputStream(input) {
         var count: Long = 0L

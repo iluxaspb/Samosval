@@ -12,13 +12,13 @@ import androidx.work.WorkerParameters
 class UpdateWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val result = BundleManager.checkAndUpdate(applicationContext)
-        // Байты называем явно (пункт 20 плана): «скачано по сети» и «взято с
-        // телефона» — разные величины, и вторую нельзя выдавать за загрузку.
+        // Счёт загрузки включает только тело HTTP-ответов (не заголовки/TLS);
+        // повторное использование отдельно отражает локальные файлы.
         when (result) {
             is BundleManager.Result.Updated -> Log.i(
                 "UpdateWorker",
                 "bundle check: build=${result.build} version=${result.version}, " +
-                    "скачано по сети ${result.downloadedBytes} Б, взято с телефона ${result.reusedBytes} Б"
+                    "тело HTTP-ответов ${result.downloadedBytes} Б, взято с телефона ${result.reusedBytes} Б"
             )
             else -> Log.i("UpdateWorker", "bundle check: $result")
         }

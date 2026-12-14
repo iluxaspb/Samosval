@@ -586,9 +586,11 @@ check('комплект: повторное использование по SHA 
     'скачанные и взятые с телефона байты считаются одной кучей или не считаются');
   assert.ok(/class Updated\([\s\S]{0,300}?downloadedBytes: Long[\s\S]{0,200}?reusedBytes: Long/.test(manager),
     'Result.Updated не несёт байты сети и байты с телефона');
-  assert.ok(/скачано по сети \$\{bytes\.downloadedBytes\} Б/.test(manager) &&
+  assert.ok(/тело HTTP-ответов \$\{bytes\.downloadedBytes\} Б/.test(manager) &&
     /взято с телефона \$\{bytes\.reusedBytes\} Б/.test(manager),
-    'лог обновления не называет байты сети и телефона явно');
+    'лог обновления не называет байты тела ответа и локальные байты явно');
+  assert.ok(!/(?:сеть|сети|по сети|network|трафик) \$\{bytes\.downloadedBytes\}/i.test(manager),
+    'счётчик тела ответа ошибочно подписан как полный сетевой трафик');
   assert.ok(/CountingStream\(conn\.inputStream\)/.test(manager) && /networkBytes = raw\.count/.test(manager),
     'байты сети не считаются по фактически прочитанному из сокета');
   assert.ok(/reuseRoots\(ctx, current\)/.test(manager),

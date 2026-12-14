@@ -307,6 +307,54 @@ class BundlePlanTest {
     }
 
     @Test
+    fun `copied candidate SHA mismatch falls back to network`() {
+        val active = bundleDir("old")
+        File(active, "build/1").mkdirs()
+        val source = File(active, "build/1/app.js").apply { writeText("code") }
+        writeIndex(active, mapOf("build/1/app.js" to "code"))
+        val pointer = pointer()
+        val tmp = tmp()
+        val target = target()
+        var fetchedApp = 0
+        val selected = BundlePlan.plan(
+            listOf(asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"), asset("build/9/app.js", "code")),
+            listOf(active)
+        ) as BundlePlan.Plan.Ready
+        assertEquals(source, selected.jobs.first { it.path == "build/9/app.js" }.localCopy)
+
+        val error = BundlePlan.apply(
+            remoteBuild = "new",
+            manifestBuild = "new",
+            assets = listOf(
+                asset(BundlePlan.REQUIRED_ENTRY, "<html>new</html>"),
+                asset("build/9/app.js", "code")
+            ),
+            tmp = tmp,
+            previous = active,
+            reuseRoots = listOf(active),
+            target = target,
+            pointer = pointer,
+            required = listOf(BundlePlan.REQUIRED_ENTRY),
+            parallel = 1,
+            fetch = { job, out ->
+                if (job.path.endsWith("app.js")) {
+                    fetchedApp += 1
+                    out.writeText("code")
+                } else {
+                    out.writeText("<html>new</html>")
+                    source.writeText("испорчено после планирования")
+                }
+            }
+        )
+
+        assertNull("повреждение источника при копировании сорвало обновление: $error", error)
+        assertEquals("после несовпадения SHA файл не скачан", 1, fetchedApp)
+        assertFalse("индекс источника не был признан недействительным при несовпадении SHA", File(active, BundlePlan.INDEX_NAME).exists())
+        assertEquals("в целевой комплект попало неверное содержимое", "code", File(target, "build/9/app.js").readText())
+        assertEquals("переключён неверный указатель", "new", pointer.readText())
+    }
+
+    @Test
     fun `повреждённый источник не выбирается повторно`() {
         val active = bundleDir("old")
         File(active, "build/1").mkdirs()
