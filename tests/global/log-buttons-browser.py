@@ -353,6 +353,58 @@ BUBBLE_NAV_INFO = r"""() => {
       rect: nr, hitCenter: hit(nav, nr.left + nr.width / 2, nr.top + nr.height / 2)} : {exists: false}};
 }"""
 
+THEME_APPLY = r"""(themeId) => {
+  const old = document.getElementById('p30-theme-probe');
+  if (old) old.remove();
+  const read = () => {
+    const cs = getComputedStyle(document.documentElement);
+    return {bg: cs.getPropertyValue('--bg').trim(), card: cs.getPropertyValue('--card').trim(),
+      text: cs.getPropertyValue('--text').trim(), muted: cs.getPropertyValue('--muted').trim(),
+      primary: cs.getPropertyValue('--primary').trim(), border: cs.getPropertyValue('--border').trim()};
+  };
+  const themes = (window.RoadShop && window.RoadShop.themes) || [];
+  if (themeId === 'default') {
+    return {theme: 'default', applied: true, got: read(), themes: themes.map(t => t.id)};
+  }
+  const t = themes.find(x => x.id === themeId);
+  if (!t) return {theme: themeId, missing: true, themes: themes.map(x => x.id)};
+  const st = document.createElement('style');
+  st.id = 'p30-theme-probe';
+  // Те же переменные, что ставит themeCSS() из features/road-shop-v1.js.
+  st.textContent = ':root{--bg:' + t.bg + ';--card:' + t.card + ';--text:' + t.text +
+    ';--muted:' + t.muted + ';--primary:' + t.primary + ';--border:' + t.border + '}';
+  document.head.append(st);
+  return {theme: themeId, applied: true, themes: themes.map(x => x.id),
+    expected: {bg: t.bg, card: t.card, text: t.text, muted: t.muted, primary: t.primary, border: t.border},
+    got: read()};
+}"""
+
+CONTRAST_INFO = r"""(payload) => {
+  const logId = payload.id;
+  const host = document.getElementById('logsContainer');
+  const row = host ? [...host.querySelectorAll('.log-item')].find(r => [...r.querySelectorAll('button')].some(b => {
+    const oc = b.getAttribute('onclick') || '';
+    return oc === "openEditLog('" + logId + "')" || oc === "deleteLog('" + logId + "')";
+  })) : null;
+  if (!row) return {missing: true};
+  const rowCs = getComputedStyle(row);
+  const rootCs = getComputedStyle(document.documentElement);
+  const out = {missing: false, cardBg: rowCs.backgroundColor,
+    cardVar: rootCs.getPropertyValue('--card').trim(),
+    textVar: rootCs.getPropertyValue('--text').trim(),
+    probe: !!document.getElementById('p30-theme-probe'), buttons: {}};
+  for (const kind of ['edit', 'del']) {
+    const cls = kind === 'edit' ? 'btn-edit' : 'btn-del';
+    const btn = [...row.querySelectorAll('.' + cls)].find(b =>
+      (b.getAttribute('onclick') || '').startsWith(kind === 'edit' ? 'openEditLog' : 'deleteLog'));
+    if (!btn) { out.buttons[kind] = {missing: true}; continue; }
+    const cs = getComputedStyle(btn);
+    out.buttons[kind] = {text: (btn.innerText || '').trim(), ariaLabel: btn.getAttribute('aria-label'),
+      color: cs.color, backgroundColor: cs.backgroundColor, borderColor: cs.borderTopColor};
+  }
+  return out;
+}"""
+
 CSS_INFO = r"""() => {
   const has = sel => {
     const walk = rules => {
@@ -481,7 +533,9 @@ def check_pair(failures, label, edit, delete, require_hit=True):
             continue
         check(failures, tag + "/тег-button", info["tag"] == "BUTTON", repr(info["tag"]))
         check(failures, tag + "/type-button", info["type"] == "button", repr(info["type"]))
-        check(failures, tag + "/видимый-смысл", bool(info["text"]), repr(info["text"]))
+        expected_word = "Изменить" if kind == "изменить" else "Удалить"
+        check(failures, tag + "/видимый-смысл-слово", info["text"] == expected_word,
+              "text=%r expected=%r" % (info["text"], expected_word))
         check(failures, tag + "/в-строке", info["inRow"] is True, repr(info["rowRect"]))
         check(failures, tag + "/в-окне", info["inViewport"] is True,
               "rect=%r" % (info["rect"],))
@@ -520,6 +574,51 @@ def overlap_rect(a, b):
 def rect_intersects(a, b, eps=0.5):
     ox, oy = overlap_rect(a, b)
     return ox > eps and oy > eps
+
+
+def parse_css_rgb(value):
+    m = re.match(r"rgba?\(([^)]+)\)", (value or "").strip())
+    if not m:
+        raise ValueError("не цвет CSS: %r" % (value,))
+    parts = [p.strip() for p in m.group(1).replace("/", ",").split(",")]
+    r, g, b = (float(parts[i]) for i in range(3))
+    a = float(parts[3]) if len(parts) > 3 else 1.0
+    return (r, g, b, a)
+
+
+def composite_rgba(fg, bg):
+    r, g, b, a = fg
+    return (a * r + (1 - a) * bg[0], a * g + (1 - a) * bg[1], a * b + (1 - a) * bg[2])
+
+
+def rel_luminance(rgb):
+    def lin(c):
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = rgb[:3]
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def contrast_ratio(fg, bg):
+    l1, l2 = rel_luminance(fg), rel_luminance(bg)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def hex_rgb(value):
+    h = value.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def button_contrast(btn, card_bg_str):
+    card = parse_css_rgb(card_bg_str)[:3]
+    bg = parse_css_rgb(btn["backgroundColor"])
+    eff_bg = composite_rgba(bg, card) if bg[3] < 1.0 else bg[:3]
+    fg = parse_css_rgb(btn["color"])
+    eff_fg = composite_rgba(fg, eff_bg) if fg[3] < 1.0 else fg[:3]
+    return contrast_ratio(eff_fg, eff_bg), eff_fg, eff_bg
 
 
 def snap(page, shots, name):
@@ -1133,6 +1232,230 @@ def main():
                         calls = page.evaluate("() => window.__submitCalls.length")
                         check(failures, "ширина/%d/низ/отмена-оставила-rlog_b" % width,
                               "rlog_b" in ids and calls == 0, "ids=%r calls=%r" % (ids, calls))
+
+                # --- 8. Контраст подписей кнопок журнала в палитрах тем ---
+                # Реальные CSS-переменные берутся из RoadShop.themes (features/road-shop-v1.js),
+                # к фикстуре применяется только проверочный style; покупки и настройки не меняются.
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.evaluate("() => window.scrollTo({top: 0, behavior: 'instant'})")
+                page.wait_for_timeout(260)
+                default_theme = page.evaluate(THEME_APPLY, "default")
+                default_vars = default_theme.get("got") or {}
+                check(failures, "темы/штатная-палитра-прочитана",
+                      default_theme.get("applied") is True
+                      and default_vars.get("card") == "#1e293b" and default_vars.get("text") == "#f8fafc",
+                      repr(default_theme))
+                check(failures, "темы/палитры-road-shop-доступны",
+                      "granite" in (default_theme.get("themes") or [])
+                      and "winter" in (default_theme.get("themes") or []),
+                      repr(default_theme.get("themes")))
+                expected_themes = {
+                    "default": {"card": "#1e293b", "text": "#f8fafc", "primary": "#3b82f6"},
+                    "granite": {"bg": "#1c2630", "card": "#2b3947", "text": "#eff6ff",
+                                "muted": "#b8c8d8", "primary": "#366786", "border": "#6e879d"},
+                    "winter": {"bg": "#edf7ff", "card": "#ffffff", "text": "#142f46",
+                               "muted": "#4c6c84", "primary": "#246092", "border": "#abc9df"},
+                }
+                contrast_results = {}
+                for theme_id, theme_title in (("default", "штатная"), ("granite", "granite"),
+                                              ("winter", "winter")):
+                    applied = default_theme if theme_id == "default" else page.evaluate(THEME_APPLY, theme_id)
+                    page.wait_for_timeout(420)
+                    check(failures, "темы/%s/палитра-применена" % theme_id,
+                          applied.get("applied") is True and not applied.get("missing"),
+                          repr(applied))
+                    got = applied.get("got") or {}
+                    exp = expected_themes[theme_id]
+                    check(failures, "темы/%s/переменные-совпали-с-палитрой" % theme_id,
+                          all(str(got.get(k, "")).lower() == v.lower() for k, v in exp.items()),
+                          "got=%r expected=%r" % (got, exp))
+                    if theme_id != "default":
+                        check(failures, "темы/%s/переменные-из-road-shop" % theme_id,
+                              all(str((applied.get("expected") or {}).get(k, "")).lower() == v.lower()
+                                  for k, v in exp.items()),
+                              repr(applied.get("expected")))
+                    info = page.evaluate(CONTRAST_INFO, {"id": "log_a"})
+                    check(failures, "темы/%s/карточка-и-кнопки-есть" % theme_id,
+                          not info.get("missing") and not info["buttons"].get("edit", {}).get("missing")
+                          and not info["buttons"].get("del", {}).get("missing"), repr(info))
+                    if info.get("missing"):
+                        continue
+                    try:
+                        card_rgb = parse_css_rgb(info["cardBg"])[:3]
+                        card_ok = all(abs(card_rgb[i] - hex_rgb(exp["card"])[i]) <= 1 for i in range(3))
+                    except ValueError:
+                        card_ok = False
+                    check(failures, "темы/%s/фон-карточки-совпал-с-палитрой" % theme_id,
+                          card_ok and str(info.get("cardVar", "")).lower() == exp["card"].lower(),
+                          "cardBg=%r cardVar=%r expected=%r" % (info.get("cardBg"), info.get("cardVar"), exp["card"]))
+                    theme_measure = {"vars": got, "cardBg": info["cardBg"], "buttons": {}}
+                    for kind, word in (("edit", "Изменить"), ("del", "Удалить")):
+                        btn = info["buttons"].get(kind) or {}
+                        if btn.get("missing"):
+                            check(failures, "темы/%s/%s/кнопка-есть" % (theme_id, kind), False, repr(btn))
+                            continue
+                        ratio, eff_fg, eff_bg = button_contrast(btn, info["cardBg"])
+                        border_ratio = contrast_ratio(parse_css_rgb(btn["borderColor"])[:3], card_rgb)
+                        theme_measure["buttons"][kind] = {
+                            "text": btn["text"], "ariaLabel": btn["ariaLabel"],
+                            "color": btn["color"], "backgroundColor": btn["backgroundColor"],
+                            "borderColor": btn["borderColor"], "effectiveFg": eff_fg, "effectiveBg": eff_bg,
+                            "contrast": round(ratio, 2), "borderContrast": round(border_ratio, 2)}
+                        check(failures, "темы/%s/%s/видимое-слово" % (theme_id, kind),
+                              btn["text"] == word, repr(btn["text"]))
+                        check(failures, "темы/%s/%s/контраст-4.5" % (theme_id, kind),
+                              ratio >= 4.5, "%.2f:1 (%s на %s)" % (ratio, btn["color"], info["cardBg"]))
+                        check(failures, "темы/%s/%s/рамка-контраст-3" % (theme_id, kind),
+                              border_ratio >= 3.0, "%.2f:1 (%s на %s)" % (border_ratio, btn["borderColor"], info["cardBg"]))
+                    # Подписи и рамки действий остаются различимыми и в теме.
+                    be, bd = theme_measure["buttons"].get("edit"), theme_measure["buttons"].get("del")
+                    check(failures, "темы/%s/действия-различимы" % theme_id,
+                          bool(be and bd) and be["text"] != bd["text"]
+                          and be["ariaLabel"] != bd["ariaLabel"]
+                          and (be["color"] != bd["color"] or be["borderColor"] != bd["borderColor"]),
+                          repr({"edit": be, "del": bd}))
+                    contrast_results[theme_id] = theme_measure
+                    if theme_id != "default":
+                        scroll_to_row(page, "log_a")
+                        snap(page, shots, "log-buttons-393-theme-%s.png" % theme_id)
+                restored_theme = page.evaluate(THEME_APPLY, "default")
+                page.wait_for_timeout(420)
+                check(failures, "темы/штатная-палитра-восстановлена",
+                      restored_theme.get("applied") is True and restored_theme.get("got") == default_vars,
+                      "restored=%r default=%r" % (restored_theme.get("got"), default_vars))
+                info_restored = page.evaluate(CONTRAST_INFO, {"id": "log_a"})
+                check(failures, "темы/проверочный-стиль-снят",
+                      info_restored.get("missing") is False and info_restored.get("probe") is False,
+                      repr(info_restored))
+                if not info_restored.get("missing"):
+                    card_rgb = parse_css_rgb(info_restored["cardBg"])[:3]
+                    for kind in ("edit", "del"):
+                        btn = info_restored["buttons"].get(kind) or {}
+                        ratio, _, _ = button_contrast(btn, info_restored["cardBg"])
+                        border_ratio = contrast_ratio(parse_css_rgb(btn["borderColor"])[:3], card_rgb)
+                        check(failures, "темы/после-восстановления/%s/контраст-4.5" % kind,
+                              ratio >= 4.5, "%.2f:1" % ratio)
+                        check(failures, "темы/после-восстановления/%s/рамка-контраст-3" % kind,
+                              border_ratio >= 3.0, "%.2f:1" % border_ratio)
+                measured["contrast"] = contrast_results
+
+                # --- 9. Активная смена без восстановленных: последняя запись в конце прокрутки ---
+                page.set_viewport_size({"width": 393, "height": 852})
+                active_only = page.evaluate("""() => {
+                  window.__p30Saved = {restoredShifts: state.restoredShifts, logs: state.logs.slice()};
+                  state.restoredShifts = [];
+                  state.logs = state.logs.filter(l => l.shiftId === 's' && !l.offlinePending);
+                  renderReport();
+                  return {active: getLogs().map(l => l.id),
+                    rows: document.querySelectorAll('#logsContainer .log-item').length,
+                    paddingBottom: getComputedStyle(document.getElementById('logsContainer')).paddingBottom};
+                }""")
+                page.wait_for_timeout(320)
+                check(failures, "активная-без-восстановленных/состав-журнала",
+                      active_only["active"] == ["log_b", "log_a", "log_comment", "log_direction",
+                                                "log_long_brand"]
+                      and active_only["rows"] == 5, repr(active_only))
+                page.evaluate("() => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
+                page.wait_for_timeout(350)
+                bn_ao = page.evaluate(BUBBLE_NAV_INFO)
+                ba, na = bn_ao["bubble"], bn_ao["nav"]
+                check(failures, "активная-без-восстановленных/чат-и-меню-видны",
+                      ba.get("exists") and ba.get("display") != "none" and ba.get("hitCenter") is True
+                      and na.get("exists") and na.get("display") != "none", repr(bn_ao))
+                last_ao = page.evaluate(ROW_INFO, "log_long_brand")
+                check(failures, "активная-без-восстановленных/последняя-запись-с-кнопками",
+                      not last_ao.get("missing") and fixture["longBrand"] in last_ao["text"]
+                      and "08:30" in last_ao["text"], repr(last_ao))
+                geo_ao = page.evaluate("""() => {
+                  const box = el => {
+                    if (!el) return null;
+                    const r = el.getBoundingClientRect();
+                    const cs = getComputedStyle(el);
+                    return {left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+                      width: r.width, height: r.height, display: cs.display};
+                  };
+                  const host = document.getElementById('logsContainer');
+                  const rows = host ? [...host.querySelectorAll('.log-item')] : [];
+                  const last = rows[rows.length - 1];
+                  return {scrollY: Math.round(scrollY),
+                    maxScroll: Math.round(document.documentElement.scrollHeight - innerHeight),
+                    lastRow: box(last), closeShift: box(document.getElementById('closeShiftBtn'))};
+                }""")
+                check(failures, "активная-без-восстановленных/прокрутка-до-конца",
+                      geo_ao["maxScroll"] > 0 and abs(geo_ao["scrollY"] - geo_ao["maxScroll"]) <= 1,
+                      "scrollY=%r maxScroll=%r" % (geo_ao["scrollY"], geo_ao["maxScroll"]))
+                # Лишний 64px отступ под журналом не нужен: и без него последняя
+                # строка выше кнопки «Закрыть смену», иконки чата и меню.
+                check(failures, "активная-без-восстановленных/без-лишнего-отступа",
+                      active_only["paddingBottom"] == "0px", repr(active_only["paddingBottom"]))
+                check(failures, "активная-без-восстановленных/последняя-строка-выше-закрытия-смены",
+                      geo_ao["closeShift"] and geo_ao["closeShift"]["display"] != "none"
+                      and geo_ao["lastRow"] and geo_ao["lastRow"]["bottom"] <= geo_ao["closeShift"]["top"] - 0.5,
+                      "row=%r close=%r" % (geo_ao["lastRow"], geo_ao["closeShift"]))
+                edit_ao = button_info(page, "log_long_brand", "edit")
+                del_ao = button_info(page, "log_long_brand", "delete")
+                check_pair(failures, "активная-без-восстановленных/низ", edit_ao, del_ao, require_hit=True)
+                gap_ao = None
+                for kind, info in (("изменить", edit_ao), ("удалить", del_ao)):
+                    if info.get("missing"):
+                        continue
+                    check(failures, "активная-без-восстановленных/низ/%s-в-окне" % kind,
+                          info["rect"]["top"] >= 0 and info["rect"]["bottom"] <= 852, repr(info["rect"]))
+                    check(failures, "активная-без-восстановленных/низ/%s-не-наложена-на-чат" % kind,
+                          not rect_intersects(info["rect"], ba["rect"]),
+                          "btn=%r bubble=%r" % (info["rect"], ba["rect"]))
+                    check(failures, "активная-без-восстановленных/низ/%s-не-наложена-на-меню" % kind,
+                          not rect_intersects(info["rect"], na["rect"]),
+                          "btn=%r nav=%r" % (info["rect"], na["rect"]))
+                    if not last_ao.get("missing"):
+                        gap_ao = ba["rect"]["top"] - last_ao["rect"]["bottom"]
+                measured["active_only_bottom"] = {
+                    "rows": active_only["rows"], "paddingBottom": active_only["paddingBottom"],
+                    "scrollY": geo_ao["scrollY"], "maxScroll": geo_ao["maxScroll"],
+                    "rowRect": last_ao.get("rect"), "closeShift": geo_ao["closeShift"],
+                    "bubble": ba.get("rect"), "nav": na.get("rect"),
+                    "gapRowToBubble": gap_ao,
+                    "gapRowToCloseShift": (geo_ao["closeShift"]["top"] - last_ao["rect"]["bottom"])
+                    if geo_ao["closeShift"] and not last_ao.get("missing") else None}
+                snap(page, shots, "log-buttons-393-active-only-bottom.png")
+                if not edit_ao.get("missing"):
+                    fields = touch_open_edit(page, cdp, edit_ao)
+                    check(failures, "активная-без-восстановленных/низ/касание-правка",
+                          fields["open"] and fixture["longBrand"] in fields["truck"]
+                          and fields["volume"] == "20" and fields["time"] == "08:30", repr(fields))
+                    if fields["open"]:
+                        page.evaluate("() => closeEditLogModal()")
+                        page.wait_for_timeout(180)
+                if not del_ao.get("missing"):
+                    page.evaluate("() => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
+                    page.wait_for_timeout(220)
+                    del_ao = button_info(page, "log_long_brand", "delete")
+                    dlg = touch_open_delete(page, cdp, del_ao)
+                    if not dlg:
+                        dlg = {"overlay": False, "title": "", "message": ""}
+                    check(failures, "активная-без-восстановленных/низ/касание-удаление",
+                          "Удалить рейс из журнала?" in dlg["message"]
+                          and fixture["longBrand"] in dlg["message"] and "20 м³" in dlg["message"],
+                          repr(dlg["message"][:240]))
+                    if dlg["overlay"]:
+                        click_modal(page, ".pcm-btn-cancel")
+                        page.wait_for_timeout(160)
+                page.evaluate("""() => {
+                  state.restoredShifts = window.__p30Saved.restoredShifts;
+                  state.logs = window.__p30Saved.logs;
+                  delete window.__p30Saved;
+                  renderReport();
+                }""")
+                page.wait_for_timeout(320)
+                restored_data = page.evaluate("""() => ({
+                  active: getLogs().map(l => l.id),
+                  restored: (state.restoredShifts[0].logs || []).map(l => l.id),
+                  calls: window.__submitCalls.length})""")
+                check(failures, "активная-без-восстановленных/данные-восстановлены",
+                      restored_data["active"] == ["log_b", "log_a", "log_comment", "log_direction",
+                                                  "log_long_brand", "log_pending"]
+                      and restored_data["restored"] == ["rlog_pending", "rlog_a", "rlog_b"]
+                      and restored_data["calls"] == 0, repr(restored_data))
 
                 # --- 7. Данные не изменились и итоговые счётчики ---
                 data_after = page.evaluate("""() => ({

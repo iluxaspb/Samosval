@@ -556,15 +556,17 @@
        группой не меньше 44×44 с зазором 8px и видимым текстом действия.
        Стили ограничены #logsContainer, чтобы не менять .log-item резервных
        копий и кнопки-крестики в шапках окон. */
-    #logsContainer { padding-bottom: 64px; }
     #logsContainer .log-item { flex-wrap: wrap; align-items: flex-start; }
     #logsContainer .log-item > div:first-child { min-width: 0; flex: 1 1 120px; }
     #logsContainer .log-info, #logsContainer .log-meta, #logsContainer .log-comment,
     #logsContainer .log-direction { overflow-wrap: anywhere; word-break: break-word; }
     #logsContainer .log-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
     #logsContainer .log-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 8px 10px; font-size: 12px; line-height: 1.2; white-space: nowrap; flex: 0 0 auto; touch-action: manipulation; }
-    #logsContainer .log-actions .btn-edit { color: var(--primary); border-color: var(--primary); }
-    #logsContainer .log-actions .btn-del { color: var(--danger); border-color: var(--danger); }
+    /* Подписи читаются в любой палитре (в т.ч. granite и winter): текст --text
+       на карточке, различие действий — цветом рамки (--muted/--danger). */
+    #logsContainer .log-actions button { color: var(--text); font-weight: 600; }
+    #logsContainer .log-actions .btn-edit { color: var(--text); border-color: var(--muted); }
+    #logsContainer .log-actions .btn-del { color: var(--text); border-color: var(--danger); }
 
     .form-card { background: var(--card); padding: 14px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 16px; }
     .form-group { margin-bottom: 12px; }

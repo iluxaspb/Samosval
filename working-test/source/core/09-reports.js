@@ -2,7 +2,7 @@
   // активной смены и для журнала восстановленных смен; показ по-прежнему решают
   // права в renderReport (в объединённом журнале offlinePending без кнопок).
   function logActionsHtml(l) {
-    return `<div class="log-actions"><button type="button" class="btn-edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">✏️ Изменить</button><button type="button" class="btn-del" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">🗑 Удалить</button></div>`;
+    return `<div class="log-actions"><button type="button" class="btn-edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">Изменить</button><button type="button" class="btn-del" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">Удалить</button></div>`;
   }
   function renderReport() {
     if (!hasTabAccess('report')) return; // === SECURITY ===
