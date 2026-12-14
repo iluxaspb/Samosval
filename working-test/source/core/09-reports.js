@@ -1,3 +1,9 @@
+  // Аудит 106, п.30: две различимые кнопки записи журнала. Разметка одна для
+  // активной смены и для журнала восстановленных смен; показ по-прежнему решают
+  // права в renderReport (в объединённом журнале offlinePending без кнопок).
+  function logActionsHtml(l) {
+    return `<div class="log-actions"><button type="button" class="btn-edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">✏️ Изменить</button><button type="button" class="btn-del" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">🗑 Удалить</button></div>`;
+  }
   function renderReport() {
     if (!hasTabAccess('report')) return; // === SECURITY ===
     if (!hasPermission('view_gai_report')) showGAITable = false;
@@ -17,7 +23,7 @@
         let a = resolveUserDisplayName(l.createdByEmail, l.createdBy); let au = a ? ` · 👤 ${escapeHtml(a)}` : '';
         let volHtml = l.isGAI ? '<span style="color:#94a3b8;">(Рейс)</span>' : `<span style="color:var(--success);">+${l.volume} м³</span>`;
         let commHtml = l.comment ? `<div class="log-comment">💬 ${escapeHtml(l.comment)}</div>` : '';
-        return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}</div>${commHtml}</div>${canEditR?`<div style="display:flex;gap:6px;"><button class="btn-edit" onclick="openEditLog('${l.id}')">✏️</button><button class="btn-del" onclick="deleteLog('${l.id}')">X</button></div>`:''}</div>`;
+        return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}</div>${commHtml}</div>${canEditR?logActionsHtml(l):''}</div>`;
       }).join('') : '<div class="empty-state">Нет рейсов</div>';
       pV.textContent='0 м³'; gaiV.textContent='0'; renderRestoredShifts(); return; }
     let logs = getLogs(); let stdLogs = logs.filter(l=>!l.isGAI); let gaiLogs = logs.filter(l=>l.isGAI);
@@ -89,7 +95,7 @@
       let a = resolveUserDisplayName(l.createdByEmail, l.createdBy); let au = a ? ` · 👤 ${escapeHtml(a)}` : '';
       let volHtml = l.isGAI ? '<span style="color:#94a3b8;">(Рейс)</span>' : `<span style="color:var(--success);">+${l.volume} м³</span>`;
       let commHtml = l.comment ? `<div class="log-comment">💬 ${escapeHtml(l.comment)}</div>` : '';
-      return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}${l.offlinePending?' · ☁️ офлайн':''}</div>${commHtml}</div>${canEditL&&!l.offlinePending?`<div style="display:flex;gap:6px;"><button class="btn-edit" onclick="openEditLog('${l.id}')">✏️</button><button class="btn-del" onclick="deleteLog('${l.id}')">X</button></div>`:''}</div>`;
+      return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}${l.offlinePending?' · ☁️ офлайн':''}</div>${commHtml}</div>${canEditL&&!l.offlinePending?logActionsHtml(l):''}</div>`;
     }).join('');
     renderRestoredShifts();
   }

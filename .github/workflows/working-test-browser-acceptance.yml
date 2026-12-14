@@ -250,6 +250,18 @@ jobs:
           # собранная страница в этом workflow не пересобирается. Снимки — в
           # отдельном каталоге на запуск; PNG сверяются по размеру и SHA-256.
           python3 -u tests/global/paper-scroll-hint-browser.py --source --shots "/tmp/opencode/shots/paper-scroll-hint-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 30: кнопки правки и удаления в журнале активной
+          # смены и восстановленных смен доступны с клавиатуры и касанием,
+          # имеют различимые имена «Изменить рейс»/«Удалить рейс», type=button,
+          # не меньше 44×44 с зазором 8 px; длинные марка/комментарий/
+          # направление переносятся без горизонтальной прокрутки на 320/360/
+          # 393×852/430; последняя запись внизу не перекрыта иконкой чата и
+          # нижним меню; запреты без edit_logs и у offlinePending сохранены.
+          # В CI меряются исходники (--source): правка живёт в core/09-reports.js
+          # и styles/style-04.css, а собранная страница в этом workflow не
+          # пересобирается. Режим --built обязателен локально после штатной
+          # сборки кандидата.
+          python3 -u tests/global/log-buttons-browser.py --source --shots "/tmp/opencode/shots/log-buttons-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
