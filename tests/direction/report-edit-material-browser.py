@@ -16,10 +16,17 @@
 удаляет внедрённую `#editLogDirectionGroup` и обнуляет `scrollTop` тела. Без
 этого повторное `openEditLog()` оставляло бы поля материала прошлого сценария
 (одно могло остаться раскрытым) и прежнюю прокрутку, и замер относился бы к
-предыдущему сценарию. На чистом открытии в DOM два `#editLogMaterial` — это
-pre-existing дефект продукта (вне объёма п.21, отдельная заметка): тест требует
-постоянного числа `EDIT_MATERIAL_FRESH`, одного видимого поля материала и ровно
-двух видимых `.dir-label-input` после раскрытия.
+предыдущему сценарию.
+
+На чистом открытии в DOM сейчас два `#editLogMaterial`: `fillEditDestination()`
+заменяет первый `.dir-chips` на новые чипы и новое поле, поэтому поле с текущим
+материалом стоит ПЕРЕД пустым полем из `injectEditDirectionField()`. Тест
+принимает 1 или 2 поля (число с первого открытия сверяется со всеми следующими) и
+требует ОДНО видимое поле материала после «+ Материал» и ровно два видимых
+`.dir-label-input` после раскрытия. Это геометрия чистого окна, а НЕ проверка
+жизненного цикла: реальное повторное `openEditLog()` без сброса здесь не
+покрывается — это известный нерешённый баг продукта (введённый материал остаётся
+в старом поле, а сохранение читает первое), нужна отдельная задача.
 
 Режимы (как у соседних браузерных проверок):
   * --source (по умолчанию; этот режим запускает workflow
@@ -187,11 +194,13 @@ RESET_EDIT = """() => {
     bodyScrollTop: body?Math.round(body.scrollTop):null};
 }"""
 
-# Сколько `#editLogMaterial` появляется на ЧИСТОМ окне за одно открытие. Их два —
-# pre-existing дефект продукта (`injectEditDirectionField()` создаёт поле, а
-# `fillEditDestination()` тут же вставляет второе при перерисовке блока
-# материала, первое остаётся в DOM скрытым). В объём п.21 не входит и здесь не
-# исправляется: тест требует, чтобы число не росло, а видимое поле было одно.
+# Сколько `#editLogMaterial` находится в ЧИСТОЙ группе сразу после открытия.
+# Текущая реализация даёт два элемента: `fillEditDestination()` заменяет первый
+# `.dir-chips` на новые чипы и новое поле, поэтому поле со значением рейса стоит
+# ПЕРЕД полем, созданным `injectEditDirectionField()`. Это верхняя граница
+# диагностического ожидания текущего кода, а не требование к исправленной
+# реализации: тест принимает 1 или 2 поля и сверяет число между открытиями.
+# Потерю ввода при повторном открытии без сброса этот тест не покрывает.
 EDIT_MATERIAL_FRESH = 2
 
 
@@ -242,6 +251,12 @@ def main():
                 page.wait_for_timeout(2500)
                 page.evaluate(FIX)
 
+                # Число полей материала на первом чистом открытии: каждое
+                # следующее открытие обязано дать столько же. Так тест не
+                # закрепляет абсолют 2 как контракт и при этом замечает, если
+                # число «плавает» от сценария к сценарию.
+                fresh_seen = {}
+
                 def open_fresh(log_id, label):
                     """Открыть окно правки с чистого листа и проверить изоляцию.
 
@@ -270,9 +285,15 @@ def main():
                     if counts["groups"] != 1:
                         failures.append("%s: групп направления %r вместо 1"
                                         % (label, counts["groups"]))
-                    if counts["materials"] != EDIT_MATERIAL_FRESH:
-                        failures.append("%s: полей материала %r вместо %r (накопление дублей)"
+                    if counts["materials"] not in (1, EDIT_MATERIAL_FRESH):
+                        failures.append("%s: неожиданное число полей материала %r (ожидалось 1 или текущие %r)"
                                         % (label, counts["materials"], EDIT_MATERIAL_FRESH))
+                    elif "materials" not in fresh_seen:
+                        fresh_seen["materials"] = counts["materials"]
+                    elif counts["materials"] != fresh_seen["materials"]:
+                        failures.append("%s: полей материала %r, а на первом чистом открытии было %r "
+                                        "(число нестабильно)"
+                                        % (label, counts["materials"], fresh_seen["materials"]))
                     if counts["materialsVisible"] != 0:
                         failures.append("%s: поле материала показано до «+ Материал»: видно %r"
                                         % (label, counts["materialsVisible"]))
@@ -334,7 +355,31 @@ def main():
                 open_fresh("l1", "сценарий 2")
                 page.locator('#editLogDirectionGroup [data-edit="add-material"]').click()
                 page.wait_for_timeout(200)
-                page.fill("#editLogMaterial", "Песок карьерный")
+                # Ввод строго в ВИДИМОЕ поле: при дублях id `page.fill("#editLogMaterial")`
+                # молча попал бы в первое по DOM (скрытое), и проверка стала бы ложной.
+                shown = page.evaluate("""() => {
+                  const group=document.getElementById('editLogDirectionGroup');
+                  const all=[...group.querySelectorAll('#editLogMaterial')];
+                  const vis=all.filter(el=>el.getClientRects().length);
+                  return {total:all.length, visible:vis.length,
+                    visibleValue: vis[0]?vis[0].value:null,
+                    hiddenValues: all.filter(el=>!el.getClientRects().length).map(el=>el.value)};
+                }""")
+                if shown["visible"] != 1:
+                    failures.append("сценарий 2: видимых полей материала %r вместо 1 — "
+                                    "ввод был бы не в то поле" % (shown["visible"],))
+                page.locator("#editLogMaterial:visible").fill("Песок карьерный")
+                filled = page.evaluate("""() => {
+                  const group=document.getElementById('editLogDirectionGroup');
+                  const all=[...group.querySelectorAll('#editLogMaterial')];
+                  const vis=all.filter(el=>el.getClientRects().length);
+                  return {visibleValue: vis[0]?vis[0].value:null,
+                    hiddenValues: all.filter(el=>!el.getClientRects().length).map(el=>el.value)};
+                }""")
+                if filled["visibleValue"] != "Песок карьерный":
+                    failures.append("сценарий 2: ввод ушёл не в видимое поле: " + repr(filled))
+                if "Песок карьерный" in filled["hiddenValues"]:
+                    failures.append("сценарий 2: ввод попал в скрытое поле: " + repr(filled))
                 page.evaluate("() => saveLogEdit()")
                 page.wait_for_timeout(600)
                 sent = page.evaluate("() => window.__sent")
@@ -381,8 +426,8 @@ def main():
                     failures.append("после раскрытия окно правки потеряло поля")
                 else:
                     # Раскрыты ровно два поля — материал и объект. Живое поле
-                    # материала одно, а всего их столько же, сколько на чистом
-                    # открытии (дубли id от повторного открытия не накопились).
+                    # материала одно, а всего их столько же, сколько было на
+                    # этом открытии (абсолют 2 не закрепляем: тест принимает 1|2).
                     if len(expanded["inputs"]) != 2:
                         failures.append("видимых полей ввода %r вместо 2: %r"
                                         % (len(expanded["inputs"]), expanded["inputs"]))
@@ -392,9 +437,10 @@ def main():
                     if expanded["materialsVisible"] != 1:
                         failures.append("видимых полей материала %r вместо 1"
                                         % (expanded["materialsVisible"],))
-                    if expanded["materials"] != EDIT_MATERIAL_FRESH:
-                        failures.append("полей материала после раскрытия %r вместо %r"
-                                        % (expanded["materials"], EDIT_MATERIAL_FRESH))
+                    if expanded["materials"] != fresh_seen.get("materials"):
+                        failures.append("полей материала после раскрытия %r, на этом открытии "
+                                        "было %r"
+                                        % (expanded["materials"], fresh_seen.get("materials")))
                     if expanded["destHidden"]:
                         failures.append("«Другой объект» не раскрыл поле названия объекта")
                     if expanded["cardHeight"] > expanded["viewportHeight"] - 16:
