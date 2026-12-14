@@ -115,7 +115,17 @@
     tf((async()=>{ await refs.logs.doc(logIdToSave).update({volume:v, timeStr:t, timestamp:ts, comment:comm}); await addAudit('✏️ Изменён рейс: ' + l.truckName + ' · ' + v + ' м³ · ' + t, {eventType:'log_edit',logId:logIdToSave,truckId:l.truckId}); })());
     showToastEl('✅ Рейс обновлен', false);
   }
-  async function deleteLog(id) { if(!requireEdit('edit_logs') || !(await appConfirm('Удалить?'))) return; if(isNasRuntime()){try{const log=state.logs.find(x=>x.id===id);const r=log?await nasReportAction('report.delete',log):null;if(r&&r.outcome==='cancelled')return;renderReport();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); tf(refs.logs.doc(id).delete()); }
+  // Удаление рейса: запись ищется ДО вопроса (в вопросе — машина, время, объём
+  // из deleteTripConfirmText) и повторно ПОСЛЕ подтверждения. Второй поиск по
+  // id не даёт удалить соседнюю запись, если список изменился, пока человек
+  // читал вопрос; исчезнувшая запись — понятная ошибка, а не молчание.
+  async function deleteLog(id) {
+    if (!requireEdit('edit_logs')) return;
+    const found = state.logs.find(x => x.id === id);
+    if (!found) { showError('Рейс не найден'); return; }
+    if (!(await appConfirm(deleteTripConfirmText(found)))) return;
+    if(isNasRuntime()){try{const log=state.logs.find(x=>x.id===id);if(!log){showError('Рейс не найден');return;}const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); tf(refs.logs.doc(id).delete());
+  }
 
   // === ВОССТАНОВЛЕННЫЕ АРХИВНЫЕ СМЕНЫ (правки параллельно с активной линией) ===
   // Решение владельца 23.11.2026: восстановленная из архива смена редактируется

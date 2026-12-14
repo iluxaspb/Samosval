@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Аудит 106, пункт 25: узнаваемое подтверждение удаления рейса.
+
+Требование плана (этап 6, п.25): в подтверждении удаления показать машину,
+время, объём и точное действие; проверить две похожие записи.
+
+Дефект BASE: обе реализации удаления спрашивают ДО поиска записи и показывают
+обезличенное «Удалить?» (core/09-reports.js:118) или «Удалить рейс?»
+(features/fix-log-delete.js:50). Человек не видит, какой именно рейс удаляет,
+а у двух похожих рейсов одной машины вопрос одинаковый.
+
+Проверяется живая цепочка собранной страницы канала, Chromium 393×852:
+  core/03-formatting.js       — общий текст подтверждения (deleteTripConfirmText);
+  core/09-reports.js          — базовая deleteLog (страница без переопределения);
+  core/21-nas-runtime.js      — nasReportAction и настоящий вход в чужую смену;
+  features/fix-log-delete.js  — переопределённый window.deleteLog;
+  features/pretty-confirm.js  — видимое окно и его кнопки.
+
+Сценарии (данные вымышленные, не больше 30 машин × 20 рейсов):
+  1  исходный журнал и пустая очередь команд;
+  2  вопрос по рейсу A: «Удалить рейс из журнала?», машина, время с секундами
+     (у A есть близкий рейс B той же машины, того же объёма и минуты), объём,
+     автор и номер рейса этой машины за смену;
+  3  «Назад» отменяет: ноль команд, обе записи на месте, нет ложного успеха;
+  4  Escape отменяет так же;
+  5  отказ войти в чужую смену: ноль команд, обе записи на месте;
+  6  «Войти» + подтверждение: ровно одна команда report.delete с id выбранного
+     рейса A, не соседнего B;
+  7  рейс B: вопрос отличается от вопроса A (другая секунда), в нём свой автор;
+  7б рейс I: та же машина, время и объём, что у A, и тот же автор — вопрос
+     отличается номером рейса этой машины за смену;
+  8  рейс C: та же минута и объём, но другая машина — в вопросе другая машина,
+     а время без секунд: похожей записи у этой машины нет, точность не выдумана;
+  9  рейс D: объём 0 печатается «0 м³», а не «неизвестен»;
+  10 рейс E: дробный объём 12.5 м³ и длинные подписи — кнопки окна целиком
+     в экране 393×852, горизонтальной прокрутки нет;
+  10б предельно длинный текст (длинная марка, длинный автор, двойник записи):
+     карточка и кнопки остаются в экране 393×852, горизонтальной прокрутки нет;
+  11 рейс F: нет времени и объёма — честно «время неизвестно»/«объём неизвестен»;
+  12 рейс G: HTML в данных показывается текстом, в окне нет узлов img, нет XSS;
+  13 список изменился во время диалога (выбранный рейс исчез, на его место встал
+     соседний): подтверждение не удаляет соседа, ноль команд, ошибка «Рейс не найден»;
+  14 список изменился во время диалога (у выбранного рейса новый объём):
+     команда уходит по тому же id с актуальными данными (volume 14), а не со старыми;
+  15 отсутствующий id: ошибка «Рейс не найден», окна нет, команд нет;
+  16 базовая deleteLog без переопределения (страница без fix-log-delete.js):
+     тот же текст вопроса, та же команда по id; отсутствующий id — ошибка
+     «Рейс не найден» без окна и без команд (в BASE база после вопроса молча
+     ничего не делала — это записано в отчёте пункта);
+  17 ноль pageerror, ноль посторонних ошибок консоли, ноль неудачных и внешних
+     запросов, предел 30×20 не нарушен.
+
+Режимы:
+  * `--source` (по умолчанию) — в ответ локального сервера подставляются оба
+    актуальных модуля из working-test/source: core.js (собран из core/*.js по
+    working-test/modules.json) и fix-log-delete.js. Сборка не выполняется;
+  * `--from DIR` — те же модули из копии дерева (например, BASE) для
+    воспроизведения RED без отката рабочего каталога;
+  * `--built` — собранная страница index-working-test.html как есть (на коммите
+    пункта ожидаемо красный: сборка ещё со старым текстом, пересбор отдельно);
+  * `--headed` — видимое окно на DISPLAY=:99; в CI (CI/GITHUB_ACTIONS) — headless.
+
+Запуск:
+  PLAYWRIGHT_CHROMIUM_SANDBOX=0 DISPLAY=:99 python3 tests/global/report-delete-confirm-browser.py --source
+  env -u DISPLAY CI=true GITHUB_ACTIONS=true python3 tests/global/report-delete-confirm-browser.py --source
+
+Код возврата: 0 — всё зелёное, 1 — есть провалы, 2 — неверные аргументы.
+"""
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import re
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "working-test"
+SOURCE = APP / "source"
+PAGE = "/index-working-test.html"
+BASE_PAGE = "/index-working-test-base.html"
+MAX_TRUCKS = 30
+MAX_TRIPS = 20
+
+# Фикстура: 4 машины, 9 рейсов. A/B/H/I — одна машина, одна минута, один
+# объём (проверка различимости); C — другая машина; D — ноль; E — дробь и
+# длинные подписи; F — неполные данные; G — HTML в данных.
+FIXTURE = """(() => {
+  hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;
+  currentUserRole='admin'; currentUserStatus='active'; currentUid='debug_admin';
+  document.body.setAttribute('data-perms-ready','1');
+  const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
+
+  // Чужая смена: человек в ней не участник. Правило входа — настоящее, из
+  // сборки (WorkingTestShiftContexts.needsJoin), транспорт — счётчик в памяти.
+  const store = WorkingTestShiftContexts.createShiftContextStore({
+    uid: 'debug_admin', workspaceId: 'main_workspace'
+  });
+  const foreignShift = {
+    shiftId: 'shift_foreign', objectId: 'o1', objectName: 'Чужая смена',
+    workDate: '2026-12-14', shiftType: 'day', state: 'active',
+    ownerUid: 'master_owner', ownerName: 'Мастер', joinState: 'bypass',
+    isMember: false, shiftRevision: 4
+  };
+  store.replaceVisibleShifts([foreignShift]);
+  const generation = store.beginRequest({ shiftId: 'shift_foreign', requestKind: 'snapshot' });
+  store.applySnapshot({
+    generation,
+    snapshot: {
+      shiftId: 'shift_foreign', workspaceId: 'main_workspace',
+      shift: { shiftId: 'shift_foreign', state: 'active', objectId: 'o1',
+               objectName: 'Чужая смена', ownerUid: 'master_owner' },
+      revisions: { shift: 4 }, members: [{ uid: 'master_owner', revision: 2 }]
+    }
+  });
+  window.__joinCalls = [];
+  window.nasV2Shifts = () => ({ store, transport: {
+    addMember(input) {
+      window.__joinCalls.push({ uid: input && input.uid, shiftId: input && input.shiftId });
+      return Promise.resolve({ ok: true, result: {}, operationId: input.operationId });
+    },
+    removeMember() { return Promise.resolve({ ok: true }); },
+    presenceHeartbeat() { return Promise.resolve({ ok: true }); },
+    readShiftMemberRights() { return Promise.resolve({ ok: false }); }
+  }});
+
+  state.shift = { id: 'shift_foreign', objectId: 'o1', objectName: 'Чужая смена', startDate: '2026-12-14' };
+  state.objects = [{ id: 'o1', name: 'Чужая смена' }];
+  state.truckStatus = {};
+  state.restoredShifts = [];
+  state.users = [];
+  const ts=(h,m,s)=>new Date(2026,11,14,h,m,s).getTime();
+  state.trucks = [
+    {id:'t1', brand:'Мерседес', number:'к123хм199', defaultVol:10},
+    {id:'t2', brand:'Вольво', number:'о456мн777', defaultVol:10},
+    {id:'t3', brand:'Самосвал-длинномер-2', number:'т789ор750', defaultVol:12},
+    {id:'t4', brand:'<img src=x onerror="window.__xss=1">', number:'', defaultVol:10}
+  ];
+  state.logs = [
+    {id:'log_a', truckId:'t1', truckName:'Мерседес к123хм199', volume:10,
+     timeStr:'10:00', timestamp:ts(10,0,12), shiftId:'shift_foreign',
+     createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''},
+    {id:'log_b', truckId:'t1', truckName:'Мерседес к123хм199', volume:10,
+     timeStr:'10:00', timestamp:ts(10,0,47), shiftId:'shift_foreign',
+     createdBy:'Оператор Два', createdByEmail:'two@example.test', comment:''},
+    {id:'log_h', truckId:'t1', truckName:'Мерседес к123хм199', volume:10,
+     timeStr:'10:00', timestamp:ts(10,0,12), shiftId:'shift_foreign',
+     createdBy:'Оператор Три', createdByEmail:'three@example.test', comment:''},
+    {id:'log_i', truckId:'t1', truckName:'Мерседес к123хм199', volume:10,
+     timeStr:'10:00', timestamp:ts(10,0,12), shiftId:'shift_foreign',
+     createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''},
+    {id:'log_c', truckId:'t2', truckName:'Вольво о456мн777', volume:10,
+     timeStr:'10:00', timestamp:ts(10,0,20), shiftId:'shift_foreign',
+     createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''},
+    {id:'log_d', truckId:'t1', truckName:'Мерседес к123хм199', volume:0,
+     timeStr:'10:00', timestamp:ts(10,0,5), shiftId:'shift_foreign',
+     createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''},
+    {id:'log_e', truckId:'t3', truckName:'Самосвал-длинномер-2 т789ор750', volume:12.5,
+     timeStr:'11:30', timestamp:ts(11,30,0), shiftId:'shift_foreign',
+     createdBy:'Оператор Смены Очень Длинное Имя', createdByEmail:'long@example.test', comment:''},
+    {id:'log_f', truckId:'t1', truckName:'Мерседес к123хм199', volume:undefined,
+     timeStr:'', shiftId:'shift_foreign', createdBy:'', createdByEmail:'', comment:''},
+    {id:'log_g', truckId:'t4', truckName:'<img src=x onerror="window.__xss=1">', volume:10,
+     timeStr:'12:00', timestamp:ts(12,0,0), shiftId:'shift_foreign',
+     createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''}
+  ];
+
+  // Транспорт сервера: вместо сети — счётчик и управляемый исход. Живой
+  // nasBusinessCommand при этом настоящий: он сам пишет локальную очередь.
+  window.__submitCalls = [];
+  window.__submitMode = { kind: 'ok' };
+  nasRuntimeClient = {
+    scope: 'test_scope', uid: 'debug_admin',
+    submitReport(operation, options) {
+      window.__submitCalls.push({
+        operation: JSON.parse(JSON.stringify(operation)),
+        scope: options && options.operationScope
+      });
+      const mode = window.__submitMode;
+      if (mode.kind === 'ok') return Promise.resolve({ ok: true, result: {} });
+      const error = new Error(mode.message || 'Ошибка сервера');
+      error.status = mode.status || 0;
+      return Promise.reject(error);
+    },
+    readLine() { return Promise.resolve({}); }
+  };
+  nasRefreshLine = async () => {};
+  refreshNasGames = async () => {};
+  refreshNasAuxiliary = async () => {};
+  queueLineMaterialsSync = () => {};
+
+  renderReport();
+  return {
+    required: window.shiftJoinRequired('shift_foreign'),
+    nas: isNasRuntime(),
+    editPermission: hasPermission('edit_logs'),
+    deleteLog: typeof window.deleteLog,
+    baseImpl: typeof window.deleteLog === 'function'
+      && String(window.deleteLog).indexOf('refs.logs.doc(id).delete') >= 0
+  };
+})()"""
+
+SNAPSHOT = """() => {
+  const readQueue = () => Object.keys(localStorage)
+    .filter(key => key.indexOf('nas_commands') >= 0)
+    .map(key => {
+      const raw = localStorage[key] != null ? localStorage[key] : localStorage.getItem(key);
+      try { return JSON.parse(raw) || []; } catch (_) { return []; }
+    });
+  const toast = document.getElementById('toast');
+  return {
+    toast: toast ? toast.textContent : '',
+    toastError: toast ? toast.className.indexOf('error') >= 0 : false,
+    logs: JSON.parse(JSON.stringify(state.logs)),
+    submits: window.__submitCalls.map(call => call.operation),
+    joins: window.__joinCalls.length,
+    member: !!((nasV2Shifts().store.visibleShifts()[0] || {}).isMember),
+    queue: readQueue().reduce((sum, rows) => sum.concat(rows), []),
+    dialogOpen: !!document.querySelector('.pcm-overlay'),
+    xss: !!window.__xss
+  };
+}"""
+
+
+def build_core(base_dir=None):
+    spec = json.loads((APP / "modules.json").read_text())
+    modules = {m["name"]: m for m in spec["modules"]}
+    root = Path(base_dir) if base_dir else SOURCE
+    return "".join((root / p).read_text() for p in modules["core"]["sources"])
+
+
+def build_fix_log_delete(base_dir=None):
+    spec = json.loads((APP / "modules.json").read_text())
+    modules = {m["name"]: m for m in spec["modules"]}
+    root = Path(base_dir) if base_dir else SOURCE
+    return "".join((root / p).read_text() for p in modules["fix-log-delete"]["sources"])
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def make_handler(source_bodies=None):
+    page_html = (ROOT / "index-working-test.html").read_text()
+    tag = re.search(r'<script[^>]*src="\./working-test/build/[0-9a-f]+/fix-log-delete\.js"[^>]*></script>', page_html)
+    if not tag:
+        raise SystemExit("в index-working-test.html не найден тег fix-log-delete")
+    base_html = page_html.replace(tag.group(0), "")
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(ROOT), **kw)
+
+        def log_message(self, *a):
+            pass
+
+        def send_text(self, body, content_type):
+            data = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == BASE_PAGE:
+                self.send_text(base_html, "text/html; charset=utf-8")
+                return
+            if source_bodies is not None:
+                if path.endswith("/core.js"):
+                    self.send_text(source_bodies["core"], "application/javascript; charset=utf-8")
+                    return
+                if path.endswith("/fix-log-delete.js"):
+                    self.send_text(source_bodies["fix-log-delete"],
+                                   "application/javascript; charset=utf-8")
+                    return
+            super().do_GET()
+
+    return Handler
+
+
+def clear_toast(page):
+    page.evaluate("""() => {
+      const t = document.getElementById('toast');
+      if (t) { t.className = 'toast'; t.innerHTML = ''; }
+    }""")
+
+
+def click_modal(page, selector):
+    page.evaluate("""(sel) => {
+      const button = document.querySelector(sel);
+      window.__closingOverlay = button.closest('.pcm-overlay');
+      button.click();
+    }""", selector)
+    page.wait_for_function(
+        "() => !window.__closingOverlay || !document.body.contains(window.__closingOverlay)",
+        timeout=5000)
+    page.evaluate("() => { window.__closingOverlay = null; }")
+
+
+def wait_modal(page, title=None):
+    page.wait_for_selector('.pcm-overlay', state='attached', timeout=5000)
+    if title:
+        page.wait_for_function(
+            "(expected) => { const t = document.querySelector('.pcm-title'); return !!t && t.textContent === expected; }",
+            arg=title, timeout=5000)
+    # Окно видно только после въезда карточки (класс pcm-ready на подложке):
+    # до этого innerText пуст и кнопки под pointer-events: none.
+    page.wait_for_function(
+        "() => { const o = document.querySelector('.pcm-overlay');"
+        " return !!o && o.classList.contains('pcm-ready'); }", timeout=8000)
+
+
+def dialog(page):
+    return page.evaluate("""() => {
+      const card = document.querySelector('.pcm-card');
+      const msg = document.querySelector('.pcm-message');
+      const actions = document.querySelector('.pcm-actions');
+      const confirm = document.querySelector('.pcm-btn-confirm');
+      const cancel = document.querySelector('.pcm-btn-cancel');
+      const box = el => { if (!el) return null; const r = el.getBoundingClientRect();
+        return {top:r.top,left:r.left,right:r.right,bottom:r.bottom,width:r.width,height:r.height}; };
+      return {
+        title: document.querySelector('.pcm-title').textContent,
+        message: msg ? msg.innerText : '',
+        html: msg ? msg.innerHTML : '',
+        images: msg ? msg.querySelectorAll('img,b,i,script').length : 0,
+        confirmLabel: confirm ? confirm.textContent : '',
+        cancelLabel: cancel ? cancel.textContent : '',
+        card: box(card), actions: box(actions),
+        viewport: {width: innerWidth, height: innerHeight},
+        overflowX: card ? card.scrollWidth - card.clientWidth : 0,
+        docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth
+      };
+    }""")
+
+
+def open_delete(page, log_id):
+    page.evaluate("""(id) => {
+      const button = document.querySelector('#logsContainer .btn-del[onclick*="' + id + '"]');
+      if (!button) throw new Error('нет кнопки удаления рейса ' + id);
+      button.click();
+    }""", log_id)
+    wait_modal(page, 'Подтверждение')
+
+
+def start_delete(page, log_id):
+    page.evaluate("(id) => { window.__deletePending = window.deleteLog(id); }", log_id)
+
+
+def wait_pending(page):
+    # Ожидание завершения deleteLog с жёстким пределом: если обещание не
+    # завершилось за 6 с, это провал сценария, а не зависание всего прогона.
+    return page.evaluate("""() => Promise.race([
+      Promise.resolve(window.__deletePending).then(v => 'done'),
+      new Promise(r => setTimeout(() => r('timeout'), 6000))
+    ])""")
+
+
+def submit_types(snapshot):
+    return [call.get('type') for call in snapshot['submits']]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", action="store_true",
+                        help="подставить оба актуальных модуля из working-test/source (по умолчанию)")
+    parser.add_argument("--built", action="store_true",
+                        help="собранная страница как есть (на коммите пункта ожидаемо красный)")
+    parser.add_argument("--headed", action="store_true", help="показать окно браузера")
+    parser.add_argument("--headless", action="store_true", help="без окна")
+    parser.add_argument("--chromium", default=None, help="путь к исполняемому файлу Chromium")
+    parser.add_argument("--from", dest="from_dir", default=None,
+                        help="каталог с core/* и features/fix-log-delete.js (копия BASE) "
+                             "для воспроизведения RED без правки рабочего дерева")
+    args = parser.parse_args()
+    if args.source and args.built:
+        raise SystemExit("--source и --built взаимоисключающие")
+
+    sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
+    ci = (os.environ.get("CI", "").lower() in ("1", "true")
+          or os.environ.get("GITHUB_ACTIONS", "").lower() in ("1", "true"))
+    headless = True if ci else False
+    if args.headed:
+        headless = False
+    if args.headless:
+        headless = True
+    if not headless and not os.environ.get("DISPLAY"):
+        raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
+    print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
+
+    source_bodies = None
+    if not args.built:
+        source_dir = Path(args.from_dir) if args.from_dir else SOURCE
+        source_bodies = {"core": build_core(args.from_dir),
+                         "fix-log-delete": build_fix_log_delete(args.from_dir)}
+        print("РЕЖИМ: исходники", source_dir)
+        for name, body in source_bodies.items():
+            print("ИСХОДНИК %-14s SHA-256: %s (%d байт)"
+                  % (name + ".js", sha(body), len(body.encode("utf-8"))))
+    else:
+        print("РЕЖИМ: собранная страница как есть", ROOT / "index-working-test.html")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(source_bodies))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base_url = "http://127.0.0.1:%d" % server.server_port
+
+    failures = []
+    external = []
+    errors = []
+    console_errors = []
+    failed_requests = []
+    allowed_console = {"Рейс не найден"}
+
+    def check(name, ok, message):
+        if not ok:
+            failures.append(name + ": " + message)
+
+    def new_page(context):
+        page = context.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e).split("\n")[0]))
+        page.on("console", lambda m: console_errors.append(m.text)
+                if m.type == "error" and m.text not in allowed_console else None)
+        page.on("requestfailed", lambda r: failed_requests.append(r.url))
+
+        def route(route_obj):
+            url = route_obj.request.url
+            if url.startswith(base_url) or url.startswith("data:") or url.startswith("blob:"):
+                route_obj.continue_()
+            else:
+                external.append(url)
+                route_obj.abort()
+
+        page.route("**/*", route)
+        return page
+
+    try:
+        with sync_playwright() as play:
+            browser = play.chromium.launch(executable_path=args.chromium, headless=headless,
+                                           chromium_sandbox=sandbox)
+            try:
+                context = browser.new_context(viewport={"width": 393, "height": 852},
+                                              device_scale_factor=3, is_mobile=True,
+                                              has_touch=True, service_workers="block")
+
+                # ===== Страница 1: живой deleteLog (fix-log-delete.js) =====
+                page = new_page(context)
+                page.goto(base_url + PAGE, wait_until="domcontentloaded")
+                page.wait_for_timeout(1500)
+                built = page.evaluate("""() => {
+                  const meta = document.querySelector('meta[name="working-test-build"]');
+                  return {build: meta ? meta.content : null, page: location.pathname};
+                }""")
+                print("сборка страницы:", json.dumps(built, ensure_ascii=False))
+                check("сборка", bool(built["build"]), "нет meta working-test-build")
+                setup = page.evaluate(FIXTURE)
+                print("подготовка:", json.dumps(setup, ensure_ascii=False))
+                check("смена", setup["required"], "чужая смена не требует входа")
+                check("режим", setup["nas"] and setup["editPermission"], "нет NAS/права edit_logs")
+                check("обработчик", setup["deleteLog"] == "function", repr(setup["deleteLog"]))
+                check("переопределение", not setup["baseImpl"], "deleteLog не переопределён fix-log-delete")
+
+                start = page.evaluate(SNAPSHOT)
+                check("исходный журнал", len(start["logs"]) == 9, repr(len(start["logs"])))
+                check("исходные команды", not start["submits"] and not start["queue"],
+                      repr([len(start["submits"]), start["queue"]]))
+
+                # 2. Вопрос по рейсу A.
+                print("ШАГ 2", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_a")
+                dlg_a = dialog(page)
+                print("вопрос A:", json.dumps(dlg_a, ensure_ascii=False))
+                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                                         "report-delete-confirm-a.png"),
+                                clip={"x": 0, "y": 0, "width": 393, "height": 620})
+                check("A: действие", dlg_a["message"].startswith("Удалить рейс из журнала?"),
+                      repr(dlg_a["message"]))
+                check("A: машина", "Мерседес к123хм199" in dlg_a["message"], repr(dlg_a["message"]))
+                check("A: точное время", "10:00:12" in dlg_a["message"], repr(dlg_a["message"]))
+                check("A: объём", "10 м³" in dlg_a["message"], repr(dlg_a["message"]))
+                check("A: автор", "Внёс: Оператор Один" in dlg_a["message"], repr(dlg_a["message"]))
+                check("A: номер рейса", "Рейс № 3 из 6 этой машины" in dlg_a["message"],
+                      repr(dlg_a["message"]))
+                check("A: без обещаний", "необрат" not in dlg_a["message"].lower(),
+                      repr(dlg_a["message"]))
+                check("A: кнопки", dlg_a["confirmLabel"] == "Подтвердить"
+                      and dlg_a["cancelLabel"] == "Назад", repr([dlg_a["confirmLabel"],
+                                                                 dlg_a["cancelLabel"]]))
+                # Машина названа так же, как в журнале: марка и номер берутся из
+                # тех же данных (findTruck), а не сочиняются отдельно.
+                row_text = page.evaluate("""() => {
+                  const button = document.querySelector('#logsContainer .btn-del[onclick*="log_a"]');
+                  const item = button.closest('.log-item');
+                  const info = item.querySelector('.log-info');
+                  return info ? info.innerText : '';
+                }""")
+                check("A: машина как в журнале", "Мерседес к123хм199" in row_text,
+                      repr(row_text))
+                a_lines = dlg_a["message"].splitlines()
+                check("A: марка и номер совпали с журналом",
+                      len(a_lines) > 1 and a_lines[1].startswith("Мерседес к123хм199 · "),
+                      repr(a_lines[1:2]))
+
+                # 3. «Назад» отменяет.
+                print("ШАГ 3", flush=True)
+                click_modal(page, ".pcm-btn-cancel")
+                page.wait_for_timeout(300)
+                cancel_a = page.evaluate(SNAPSHOT)
+                check("A: отмена без команд", not cancel_a["submits"], repr(cancel_a["submits"]))
+                check("A: отмена без успеха", "удалён" not in cancel_a["toast"],
+                      repr(cancel_a["toast"]))
+                check("A: обе записи", {l["id"] for l in cancel_a["logs"]} >= {"log_a", "log_b"},
+                      repr([l["id"] for l in cancel_a["logs"]]))
+
+                # 7б. Рейс I: та же машина, время и объём, тот же автор, что у A.
+                # Отличаться должен номером рейса этой машины за смену.
+                print("ШАГ 7б", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_i")
+                dlg_i = dialog(page)
+                print("вопрос I:", json.dumps(dlg_i, ensure_ascii=False))
+                check("I: номер рейса", "Рейс № 5 из 6 этой машины" in dlg_i["message"],
+                      repr(dlg_i["message"]))
+                check("I: вопрос отличается от A", dlg_i["message"] != dlg_a["message"],
+                      repr([dlg_a["message"], dlg_i["message"]]))
+                click_modal(page, ".pcm-btn-cancel")
+
+
+                # 4. Escape отменяет.
+                print("ШАГ 4", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_a")
+                page.keyboard.press("Escape")
+                page.wait_for_function("() => !document.querySelector('.pcm-overlay')", timeout=5000)
+                page.wait_for_timeout(300)
+                esc = page.evaluate(SNAPSHOT)
+                check("Escape: без команд", not esc["submits"], repr(esc["submits"]))
+                check("Escape: обе записи", {l["id"] for l in esc["logs"]} >= {"log_a", "log_b"},
+                      repr([l["id"] for l in esc["logs"]]))
+
+                # 5. Отказ войти в чужую смену.
+                print("ШАГ 5", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_a")
+                click_modal(page, ".pcm-btn-confirm")
+                wait_modal(page, "Войти в смену?")
+                click_modal(page, ".pcm-btn-cancel")
+                wait_pending(page)
+                page.wait_for_timeout(300)
+                nojoin = page.evaluate(SNAPSHOT)
+                print("отказ войти:", json.dumps(nojoin, ensure_ascii=False))
+                check("отказ входа: без команд", not nojoin["submits"], repr(nojoin["submits"]))
+                check("отказ входа: без успеха", "удалён" not in nojoin["toast"],
+                      repr(nojoin["toast"]))
+                check("отказ входа: обе записи",
+                      {l["id"] for l in nojoin["logs"]} >= {"log_a", "log_b"},
+                      repr([l["id"] for l in nojoin["logs"]]))
+                check("отказ входа: без очереди", not nojoin["queue"], repr(nojoin["queue"]))
+
+                # 6. «Войти» и подтверждение: одна команда по id A.
+                print("ШАГ 6", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_a")
+                click_modal(page, ".pcm-btn-confirm")
+                wait_modal(page, "Войти в смену?")
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                ok_a = page.evaluate(SNAPSHOT)
+                print("удаление A:", json.dumps(ok_a, ensure_ascii=False))
+                check("A: вход", ok_a["joins"] == 1 and ok_a["member"],
+                      repr([ok_a["joins"], ok_a["member"]]))
+                check("A: одна команда", len(ok_a["submits"]) == 1, repr(ok_a["submits"]))
+                if len(ok_a["submits"]) == 1:
+                    cmd = ok_a["submits"][0]
+                    check("A: тип команды", cmd.get("type") == "report.delete", repr(cmd))
+                    check("A: id команды", cmd.get("logId") == "log_a", repr(cmd))
+                    check("A: данные команды", (cmd.get("expected") or {}).get("volume") == 10,
+                          repr(cmd.get("expected")))
+                check("A: успех", "Рейс удалён" in ok_a["toast"], repr(ok_a["toast"]))
+                check("A: не сосед", all(c.get("logId") != "log_b" for c in ok_a["submits"]),
+                      repr(ok_a["submits"]))
+                check("A: очередь пуста", not ok_a["queue"], repr(ok_a["queue"]))
+
+                # 7. Рейс B: вопрос отличается от A.
+                print("ШАГ 7", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_b")
+                dlg_b = dialog(page)
+                print("вопрос B:", json.dumps(dlg_b, ensure_ascii=False))
+                check("B: другое время", "10:00:47" in dlg_b["message"], repr(dlg_b["message"]))
+                check("B: вопрос отличается", dlg_b["message"] != dlg_a["message"],
+                      repr([dlg_a["message"], dlg_b["message"]]))
+                check("B: автор", "Внёс: Оператор Два" in dlg_b["message"],
+                      repr(dlg_b["message"]))
+                click_modal(page, ".pcm-btn-cancel")
+
+                # 8. Рейс C: та же минута и объём, другая машина.
+                print("ШАГ 8", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_c")
+                dlg_c = dialog(page)
+                print("вопрос C:", json.dumps(dlg_c, ensure_ascii=False))
+                check("C: машина", "Вольво о456мн777" in dlg_c["message"], repr(dlg_c["message"]))
+                check("C: минута без секунд", "10:00" in dlg_c["message"]
+                      and "10:00:20" not in dlg_c["message"], repr(dlg_c["message"]))
+                check("C: отличается от A", dlg_c["message"] != dlg_a["message"],
+                      repr([dlg_a["message"], dlg_c["message"]]))
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                ok_c = page.evaluate(SNAPSHOT)
+                check("C: одна команда", len(ok_c["submits"]) == 2, repr(ok_c["submits"]))
+                if len(ok_c["submits"]) == 2:
+                    check("C: id команды", ok_c["submits"][1].get("logId") == "log_c",
+                          repr(ok_c["submits"][1]))
+
+                # 9. Ноль.
+                print("ШАГ 9", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_d")
+                dlg_d = dialog(page)
+                check("D: ноль", "0 м³" in dlg_d["message"]
+                      and "неизвестен" not in dlg_d["message"], repr(dlg_d["message"]))
+                # Та же машина и та же минута, что у A, но другой объём: записи
+                # различаются объёмом, и секунды не выдумываются (у D нет
+                # двойника с тем же объёмом).
+                check("D: отличается от A", dlg_d["message"] != dlg_a["message"],
+                      repr([dlg_d["message"], dlg_a["message"]]))
+                check("D: время без секунд", "10:00 ·" in dlg_d["message"],
+                      repr(dlg_d["message"]))
+                click_modal(page, ".pcm-btn-cancel")
+
+                # 10. Дробный объём и длинные подписи — кнопки в экране.
+                print("ШАГ 10", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_e")
+                dlg_e = dialog(page)
+                print("вопрос E:", json.dumps(dlg_e, ensure_ascii=False))
+                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                                         "report-delete-confirm-long.png"),
+                                clip={"x": 0, "y": 0, "width": 393, "height": 852})
+                check("E: дробь", "12.5 м³" in dlg_e["message"], repr(dlg_e["message"]))
+                check("E: машина", "Самосвал-длинномер-2 т789ор750" in dlg_e["message"],
+                      repr(dlg_e["message"]))
+                check("E: кнопки в экране", dlg_e["actions"] is not None
+                      and dlg_e["actions"]["top"] >= 0
+                      and dlg_e["actions"]["bottom"] <= dlg_e["viewport"]["height"]
+                      and dlg_e["actions"]["left"] >= 0
+                      and dlg_e["actions"]["right"] <= dlg_e["viewport"]["width"],
+                      repr([dlg_e["actions"], dlg_e["viewport"]]))
+                check("E: без горизонтальной прокрутки",
+                      dlg_e["overflowX"] <= 0 and dlg_e["docOverflowX"] <= 0,
+                      repr([dlg_e["overflowX"], dlg_e["docOverflowX"]]))
+                click_modal(page, ".pcm-btn-cancel")
+
+                # 10б. Предельно длинный текст (длинная марка, длинный автор):
+                # кнопки обязаны остаться в экране 393×852, а не уехать под низ.
+                print("ШАГ 10б", flush=True)
+                clear_toast(page)
+                page.evaluate("""() => {
+                  state.trucks.push({id:'t5', brand:'Самосвал-длинномер-с-прицепом-транспортной-компании-Северо-Запад',
+                    number:'у321рр178', defaultVol:20});
+                  state.logs.push({id:'log_j', truckId:'t5',
+                    truckName:'Самосвал-длинномер-с-прицепом-транспортной-компании-Северо-Запад у321рр178',
+                    volume:20, timeStr:'13:15', timestamp:new Date(2026,11,14,13,15,3).getTime(),
+                    shiftId:'shift_foreign', createdBy:'Оператор Смены Очень Длинное Имя Для Проверки',
+                    createdByEmail:'very-long@example.test', comment:''});
+                  state.logs.push({id:'log_j2', truckId:'t5',
+                    truckName:'Самосвал-длинномер-с-прицепом-транспортной-компании-Северо-Запад у321рр178',
+                    volume:20, timeStr:'13:15', timestamp:new Date(2026,11,14,13,15,3).getTime(),
+                    shiftId:'shift_foreign', createdBy:'Оператор Смены Очень Длинное Имя Для Проверки',
+                    createdByEmail:'very-long@example.test', comment:''});
+                  renderReport();
+                }""")
+                open_delete(page, "log_j")
+                dlg_j = dialog(page)
+                print("вопрос J:", json.dumps(dlg_j, ensure_ascii=False))
+                page.screenshot(path=str(Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots")) /
+                                         "report-delete-confirm-very-long.png"),
+                                clip={"x": 0, "y": 0, "width": 393, "height": 852})
+                check("J: кнопки в экране", dlg_j["actions"] is not None
+                      and dlg_j["actions"]["top"] >= 0
+                      and dlg_j["actions"]["bottom"] <= dlg_j["viewport"]["height"]
+                      and dlg_j["actions"]["left"] >= 0
+                      and dlg_j["actions"]["right"] <= dlg_j["viewport"]["width"],
+                      repr([dlg_j["actions"], dlg_j["viewport"]]))
+                check("J: карточка в экране", dlg_j["card"] is not None
+                      and dlg_j["card"]["top"] >= 0
+                      and dlg_j["card"]["bottom"] <= dlg_j["viewport"]["height"],
+                      repr([dlg_j["card"], dlg_j["viewport"]]))
+                check("J: без горизонтальной прокрутки",
+                      dlg_j["overflowX"] <= 0 and dlg_j["docOverflowX"] <= 0,
+                      repr([dlg_j["overflowX"], dlg_j["docOverflowX"]]))
+                click_modal(page, ".pcm-btn-cancel")
+                page.evaluate("""() => {
+                  state.logs = state.logs.filter(l => l.id !== 'log_j' && l.id !== 'log_j2');
+                  state.trucks = state.trucks.filter(t => t.id !== 't5');
+                  renderReport();
+                }""")
+
+                # 11. Неполные данные.
+                print("ШАГ 11", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_f")
+                dlg_f = dialog(page)
+                check("F: время неизвестно", "время неизвестно" in dlg_f["message"],
+                      repr(dlg_f["message"]))
+                check("F: объём неизвестен", "объём неизвестен" in dlg_f["message"],
+                      repr(dlg_f["message"]))
+                check("F: не ноль", "0 м³" not in dlg_f["message"], repr(dlg_f["message"]))
+                click_modal(page, ".pcm-btn-cancel")
+
+                # 12. HTML в данных — текстом, без узлов и XSS.
+                print("ШАГ 12", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_g")
+                dlg_g = dialog(page)
+                print("вопрос G:", json.dumps(dlg_g, ensure_ascii=False))
+                check("G: HTML текстом", "<img" in dlg_g["message"], repr(dlg_g["message"]))
+                check("G: нет узлов", dlg_g["images"] == 0, repr(dlg_g["images"]))
+                check("G: нет XSS", not page.evaluate("() => !!window.__xss"), "XSS сработал")
+                click_modal(page, ".pcm-btn-cancel")
+
+                # 13. Список изменился: выбранный рейс исчез, встал соседний.
+                print("ШАГ 13", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_b")
+                page.evaluate("""() => {
+                  state.logs = state.logs.filter(l => l.id !== 'log_b');
+                  state.logs.unshift({id:'log_new', truckId:'t2', truckName:'Вольво о456мн777',
+                    volume:10, timeStr:'10:00', timestamp:Date.now(), shiftId:'shift_foreign',
+                    createdBy:'Оператор Один', createdByEmail:'one@example.test', comment:''});
+                }""")
+                before_race = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(400)
+                race = page.evaluate(SNAPSHOT)
+                print("список изменился:", json.dumps(race, ensure_ascii=False))
+                check("гонка: без команд", len(race["submits"]) == len(before_race["submits"]),
+                      repr(race["submits"][len(before_race["submits"]):]))
+                check("гонка: сосед на месте", any(l["id"] == "log_new" for l in race["logs"]),
+                      repr([l["id"] for l in race["logs"]]))
+                check("гонка: ошибка", "Рейс не найден" in race["toast"], repr(race["toast"]))
+
+                # 14. Список изменился: у выбранного рейса новый объём.
+                print("ШАГ 14", flush=True)
+                clear_toast(page)
+                open_delete(page, "log_h")
+                page.evaluate("""() => {
+                  const log = state.logs.find(l => l.id === 'log_h');
+                  log.volume = 14;
+                }""")
+                before_edit = page.evaluate(SNAPSHOT)
+                click_modal(page, ".pcm-btn-confirm")
+                wait_pending(page)
+                page.wait_for_timeout(500)
+                edited = page.evaluate(SNAPSHOT)
+                new_cmds = edited["submits"][len(before_edit["submits"]):]
+                print("рейс изменён:", json.dumps(edited, ensure_ascii=False))
+                check("правка: одна команда", len(new_cmds) == 1, repr(new_cmds))
+                if len(new_cmds) == 1:
+                    check("правка: id", new_cmds[0].get("logId") == "log_h", repr(new_cmds[0]))
+                    check("правка: свежий объём",
+                          (new_cmds[0].get("expected") or {}).get("volume") == 14,
+                          repr(new_cmds[0].get("expected")))
+
+                # 15. Отсутствующий id.
+                print("ШАГ 15", flush=True)
+                clear_toast(page)
+                before_missing = page.evaluate(SNAPSHOT)
+                start_delete(page, "log_missing")
+                wait_pending(page)
+                page.wait_for_timeout(300)
+                missing = page.evaluate(SNAPSHOT)
+                check("нет записи: без окна", not missing["dialogOpen"], "окно открылось")
+                check("нет записи: без команд",
+                      len(missing["submits"]) == len(before_missing["submits"]),
+                      repr(missing["submits"][len(before_missing["submits"]):]))
+                check("нет записи: ошибка", "Рейс не найден" in missing["toast"],
+                      repr(missing["toast"]))
+                check("нет записи: без успеха", "удалён" not in missing["toast"],
+                      repr(missing["toast"]))
+
+                # ===== Страница 2: базовая deleteLog без переопределения =====
+                base_page = new_page(context)
+                base_page.goto(base_url + BASE_PAGE, wait_until="domcontentloaded")
+                base_page.wait_for_timeout(1500)
+                base_setup = base_page.evaluate(FIXTURE)
+                print("база:", json.dumps(base_setup, ensure_ascii=False))
+                check("база: обработчик", base_setup["deleteLog"] == "function",
+                      repr(base_setup["deleteLog"]))
+                check("база: это base", base_setup["baseImpl"], "deleteLog всё ещё переопределён")
+
+                clear_toast(base_page)
+                open_delete(base_page, "log_d")
+                base_dlg = dialog(base_page)
+                print("база, вопрос D:", json.dumps(base_dlg, ensure_ascii=False))
+                check("база: действие", base_dlg["message"].startswith("Удалить рейс из журнала?"),
+                      repr(base_dlg["message"]))
+                check("база: тот же текст", base_dlg["message"] == dlg_d["message"],
+                      repr([base_dlg["message"], dlg_d["message"]]))
+                click_modal(base_page, ".pcm-btn-confirm")
+                wait_modal(base_page, "Войти в смену?")
+                click_modal(base_page, ".pcm-btn-confirm")
+                base_page.evaluate("() => window.__deletePending")
+                base_page.wait_for_timeout(500)
+                base_ok = base_page.evaluate(SNAPSHOT)
+                print("база, удаление D:", json.dumps(base_ok, ensure_ascii=False))
+                check("база: одна команда", len(base_ok["submits"]) == 1, repr(base_ok["submits"]))
+                if len(base_ok["submits"]) == 1:
+                    check("база: id", base_ok["submits"][0].get("logId") == "log_d",
+                          repr(base_ok["submits"][0]))
+                check("база: без ложного успеха", "удалён" not in base_ok["toast"],
+                      repr(base_ok["toast"]))
+
+                # Отсутствие записи в базовой функции. Раньше (BASE) база
+                # спрашивала «Удалить?», а потом молча ничего не делала: ни
+                # ошибки, ни команды. Теперь, как и рабочая функция, она находит
+                # запись до вопроса: окна нет, есть понятная ошибка «Рейс не
+                # найден», команд нет, ложного успеха нет.
+                clear_toast(base_page)
+                before_base_missing = base_page.evaluate(SNAPSHOT)
+                start_delete(base_page, "log_missing")
+                wait_pending(base_page)
+                base_page.wait_for_timeout(300)
+                base_missing = base_page.evaluate(SNAPSHOT)
+                print("база, нет записи:", json.dumps(base_missing, ensure_ascii=False))
+                check("база нет записи: без окна", not base_missing["dialogOpen"],
+                      "окно открылось без записи")
+                check("база нет записи: без команд",
+                      len(base_missing["submits"]) == len(before_base_missing["submits"]),
+                      repr(base_missing["submits"][len(before_base_missing["submits"]):]))
+                check("база нет записи: ошибка", "Рейс не найден" in base_missing["toast"],
+                      repr(base_missing["toast"]))
+                check("база нет записи: без успеха", "удалён" not in base_missing["toast"],
+                      repr(base_missing["toast"]))
+
+                # Предел 30×20.
+                for name, snap in (("страница 1", missing), ("страница 2", base_missing)):
+                    per = {}
+                    for log in snap["logs"]:
+                        per[log["truckId"]] = per.get(log["truckId"], 0) + 1
+                    check("предел " + name, len(per) <= MAX_TRUCKS
+                          and max(per.values()) <= MAX_TRIPS, repr(per))
+
+                if external:
+                    failures.append("внешние запросы: " + repr(external[:5]))
+                if failed_requests:
+                    failures.append("неудачные запросы: " + repr(failed_requests[:5]))
+                if console_errors:
+                    failures.append("ошибки консоли: " + repr(console_errors[:5]))
+                if errors:
+                    failures.append("ошибки страницы: " + repr(errors[:5]))
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+    print("ИТОГ:", "OK" if not failures else "ОШИБКИ")
+    for failure in failures:
+        print(" -", failure)
+    raise SystemExit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

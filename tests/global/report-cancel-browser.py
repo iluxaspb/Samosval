@@ -427,7 +427,12 @@ def main():
           title: document.querySelector('.pcm-title').textContent,
           message: document.querySelector('.pcm-message').textContent
         })""")
-        if confirm_text['message'] != 'Удалить рейс?':
+        # Точный текст вопроса проверяет tests/global/report-delete-confirm-browser.py
+        # (пункт 25): он называет машину, время и объём. Здесь важен сам факт
+        # вопроса перед удалением и отмена, поэтому проверяется начало текста:
+        # так смежная проверка не краснеет от смены формулировки и не остаётся
+        # зашитой под старую сборку.
+        if not confirm_text['message'].startswith('Удалить рейс'):
             failures.append('вопрос удаления не тот: ' + repr(confirm_text))
         click_modal(page, '.pcm-btn-confirm')
         wait_pending(page)

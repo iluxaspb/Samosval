@@ -35,6 +35,82 @@
     return `<b>${escapeHtml(t.brand)}</b> ${renderRussianPlate(t.number)}`;
   }
   function truckName(id) { let t = findTruck(id); return t ? `${t.brand} ${t.number}` : 'Машина'; }
+  // ===== Подтверждение удаления рейса (аудит 106, п.25) =====
+  // Обе реализации удаления — core/09-reports.js (базовая) и
+  // features/fix-log-delete.js (рабочая) — берут вопрос отсюда, чтобы человек
+  // видел одно и то же: что удаляет и что именно за рейс. Раньше обе спрашивали
+  // до поиска записи и показывали «Удалить?» / «Удалить рейс?» — по такому
+  // вопросу нельзя отличить две погрузки одной машины.
+  //
+  // Время берётся как в журнале (timeStr, локальное ЧЧ:ММ). Секунды из точной
+  // отметки добавляются ТОЛЬКО когда у той же машины есть запись с тем же
+  // временем и объёмом: тогда ЧЧ:ММ у них совпадает и человек не отличит одну
+  // погрузку от другой. Если timeStr нет, но есть отметка — печатается ЧЧ:ММ из
+  // неё; нет ни того, ни другого — «время неизвестно». Значения не выдумываются.
+  // Если совпали машина, время и объём, добавляется автор записи, а при полном
+  // совпадении — номер рейса этой машины за смену.
+  function deleteTripVolumeLabel(log) {
+    const raw = log ? log.volume : undefined;
+    if (raw === null || raw === undefined || raw === '') return 'объём неизвестен';
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return 'объём неизвестен';
+    return value + ' м³';
+  }
+  function deleteTripTimestamp(log) {
+    const ts = Number(log && log.timestamp);
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+  }
+  function deleteTripTimeLabel(log, withSeconds) {
+    const ts = deleteTripTimestamp(log);
+    const clock = String((log && log.timeStr) || '').trim();
+    if (withSeconds && ts) {
+      const d = new Date(ts);
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+    }
+    if (clock) return clock;
+    if (ts) {
+      const d = new Date(ts);
+      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    }
+    return 'время неизвестно';
+  }
+  function deleteTripTruckLabel(log) {
+    const truck = findTruck(log && log.truckId);
+    if (truck) {
+      const label = ((truck.brand || '') + ' ' + (truck.number || '')).trim();
+      if (label) return label;
+    }
+    const name = String((log && log.truckName) || '').trim();
+    return name || 'Машина';
+  }
+  function deleteTripAuthor(log) {
+    const name = resolveUserDisplayName(log && log.createdByEmail, log && log.createdBy);
+    return name && name !== '—' ? name : '';
+  }
+  function deleteTripConfirmText(log) {
+    const truck = deleteTripTruckLabel(log), baseTime = deleteTripTimeLabel(log), volume = deleteTripVolumeLabel(log);
+    // Похожая запись: та же машина, та же минута и тот же объём. Тогда минуты
+    // мало — показываем доступные секунды, иначе вопрос одинаков для двух
+    // разных погрузок.
+    const sameLine = getLogs().filter(other => other && (!log || other.id !== log.id)
+      && deleteTripTruckLabel(other) === truck
+      && deleteTripTimeLabel(other) === baseTime
+      && deleteTripVolumeLabel(other) === volume);
+    const time = sameLine.length ? deleteTripTimeLabel(log, true) : baseTime;
+    const lines = ['Удалить рейс из журнала?', truck + ' · ' + time + ' · ' + volume];
+    if (sameLine.length) {
+      const author = deleteTripAuthor(log);
+      if (author) lines.push('Внёс: ' + author);
+      if (sameLine.some(other => deleteTripAuthor(other) === author)) {
+        const trips = getLogs().filter(other => other && other.truckId === (log && log.truckId))
+          .sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)
+            || String(a.id).localeCompare(String(b.id)));
+        const index = trips.findIndex(other => other.id === (log && log.id));
+        if (index >= 0) lines.push('Рейс № ' + (index + 1) + ' из ' + trips.length + ' этой машины');
+      }
+    }
+    return lines.join('\n');
+  }
   function getActiveLineIds() { return Object.keys(state.truckStatus).filter(id => state.truckStatus[id] && state.truckStatus[id].onLine === true); }
   // Reports, paper sheets, header totals and PDF must all see the same LOCAL
   // pending trips, even if an older Firestore cache snapshot arrives meanwhile.
