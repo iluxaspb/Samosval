@@ -1575,7 +1575,13 @@
   // закрываем админку и показываем сообщение один раз, пока она открыта.
   function denyAdminAccess() {
     const tab = document.getElementById('tab-admin');
-    if (!tab || !tab.classList.contains('active')) return;
+    if (!tab || !tab.classList.contains('active')) {
+      // Человек уже ушёл с админки, пока грузились права. Не возвращаем его
+      // назад, но и не оставляем запомненный раздел: иначе следующий отказ
+      // вернул бы давно покинутый экран.
+      adminPrevTab = null;
+      return;
+    }
     restoreTabAfterAdminDenied();
     showError('Только админ');
   }
@@ -1591,14 +1597,22 @@
     if (name === 'admin' && window.__wtLazy) {
       rememberTabBeforeAdmin();
       window.__wtLazy.load('admin').then(function () {
-        if (canAdmin()) return;
+        // Успешная загрузка закрывает «сеанс» запоминания: раздел открылся,
+        // возвращать ничего не нужно. Иначе запомненный раздел переживёт
+        // успех и следующий отказ (после снятия роли) вернёт давний экран.
+        if (canAdmin()) { adminPrevTab = null; return; }
         denyAdminAccess();
       }, function () {
         // Отказ загрузки раньше был молчаливым, и раздел оставался пустым.
         // Возвращаем прежний раздел и говорим причину: сообщение не должно
         // остаться на скрытом экране. Повторное нажатие вкладки пробует снова —
         // загрузчик держит состояние failed и берёт только незагруженный остаток.
-        restoreTabAfterAdminDenied();
+        // Круг 4 ревью: человек мог уйти с админки, пока группа грузилась.
+        // Тогда не перетягиваем его назад и не перезаписываем сохранённый
+        // раздел — он сам выбрал экран; запоминание забываем.
+        const tab = document.getElementById('tab-admin');
+        if (!tab || !tab.classList.contains('active')) adminPrevTab = null;
+        else restoreTabAfterAdminDenied();
         showError('Админка не загрузилась. Нажмите вкладку ещё раз');
       });
     }

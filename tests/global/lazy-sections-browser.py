@@ -43,6 +43,11 @@
      старшему прорабу — прежнюю «Базу», причём повторное нажатие по «Админ»
      не затирает запомненный раздел. Сообщение об отказе одно на действие,
      хотя у общего промиса группы несколько обработчиков.
+  12. Уход с админки во время загрузки и забывание прежнего раздела: если
+     человек выбрал «Линию», пока группа ещё грузилась, отказ загрузки не
+     возвращает его на прежний раздел и не перезаписывает сохранённый; а
+     после успешного открытия запомненный раздел забывается, поэтому
+     следующее снятие роли возвращает «Линию», а не давнюю «Базу».
 
 Запуск:
   python3 tests/global/lazy-sections-browser.py [--root КАТАЛОГ] [--page ФАЙЛ]
@@ -748,6 +753,136 @@ def main():
                 perm_ctx.close()
             except Exception as error:  # noqa: BLE001
                 problem(f"права: возврат раздела после отказа не проверен: {error}")
+
+            # ---------- 1д. человек ушёл с админки до отказа загрузки ----------
+            stage("1д. человек ушёл с админки до отказа загрузки")
+            # Круг 4 ревью. Пока группа админки грузится, человек может выбрать
+            # другой раздел. Отказ загрузки не должен возвращать его назад и
+            # перезаписывать сохранённый раздел: он сам решил, куда идти.
+            # Раньше обработчик отказа звал восстановление без проверки, что
+            # админка ещё открыта, и уводил с «Линии» на прежнюю «Базу».
+            WAIT_LOAD_FAILED = (
+                "() => window.__wtLazy.state('admin') === 'failed'"
+                " && String((document.getElementById('toast') || {}).textContent || '')"
+                "  .indexOf('не загрузил') >= 0"
+            )
+            race_ctx = None
+            try:
+                race_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True,
+                    has_touch=True, service_workers="block",
+                )
+                race_page = race_ctx.new_page()
+                race_page.set_default_timeout(args.timeout)
+                race_page.on("pageerror",
+                             lambda e: problem(f"уход с админки, ошибка страницы: {e}"))
+                # Запрос группы держим незавершённым, чтобы уйти на «Линию»
+                # ДО отказа, а не гонять таймеры наугад.
+                held = {"route": None}
+                race_page.route(
+                    "**/bug-report-admin.js",
+                    lambda route: held.update(route=route),
+                )
+                race_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                race_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                # Прежний раздел — «База»: администратору она разрешена, поэтому
+                # без защиты отказ вернул бы именно её, а не выбранную «Линию».
+                race_page.evaluate(SET_ROLE, "admin")
+                race_page.evaluate(
+                    "() => switchTab('trucks', document.getElementById('nav-trucks'))"
+                )
+                race_page.wait_for_function(WAIT_OPEN % "trucks", timeout=10000)
+                race_page.evaluate(
+                    "() => switchTab('admin', document.getElementById('nav-admin'))"
+                )
+                # Ждём, пока запрос группы реально дойдёт до заглушки.
+                deadline = time.monotonic() + 10
+                while held["route"] is None and time.monotonic() < deadline:
+                    race_page.wait_for_timeout(50)
+                race_page.evaluate(
+                    "() => switchTab('line', document.getElementById('nav-line'))"
+                )
+                race_page.wait_for_function(WAIT_OPEN % "line", timeout=10000)
+                if held["route"] is None:
+                    problem("уход с админки: запрос группы не дошёл до заглушки")
+                else:
+                    held["route"].abort()
+                race_page.wait_for_function(WAIT_LOAD_FAILED, timeout=20000)
+                race_page.wait_for_timeout(300)
+                race_after = race_page.evaluate(READ_STATE)
+                report["admin_race"] = race_after
+                if race_after["tabs"] != ["tab-line"] or race_after["nav"] != ["nav-line"]:
+                    problem("уход с админки: отказ вернул прежний раздел: "
+                            f"{race_after}")
+                if race_after["saved"] != "line":
+                    problem("уход с админки: отказ перезаписал сохранённый раздел: "
+                            f"{race_after['saved']!r}")
+            except Exception as error:  # noqa: BLE001
+                problem(f"уход с админки: проверка не выполнена: {error}")
+            finally:
+                if race_ctx is not None:
+                    race_ctx.close()
+
+            # ---------- 1е. успешная загрузка забывает прежний раздел ----------
+            stage("1е. успешная загрузка забывает прежний раздел")
+            # Круг 4 ревью. После успешного открытия админки запомненный раздел
+            # надо забыть. Иначе следующее снятие роли вернёт раздел, открытый
+            # когда-то раньше, а не тот, что был перед повторным нажатием.
+            forget_ctx = None
+            try:
+                forget_ctx = browser.new_context(
+                    viewport={"width": 393, "height": 852}, is_mobile=True,
+                    has_touch=True, service_workers="block",
+                )
+                forget_page = forget_ctx.new_page()
+                forget_page.set_default_timeout(args.timeout)
+                forget_page.on("pageerror",
+                               lambda e: problem(f"забывание раздела, ошибка страницы: {e}"))
+                forget_page.goto(base + page_name, wait_until="load", timeout=args.timeout)
+                forget_page.wait_for_function(
+                    JS % "return typeof switchTab === 'function' && typeof state === 'object';",
+                    timeout=args.timeout,
+                )
+                forget_page.evaluate(SET_ROLE, "admin")
+                forget_page.evaluate(
+                    "() => switchTab('trucks', document.getElementById('nav-trucks'))"
+                )
+                forget_page.wait_for_function(WAIT_OPEN % "trucks", timeout=10000)
+                # Первое открытие админки — успешное.
+                forget_page.evaluate(
+                    "() => switchTab('admin', document.getElementById('nav-admin'))"
+                )
+                forget_page.wait_for_function(JS % f"return ({READY['admin']});", timeout=25000)
+                forget_page.wait_for_timeout(300)
+                forget_page.evaluate(
+                    "() => switchTab('line', document.getElementById('nav-line'))"
+                )
+                forget_page.wait_for_function(WAIT_OPEN % "line", timeout=10000)
+                # Повторное открытие, но роль снимаем в том же такте: отказ
+                # обязан вернуть «Линию» (раздел перед ЭТИМ нажатием), а не
+                # «Базу» из самого первого открытия.
+                forget_page.evaluate(
+                    "() => { switchTab('admin', document.getElementById('nav-admin'));"
+                    " currentUserRole = 'foreman'; }"
+                )
+                forget_page.wait_for_function(WAIT_DENIED, timeout=20000)
+                forget_page.wait_for_timeout(200)
+                forget_after = forget_page.evaluate(READ_STATE)
+                report["admin_forget"] = forget_after
+                if forget_after["tabs"] != ["tab-line"] or forget_after["nav"] != ["nav-line"]:
+                    problem("забывание раздела: отказ вернул давний раздел: "
+                            f"{forget_after}")
+                if forget_after["saved"] != "line":
+                    problem("забывание раздела: сохранён давний раздел: "
+                            f"{forget_after['saved']!r}")
+            except Exception as error:  # noqa: BLE001
+                problem(f"забывание раздела: проверка не выполнена: {error}")
+            finally:
+                if forget_ctx is not None:
+                    forget_ctx.close()
 
             # ---------- 2. матрица ролей для истории ----------
             stage("2. матрица ролей для истории")
