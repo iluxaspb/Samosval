@@ -16,7 +16,9 @@ working-test/source/core/line-empty-role.test.mjs.
       нигде нет «Нажмите кнопку ниже» без кнопки старта;
   S2  роль без права старта, но с табелем (настройка вкладок роли): старта нет,
       «Открыть табель» есть и табель реально открывается; «Создать заявку»
-      открытием табеля не считается;
+      открытием табеля не считается. На снимке проверяется ВИДИМЫЙ текст
+      объяснения и обеих кнопок, их размеры и то, что они целиком в экране,
+      а не только вычисленный display;
   S3  роль без старта и без табеля: ни одной кнопки, объяснение «прораб или
       мастер», ничего не обещано;
   S4  право старта работает как прежде: кнопка видна, окно старта открывается;
@@ -47,17 +49,33 @@ working-test/source/core/line-empty-role.test.mjs.
   * --built — собранная страница как есть (на коммите пункта ожидаемо красный:
     в сборке ещё старая разметка и старое условие).
 
+Снимки. Каждый прогон пишет в свой каталог:
+  $WORKING_TEST_SHOTS (по умолчанию /tmp/opencode/shots) / <режим> / <запуск>.
+Раньше все режимы писали один путь, и прогон --built затирал зелёные снимки
+--source (найдено главным: S2-lopater-tabel.png стал пустой Линией). Поэтому
+каталог зависит и от режима (source/built), и от запуска (время + pid), а
+существующий каталог не переиспользуется: повтор не перезаписывает прежние
+снимки. Снимки сохраняются с SHA-256 в measurements и печатаются в конце.
+
+Песочница Chromium включается явно и всегда (chromium_sandbox=True): тест
+рассчитан на штатный раннер и локальный стенд с разрешённой песочницей.
+Отключать её нельзя — на этом стенде так проверять нечего.
+
 Запуск (локально — видимое окно на :99, в CI — headless):
-  DISPLAY=:99 PLAYWRIGHT_CHROMIUM_SANDBOX=0 python3 tests/global/line-empty-role-browser.py --source
+  DISPLAY=:99 python3 tests/global/line-empty-role-browser.py --source
   env -u DISPLAY CI=true GITHUB_ACTIONS=true python3 tests/global/line-empty-role-browser.py --source
+  WORKING_TEST_SHOTS=/tmp/opencode/modernization-30x20/p26/evidence \
+    python3 tests/global/line-empty-role-browser.py --source
 Код возврата: 0 — все сценарии совпали, 1 — есть провалы.
 """
 import argparse
+import hashlib
 import http.server
 import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -67,7 +85,32 @@ APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 ANIM_MODULE = "features/anim-speeds.js"
-SHOTS = Path("/tmp/opencode/modernization-30x20/p26/shots")
+
+
+def shots_root():
+    """Корень снимков: WORKING_TEST_SHOTS или /tmp/opencode/shots (как в п.25)."""
+    return Path(os.environ.get("WORKING_TEST_SHOTS", "/tmp/opencode/shots"))
+
+
+def run_shots_dir(mode):
+    """Свой каталог на КАЖДЫЙ запуск: <корень>/<режим>/<время>-p<pid>[-N].
+
+    Каталог создаётся с exist_ok=False: если имя занято (тот же pid и секунда
+    при повторе), берётся следующее. Поэтому повторный прогон не перезаписывает
+    прежние снимки, даже если режим совпал.
+    """
+    base = shots_root() / mode
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    for attempt in range(100):
+        name = "%s-p%d" % (stamp, os.getpid()) + ("" if attempt == 0 else "-%d" % (attempt + 1))
+        path = base / name
+        try:
+            path.mkdir(parents=False, exist_ok=False)
+            return path
+        except FileExistsError:
+            continue
+    raise SystemExit("не удалось создать уникальный каталог снимков в " + str(base))
 
 # Лимит плана: не больше 30 машин и 20 рейсов на машину. Здесь фикстура меньше
 # предела: на экран без смены карточки не влияют, нужен только контроль.
@@ -114,8 +157,25 @@ HELPER = """(() => {
   }
 
   function read() {
+    const rect = id => {
+      const el = q(id);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width),
+               h: Math.round(r.height), vis: vis(el),
+               label: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim() };
+    };
+    const blockEl = q('startShiftContainer');
     return {
-      block: vis(q('startShiftContainer')),
+      block: vis(blockEl),
+      // Видимый текст блока и геометрия кнопок: снимок обязан показывать
+      // подсказку и обе разрешённые кнопки, а не только display в разметке.
+      blockText: blockEl ? (blockEl.innerText || '').replace(/\\s+/g, ' ').trim() : null,
+      rects: {
+        start: rect('startShiftBtn'),
+        tabel: rect('lineOpenTabelBtn'),
+        request: rect('tabelCreateRequestBtn')
+      },
       start: vis(q('startShiftBtn')),
       tabel: vis(q('lineOpenTabelBtn')),
       request: vis(q('tabelCreateRequestBtn')),
@@ -339,7 +399,9 @@ def main():
     if args.source and args.built:
         raise SystemExit("--source и --built взаимоисключающие")
 
-    sandbox = os.environ.get("PLAYWRIGHT_CHROMIUM_SANDBOX", "1") != "0"
+    # Песочница Chromium включена явно и всегда: стенд рассчитан на неё, и
+    # «проверить без песочницы» здесь не является допустимым режимом.
+    sandbox = True
     ci = (os.environ.get("CI", "").lower() in ("1", "true")
           or os.environ.get("GITHUB_ACTIONS", "").lower() in ("1", "true"))
     headless = True if ci else False
@@ -349,19 +411,23 @@ def main():
         headless = True
     if not headless and not os.environ.get("DISPLAY"):
         raise SystemExit("видимый браузер требует DISPLAY=:99 (или запустите с --headless)")
+    mode = "built" if args.built else "source"
+    SHOTS = run_shots_dir(mode)
     print("ОКНО:", "headless" if headless else "видимое на DISPLAY=" + os.environ["DISPLAY"])
+    print("РЕЖИМ:", mode, "| песочница Chromium: включена")
+    print("СНИМКИ:", SHOTS)
 
     use_source = not args.built
     page_override = source_page() if use_source else None
     if args.built:
-        print("РЕЖИМ: собранная страница как есть (сборка", build_id() + ")")
+        print("СБОРКА:", build_id(), "(собранная страница как есть)")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = "http://127.0.0.1:%d" % server.server_port
 
-    SHOTS.mkdir(parents=True, exist_ok=True)
     failures = []
     results = {}
+    shots_sha = {}
     external = []
     errors = []
     console_errors = []
@@ -370,6 +436,13 @@ def main():
     def check(name, ok, message):
         if not ok:
             failures.append(name + ": " + message)
+
+    def shot(name, full_page=False):
+        path = SHOTS / name
+        page.screenshot(path=str(path), full_page=full_page)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        shots_sha[str(path)] = digest
+        return path, digest
 
     try:
         with sync_playwright() as play:
@@ -434,7 +507,7 @@ def main():
                               "не сказано, кто открывает смену: %r" % r["note"])
                     check("S1 " + role, r["activeShift"] is False,
                           "при отсутствии смены показан блок активной смены")
-                    page.screenshot(path=str(SHOTS / ("S1-%s.png" % role)))
+                    shot("S1-%s.png" % role)
                 results["S1"] = s1
 
                 # ===== S2: табель без права старта (настройка вкладок роли) =====
@@ -445,7 +518,39 @@ def main():
                 check("S2", s2["tabel"] is True, "нет пути в разрешённый табель")
                 check("S2", s2["request"] is True, "нет штатной кнопки заявки при праве табеля")
                 check("S2", s2["navTabel"] is True, "вкладка «Табель» не видна при праве")
-                page.screenshot(path=str(SHOTS / "S2-lopater-tabel.png"))
+                # Снимок обязан показывать сам текст и ОБЕ кнопки, а не только
+                # вычисленный display: проверяем видимый текст блока, подписи
+                # кнопок, их размеры и то, что они целиком внутри экрана 393×852.
+                text2 = s2.get("blockText") or ""
+                check("S2", "Смену открывает прораб или мастер" in text2,
+                      "на экране нет объяснения, кто открывает смену: %r" % text2)
+                check("S2", "Открыть табель" in text2,
+                      "на экране нет подписи «Открыть табель»: %r" % text2)
+                check("S2", "Создать заявку" in text2,
+                      "на экране нет подписи «Создать заявку»: %r" % text2)
+                check("S2", "Начать смену" not in text2,
+                      "на экране осталась кнопка старта без права: %r" % text2)
+                rects2 = s2.get("rects") or {}
+                for key, label in (("tabel", "Открыть табель"), ("request", "Создать заявку")):
+                    r = rects2.get(key)
+                    check("S2", bool(r) and r["vis"], "кнопка «%s» не видна" % label)
+                    if r:
+                        check("S2", r["w"] >= 44 and r["h"] >= 44,
+                              "кнопка «%s» меньше 44×44: %r" % (label, r))
+                        check("S2", r["x"] >= 0 and r["y"] >= 0
+                              and r["x"] + r["w"] <= 393 and r["y"] + r["h"] <= 852,
+                              "кнопка «%s» выходит за экран 393×852: %r" % (label, r))
+                        check("S2", label in (r["label"] or ""),
+                              "подпись кнопки не та: %r" % (r["label"],))
+                start2 = rects2.get("start")
+                check("S2", not start2 or not start2["vis"],
+                      "кнопка старта видна без права: %r" % (start2,))
+                path2, sha2 = shot("S2-lopater-tabel.png")
+                results["S2.shot"] = {"path": str(path2), "sha256": sha2,
+                                      "bytes": path2.stat().st_size}
+                check("S2", path2.stat().st_size > 10000,
+                      "снимок подозрительно мал (пустой экран?): %d байт"
+                      % path2.stat().st_size)
 
                 # реальное открытие табеля штатной кнопкой
                 page.evaluate("() => window.__p26.stubHost(true)")
@@ -466,7 +571,7 @@ def main():
                     check("S2", t2["navTabelActive"] is True, "«Табель» не подсвечен в панели")
                     check("S2", t2["requestDialog"] is False,
                           "вместо табеля открылась форма заявки")
-                    page.screenshot(path=str(SHOTS / "S2-tabel-open.png"))
+                    shot("S2-tabel-open.png")
 
                 # ===== S10: возврат из табеля =====
                 page.evaluate("() => document.getElementById('nav-line').click()")
@@ -478,7 +583,7 @@ def main():
                 check("S10", back["lineActive"] is True, "«Линия» не вернулась после табеля")
                 check("S10", back["block"] is True, "блок без смены не вернулся")
                 check("S10", back["tabel"] is True, "пропал путь в табель после возврата")
-                page.screenshot(path=str(SHOTS / "S10-back.png"))
+                shot("S10-back.png")
 
                 # ===== S3: без старта и без табеля =====
                 s3 = page.evaluate("() => window.__p26.role('viewer')")
@@ -491,7 +596,7 @@ def main():
                       "не объяснено, кто открывает смену: %r" % s3["note"])
                 check("S3", s3["title"] == "Смена еще не начата",
                       "заголовок не про отсутствие смены: %r" % s3["title"])
-                page.screenshot(path=str(SHOTS / "S3-viewer.png"))
+                shot("S3-viewer.png")
 
                 # ===== S4: право старта работает как прежде =====
                 s4 = page.evaluate("() => window.__p26.role('foreman')")
@@ -529,7 +634,7 @@ def main():
                       "нет нейтрального ожидания: %r" % s6["title"])
                 check("S6", "нет доступа" not in (s6["note"] or "").lower(),
                       "ложное «нет доступа» до загрузки прав: %r" % s6["note"])
-                page.screenshot(path=str(SHOTS / "S6-loading.png"))
+                shot("S6-loading.png")
 
                 # ===== S7: активная смена =====
                 s7 = page.evaluate("() => window.__p26.shiftOn('viewer')")
@@ -571,7 +676,7 @@ def main():
                         noteVisible: (() => { const n = document.getElementById('startShiftNote');
                             return !!n && n.getClientRects().length > 0; })()
                     })""")
-                    page.screenshot(path=str(SHOTS / ("S11-%d.png" % w)), full_page=True)
+                    shot("S11-%d.png" % w, full_page=True)
                 results["S11"] = widths
                 for w, r in widths.items():
                     check("S11 %d" % w, r["overflow"] is False, "горизонтальная прокрутка на %d px" % w)
@@ -593,8 +698,12 @@ def main():
     finally:
         server.shutdown()
 
-    print(json.dumps({k: v for k, v in results.items() if k != "S1"}, ensure_ascii=False, indent=2)[:6000])
+    results["shots"] = shots_sha
+    print(json.dumps({k: v for k, v in results.items() if k not in ("S1", "shots")},
+                     ensure_ascii=False, indent=2)[:6000])
     print("СНИМКИ:", SHOTS)
+    for path, digest in shots_sha.items():
+        print("  %s  %s" % (digest, path))
     if failures:
         print("\nПРОВАЛЫ (%d):" % len(failures))
         for f in failures:
