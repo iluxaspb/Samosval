@@ -25,7 +25,9 @@
     .paper-sheet-dialog::backdrop {background:#0f172a}
     .paper-sheet-dialog[open] {display:flex;flex-direction:column}
     .sheet-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px;padding-top:max(12px,env(safe-area-inset-top));border-bottom:1px solid #334155}
+    .sheet-tools strong {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .sheet-tools button {min-width:44px;min-height:44px;border:1px solid #475569;border-radius:8px;background:#1e293b;color:white;padding:8px;cursor:pointer}
+    .sheet-scale {min-width:46px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
     .sheet-stage {position:relative;flex:1;min-height:0;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
     .sheet-stage:active {cursor:grabbing}
     .sheet-page {position:absolute;left:0;top:0;transform-origin:0 0;background:white;width:max-content}
@@ -335,10 +337,10 @@
     dialog.id = kind === 'archive' ? 'archive-sheet-dialog' : 'summary-sheet-dialog';
     dialog.className = 'paper-sheet-dialog';
     dialog.setAttribute('aria-label', 'Просмотр сводки');
-    dialog.innerHTML = '<div class="sheet-tools"><strong style="flex:1">Сводка</strong><button type="button" data-action="out" aria-label="Уменьшить">−</button><span class="sheet-scale" aria-live="polite"></span><button type="button" data-action="in" aria-label="Увеличить">+</button><button type="button" data-action="fit">Лист целиком</button><button type="button" data-action="close" aria-label="Закрыть просмотр">✕</button></div><div class="sheet-stage"><div class="sheet-page"></div></div><div class="sheet-hint">Двигайте лист пальцем · Масштаб — двумя пальцами · Двойное нажатие — лист целиком</div>';
+    dialog.innerHTML = '<div class="sheet-tools"><strong style="flex:1">Сводка</strong><button type="button" data-action="out" aria-label="Уменьшить">−</button><span class="sheet-scale" aria-live="polite"></span><button type="button" data-action="in" aria-label="Увеличить">+</button><button type="button" data-action="fit">Лист целиком</button><button type="button" data-action="restore" aria-label="Вернуть прежний масштаб" title="Вернуть прежний масштаб">↺</button><button type="button" data-action="close" aria-label="Закрыть просмотр">✕</button></div><div class="sheet-stage"><div class="sheet-page"></div></div><div class="sheet-hint">Двигайте лист пальцем · Масштаб — двумя пальцами · Двойное нажатие — лист целиком</div>';
     const stage = dialog.querySelector('.sheet-stage'), page = dialog.querySelector('.sheet-page'), scaleLabel = dialog.querySelector('.sheet-scale');
     page.append(frozenPaper);
-    let x = 0, y = 0, scale = 1, min = .02, fitted = true, closed = false;
+    let x = 0, y = 0, scale = 1, min = .02, fitted = true, closed = false, savedScale = null;
     const points = new Map();
     function close() {
       if (closed) return;
@@ -367,7 +369,19 @@
     function zoom(next, cx=stage.clientWidth/2, cy=stage.clientHeight/2) {
       next = Math.min(4,Math.max(min,next));
       x = cx-(cx-x)*next/scale; y = cy-(cy-y)*next/scale;
-      scale = next; fitted = false; paint();
+      scale = next; fitted = false; savedScale = next; paint();
+    }
+    // Аудит 106, п.31: возврат к последнему ручному масштабу. Значение живёт
+    // только в этом просмотрщике; fit, resize и загрузка шрифта его не затирают.
+    // Если после увеличения окна сохранённое значение ниже текущего минимума,
+    // показываем текущий fit, а сохранённое оставляем для возврата после сужения.
+    function restore() {
+      if (closed || savedScale == null) { if (!fitted) fit(); return; }
+      if (savedScale <= min) { fit(); return; }
+      const target = Math.min(4, savedScale);
+      const cx = stage.clientWidth/2, cy = stage.clientHeight/2;
+      x = cx-(cx-x)*target/scale; y = cy-(cy-y)*target/scale;
+      scale = target; fitted = false; paint();
     }
     const resize = new ResizeObserver(() => fitted ? fit() : paint());
     const hostObserver = kind === 'archive' && host ? new MutationObserver(() => {
@@ -375,7 +389,7 @@
     }) : null;
     viewer = {kind, dialog, close};
     document.body.style.overflow = 'hidden';
-    document.body.append(dialog); dialog.showModal(); fit(); resize.observe(stage);
+    document.body.append(dialog); dialog.showModal(); fit(); resize.observe(stage); resize.observe(page);
     hostObserver?.observe(host, {attributes:true,attributeFilter:['class']});
     dialog.addEventListener('close', close);
     dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
@@ -383,6 +397,7 @@
       const action = e.target.closest('button')?.dataset.action;
       if (action === 'close') close();
       if (action === 'fit') fit();
+      if (action === 'restore') restore();
       if (action === 'in') zoom(scale*1.3);
       if (action === 'out') zoom(scale/1.3);
     });
