@@ -17,31 +17,36 @@
   S1 обычная и ГАИ машины с 20 рейсами и длинным реальным итогом:
      `.info-trip` и `.info-row` — 12 px, текст непустой, ни один знак не
      выходит за рамку, `scrollWidth ≤ clientWidth + 1`.
-  S2 прибытие с именем 16 символов и временем; «Простой» короткий и около
-     23:59:00: `.info-arrive`/`.card-arrival-time` 12, `.card-arrival-author`
-     11, `.idle-label` 10, `.idle-timer` 16. Оба таймера (короткий и с часами)
-     проверяются на обрезку по настоящим `Range.getClientRects()` внутри
-     рамки кнопки, а не по факту «есть ellipsis».
-  S3 «Ходка» короткая и длинная (с часами; цикл 120 мин разрешён настройкой):
-     `.cooldown-timer` 16, inline `font-size:14px` убран (элемент без inline
-     размера), подпись `.idle-label` 10, `font-variant-numeric` таймера не
-     испорчен.
-  S4 штатная длинная марка 20 символов, знак `А123ВС777`, ТТН и «Больше не
-     приедет», время последней погрузки: `.load-age-card` 12 на всех ширинах
-     (в том числе 320/360), знак и надписи не обрезаны, `.truck-brand` и
-     `.absent-mark` НЕ изменились (пункт их не трогает; обрезка марки
-     многоточием — прежнее поведение BASE, отдельное ограничение).
+  S2 прибытие с именем 16 символов (узкое и широкое начертание) и временем;
+     «Простой» короткий и около 23:59:00: `.info-arrive`/`.card-arrival-time`
+     12, `.card-arrival-author` 11, `.idle-label` 10, `.idle-timer` 16. Оба
+     таймера проверяются на обрезку по настоящим `Range.getClientRects()`
+     внутри рамки и реального контейнера.
+  S3 «Ходка» короткая, обычная длинная (цикл 120 мин) и с трёхзначными
+     часами (цикл 10080 мин — предел настройки): `.cooldown-timer` 16,
+     inline `font-size:14px` убран, подпись `.idle-label` 10,
+     `font-variant-numeric` таймера не испорчен, соседняя «Погрузка» не
+     обрезана и не наезжает.
+  S4 марка ровно 20 символов с пробелом и слитная без пробелов, короткая
+     контрольная MAN, знак `А123ВС777`, ТТН и «Больше не приедет», время
+     последней погрузки. Марка проверяется строго: полный текст и последний
+     знак внутри карточки, без пересечения соседей; перенос разрешён, но
+     обрезка — провал. Рост высоты карточки от переноса измеряется отдельно
+     от контрольной короткой.
   S5 геометрия 30 карточек: нет горизонтальной прокрутки страницы, карточки
      не наезжают друг на друга, кнопки строки действий не пересекаются и не
      выходят за карточку, цели касания №21 не уменьшены (46×44, высота 44),
      текст кнопок не обрезан. Высота карточки пишется фактически; рост
      относительно BASE ограничен (не «зафиксирована старая высота»).
-  S6 настоящая видимая бегущая строка: `#mainHeader` показан, уведомление
-     типа `arrive` с совпадающим `shiftId`, `.ticker-time` 10 px. Полный текст
-     действия доступен после завершения слайда (transform снят, opacity 1),
-     а не в середине движения.
-  S7 журнал рейсов и доступная запись аудита: `.log-meta` и `.audit-time`
-     12 px на настоящих записях, текст непустой и не обрезан.
+  S6 настоящая видимая бегущая строка на всех ширинах: шапка показана
+     штатным входом (`wtShowAuthScreens`, а не подменой display), слайд
+     запускается штатным `renderStatusTicker()` по настоящему уведомлению,
+     движение наблюдается в нескольких кадрах, после завершения полный текст
+     внутри полосы, `.ticker-time` 10 px.
+  S7 журнал рейсов и аудит на всех ширинах: `.log-meta` и `.audit-time`
+     12 px на настоящих непустых записях, записи прокручены в видимую часть,
+     попадают в свой контейнер, сняты отдельными снимками; исключения
+     `renderReport`/`renderAnalytics` читаются из `__repErr`/`__anErr`.
 
 Почему браузер, а не `node --test`: размеры шрифта, переносы, обрезка и
 наложения существуют только в настоящей раскладке. Node-шим не даёт ни
@@ -132,23 +137,35 @@ EXPECT = {
     "idle_timer_long": ('.truck-card[data-truck-id="t3"] .idle-timer', 16),
     "cooldown_short": ('.truck-card[data-truck-id="t2"] .cooldown-timer', 16),
     "cooldown_long": ('.truck-card[data-truck-id="t4"] .cooldown-timer', 16),
+    "cooldown_3digit": ('.truck-card[data-truck-id="t12"] .cooldown-timer', 16),
+    "cooldown_3digit_quick": ('.truck-card[data-truck-id="t12"] .btn-quick', 11),
+    "arrival_author_wide": ('.truck-card[data-truck-id="t14"] .card-arrival-author', 11),
+    "info_arrive_wide": ('.truck-card[data-truck-id="t14"] .info-row.info-arrive', 12),
 }
-# Элементы, которые пункт НЕ меняет. Значения сняты на BASE 401b3ac4.
+# Элементы, которые пункт НЕ меняет по типографике. Значения сняты на BASE
+# 401b3ac4; при этом обрезка марки теперь запрещена (план: «без обрезки»),
+# поэтому марка проверяется строго, как и изменённые элементы.
 UNCHANGED = {
     "brand": ('.truck-card[data-truck-id="t7"] .truck-brand', 10.5),
+    "brand_solid": ('.truck-card[data-truck-id="t11"] .truck-brand', 10.5),
+    "brand_short": ('.truck-card[data-truck-id="t13"] .truck-brand', 10.5),
     "absent": ('.truck-card[data-truck-id="t5"] .absent-mark', 10),
     "quick_btn": ('.truck-card[data-truck-id="t1"] .btn-quick', 11),
 }
 
 # Фикстура: 30 машин, у t1 и t8 по 20 рейсов (предел 30×20 на линию).
 #   t1 — «приехал»: имя 16 символов, «Простой» короткий, 20 рейсов;
-#   t2 — «Ходка» короткая (цикл 120 мин, погрузка 119 мин назад);
+#   t2 — «Ходка» короткая (цикл 120 мин, погрузка 115 мин назад, запас ~5 мин);
 #   t3 — «Простой» около 23:59:00 (таймер с часами);
 #   t4 — «Ходка» длинная с часами (погрузка минуту назад);
 #   t5 — «Больше не приедет»;  t6 — «ТТН забрал»;
-#   t7 — штатная марка ровно 20 символов и знак А123ВС777;
+#   t7 — марка ровно 20 символов с пробелом и знак А123ВС777;
 #   t8 — ГАИ с 20 рейсами;  t9 — «приехал + больше не приедет»;
-#   t10 — погрузки не было («ещё не было»).
+#   t10 — погрузки не было («ещё не было»);
+#   t11 — слитная марка 20 символов без пробелов;
+#   t12 — «Ходка» с трёхзначными часами при cycleMinutes = 10080;
+#   t13 — короткая марка MAN (контроль компактности);
+#   t14 — «приехал» с широким реальным именем из 16 символов.
 FIX = r"""(() => {
   try { localStorage.setItem('wt_anim_speeds_v1',
     JSON.stringify({overall:0.2,fill:0.2,shake:0.2,wave:0.2})); } catch(e) {}
@@ -160,9 +177,16 @@ FIX = r"""(() => {
   hasTabAccess = () => true; permissionsLoaded = true;
   currentUserStatus = 'active'; currentUid = 'u1'; currentEmail = 'e@test';
   document.body.setAttribute('data-perms-ready','1');
-  // S6: полоса «Последнее действие» живёт в шапке. Штатный вход прячет
-  // #mainHeader до подтверждения профиля — в стенде профиль уже подтверждён.
-  const hdr = document.getElementById('mainHeader'); if (hdr) hdr.style.display = 'block';
+  // S6: полоса «Последнее действие» живёт в шапке. Штатный вход показывает
+  // #mainHeader только после подтверждения профиля, поэтому вызываем ту же
+  // функцию, что и приложение (wtShowAuthScreens), а не подменяем display.
+  // Так проверяется штатный путь; показ шапки и рендер текста различаются.
+  const hdr = document.getElementById('mainHeader');
+  const hdrPath = (typeof wtShowAuthScreens === 'function')
+    ? (wtShowAuthScreens('active', {status:'active', email:'e@test', role:'admin'}),
+       'wtShowAuthScreens')
+    : ((hdr && (hdr.style.display = 'block')), 'inline-fallback');
+  window.__hdrPath = hdrPath;
   const overlay = document.getElementById('authOverlay'); if (overlay) overlay.style.display='none';
   // Цикл 120 мин разрешён настройкой (предел 10080): без него «Ходка» не
   // покажет время с часами и проверка длинного таймера была бы недостижима.
@@ -173,11 +197,15 @@ FIX = r"""(() => {
   state.shift = {id:'s',objectId:'o',objectName:'Объект',startDate:'13.12.2026'};
   const base = Date.now() - 30*24*3600000;
   state.trucks = []; state.logs = []; state.truckStatus = {};
-  // Ровно 20 символов: «Мерседес-Бенц Актрос».
+  // Ровно 20 символов: «Мерседес-Бенц Актрос» (с пробелом) и слитная марка
+  // без пробелов. Обе обязаны быть видны целиком: перенос разрешён, обрезка нет.
   const longBrand = 'Мерседес-Бенц Актрос';
+  const solidBrand = 'МЕРСЕДЕСБЕНЦАКТРОСМП';
   for (let n = 1; n <= 30; n++) {
     const id = 't' + n;
-    state.trucks.push({id, brand: n === 7 ? longBrand : ('Мерседес ' + n),
+    const brand = n === 7 ? longBrand : n === 11 ? solidBrand
+      : n === 13 ? 'MAN' : ('Мерседес ' + n);
+    state.trucks.push({id, brand,
       number: n === 7 ? 'А123ВС777' : ('к' + String(100+n) + 'хм199'),
       defaultVol: 30, isGAI: n === 8});
     const trips = (n === 1 || n === 8) ? 20 : 0;
@@ -191,10 +219,19 @@ FIX = r"""(() => {
   state.truckStatus.t1.arriveStatus = '10:20';
   state.truckStatus.t1.arriveTimestamp = Date.now() - 7*60000;
   state.truckStatus.t1.arriveBy = 'Александр Петров';   // ровно 16 символов
-  state.truckStatus.t2.lastLoadTimestamp = Date.now() - 119*60000;
+  // «Ходка» с запасом ~5 мин: пока идёт settle() на четырёх ширинах, таймер
+  // не должен дойти до нуля и исчезнуть (замечание Q2).
+  state.truckStatus.t2.lastLoadTimestamp = Date.now() - 115*60000;
   state.truckStatus.t3.arriveStatus = '23:59';
   state.truckStatus.t3.arriveTimestamp = Date.now() - (23*3600 + 59*60)*1000;
   state.truckStatus.t4.lastLoadTimestamp = Date.now() - 60000;
+  // Трёхзначные часы «Ходки»: тот же t12 при cycleMinutes = 10080 (предел
+  // настройки). Проверяется отдельным шагом S3 на каждой ширине.
+  state.truckStatus.t12.lastLoadTimestamp = Date.now();
+  // Широкое реальное имя из 16 символов — не только узкое начертание (M3).
+  state.truckStatus.t14.arriveStatus = '11:05';
+  state.truckStatus.t14.arriveTimestamp = Date.now() - 4*60000;
+  state.truckStatus.t14.arriveBy = 'Александр Шишкин';
   state.truckStatus.t5.noReturn = true; state.truckStatus.t5.noReturnAt = Date.now();
   state.truckStatus.t6.ttnStatus = true;
   state.truckStatus.t8.arriveStatus = '10:40';
@@ -202,11 +239,18 @@ FIX = r"""(() => {
   state.truckStatus.t9.arriveStatus = '10:45';
   state.truckStatus.t9.arriveTimestamp = Date.now() - 2*60000;
   state.truckStatus.t9.noReturn = true; state.truckStatus.t9.noReturnAt = Date.now();
-  // Журнал рейсов (S7) и запись аудита: настоящие поля, без подмены текста
+  // Журнал рейсов (S7) и записи аудита: настоящие поля, без подмены текста
   // после отрисовки.
-  state.audit = [{id:'a1', timeStr:'14:35', timestamp: Date.now() - 600000,
-    text:'🚛 Прибытие на линию: Мерседес 1 а101хм199',
-    userEmail:'e@test', userName:'Илья', objectName:'Объект'}];
+  state.audit = [
+    {id:'a1', timeStr:'14:35', timestamp: Date.now() - 600000,
+     text:'🚛 Прибытие на линию: Мерседес 1 а101хм199',
+     userEmail:'e@test', userName:'Илья', objectName:'Объект'},
+    {id:'a2', timeStr:'14:20', timestamp: Date.now() - 1200000,
+     text:'⚡ Погрузка самосвала: Мерседес 8 · 30 м³',
+     userEmail:'e@test', userName:'Илья', objectName:'Объект'},
+    {id:'a3', timeStr:'14:05', timestamp: Date.now() - 1800000,
+     text:'📄 Забрана ТТН: Мерседес 2 к102хм199',
+     userEmail:'e@test', userName:'Илья', objectName:'Объект'}];
   // Полоса «Последнее действие» (S6): уведомление того же типа и той же смены,
   // что открыта. Чужой shiftId полоса не показывает — проверяем живой путь.
   state.notifications = [{id:'n1', type:'arrive', shiftId:'s', truckId:'t1',
@@ -237,7 +281,8 @@ PROBE = r"""(sel) => {
   const rects = [...range.getClientRects()].filter(q => q.width > 0 || q.height > 0);
   const outside = rects.filter(q => q.left < r.left - 1 || q.right > r.right + 1
     || q.top < r.top - 1 || q.bottom > r.bottom + 1);
-  const box = el.closest('.btn') || el.closest('.truck-card')
+  const box = el.closest('.btn') || el.closest('.info-row') || el.closest('.truck-card')
+    || el.closest('.log-item') || el.closest('.audit-item')
     || el.closest('.ticker-text-wrapper') || el;
   const br = box.getBoundingClientRect();
   const outsideBox = rects.filter(q => q.left < br.left - 1 || q.right > br.right + 1
@@ -356,6 +401,35 @@ INSIDE = r"""(id) => {
     info: info ? rect(info) : null, rows, idents};
 }"""
 
+# Высоты карточек с длинной и короткой маркой: рост из-за переноса отдельно
+# от остальных карточек.
+BRAND_HEIGHTS = r"""() => {
+  const get = id => {
+    const card = document.querySelector('.truck-card[data-truck-id="' + id + '"]');
+    if (!card) return null;
+    const cr = card.getBoundingClientRect();
+    const ident = card.querySelector('.truck-identity');
+    const info = card.querySelector('.truck-info');
+    const brand = card.querySelector('.truck-brand');
+    if (!ident || !info || !brand) return null;
+    const br = brand.getBoundingClientRect();
+    const ir = ident.getBoundingClientRect();
+    const fr = info.getBoundingClientRect();
+    const rg = document.createRange();
+    rg.selectNodeContents(brand);
+    const q = [...rg.getClientRects()].filter(x => x.width > 0 || x.height > 0);
+    const lines = new Set(q.map(x => Math.round(x.top))).size;
+    const ox = Math.min(ir.right, fr.right) - Math.max(ir.left, fr.left);
+    const oy = Math.min(ir.bottom, fr.bottom) - Math.max(ir.top, fr.top);
+    return {cardH: Math.round(cr.height * 10) / 10, cardW: Math.round(cr.width * 10) / 10,
+      identH: Math.round(ir.height * 10) / 10, infoH: Math.round(fr.height * 10) / 10,
+      overlap: (ox > 1 && oy > 1) ? [Math.round(ox * 10) / 10, Math.round(oy * 10) / 10] : null,
+      brandH: Math.round(br.height * 10) / 10, brandW: Math.round(br.width * 10) / 10,
+      lines};
+  };
+  return {long: get('t7'), solid: get('t11'), short: get('t13')};
+}"""
+
 # Состояние бегущей строки: шапка, полоса, время и текст действия.
 TICKER = r"""() => {
   const hdr = document.getElementById('mainHeader');
@@ -379,8 +453,31 @@ TICKER = r"""() => {
     textInside = {rects: q.length,
       outside: q.filter(x => x.left < wr.left - 1 || x.right > wr.right + 1).length};
   }
+  const lefts = t ? [...t.querySelectorAll('.ticker-left')] : [];
   return {header: box(hdr), ticker: box(t), time: box(time),
-    active: box(active), wrap: box(wrap), textInside};
+    active: box(active), wrap: box(wrap), textInside,
+    lefts: lefts.length, leaving: lefts.filter(e => e.classList.contains('leave')).length};
+}"""
+
+# Видимость записи: попадает ли она в видимую часть окна и в свой настоящий
+# ограничивающий контейнер (запись журнала / запись аудита).
+VISIBLE = r"""(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const box = el.closest('.log-item') || el.closest('.audit-item') || el.parentElement;
+  const br = box.getBoundingClientRect();
+  return {
+    top: Math.round(r.top * 10) / 10, bottom: Math.round(r.bottom * 10) / 10,
+    left: Math.round(r.left * 10) / 10, right: Math.round(r.right * 10) / 10,
+    vh: window.innerHeight, vw: window.innerWidth,
+    inViewport: r.top >= -1 && r.bottom <= window.innerHeight + 1
+      && r.left >= -1 && r.right <= window.innerWidth + 1,
+    inBox: r.top >= br.top - 1 && r.bottom <= br.bottom + 1
+      && r.left >= br.left - 1 && r.right <= br.right + 1,
+    text: (el.textContent || '').trim().replace(/\s+/g, ' '),
+    box: box.className || box.id || box.tagName
+  };
 }"""
 
 
@@ -524,7 +621,29 @@ def main():
                 context.route("**/*", route)
                 page = context.new_page()
                 errors = []
+                console_errors = []
+                bad_responses = []
+                failed_requests = []
+
+                def on_console(msg):
+                    # M4: ошибки модулей в консоли — не только pageerror.
+                    if msg.type == "error":
+                        console_errors.append(msg.text)
+
+                def on_response(resp):
+                    req = resp.request
+                    if req.url.startswith(base_url) and req.resource_type in ("script", "stylesheet") \
+                            and resp.status >= 400:
+                        bad_responses.append("%d %s" % (resp.status, req.url))
+
+                def on_failed(req):
+                    if req.url.startswith(base_url) and req.resource_type in ("script", "stylesheet"):
+                        failed_requests.append("%s %s" % (req.failure or "", req.url))
+
                 page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on("console", on_console)
+                page.on("response", on_response)
+                page.on("requestfailed", on_failed)
                 page.goto(page_url, wait_until="domcontentloaded")
                 page.wait_for_timeout(2500)
                 page.evaluate(FIX)
@@ -571,13 +690,12 @@ def main():
                         return
                     page.screenshot(path=str(shots / (name + ".png")))
 
-                def probe(name, sel, want, key, strict=True):
+                def probe(name, sel, want, key):
                     """Проверить размер, видимость, непустой текст и отсутствие обрезки.
 
-                    strict=False — элемент пункт не меняет (`.truck-brand`,
-                    `.absent-mark`): размер и текст проверяются, а обрезка
-                    записывается как известное поведение BASE, а не как
-                    регрессия пункта.
+                    Проверка строгая для всех элементов, включая марку: план
+                    требует «без обрезки», поэтому известных исключений BASE
+                    здесь нет — обрезка марки считается провалом, а не нормой.
                     """
                     info = page.evaluate(PROBE, sel)
                     if not info or info.get("missing"):
@@ -608,15 +726,6 @@ def main():
                     lc = info.get("lastChar")
                     if lc is not None and not lc["inside"]:
                         flags.append("ПОСЛЕДНИЙ ЗНАК %r СНАРУЖИ" % lc["ch"])
-                    known = []
-                    if not strict:
-                        keep = []
-                        for f in flags:
-                            if f.startswith(("ТЕКСТ ВЫХОДИТ", "ОБРЕЗКА", "ПОСЛЕДНИЙ ЗНАК")):
-                                known.append(f)
-                            else:
-                                keep.append(f)
-                        flags = keep
                     check(key + "/размер", ok_font,
                           "%s = %s вместо %gpx" % (name, info["font"], want))
                     check(key + "/виден", info["visible"], "узел не виден")
@@ -625,24 +734,19 @@ def main():
                           "нулевой размер %r" % (info["rect"],))
                     check(key + "/прямоугольники", info["rects"] > 0,
                           "Range.getClientRects() пуст — текст не разложен")
-                    if strict:
-                        check(key + "/не-обрезан", not info["outside"],
-                              "текст выходит за рамку узла в %d местах" % info["outside"])
-                        check(key + "/не-обрезан-контейнером", not info["outsideBox"],
-                              "текст выходит за %s в %d местах" % (info["box"], info["outsideBox"]))
-                        check(key + "/scroll", info["sw"] <= info["cw"] + TOL
-                              and info["sh"] <= info["ch"] + TOL,
-                              "scroll %dx%d > client %dx%d"
-                              % (info["sw"], info["sh"], info["cw"], info["ch"]))
-                        check(key + "/последний-знак", lc is None or lc["inside"],
-                              "последний знак %r за рамкой" % (lc["ch"] if lc else None))
-                    else:
-                        measured.setdefault("known", {})[key] = known
+                    check(key + "/не-обрезан", not info["outside"],
+                          "текст выходит за рамку узла в %d местах" % info["outside"])
+                    check(key + "/не-обрезан-контейнером", not info["outsideBox"],
+                          "текст выходит за %s в %d местах" % (info["box"], info["outsideBox"]))
+                    check(key + "/scroll", info["sw"] <= info["cw"] + TOL
+                          and info["sh"] <= info["ch"] + TOL,
+                          "scroll %dx%d > client %dx%d"
+                          % (info["sw"], info["sh"], info["cw"], info["ch"]))
+                    check(key + "/последний-знак", lc is None or lc["inside"],
+                          "последний знак %r за рамкой" % (lc["ch"] if lc else None))
                     measured[key] = {"font": info["font"], "rect": info["rect"],
                                      "text": info["text"][:32], "box": info["box"]}
                     tail = " ".join(flags) if flags else "OK"
-                    if known:
-                        tail += "  [BASE: %s]" % "; ".join(known)
                     print("  %-18s %-6s %-10s %-34s %s"
                           % (name, info["font"], "%gx%g" % (info["rect"]["w"], info["rect"]["h"]),
                              repr(info["text"][:32]), tail))
@@ -683,6 +787,16 @@ def main():
                     if author:
                         check("S2/%d/имя-16" % width, author["text"] == "Александр Петров",
                               "имя автора %r вместо 16 символов" % author["text"])
+                    # Широкое реальное имя из 16 символов (M3): узкое начертание
+                    # не доказывает, что на строке хватает места.
+                    wide = probe("arrival-author широкое", *EXPECT["arrival_author_wide"],
+                                 "S2/%d/author-wide" % width)
+                    probe("info-arrive широкое", *EXPECT["info_arrive_wide"],
+                          "S2/%d/info-arrive-wide" % width)
+                    if wide:
+                        check("S2/%d/имя-широкое-16" % width,
+                              wide["text"] == "Александр Шишкин" and len(wide["text"]) == 16,
+                              "широкое имя %r не 16 символов" % wide["text"])
                     label = probe("idle-label", *EXPECT["idle_label"], "S2/%d/label" % width)
                     timer = probe("idle-timer", *EXPECT["idle_timer"], "S2/%d/timer" % width)
                     if label:
@@ -723,17 +837,116 @@ def main():
                         check("S3/%d/подпись-ходка" % width, hlabel["text"] == "Ходка",
                               "у карточки t4 подпись %r вместо «Ходка»" % hlabel["text"])
 
+                    # --- S3b: «Ходка» с трёхзначными часами (предел 10080 мин) ---
+                    # Формат часов не ограничен числом цифр, а настройка цикла
+                    # допускает 10080 мин. Проверяем ту же карточку t12 и её
+                    # соседнюю «Погрузку» на настоящей раскладке.
+                    page.evaluate("""() => { settings.cycleMinutes = 10080;
+                      localStorage.setItem('working-test-settings', JSON.stringify(settings));
+                      // Ключ данных не содержит сам cyc, только «идёт ли ходка»,
+                      // поэтому меняем отметку погрузки — это заставляет линию
+                      // пересобрать карточку с новым циклом (без правки продукта).
+                      state.truckStatus.t12.lastLoadTimestamp = Date.now();
+                      window.renderLine(); }""")
+                    page.wait_for_timeout(150)
+                    settle()
+                    print("S3b «Ходка» с трёхзначными часами:")
+                    c3 = probe("cooldown-3значные", *EXPECT["cooldown_3digit"],
+                               "S3/%d/cooldown-3digit" % width)
+                    q3 = probe("Погрузка рядом", *EXPECT["cooldown_3digit_quick"],
+                               "S3/%d/quick-3digit" % width)
+                    row3 = page.evaluate(ROW, "t12")
+                    measured["S3/%d/row-3digit" % width] = row3
+                    if c3:
+                        check("S3/%d/3значные-часы" % width,
+                              re.fullmatch(r"\d{3}:\d{2}:\d{2}", c3["text"]) is not None,
+                              "«Ходка» с трёхзначными часами %r не в формате ччч:мм:сс"
+                              % c3["text"])
+                        check("S3/%d/3значные-размер" % width, c3["font"] == "16px",
+                              "у трёхзначной «Ходки» размер %s" % c3["font"])
+                    if q3:
+                        check("S3/%d/3значные-погрузка" % width, "Погрузка" in q3["text"],
+                              "рядом с трёхзначной «Ходкой» не «Погрузка»: %r" % q3["text"])
+                    if row3:
+                        check("S3/%d/3значные-кнопок" % width, len(row3["btns"]) == 4,
+                              "в строке t12 %d кнопок вместо 4" % len(row3["btns"]))
+                        pairs = []
+                        btns = row3["btns"]
+                        for i in range(len(btns)):
+                            for j in range(i + 1, len(btns)):
+                                a, b = btns[i], btns[j]
+                                ox = min(a["r"], b["r"]) - max(a["l"], b["l"])
+                                oy = min(a["b"], b["b"]) - max(a["t"], b["t"])
+                                if ox > TOL and oy > TOL:
+                                    pairs.append([a["cls"], b["cls"], round(ox, 1)])
+                        check("S3/%d/3значные-пересечения" % width, not pairs,
+                              "кнопки t12 наезжают: %r" % (pairs,))
+                        outside = [b["cls"] for b in btns
+                                   if b["r"] > row3["row"]["r"] + TOL
+                                   or b["l"] < row3["row"]["l"] - TOL]
+                        check("S3/%d/3значные-в-строке" % width, not outside,
+                              "кнопки t12 выходят за строку: %r" % (outside,))
+                    # Вернуть штатный цикл 120 мин для остальных проверок ширины.
+                    page.evaluate("""() => { settings.cycleMinutes = 120;
+                      localStorage.setItem('working-test-settings', JSON.stringify(settings));
+                      state.truckStatus.t12.lastLoadTimestamp = Date.now();
+                      window.renderLine(); }""")
+                    page.wait_for_timeout(150)
+                    settle()
+
                     # --- S4: длинная марка, знак, ТТН, отсутствие, погрузка ---
-                    print("S4 марка 20, знак, ТТН, отсутствие:")
-                    brand = probe("brand", *UNCHANGED["brand"], "S4/%d/brand" % width,
-                                  strict=False)
+                    print("S4 марка 20 (с пробелом и слитная), знак, ТТН, отсутствие:")
+                    brand = probe("brand 20", *UNCHANGED["brand"], "S4/%d/brand" % width)
+                    solid = probe("brand слитная", *UNCHANGED["brand_solid"],
+                                  "S4/%d/brand-solid" % width)
+                    control = probe("brand короткая", *UNCHANGED["brand_short"],
+                                    "S4/%d/brand-short" % width)
                     probe("absent-mark", *UNCHANGED["absent"], "S4/%d/absent" % width)
                     probe("load-age", *EXPECT["load_age"], "S4/%d/load-age" % width)
                     probe("load-age нет", *EXPECT["load_age_never"],
                           "S4/%d/load-age-never" % width)
                     if brand:
-                        check("S4/%d/марка-20" % width, brand["text"] == "Мерседес-Бенц Актрос",
+                        check("S4/%d/марка-20" % width,
+                              brand["text"] == "Мерседес-Бенц Актрос"
+                              and len(brand["text"]) == 20,
                               "марка %r не 20 символов" % brand["text"])
+                    if solid:
+                        check("S4/%d/марка-20-слитная" % width,
+                              solid["text"] == "МЕРСЕДЕСБЕНЦАКТРОСМП"
+                              and len(solid["text"]) == 20,
+                              "слитная марка %r не 20 символов" % solid["text"])
+                    if control:
+                        check("S4/%d/марка-короткая" % width, control["text"] == "MAN",
+                              "короткая марка %r вместо MAN" % control["text"])
+                    # Высоты: длинная марка выросла из-за переноса, короткая
+                    # контрольная — нет; зазор «личность/информация» не отрицателен.
+                    heights = page.evaluate(BRAND_HEIGHTS)
+                    measured["S4/%d/brand-heights" % width] = heights
+                    if heights.get("long") and heights.get("solid") and heights.get("short"):
+                        lg, sd, sh = heights["long"], heights["solid"], heights["short"]
+                        check("S4/%d/марка-перенос" % width,
+                              lg["lines"] >= 2 and sd["lines"] >= 2,
+                              "длинные марки не переносятся: строк %d и %d"
+                              % (lg["lines"], sd["lines"]))
+                        check("S4/%d/короткая-в-строку" % width, sh["lines"] == 1,
+                              "короткая марка занимает %d строк" % sh["lines"])
+                        check("S4/%d/рост-только-марки" % width,
+                              lg["cardH"] > sh["cardH"] and sd["cardH"] > sh["cardH"],
+                              "рост карточки с маркой не проявился: %r" % (heights,))
+                        check("S4/%d/зазор-личность-инфо" % width,
+                              lg["overlap"] is None and sd["overlap"] is None,
+                              "информация наезжает на личность: %r/%r"
+                              % (lg["overlap"], sd["overlap"]))
+                        print("  высота: длинная %g (строк %d), слитная %g (строк %d), "
+                              "короткая %g (строк %d), рост от переноса %+g/%+g"
+                              % (lg["cardH"], lg["lines"], sd["cardH"], sd["lines"],
+                                 sh["cardH"], sh["lines"],
+                                 lg["cardH"] - sh["cardH"], sd["cardH"] - sh["cardH"]))
+                    if shots and width in (320, 393):
+                        page.locator('.truck-card[data-truck-id="t7"]').screenshot(
+                            path=str(shots / ("brand-long-%d.png" % width)))
+                        page.locator('.truck-card[data-truck-id="t11"]').screenshot(
+                            path=str(shots / ("brand-solid-%d.png" % width)))
                     plate = page.evaluate(r"""() => {
                       const p = document.querySelector('.truck-card[data-truck-id="t7"] .ru-plate');
                       if (!p) return null;
@@ -814,7 +1027,7 @@ def main():
                     check("S5/%d/карточка-не-обрезана" % width, not bad_cards,
                           "содержимое выходит за карточку: %r" % (bad_cards[:3],))
 
-                    for tid in ("t1", "t3", "t4", "t8", "t9"):
+                    for tid in ("t1", "t3", "t4", "t8", "t9", "t12"):
                         row = page.evaluate(ROW, tid)
                         if not row:
                             check("S5/%d/строка-%s" % (width, tid), False,
@@ -858,8 +1071,12 @@ def main():
                                  ", ".join("%s %gx%g" % (b["cls"].replace("btn ", ""),
                                                          b["w"], b["h"]) for b in btns)))
 
-                    inside = page.evaluate(INSIDE, "t1")
-                    if inside:
+                    for inside_id in ("t1", "t7", "t11"):
+                        inside = page.evaluate(INSIDE, inside_id)
+                        if not inside:
+                            check("S5/%d/карточка-%s" % (width, inside_id), False,
+                                  "нет карточки %s" % inside_id)
+                            continue
                         rows = inside["rows"]
                         bad = []
                         for i in range(len(rows)):
@@ -869,7 +1086,7 @@ def main():
                                 oy = min(a["b"], b["b"]) - max(a["t"], b["t"])
                                 if ox > TOL and oy > TOL:
                                     bad.append([a["cls"], b["cls"], round(ox, 1)])
-                        check("S5/%d/строки-инфо" % width, not bad,
+                        check("S5/%d/%s/строки-инфо" % (width, inside_id), not bad,
                               "строки информации наезжают: %r" % (bad,))
                         idents = inside["idents"]
                         bad_i = []
@@ -880,15 +1097,16 @@ def main():
                                 oy = min(a["b"], b["b"]) - max(a["t"], b["t"])
                                 if ox > TOL and oy > TOL:
                                     bad_i.append([a["cls"], b["cls"], round(ox, 1)])
-                        check("S5/%d/личность" % width, not bad_i,
+                        check("S5/%d/%s/личность" % (width, inside_id), not bad_i,
                               "надписи личности наезжают: %r" % (bad_i,))
                         if inside["ident"] and inside["info"]:
                             a, b = inside["ident"], inside["info"]
                             ox = min(a["r"], b["r"]) - max(a["l"], b["l"])
                             oy = min(a["b"], b["b"]) - max(a["t"], b["t"])
-                            check("S5/%d/инфо-личность" % width, not (ox > TOL and oy > TOL),
+                            check("S5/%d/%s/инфо-личность" % (width, inside_id),
+                                  not (ox > TOL and oy > TOL),
                                   "блок информации наезжает на личность на %r" % (round(ox, 1),))
-                        check("S5/%d/без-обрезки-карточки" % width,
+                        check("S5/%d/%s/без-обрезки-карточки" % (width, inside_id),
                               inside["card"]["w"] > 0 and inside["card"]["h"] > 0,
                               "карточка нулевая: %r" % (inside["card"],))
 
@@ -896,115 +1114,222 @@ def main():
                         shot("line-%d" % width)
 
                 # ======================= S6 бегущая строка ==================
-                page.set_viewport_size({"width": 393, "height": 852})
-                page.wait_for_timeout(200)
-                page.evaluate("""() => {
-                  state.notifications = [{id:'n2', type:'arrive', shiftId:'s', truckId:'t1',
-                    timestamp: Date.now() - 4000, createdBy:'Илья',
-                    html:'🚛 Прибытие на линию: <b>Мерседес 1</b> а101хм199'}];
-                  window.renderStatusTicker();
-                }""")
-                page.wait_for_timeout(1000)   # слайд 0.8 с должен завершиться
-                print("\nS6 бегущая строка:")
-                tick = page.evaluate(TICKER)
-                measured["S6"] = tick
-                check("S6/шапка", tick["header"] and tick["header"]["display"] != "none"
-                      and tick["header"]["w"] > 0 and tick["header"]["h"] > 0,
-                      "#mainHeader не показан: %r" % (tick["header"],))
-                check("S6/полоса", tick["ticker"] and tick["ticker"]["display"] != "none"
-                      and tick["ticker"]["w"] > 0 and tick["ticker"]["h"] > 0,
-                      "бегущая строка не показана: %r" % (tick["ticker"],))
-                tinfo = probe("ticker-time", "#statusTicker .ticker-time", 10, "S6/time")
-                if tinfo:
-                    check("S6/время-непустое", bool(tinfo["text"]),
-                          "время полосы пустое")
-                if tick["active"] and tick["wrap"]:
-                    check("S6/слайд-завершён", tick["active"]["transform"] in
-                          ("none", "matrix(1, 0, 0, 1, 0, 0)"),
-                          "слайд не завершён: transform %r" % (tick["active"]["transform"],))
-                    check("S6/прозрачность", abs(float(tick["active"]["opacity"]) - 1) < 0.01,
-                          "текст полосы прозрачен: %r" % (tick["active"]["opacity"],))
-                    check("S6/полный-текст", tick["textInside"]
-                          and tick["textInside"]["rects"] > 0
-                          and tick["textInside"]["outside"] == 0,
-                          "полный текст действия не помещается в полосу: %r"
-                          % (tick["textInside"],))
-                    check("S6/текст-действия", "Прибытие" in tick["active"]["text"],
-                          "в полосе не тот текст: %r" % (tick["active"]["text"],))
-                    print("  полоса: %gx%g, время %r %s, текст %r"
-                          % (tick["ticker"]["w"], tick["ticker"]["h"],
-                             tick["time"]["text"] if tick["time"] else None,
-                             tick["time"]["font"] if tick["time"] else "?",
-                             tick["active"]["text"][:40]))
-                if shots:
-                    page.screenshot(path=str(shots / "ticker-393.png"),
-                                    clip={"x": 0, "y": 0, "width": 393, "height": 160})
+                # Все ширины: шапка и полоса перестраиваются под вьюпорт. Слайд
+                # запускается штатным renderStatusTicker() по настоящему
+                # уведомлению, а не подменой DOM. Снимаем несколько кадров,
+                # чтобы поймать движение, а не только конечное состояние.
+                print("\nS6 бегущая строка (все ширины):")
+                hdr_path = page.evaluate("() => window.__hdrPath || ''")
+                check("S6/штатный-вход", hdr_path == "wtShowAuthScreens",
+                      "шапка показана не штатным путём: %r" % (hdr_path,))
+                measured["S6/header-path"] = hdr_path
+                for width in WIDTHS:
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(200)
+                    page.evaluate("""() => {
+                      const t = document.getElementById('statusTicker');
+                      if (t) { t.style.display = 'none'; t.innerHTML = ''; }
+                      state.notifications = [{id:'n2', type:'arrive', shiftId:'s', truckId:'t1',
+                        timestamp: Date.now() - 4000, createdBy:'Илья',
+                        html:'🚛 Прибытие на линию: <b>Мерседес 1</b> а101хм199'}];
+                      window.renderStatusTicker();      // первый рендер: без слайда
+                    }""")
+                    page.wait_for_timeout(100)
+                    page.evaluate("""() => {
+                      state.notifications = [{id:'n3', type:'arrive', shiftId:'s', truckId:'t2',
+                        timestamp: Date.now() - 3000, createdBy:'Илья',
+                        html:'⚡ Погрузка: <b>Мерседес 2</b> к102хм199'}];
+                      window.renderStatusTicker();      // штатный слайд нового действия
+                    }""")
+                    samples = []
+                    samples.append((0, page.evaluate(TICKER)))
+                    for at in (120, 350, 650, 1000):
+                        page.wait_for_timeout(at - samples[-1][0])
+                        samples.append((at, page.evaluate(TICKER)))
+                    measured["S6/%d" % width] = {
+                        "samples": [dict(t=s[0], lefts=s[1]["lefts"], leaving=s[1]["leaving"],
+                                         transform=(s[1]["active"] or {}).get("transform"),
+                                         opacity=(s[1]["active"] or {}).get("opacity"),
+                                         text=(s[1]["active"] or {}).get("text", "")[:40])
+                                    for s in samples]}
+
+                    def translate_x(transform):
+                        m = re.match(r"matrix\(([^)]+)\)", transform or "")
+                        if not m:
+                            return 0.0
+                        parts = [float(x) for x in m.group(1).split(",")]
+                        return parts[4] if len(parts) >= 6 else 0.0
+
+                    final = samples[-1][1]
+                    moved = any(s[1]["lefts"] > 1 or s[1]["leaving"] > 0
+                                or translate_x((s[1]["active"] or {}).get("transform")) < -0.5
+                                for s in samples)
+                    check("S6/%d/шапка" % width, final["header"]
+                          and final["header"]["display"] != "none"
+                          and final["header"]["w"] > 0 and final["header"]["h"] > 0,
+                          "#mainHeader не показан: %r" % (final["header"],))
+                    check("S6/%d/полоса" % width, final["ticker"]
+                          and final["ticker"]["display"] != "none"
+                          and final["ticker"]["w"] > 0 and final["ticker"]["h"] > 0,
+                          "бегущая строка не показана: %r" % (final["ticker"],))
+                    check("S6/%d/движение" % width, moved,
+                          "слайд по штатному пути не наблюдался: %r"
+                          % (measured["S6/%d" % width]["samples"],))
+                    check("S6/%d/текст-отрисован" % width, final["active"]
+                          and final["active"]["text"] and "Погрузка" in final["active"]["text"],
+                          "текст действия не отрисован: %r"
+                          % (final["active"]["text"] if final["active"] else None,))
+                    tinfo = probe("ticker-time", "#statusTicker .ticker-time", 10,
+                                  "S6/%d/time" % width)
+                    if tinfo:
+                        check("S6/%d/время-непустое" % width, bool(tinfo["text"]),
+                              "время полосы пустое")
+                    if final["active"] and final["wrap"]:
+                        check("S6/%d/слайд-завершён" % width,
+                              final["active"]["transform"] in
+                              ("none", "matrix(1, 0, 0, 1, 0, 0)"),
+                              "слайд не завершён: transform %r"
+                              % (final["active"]["transform"],))
+                        check("S6/%d/прозрачность" % width,
+                              abs(float(final["active"]["opacity"]) - 1) < 0.01,
+                              "текст полосы прозрачен: %r" % (final["active"]["opacity"],))
+                        check("S6/%d/полный-текст" % width, final["textInside"]
+                              and final["textInside"]["rects"] > 0
+                              and final["textInside"]["outside"] == 0,
+                              "полный текст действия не помещается в полосу: %r"
+                              % (final["textInside"],))
+                        print("  %d: полоса %gx%g, время %r %s, слайд %s, текст %r"
+                              % (width, final["ticker"]["w"], final["ticker"]["h"],
+                                 final["time"]["text"] if final["time"] else None,
+                                 final["time"]["font"] if final["time"] else "?",
+                                 "наблюдался" if moved else "НЕ ВИДЕН",
+                                 final["active"]["text"][:40]))
+                    if shots:
+                        page.screenshot(path=str(shots / ("ticker-%d.png" % width)),
+                                        clip={"x": 0, "y": 0, "width": width, "height": 160})
 
                 # ======================= S7 журнал и аудит ==================
-                print("\nS7 журнал и аудит:")
-                page.evaluate("""() => {
-                  document.querySelectorAll('.tab-content').forEach(x => {
-                    x.classList.remove('active'); x.style.display = 'none'; });
-                  const rep = document.getElementById('tab-report');
-                  rep.classList.add('active'); rep.style.display = 'block';
-                  try { window.renderReport(); } catch(e) { window.__repErr = String(e); }
-                }""")
-                page.wait_for_timeout(250)
-                logmeta = probe("log-meta", "#logsContainer .log-meta", 12, "S7/log-meta")
-                if logmeta:
-                    check("S7/запись-журнала", bool(logmeta["text"]),
-                          "метаданные записи журнала пусты")
-                page.evaluate("""() => {
-                  document.querySelectorAll('.tab-content').forEach(x => {
-                    x.classList.remove('active'); x.style.display = 'none'; });
-                  const an = document.getElementById('tab-analytics');
-                  an.classList.add('active'); an.style.display = 'block';
-                  try { window.renderAnalytics(true); } catch(e) { window.__anErr = String(e); }
-                  // Запись аудита человек видит в панели «Ритм объекта»: блок
-                  // «Журнал действий (аудит)» — это <details>. Раскрываем его
-                  // так же, как нажатие на summary: данные не подменяются.
-                  const dash = document.getElementById('trip-analytics');
-                  if (dash) {
-                    dash.querySelectorAll('details').forEach(d => {
-                      const sum = d.querySelector('summary');
-                      if (sum && sum.textContent.includes('Журнал действий')) d.open = true;
-                    });
-                  }
-                }""")
-                page.wait_for_timeout(250)
-                audit = probe("audit-time", "#trip-analytics .audit-time", 12, "S7/audit-time")
-                if audit:
-                    check("S7/запись-аудита", bool(audit["text"]),
-                          "метаданные записи аудита пусты")
-                audit_all = page.evaluate("""() => {
-                  const els = [...document.querySelectorAll('#trip-analytics .audit-time')];
-                  return {count: els.length,
-                    fonts: [...new Set(els.map(e => getComputedStyle(e).fontSize))],
-                    texts: els.map(e => e.textContent.trim())};
-                }""")
-                measured["S7/audit-all"] = audit_all
-                check("S7/аудит-размеры", audit_all["count"] >= 2
-                      and audit_all["fonts"] == ["12px"],
-                      "у записей аудита размеры %r при %d записях"
-                      % (audit_all["fonts"], audit_all["count"]))
-                if shots:
-                    page.screenshot(path=str(shots / "audit-393.png"))
+                # Все ширины, настоящие записи: журнал рейсов и панель аудита.
+                # Исключения renderReport/renderAnalytics не глотаются: они
+                # записываются в __repErr/__anErr и проверяются отдельно.
+                print("\nS7 журнал и аудит (все ширины):")
+                for width in WIDTHS:
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(200)
                     page.evaluate("""() => {
+                      window.__repErr = ''; window.__anErr = '';
                       document.querySelectorAll('.tab-content').forEach(x => {
                         x.classList.remove('active'); x.style.display = 'none'; });
                       const rep = document.getElementById('tab-report');
                       rep.classList.add('active'); rep.style.display = 'block';
+                      try { window.renderReport(); } catch(e) { window.__repErr = String(e); }
                     }""")
-                    page.wait_for_timeout(200)
-                    page.screenshot(path=str(shots / "journal-393.png"))
+                    page.wait_for_timeout(300)
+                    rep_err = page.evaluate("() => window.__repErr || ''")
+                    check("S7/%d/renderReport" % width, not rep_err,
+                          "renderReport упал: %s" % rep_err)
+                    logs = page.evaluate("""() => {
+                      const box = document.getElementById('logsContainer');
+                      const items = box ? [...box.querySelectorAll('.log-item')] : [];
+                      const metas = [...document.querySelectorAll('#logsContainer .log-meta')];
+                      return {items: items.length, metas: metas.length,
+                        textLen: box ? box.textContent.trim().length : 0};
+                    }""")
+                    measured["S7/%d/logs" % width] = logs
+                    check("S7/%d/журнал-непустой" % width,
+                          logs["items"] > 0 and logs["textLen"] > 0,
+                          "журнал пуст: %r" % (logs,))
+                    page.evaluate("""() => {
+                      const el = document.querySelector('#logsContainer .log-meta');
+                      if (el) el.scrollIntoView({block: 'center', inline: 'nearest'});
+                    }""")
+                    page.wait_for_timeout(150)
+                    logmeta = probe("log-meta", "#logsContainer .log-meta", 12,
+                                    "S7/%d/log-meta" % width)
+                    if logmeta:
+                        check("S7/%d/запись-журнала" % width, bool(logmeta["text"]),
+                              "метаданные записи журнала пусты")
+                    vis = page.evaluate(VISIBLE, "#logsContainer .log-meta")
+                    measured["S7/%d/log-visible" % width] = vis
+                    check("S7/%d/журнал-виден" % width,
+                          vis and vis["inViewport"] and vis["inBox"],
+                          "запись журнала не в видимой части/контейнере: %r" % (vis,))
+                    if shots:
+                        page.locator("#logsContainer .log-item").first.screenshot(
+                            path=str(shots / ("log-item-%d.png" % width)))
+
+                    page.evaluate("""() => {
+                      document.querySelectorAll('.tab-content').forEach(x => {
+                        x.classList.remove('active'); x.style.display = 'none'; });
+                      const an = document.getElementById('tab-analytics');
+                      an.classList.add('active'); an.style.display = 'block';
+                      try { window.renderAnalytics(true); }
+                      catch(e) { window.__anErr = String(e); }
+                      // Запись аудита человек видит в панели «Ритм объекта»:
+                      // блок «Журнал действий (аудит)» — это <details>.
+                      // Раскрываем его так же, как нажатие на summary.
+                      const dash = document.getElementById('trip-analytics');
+                      if (dash) {
+                        dash.querySelectorAll('details').forEach(d => {
+                          const sum = d.querySelector('summary');
+                          if (sum && sum.textContent.includes('Журнал действий')) d.open = true;
+                        });
+                      }
+                    }""")
+                    page.wait_for_timeout(300)
+                    an_err = page.evaluate("() => window.__anErr || ''")
+                    check("S7/%d/renderAnalytics" % width, not an_err,
+                          "renderAnalytics упал: %s" % an_err)
+                    audit_all = page.evaluate("""() => {
+                      const els = [...document.querySelectorAll('#trip-analytics .audit-time')];
+                      const items = [...document.querySelectorAll('#trip-analytics .audit-item')];
+                      return {count: els.length, items: items.length,
+                        fonts: [...new Set(els.map(e => getComputedStyle(e).fontSize))],
+                        empty: els.filter(e => !e.textContent.trim()).length,
+                        texts: els.map(e => e.textContent.trim().slice(0, 32))};
+                    }""")
+                    measured["S7/%d/audit-all" % width] = audit_all
+                    check("S7/%d/аудит-размеры" % width,
+                          audit_all["count"] >= 6 and audit_all["items"] >= 3
+                          and audit_all["fonts"] == ["12px"] and audit_all["empty"] == 0,
+                          "у записей аудита размеры %r, записей %d, пустых %d"
+                          % (audit_all["fonts"], audit_all["count"], audit_all["empty"]))
+                    page.evaluate("""() => {
+                      const el = document.querySelector('#trip-analytics .audit-time');
+                      if (el) el.scrollIntoView({block: 'center', inline: 'nearest'});
+                    }""")
+                    page.wait_for_timeout(150)
+                    audit = probe("audit-time", "#trip-analytics .audit-time", 12,
+                                  "S7/%d/audit-time" % width)
+                    if audit:
+                        check("S7/%d/запись-аудита" % width, bool(audit["text"]),
+                              "метаданные записи аудита пусты")
+                    avis = page.evaluate(VISIBLE, "#trip-analytics .audit-time")
+                    measured["S7/%d/audit-visible" % width] = avis
+                    check("S7/%d/аудит-виден" % width,
+                          avis and avis["inViewport"] and avis["inBox"],
+                          "запись аудита не в видимой части/контейнере: %r" % (avis,))
+                    if shots:
+                        page.locator("#trip-analytics .audit-item").first.screenshot(
+                            path=str(shots / ("audit-item-%d.png" % width)))
+                    print("  %d: журнал %d записей, аудит %d записей/%d элементов"
+                          % (width, logs["items"], audit_all["items"], audit_all["count"]))
 
                 # ======================= общий итог =========================
                 check("страница/ошибки", not errors,
                       "ошибки страницы: %r" % (errors[:3],))
+                check("страница/консоль", not console_errors,
+                      "ошибки консоли: %r" % (console_errors[:3],))
+                check("страница/модули", not bad_responses and not failed_requests,
+                      "неудачные скрипты/стили: HTTP %r, сбои %r"
+                      % (bad_responses[:3], failed_requests[:3]))
                 check("страница/наружу", not external_boot and not external,
                       "запросы наружу: %r" % ((external_boot + external)[:3],))
-                print("\nошибки страницы: %d, запросов наружу: %d"
-                      % (len(errors), len(external_boot) + len(external)))
+                print("\nошибки страницы: %d, ошибок консоли: %d, "
+                      "неудачных скриптов/стилей: %d, запросов наружу: %d"
+                      % (len(errors), len(console_errors),
+                         len(bad_responses) + len(failed_requests),
+                         len(external_boot) + len(external)))
             finally:
                 browser.close()
     finally:

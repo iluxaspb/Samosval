@@ -75,7 +75,12 @@
     .truck-card .truck-brand {
       font-size: 10.5px !important; font-weight: 700 !important; color: var(--muted) !important;
       text-transform: uppercase !important; letter-spacing: 0.6px !important; line-height: 1 !important;
-      overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important;
+      /* Аудит 106, п.23, раунд 1: план требует «без обрезки». Типографика
+         марки не меняется (10,5 / 700 / цвет / регистр), но длинная и слитная
+         марка переносится целиком, а не обрезается многоточием. Короткая
+         марка остаётся в одну строку — карточка не растёт без нужды. */
+      overflow: visible !important; text-overflow: clip !important;
+      white-space: normal !important; overflow-wrap: anywhere !important;
     }
     .truck-card .truck-plate-wrap { display: flex !important; min-width: 0 !important; }
     .truck-card .truck-plate-wrap .ru-plate { height: 34px !important; margin: 0 !important; }
