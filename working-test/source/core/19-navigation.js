@@ -1581,8 +1581,10 @@
     window.scrollTo(0, 0);
   }
   // ===== Нижнее меню: указатель прокрутки и видимость выбранной вкладки =====
-  // Указатель #navScrollHint живёт в постоянном правом жёлобе вне #bottomNav,
-  // поэтому не перекрывает кнопки и не растягивает прокрутку меню или страницы.
+  // Указатель #navScrollHint живёт в правом жёлобе вне #bottomNav, поэтому не
+  // перекрывает кнопки и не растягивает прокрутку меню или страницы. Жёлоб
+  // включается только при настоящем переполнении: если кнопки помещаются в
+  // полную ширину, меню занимает её целиком и остаётся без стрелки.
   let navLastSignature = '';
   let navRevealPending = false;
   let navWasHidden = false;
@@ -1605,18 +1607,50 @@
     return rect.width > 0 && rect.height > 0;
   }
 
+  function setNavHintShown(hint, show) {
+    if (!hint) return;
+    if (hint.hidden === show) hint.hidden = !show;
+    if (hint.classList.contains('is-on') !== show) hint.classList.toggle('is-on', show);
+    const aria = show ? 'false' : 'true';
+    if (hint.getAttribute('aria-hidden') !== aria) hint.setAttribute('aria-hidden', aria);
+    const tab = show ? 0 : -1;
+    if (hint.tabIndex !== tab) hint.tabIndex = tab;
+  }
+
+  function setNavGutter(nav, on) {
+    if (nav.classList.contains('nav-hint-on') !== on) nav.classList.toggle('nav-hint-on', on);
+  }
+
   function updateNavScrollHint() {
     const nav = navBar();
     const hint = document.getElementById('navScrollHint');
     if (!nav || !hint) return;
-    // Пока полоса скрыта клавиатурой или ещё не разложена, нулевые размеры
-    // не считаем отсутствием прокрутки: состояние обновится после показа.
-    if (!navBarVisible(nav)) return;
+    // Пока полоса скрыта (вход, ожидание, блокировка, клавиатура, hidden),
+    // стрелка тоже скрыта полностью: не видна, вне Tab, без нажатия.
+    if (!navBarVisible(nav)) {
+      setNavHintShown(hint, false);
+      setNavGutter(nav, false);
+      return;
+    }
+    let gutter = nav.classList.contains('nav-hint-on');
+    if (!gutter) {
+      if (nav.scrollWidth > nav.clientWidth + 1) {
+        setNavGutter(nav, true);
+        gutter = true;
+      }
+    } else {
+      // С жёлобом полоса уже, поэтому проверяем, поместились бы кнопки в
+      // полную ширину без него: тогда жёлоб и стрелка не нужны.
+      const fullWidth = Math.max(nav.getBoundingClientRect().left
+        + document.documentElement.clientWidth, nav.clientWidth);
+      if (nav.scrollWidth <= fullWidth + 1) {
+        setNavGutter(nav, false);
+        gutter = false;
+      }
+    }
     const overflow = nav.scrollWidth > nav.clientWidth + 1;
     const hiddenRight = overflow && nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
-    hint.classList.toggle('is-off', !hiddenRight);
-    hint.setAttribute('aria-hidden', hiddenRight ? 'false' : 'true');
-    hint.tabIndex = hiddenRight ? 0 : -1;
+    setNavHintShown(hint, gutter && hiddenRight);
   }
 
   function navSignature(nav) {
@@ -1650,15 +1684,20 @@
   function syncNavLayout(forceReveal) {
     const nav = navBar();
     if (!nav) return;
-    if (!navBarVisible(nav)) { navWasHidden = true; return; }
+    if (!navBarVisible(nav)) {
+      navWasHidden = true;
+      updateNavScrollHint();
+      return;
+    }
     if (navWasHidden) { navWasHidden = false; forceReveal = true; navLastSignature = ''; }
+    updateNavScrollHint();
     const sig = navSignature(nav);
     if (forceReveal || navRevealPending || sig !== navLastSignature) {
       navLastSignature = sig;
       const active = nav.querySelector('.nav-btn.active');
       if (active && navButtonVisible(active)) revealNavButton(active);
+      else updateNavScrollHint();
     }
-    updateNavScrollHint();
   }
 
   window.__wtNavOrderChanged = function () {

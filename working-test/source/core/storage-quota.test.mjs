@@ -201,7 +201,7 @@ test('оверлей ошибки центрирован по экрану и в
   assert.match(css, /\.error-panel\.open\s*\{[^}]*translate\(-50%,\s*-50%\)/, 'открытая панель центрирована по обеим осям');
   assert.doesNotMatch(body, /bottom:\s*0/, 'панель больше не прижата к нижнему краю');
   const zIndex = Number((body.match(/z-index:\s*(\d+)/) || [])[1]);
-  const navIndex = Number((css.match(/nav\s*\{[^}]*z-index:\s*(\d+)/) || [])[1]);
+  const navIndex = Number((css.match(/#bottomNav\s*\{[^}]*z-index:\s*(\d+)/) || [])[1]);
   assert.ok(zIndex > navIndex, `z-index панели (${zIndex}) выше нижнего меню (${navIndex}) — кнопка «Понятно» не уходит под навигацию`);
   assert.match(css, /\.error-panel-tech\s*\{[^}]*font-size:\s*11px/, 'есть стиль мелкого технического текста внутри панели');
 });

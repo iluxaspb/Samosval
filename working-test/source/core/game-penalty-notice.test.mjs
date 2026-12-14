@@ -18,7 +18,9 @@ const baseCss = readFileSync(join(here, '..', 'styles', 'style-04.css'), 'utf8')
 
 const penaltyRule = (coinsCss.match(/#game-penalty-notice\{[^}]*\}/) || [])[0];
 const modalRule = (baseCss.match(/\.modal\s*\{[^}]*\}/) || [])[0];
-const navRule = (baseCss.match(/\bnav\s*\{[^}]*\}/) || [])[0];
+// Нижнее меню ограничено своим id (#bottomNav), чтобы стили не задевали
+// другие <nav>; правило ищется по этому селектору.
+const navRule = (baseCss.match(/#bottomNav\s*\{[^}]*\}/) || [])[0];
 
 test('панель штрафов ниже модальных окон и не перехватывает нажатия', () => {
   assert.ok(penaltyRule, 'правило #game-penalty-notice найдено');

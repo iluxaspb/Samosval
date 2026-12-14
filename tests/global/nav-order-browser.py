@@ -17,12 +17,22 @@
     восстановления, смены порядка, размеров и появления/скрытия кнопок;
   * признак прокрутки справа виден при скрытой правой части, скрыт у правого края
     и без переполнения, не перекрывает текст и нажатия, не создаёт прокрутку;
+  * скрытое меню (экран входа до входа, signed-out/pending/disabled через
+    wtShowAuthScreens, настоящий applyNasSession, kb-open, display:none/hidden)
+    полностью убирает стрелку: не видна, вне Tab, aria-hidden=true, не ловит
+    нажатие; после возврата меню стрелка и прокрутка пересчитываются заново;
+  * при достаточной ширине меню занимает всю ширину без жёлоба и стрелки:
+    8 кнопок на 432/440/449/450, 7 на 393, 6 на 330 — в сравнении с естественной
+    шириной без жёлоба; назад-вперёд по ширине и правам, обычная прокрутка не
+    меняет ширину; правила стилей ограничены #bottomNav, а не любым nav;
   * намеренная ручная прокрутка не сбрасывается повторами прав и safeApply 700 мс;
   * ширина 320/360/393x852/430, узкий и широкий набор, без прав админа и с ними;
   * Tab, касание, колесо, нажатие по признаку и нативный свайп от края проверяются
     раздельно; высота 56 px; body.kb-open скрывает меню и признак, затем восстановление;
-  * кнопка плагина вставляется перед «Архивом», переставляется в конец, активная
-    вкладка не сбрасывается и не уходит за край, наблюдатели не зацикливаются;
+  * кнопка плагина без сохранённого места вставляется перед «Архивом» и
+    переставляется в конец; плагин, которому человек сохранил место в
+    wt_nav_order_v2 (включая окно настроек), остаётся на сохранённом месте;
+    активная вкладка не сбрасывается и не уходит за край, наблюдатели не зацикливаются;
   * ошибок страницы/консоли/модулей 0, внешних запросов 0, сорванных локальных 0.
 
 Режимы:
@@ -30,7 +40,7 @@
     features/nav-sort.js и styles/style-04.css на своих местах;
   * --built — собранная страница как есть (без подмен);
   * --from <каталог> — копия working-test/source для RED (как --source);
-  * --headless — без окна (режим по умолчанию; явный headless=True);
+  * --headless — без окна (режим всегда headless=True; окна запрещены);
   * --shots <каталог> — снимки запуска.
 
 Запуск:
@@ -147,6 +157,9 @@ NAV_INFO = r"""() => {
     display: cs.display, visibility: cs.visibility,
     buttons, activeIds: active.map(b => b.id),
     hintExists: !!hint, hintVisible, hintHiddenAttr: hint ? hint.hidden : null,
+    hintAriaHidden: hint ? hint.getAttribute('aria-hidden') : null,
+    hintTabIndex: hint ? hint.tabIndex : null,
+    hintFocused: !!hint && document.activeElement === hint,
     hintRect: hr ? {left: hr.left, right: hr.right, top: hr.top, bottom: hr.bottom,
       width: hr.width, height: hr.height} : null,
     hintDisplay: hcs ? hcs.display : null, hintVisibility: hcs ? hcs.visibility : null,
@@ -203,6 +216,71 @@ HINT_OVERLAP = r"""() => {
     navRect: {left: nr.left, right: nr.right, top: nr.top, bottom: nr.bottom},
     docScrollWidth: document.documentElement.scrollWidth,
     docClientWidth: document.documentElement.clientWidth};
+}"""
+
+
+INIT_HINT_CAPTURE = r"""(() => {
+  window.__p32InitialHint = null;
+  document.addEventListener('DOMContentLoaded', () => {
+    const h = document.getElementById('navScrollHint');
+    if (!h) { window.__p32InitialHint = {exists: false}; return; }
+    const cs = getComputedStyle(h);
+    const r = h.getBoundingClientRect();
+    window.__p32InitialHint = {
+      exists: true, hiddenAttr: !!h.hidden, display: cs.display,
+      visibility: cs.visibility, opacity: cs.opacity,
+      width: r.width, height: r.height,
+      ariaHidden: h.getAttribute('aria-hidden'), tabIndex: h.tabIndex
+    };
+  }, true);
+})();"""
+
+NATURAL_NAV = r"""() => {
+  const nav = document.getElementById('bottomNav');
+  if (!nav) return {exists: false};
+  const prev = nav.style.getPropertyValue('right');
+  const prevPrio = nav.style.getPropertyPriority('right');
+  nav.style.setProperty('right', '0px', 'important');
+  const nr = nav.getBoundingClientRect();
+  const data = {
+    exists: true, clientWidth: nav.clientWidth, scrollWidth: nav.scrollWidth,
+    left: nr.left, right: nr.right, width: nr.width,
+    overflow: nav.scrollWidth > nav.clientWidth + 1,
+    buttons: [...nav.querySelectorAll('.nav-btn')].map(b => {
+      const r = b.getBoundingClientRect();
+      const cs = getComputedStyle(b);
+      return {id: b.id, visible: cs.display !== 'none' && cs.visibility !== 'hidden'
+        && r.width > 0 && r.height > 0 && !b.classList.contains('perm-blocked')
+        && !b.classList.contains('hidden') && !b.hidden,
+        left: r.left, right: r.right, width: r.width};
+    })
+  };
+  if (prev) nav.style.setProperty('right', prev, prevPrio);
+  else nav.style.removeProperty('right');
+  return data;
+}"""
+
+SET_ROLE = """([role, allowed]) => {
+  currentUserRole = role;
+  hasTabAccess = (t) => allowed ? allowed.includes(t) : true;
+  updateNavUI();
+  return [...document.querySelectorAll('#bottomNav .nav-btn')].filter(b => {
+    const cs = getComputedStyle(b);
+    return cs.display !== 'none' && cs.visibility !== 'hidden'
+      && b.getBoundingClientRect().width > 0 && !b.classList.contains('perm-blocked')
+      && !b.classList.contains('hidden') && !b.hidden;
+  }).map(b => b.id);
+}"""
+
+APPLY_NAS_SESSION = """(status) => {
+  window.applyNasSession({
+    identityReady: true,
+    profile: {uid: 'p32_user', status: status, role: 'admin', deleted: false, nickname: 'П32'},
+    permissions: status === 'active'
+      ? {tabs: ['line', 'timesheet', 'report', 'archive', 'trucks', 'analytics', 'backup'], actions: []}
+      : {tabs: [], actions: []},
+    authority: {provider: 'ubuntu', generation: status === 'active' ? 2 : 1},
+  });
 }"""
 
 
@@ -382,6 +460,159 @@ def assert_hint_layout(failures, label, page):
               "doc=%r/%r" % (data["docScrollWidth"], data["docClientWidth"]))
 
 
+def hint_center(info):
+    r = info.get("hintRect")
+    if r and r.get("width", 0) > 0:
+        return ((r["left"] + r["right"]) / 2, (r["top"] + r["bottom"]) / 2)
+    return (info["w"] - 9, info["h"] - 28)
+
+
+def hint_hit(page, x, y):
+    return page.evaluate("""([x, y]) => {
+      const h = document.getElementById('navScrollHint');
+      const el = document.elementFromPoint(x, y);
+      return {hit: !!(el && h && (el === h || h.contains(el))),
+              top: el ? (el.id || el.className || el.tagName) : null};
+    }""", [x, y])
+
+
+def assert_hint_shown(failures, label, info, page):
+    check(failures, label + "/признак-виден", info.get("hintVisible") is True,
+          "visible=%r hidden=%r display=%r rect=%r" % (
+              info.get("hintVisible"), info.get("hintHiddenAttr"),
+              info.get("hintDisplay"), info.get("hintRect")))
+    check(failures, label + "/признак-без-hidden", info.get("hintHiddenAttr") is False,
+          repr(info.get("hintHiddenAttr")))
+    check(failures, label + "/признак-aria-hidden-false",
+          info.get("hintAriaHidden") == "false", repr(info.get("hintAriaHidden")))
+    check(failures, label + "/признак-в-Tab", info.get("hintTabIndex") == 0,
+          repr(info.get("hintTabIndex")))
+    if info.get("hintVisible") and info.get("hintRect"):
+        hx = (info["hintRect"]["left"] + info["hintRect"]["right"]) / 2
+        hy = (info["hintRect"]["top"] + info["hintRect"]["bottom"]) / 2
+        hit = hint_hit(page, hx, hy)
+        check(failures, label + "/признак-ловит-нажатие", hit.get("hit") is True, repr(hit))
+
+
+def assert_hint_hidden(failures, label, info, page, old_center=None):
+    check(failures, label + "/признак-не-виден", info.get("hintVisible") is False,
+          "visible=%r hidden=%r display=%r rect=%r" % (
+              info.get("hintVisible"), info.get("hintHiddenAttr"),
+              info.get("hintDisplay"), info.get("hintRect")))
+    check(failures, label + "/признак-скрыт-атрибутом", info.get("hintHiddenAttr") is True,
+          repr(info.get("hintHiddenAttr")))
+    check(failures, label + "/признак-display-none", info.get("hintDisplay") == "none",
+          repr(info.get("hintDisplay")))
+    check(failures, label + "/признак-aria-hidden-true",
+          info.get("hintAriaHidden") == "true", repr(info.get("hintAriaHidden")))
+    check(failures, label + "/признак-вне-Tab", (info.get("hintTabIndex") or 0) < 0,
+          repr(info.get("hintTabIndex")))
+    r = info.get("hintRect")
+    check(failures, label + "/признак-размер-ноль",
+          bool(r) and r.get("width", 1) <= 0.01 and r.get("height", 1) <= 0.01, repr(r))
+    focus = page.evaluate("""() => {
+      const h = document.getElementById('navScrollHint');
+      if (!h) return {exists: false, focused: false};
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      h.focus();
+      return {exists: true, focused: document.activeElement === h,
+              active: (document.activeElement || {}).id || ''};
+    }""")
+    check(failures, label + "/признак-не-фокусируется", focus.get("focused") is False, repr(focus))
+    if old_center:
+        hit = hint_hit(page, old_center[0], old_center[1])
+        check(failures, label + "/признак-не-ловит-нажатие", hit.get("hit") is False, repr(hit))
+
+
+def natural_nav(page):
+    return page.evaluate(NATURAL_NAV)
+
+
+def check_boundary_no_overflow(failures, label, page, w, visible_count):
+    natural = natural_nav(page)
+    page.wait_for_timeout(150)
+    info = nav_info(page)
+    vis = [b for b in info["buttons"] if b["visible"]]
+    nvis = [b for b in natural.get("buttons", []) if b.get("visible")]
+    check(failures, label + "/видимых-кнопок", len(vis) == visible_count,
+          "ожидали %d, видно %d: %r" % (visible_count, len(vis), [b["id"] for b in vis]))
+    check(failures, label + "/естественная-ширина-без-переполнения",
+          natural.get("exists") is True and natural.get("overflow") is False
+          and abs(natural.get("clientWidth", -1) - w) <= 0.5
+          and natural.get("scrollWidth", 10**9) <= w + 1,
+          repr({k: natural.get(k) for k in ("clientWidth", "scrollWidth", "overflow", "right")}))
+    check(failures, label + "/нет-переполнения", info["overflow"] is False
+          and info["scrollWidth"] <= info["clientWidth"] + 1,
+          "sw=%r cw=%r" % (info["scrollWidth"], info["clientWidth"]))
+    check(failures, label + "/полная-ширина-без-жёлоба",
+          abs(info["clientWidth"] - w) <= 0.5 and abs(info["rect"]["left"]) <= 0.5
+          and abs(info["rect"]["right"] - w) <= 0.5 and abs(info["rect"]["width"] - w) <= 0.5
+          and abs(info["clientWidth"] - natural.get("clientWidth", -1)) <= 0.5
+          and abs(info["rect"]["width"] - natural.get("width", -1)) <= 0.5,
+          "nav=%r cw=%r natural=%r" % (info["rect"], info["clientWidth"], natural.get("clientWidth")))
+    check(failures, label + "/прокрутка-в-ноль", abs(info["scrollLeft"]) <= 0.5,
+          repr(info["scrollLeft"]))
+    assert_hint_hidden(failures, label, info, page, hint_center(info))
+    check(failures, label + "/документ-без-горизонтали",
+          info["docScrollWidth"] <= info["docClientWidth"] + 1,
+          "doc=%r/%r" % (info["docScrollWidth"], info["docClientWidth"]))
+    actual_map = {b["id"]: b for b in vis}
+    natural_map = {b["id"]: b for b in nvis}
+    check(failures, label + "/те-же-кнопки-что-в-естественной",
+          list(actual_map.keys()) == list(natural_map.keys()),
+          "факт=%r естественно=%r" % (list(actual_map), list(natural_map)))
+    prev_right = None
+    for bid, b in actual_map.items():
+        nb = natural_map.get(bid)
+        if nb:
+            check(failures, label + "/%s-как-в-естественной" % bid,
+                  abs(b["width"] - nb["width"]) <= 0.6
+                  and abs(b["left"] - nb["left"]) <= 0.6
+                  and abs(b["right"] - nb["right"]) <= 0.6,
+                  "факт=%r естественно=%r" % (
+                      (b["left"], b["right"], b["width"]),
+                      (nb["left"], nb["right"], nb["width"])))
+        check(failures, label + "/%s-не-уже-минимума" % bid, b["width"] >= 54 - 0.5,
+              repr(b["width"]))
+        check(failures, label + "/%s-в-окне" % bid,
+              b["left"] >= -0.5 and b["right"] <= w + 0.5,
+              "left=%r right=%r w=%r" % (b["left"], b["right"], w))
+        if prev_right is not None:
+            check(failures, label + "/%s-без-наложения" % bid,
+                  b["left"] >= prev_right - 0.5,
+                  "left=%.2f prev.right=%.2f" % (b["left"], prev_right))
+        prev_right = b["right"]
+    if prev_right is not None:
+        check(failures, label + "/последняя-до-края", abs(prev_right - w) <= 1.0,
+              "last.right=%.2f w=%r" % (prev_right, w))
+    return {"label": label, "w": w, "visible": len(vis),
+            "clientWidth": info["clientWidth"], "scrollWidth": info["scrollWidth"],
+            "naturalClientWidth": natural.get("clientWidth"),
+            "navRight": info["rect"]["right"],
+            "hintHidden": info["hintHiddenAttr"]}
+
+
+def check_overflow_state(failures, label, page, w):
+    page.wait_for_timeout(120)
+    info = nav_info(page)
+    check(failures, label + "/переполнение", info["overflow"] is True,
+          "sw=%r cw=%r" % (info["scrollWidth"], info["clientWidth"]))
+    check(failures, label + "/меню-видно", info["display"] != "none", repr(info["display"]))
+    check(failures, label + "/слева-в-полосе", abs(info["rect"]["left"]) <= 0.5, repr(info["rect"]))
+    hr = info.get("hintRect") or {}
+    check(failures, label + "/справа-жёлоб-под-стрелку",
+          info["hintVisible"] is True and hr.get("width", 0) > 0
+          and abs((w - info["rect"]["right"]) - hr["width"]) <= 0.5,
+          "nav.right=%r w=%r hint=%r" % (info["rect"]["right"], w, hr))
+    assert_hint_shown(failures, label, info, page)
+    assert_hint_layout(failures, label, page)
+    check(failures, label + "/документ-без-горизонтали",
+          info["docScrollWidth"] <= info["docClientWidth"] + 1,
+          "doc=%r/%r" % (info["docScrollWidth"], info["docClientWidth"]))
+    return {"label": label, "w": w, "clientWidth": info["clientWidth"],
+            "scrollWidth": info["scrollWidth"], "navRight": info["rect"]["right"]}
+
+
 def open_page(page, url, delay_perms=False, wait_ms=450):
     page.goto(url, wait_until="domcontentloaded")
     page.wait_for_function(
@@ -399,8 +630,7 @@ def main():
     parser.add_argument("--source", action="store_true", help="актуальные исходники (режим по умолчанию)")
     parser.add_argument("--from", dest="from_dir", default=None,
                         help="каталог копии дерева для RED (как --source, но из копии)")
-    parser.add_argument("--headed", action="store_true", help="видимое окно (только DISPLAY=:99; не использовать)")
-    parser.add_argument("--headless", action="store_true", help="без окна (режим по умолчанию)")
+    parser.add_argument("--headless", action="store_true", help="без окна (режим всегда headless=True)")
     parser.add_argument("--chromium", default=None, help="путь к исполняемому файлу Chromium")
     parser.add_argument("--shots", default=None, help="каталог для снимков запуска")
     args = parser.parse_args()
@@ -409,10 +639,6 @@ def main():
         raise SystemExit("--built несовместим с --source/--from")
     use_source = not args.built
     headless = True
-    if args.headed:
-        headless = False
-    if not headless and os.environ.get("DISPLAY") != ":99":
-        raise SystemExit("видимое окно разрешено только на DISPLAY=:99")
     if os.environ.get("DISPLAY") is not None or os.environ.get("WAYLAND_DISPLAY") is not None:
         raise SystemExit("запрещённые DISPLAY/WAYLAND_DISPLAY в окружении: окна и :99 запрещены")
 
@@ -476,6 +702,7 @@ def main():
                 # Точный loopback до навигации; счётчики сквозные.
                 context.route("**/*", route_request)
                 page = context.new_page()
+                page.add_init_script(INIT_HINT_CAPTURE)
                 page.on("pageerror", lambda e: page_errors.append(str(e)))
                 page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
 
@@ -490,6 +717,30 @@ def main():
                         page.screenshot(path=str(shots / name), full_page=False)
 
                 # --- 1. Старт без настройки: меню, 8 кнопок, табель первым ---
+                # Сначала настоящий старт без входа: сеанса нет, меню скрыто,
+                # а стрелка скрыта ещё разметкой и стилями до первого замера.
+                page.goto(page_url, wait_until="domcontentloaded")
+                page.wait_for_function(
+                    "() => typeof window.switchTab === 'function'"
+                    " && !!document.getElementById('bottomNav') && window.__navSortV2 === true",
+                    timeout=15000)
+                page.wait_for_timeout(260)
+                raw_init = page.evaluate("() => window.__p32InitialHint")
+                check(failures, "старт-до-входа/стрелка-скрыта-с-разметки",
+                      bool(raw_init) and raw_init.get("exists") is True
+                      and raw_init.get("hiddenAttr") is True
+                      and raw_init.get("display") == "none"
+                      and raw_init.get("width", 1) <= 0.01
+                      and raw_init.get("height", 1) <= 0.01
+                      and raw_init.get("ariaHidden") == "true"
+                      and raw_init.get("tabIndex", 0) < 0,
+                      repr(raw_init))
+                raw = nav_info(page)
+                check(failures, "старт-до-входа/меню-скрыто", raw["display"] == "none",
+                      repr(raw["display"]))
+                assert_hint_hidden(failures, "старт-до-входа", raw, page,
+                                   (raw["w"] - 9, raw["h"] - 28))
+
                 first = open_page(page, page_url, wait_ms=450)
                 print("СТАРТ:", json.dumps(first, ensure_ascii=False))
                 check(failures, "старт/меню-есть", first["hasNav"] is True)
@@ -874,15 +1125,79 @@ def main():
                 assert_active_visible(failures, "плагин/после-паузы", plug2, "nav-backup")
                 snap("plugin-393.png")
 
+                # --- 8b. Сохранённое место плагина важнее правила «плагины в конец» ---
+                saved_plugin = ["nav-plugin-p32a"] + DEFAULT_ORDER_IDS
+                page.evaluate("(o) => localStorage.setItem('wt_nav_order_v2', JSON.stringify(o))",
+                              saved_plugin)
+                page.wait_for_timeout(1050)  # больше периода safeApply 700 мс
+                saved_inf = nav_info(page)
+                saved_ids = [b["id"] for b in saved_inf["buttons"]]
+                check(failures, "плагин-сохранённый/остался-первым",
+                      saved_ids[:len(saved_plugin)] == saved_plugin,
+                      "ожидали %r, факт %r" % (saved_plugin, saved_ids))
+                check(failures, "плагин-сохранённый/не-в-конце",
+                      saved_ids and saved_ids[0] == "nav-plugin-p32a"
+                      and saved_ids[-1] != "nav-plugin-p32a",
+                      repr(saved_ids))
+                stored_after = page.evaluate("() => localStorage.getItem('wt_nav_order_v2')")
+                check(failures, "плагин-сохранённый/ключ-не-переписан",
+                      json.loads(stored_after) == saved_plugin, repr(stored_after))
+                check(failures, "плагин-сохранённый/активная-не-сброшена",
+                      saved_inf["activeIds"] == ["nav-backup"], repr(saved_inf["activeIds"]))
+                assert_active_visible(failures, "плагин-сохранённый/активная-видна",
+                                      saved_inf, "nav-backup")
+                # Контроль: если в сохранённом порядке места плагину нет — он уходит в конец.
+                page.evaluate("(o) => localStorage.setItem('wt_nav_order_v2', JSON.stringify(o))",
+                              DEFAULT_ORDER_IDS)
+                page.wait_for_timeout(1050)
+                ctrl_inf = nav_info(page)
+                ctrl_ids = [b["id"] for b in ctrl_inf["buttons"]]
+                check(failures, "плагин-контроль/без-места-в-конец",
+                      ctrl_ids[-1] == "nav-plugin-p32a", repr(ctrl_ids))
+                check(failures, "плагин-контроль/активная-не-сброшена",
+                      ctrl_inf["activeIds"] == ["nav-backup"], repr(ctrl_inf["activeIds"]))
+                # Настоящий UI настроек: поднять плагин стрелкой вверх и проверить,
+                # что сохранённый ключ и меню держат его на новом месте.
+                page.evaluate("() => { if (typeof openSettingsModal === 'function') openSettingsModal(); }")
+                page.wait_for_timeout(260)
+                moved = page.evaluate("""() => {
+                  const rows = [...document.querySelectorAll('#nav-sort-list > div')];
+                  const row = rows.find(r => r.textContent.includes('Плагин A'));
+                  const up = row && row.querySelector('button[data-act="up"]');
+                  if (!up || up.disabled) return false;
+                  up.click();
+                  return true;
+                }""")
+                check(failures, "плагин-UI/стрелка-вверх-нажата", moved is True, repr(moved))
+                page.wait_for_timeout(320)
+                ui_order = json.loads(page.evaluate("() => localStorage.getItem('wt_nav_order_v2')") or "null")
+                check(failures, "плагин-UI/сохранён-не-последним",
+                      bool(ui_order) and "nav-plugin-p32a" in ui_order
+                      and ui_order.index("nav-plugin-p32a") == len(ui_order) - 2,
+                      repr(ui_order))
+                page.wait_for_timeout(900)
+                ui_inf = nav_info(page)
+                ui_ids = [b["id"] for b in ui_inf["buttons"]]
+                expected_ui = [i for i in (ui_order or []) if i in ui_ids]
+                check(failures, "плагин-UI/меню-держит-сохранённое-место",
+                      ui_ids == expected_ui, "ожидали %r, факт %r" % (expected_ui, ui_ids))
+                check(failures, "плагин-UI/активная-не-сброшена",
+                      ui_inf["activeIds"] == ["nav-backup"], repr(ui_inf["activeIds"]))
+                page.evaluate("() => { if (typeof closeSettingsModal === 'function') closeSettingsModal(); }")
+                page.wait_for_timeout(120)
+
                 # --- 9. Клавиатура: kb-open скрывает меню и признак, затем восстановление ---
                 page.evaluate("() => switchTab('backup', null)")
                 page.wait_for_timeout(160)
+                pre_kb = nav_info(page)
+                kb_center = hint_center(pre_kb)
                 page.evaluate("() => document.body.classList.add('kb-open')")
                 page.wait_for_timeout(180)
                 kb = nav_info(page)
                 check(failures, "kb-open/меню-скрыто", kb["display"] == "none", repr(kb["display"]))
                 check(failures, "kb-open/признак-скрыт", kb["hintVisible"] is False,
                       "hint=%r display=%r" % (kb["hintVisible"], kb["hintDisplay"]))
+                assert_hint_hidden(failures, "kb-open/признак", kb, page, kb_center)
                 # Пока полоса скрыта, выбор не должен считать нулевые размеры успехом.
                 page.evaluate("() => switchTab('line', null)")
                 page.wait_for_timeout(140)
@@ -1018,12 +1333,244 @@ def main():
                 check(failures, "settingsOnly/подсветка-осталась-линия",
                       after_settings["activeIds"] == before_settings["activeIds"] == ["nav-line"],
                       "было=%r стало=%r" % (before_settings["activeIds"], after_settings["activeIds"]))
+                check(failures, "settingsOnly/табель-не-подсвечен",
+                      "nav-tabel-v2" not in after_settings["activeIds"]
+                      and not page.evaluate(
+                          "() => !!document.querySelector('#nav-tabel-v2.active')"),
+                      repr(after_settings["activeIds"]))
                 check(failures, "settingsOnly/экран-линии-остался",
-                      "tab-line" in after_settings["activeTabs"], repr(after_settings["activeTabs"]))
+                      "tab-line" in after_settings["activeTabs"]
+                      and after_settings["activeTabs"] == before_settings["activeTabs"],
+                      "было=%r стало=%r" % (before_settings["activeTabs"],
+                                             after_settings["activeTabs"]))
                 page.evaluate("""() => {
                   document.querySelectorAll('dialog.tn[open]').forEach(d => { try { d.close(); } catch (_) {} });
                 }""")
                 page.wait_for_timeout(120)
+
+                # --- 14. Скрытое меню полностью убирает стрелку (I-hide) ---
+                page.evaluate("() => { localStorage.removeItem('wt_nav_order_v2'); }")
+                open_page(page, page_url, wait_ms=450)
+                page.evaluate("() => switchTab('line', null)")
+                page.wait_for_timeout(160)
+                page.evaluate("() => { document.getElementById('bottomNav').scrollLeft = 0; }")
+                page.wait_for_timeout(160)
+                hidden_base = nav_info(page)
+                check(failures, "скрытое-меню/исходно-стрелка-видна",
+                      hidden_base["display"] != "none" and hidden_base["overflow"] is True
+                      and hidden_base["hintVisible"] is True, repr(
+                          {k: hidden_base[k] for k in ("display", "overflow", "hintVisible", "hiddenRight")}))
+                hidden_center = hint_center(hidden_base)
+                page.evaluate("() => { const h = document.getElementById('navScrollHint'); if (h) h.focus(); }")
+                page.wait_for_timeout(60)
+                for status in ("signed-out", "pending", "disabled"):
+                    page.evaluate("() => { document.getElementById('bottomNav').scrollLeft = 0; }")
+                    page.wait_for_timeout(100)
+                    before = nav_info(page)
+                    check(failures, "скрытое-меню/%s/до-скрытия-стрелка-видна" % status,
+                          before["hintVisible"] is True, repr(before["hintVisible"]))
+                    page.evaluate("(s) => wtShowAuthScreens(s)", status)
+                    page.wait_for_timeout(240)
+                    hid = nav_info(page)
+                    check(failures, "скрытое-меню/wt-%s/меню-скрыто" % status,
+                          hid["display"] == "none", repr(hid["display"]))
+                    check(failures, "скрытое-меню/wt-%s/фокус-не-на-стрелке" % status,
+                          hid["hintFocused"] is False, repr(hid["hintFocused"]))
+                    assert_hint_hidden(failures, "скрытое-меню/wt-%s" % status, hid, page,
+                                       hidden_center)
+                    page.keyboard.press("Tab")
+                    page.wait_for_timeout(80)
+                    active_after_tab = page.evaluate(
+                        "() => (document.activeElement || {}).id || ''")
+                    check(failures, "скрытое-меню/wt-%s/Tab-не-на-стрелке" % status,
+                          active_after_tab != "navScrollHint", repr(active_after_tab))
+                    if status == "signed-out":
+                        snap("hidden-signed-out.png")
+                    page.evaluate("""() => wtShowAuthScreens('active', {
+                      uid: 'p32_user', status: 'active', role: 'admin',
+                      deleted: false, nickname: 'П32'
+                    })""")
+                    page.wait_for_timeout(280)
+                    rest = nav_info(page)
+                    check(failures, "скрытое-меню/wt-%s/меню-вернулось" % status,
+                          rest["display"] != "none" and rest["overflow"] is True,
+                          "display=%r overflow=%r" % (rest["display"], rest["overflow"]))
+                    assert_hint_shown(failures, "скрытое-меню/wt-%s/возврат" % status,
+                                      rest, page)
+                    assert_active_visible(failures, "скрытое-меню/wt-%s/активная" % status,
+                                          rest, "nav-line")
+
+                # Настоящий путь 21-nas-runtime.js: applyNasSession скрывает меню.
+                for status in ("pending", "disabled"):
+                    page.evaluate("() => { document.getElementById('bottomNav').scrollLeft = 0; }")
+                    page.wait_for_timeout(120)
+                    page.evaluate(APPLY_NAS_SESSION, status)
+                    page.wait_for_timeout(300)
+                    nas_hid = nav_info(page)
+                    check(failures, "скрытое-меню/nas-%s/меню-скрыто" % status,
+                          nas_hid["display"] == "none", repr(nas_hid["display"]))
+                    assert_hint_hidden(failures, "скрытое-меню/nas-%s" % status,
+                                       nas_hid, page, hidden_center)
+                    if status == "pending":
+                        snap("hidden-nas-pending.png")
+                    page.evaluate(APPLY_NAS_SESSION, "active")
+                    page.wait_for_timeout(340)
+                    nas_rest = nav_info(page)
+                    check(failures, "скрытое-меню/nas-%s/меню-вернулось" % status,
+                          nas_rest["display"] != "none" and nas_rest["overflow"] is True,
+                          "display=%r overflow=%r" % (nas_rest["display"], nas_rest["overflow"]))
+                    assert_hint_shown(failures, "скрытое-меню/nas-%s/возврат" % status,
+                                      nas_rest, page)
+                    assert_active_visible(failures, "скрытое-меню/nas-%s/активная" % status,
+                                          nas_rest, "nav-line")
+
+                # Скрытие атрибутом hidden у самой полосы тоже убирает стрелку.
+                page.evaluate("() => { const n = document.getElementById('bottomNav'); n.scrollLeft = 0; }")
+                page.wait_for_timeout(120)
+                page.evaluate("() => { document.getElementById('bottomNav').hidden = true; }")
+                page.wait_for_timeout(220)
+                attr_hid = nav_info(page)
+                check(failures, "скрытое-меню/hidden-атрибут/меню-скрыто",
+                      attr_hid["display"] == "none", repr(attr_hid["display"]))
+                assert_hint_hidden(failures, "скрытое-меню/hidden-атрибут", attr_hid,
+                                   page, hidden_center)
+                page.evaluate("() => { document.getElementById('bottomNav').hidden = false; }")
+                page.wait_for_timeout(260)
+                attr_rest = nav_info(page)
+                assert_hint_shown(failures, "скрытое-меню/hidden-атрибут/возврат",
+                                  attr_rest, page)
+                assert_active_visible(failures, "скрытое-меню/hidden-атрибут/активная",
+                                      attr_rest, "nav-line")
+
+                # --- 15. Ширина: полный экран без жёлоба, когда кнопки помещаются (I-width) ---
+                page.evaluate("() => { localStorage.removeItem('wt_nav_order_v2'); }")
+                open_page(page, page_url, wait_ms=450)
+                boundary_results = []
+                for w in (432, 440, 449, 450):
+                    page.set_viewport_size({"width": w, "height": 852})
+                    page.wait_for_timeout(240)
+                    boundary_results.append(check_boundary_no_overflow(
+                        failures, "граница-%d-8" % w, page, w, 8))
+                    snap("boundary-%d-8.png" % w)
+
+                # 7 кнопок на 393 (без админки) и 6 на 330 — без жёлоба и стрелки.
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
+                seven = ["timesheet", "line", "report", "archive", "trucks", "analytics", "backup"]
+                page.evaluate(SET_ROLE, ["operator", seven])
+                page.wait_for_timeout(240)
+                boundary_results.append(check_boundary_no_overflow(
+                    failures, "граница-393-7", page, 393, 7))
+                snap("boundary-393-7.png")
+                # Возврат админа на 393: 8 кнопок снова не помещаются — жёлоб и стрелка.
+                page.evaluate(SET_ROLE, ["admin", None])
+                page.wait_for_timeout(260)
+                overflow_393 = check_overflow_state(failures, "граница-393-8-возврат", page, 393)
+                assert_active_visible(failures, "граница-393-8-возврат/активная",
+                                      nav_info(page), "nav-line")
+                snap("boundary-393-8-overflow.png")
+
+                page.set_viewport_size({"width": 330, "height": 852})
+                page.wait_for_timeout(200)
+                page.evaluate(SET_ROLE, ["operator", seven[:6]])
+                page.wait_for_timeout(240)
+                boundary_results.append(check_boundary_no_overflow(
+                    failures, "граница-330-6", page, 330, 6))
+                snap("boundary-330-6.png")
+
+                # Назад-вперёд по ширине и правам: состояние каждый раз пересчитывается.
+                page.evaluate(SET_ROLE, ["admin", None])
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(240)
+                check_overflow_state(failures, "граница-возврат-393-8", page, 393)
+                page.set_viewport_size({"width": 432, "height": 852})
+                page.wait_for_timeout(240)
+                boundary_results.append(check_boundary_no_overflow(
+                    failures, "граница-возврат-432-8", page, 432, 8))
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(240)
+                check_overflow_state(failures, "граница-возврат2-393-8", page, 393)
+                page.evaluate(SET_ROLE, ["operator", seven])
+                page.wait_for_timeout(240)
+                check_boundary_no_overflow(failures, "граница-права-393-7", page, 393, 7)
+                page.evaluate(SET_ROLE, ["admin", None])
+                page.wait_for_timeout(240)
+                check_overflow_state(failures, "граница-права-393-8", page, 393)
+
+                # Обычная прокрутка не меняет ширину полосы и не убирает жёлоб.
+                page.evaluate("() => { document.getElementById('bottomNav').scrollLeft = 0; }")
+                page.wait_for_timeout(180)
+                scroll_start = nav_info(page)
+                w0 = scroll_start["rect"]["width"]
+                cw0 = scroll_start["clientWidth"]
+                sw0 = scroll_start["scrollWidth"]
+                page.evaluate("""() => { const n = document.getElementById('bottomNav');
+                  n.scrollLeft = Math.max(0, (n.scrollWidth - n.clientWidth) / 2); }""")
+                page.wait_for_timeout(200)
+                scroll_mid = nav_info(page)
+                check(failures, "прокрутка/ширина-в-середине-не-меняется",
+                      abs(scroll_mid["rect"]["width"] - w0) <= 0.5
+                      and scroll_mid["clientWidth"] == cw0
+                      and scroll_mid["scrollWidth"] == sw0
+                      and scroll_mid["scrollLeft"] > 0,
+                      "w=%r→%r cw=%r→%r sw=%r→%r sl=%r" % (
+                          w0, scroll_mid["rect"]["width"], cw0,
+                          scroll_mid["clientWidth"], sw0, scroll_mid["scrollWidth"],
+                          scroll_mid["scrollLeft"]))
+                check(failures, "прокрутка/в-середине-стрелка-видна",
+                      scroll_mid["hintVisible"] is True, repr(scroll_mid["hintVisible"]))
+                page.evaluate("""() => { const n = document.getElementById('bottomNav');
+                  n.scrollLeft = Math.max(0, n.scrollWidth - n.clientWidth); }""")
+                page.wait_for_timeout(200)
+                scroll_edge = nav_info(page)
+                check(failures, "прокрутка/у-края-ширина-не-меняется",
+                      abs(scroll_edge["rect"]["width"] - w0) <= 0.5
+                      and scroll_edge["clientWidth"] == cw0
+                      and scroll_edge["scrollWidth"] == sw0,
+                      "w=%r→%r cw=%r→%r sw=%r→%r" % (
+                          w0, scroll_edge["rect"]["width"], cw0,
+                          scroll_edge["clientWidth"], sw0, scroll_edge["scrollWidth"]))
+                check(failures, "прокрутка/у-края-признак-скрыт",
+                      scroll_edge["hintVisible"] is False, repr(scroll_edge["hintVisible"]))
+                assert_hint_hidden(failures, "прокрутка/у-края", scroll_edge, page,
+                                   hint_center(scroll_mid))
+                page.evaluate("() => { document.getElementById('bottomNav').scrollLeft = 0; }")
+                page.wait_for_timeout(200)
+                scroll_back = nav_info(page)
+                check(failures, "прокрутка/назад-стрелка-снова-видна",
+                      scroll_back["hintVisible"] is True, repr(scroll_back["hintVisible"]))
+                check(failures, "прокрутка/назад-ширина-та-же",
+                      abs(scroll_back["rect"]["width"] - w0) <= 0.5
+                      and scroll_back["clientWidth"] == cw0,
+                      "w=%r→%r cw=%r→%r" % (
+                          w0, scroll_back["rect"]["width"], cw0, scroll_back["clientWidth"]))
+
+                # Правила нижнего меню не должны задевать любой другой <nav>.
+                other_nav = page.evaluate("""() => {
+                  const probe = document.createElement('nav');
+                  probe.id = 'p32-other-nav';
+                  probe.style.display = 'block';
+                  document.body.appendChild(probe);
+                  const cs = getComputedStyle(probe);
+                  const out = {position: cs.position, right: cs.right, bottom: cs.bottom,
+                    left: cs.left, overflowX: cs.overflowX, zIndex: cs.zIndex,
+                    height: cs.height};
+                  probe.remove();
+                  return out;
+                }""")
+                check(failures, "область-стилей/чужой-nav-не-трогается",
+                      other_nav.get("position") == "static"
+                      and other_nav.get("right") in ("auto", "0px", "")
+                      and other_nav.get("bottom") == "auto"
+                      and other_nav.get("overflowX") == "visible"
+                      and other_nav.get("zIndex") == "auto",
+                      repr(other_nav))
+
+                measured["boundaries"] = boundary_results
+                measured["overflow_393"] = overflow_393
+                measured["other_nav"] = other_nav
+                page.evaluate("() => switchTab('line', null)")
+                page.wait_for_timeout(140)
 
                 measured["final"] = nav_info(page)
                 print("ЗАМЕРЫ:", json.dumps(measured, ensure_ascii=False))
