@@ -130,6 +130,13 @@
       wrapper.removeEventListener('scroll', state.onScroll);
       state.hint.removeEventListener('wheel', state.onWheel);
       state.hint.removeEventListener('click', state.onClick);
+      state.hint.removeEventListener('pointerdown', state.onPointerDown);
+      state.hint.removeEventListener('pointermove', state.onPointerMove);
+      state.hint.removeEventListener('pointerup', state.onPointerUp);
+      state.hint.removeEventListener('pointercancel', state.onPointerCancel);
+      state.hint.removeEventListener('lostpointercapture', state.onLostPointerCapture);
+      state.gesture = null;
+      state.suppressClick = false;
       if (state.hint.isConnected) state.hint.remove();
       if (state.host && !state.host.querySelector(HINT_WRAPPER_SELECTOR)) {
         state.host.classList.remove('paper-hint-host');
@@ -149,23 +156,75 @@
         hint.textContent = '›';
         hint.hidden = true;
         const onScroll = () => updateScrollHint(wrapper);
-        // Указатель стоит в зарезервированном жёлобе справа от листа: касание
-        // по нему открывает тот же просмотрщик, а горизонтальное колесо
-        // продолжает прокручивать лист.
+        // Указатель стоит в зарезервированном жёлобе справа от листа. Короткое
+        // касание открывает тот же просмотрщик, горизонтальное колесо и
+        // горизонтальный свайп от указателя прокручивают лист, вертикальный
+        // жест (touch-action: pan-y) остаётся странице. После свайпа
+        // следующий click от того же касания гасится, чтобы просмотрщик не
+        // открылся случайно; следующий pointerdown сбрасывает подавление.
         const onWheel = e => {
           if (!e.deltaX) return;
           e.preventDefault();
           wrapper.scrollLeft += e.deltaX;
         };
+        const endGesture = cancelled => {
+          const g = state.gesture;
+          if (!g) return;
+          if (g.dragging) state.suppressClick = true;
+          if (g.dragging) {
+            try {
+              if (hint.hasPointerCapture && hint.hasPointerCapture(g.pointerId)) {
+                hint.releasePointerCapture(g.pointerId);
+              }
+            } catch (_) {}
+          }
+          state.gesture = null;
+        };
+        const onPointerDown = e => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          if (state.gesture) return;
+          state.suppressClick = false;
+          state.gesture = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
+            startScroll: wrapper.scrollLeft, dragging: false };
+        };
+        const onPointerMove = e => {
+          const g = state.gesture;
+          if (!g || g.pointerId !== e.pointerId) return;
+          const dx = e.clientX - g.startX, dy = e.clientY - g.startY;
+          if (!g.dragging) {
+            if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+            if (Math.abs(dy) >= Math.abs(dx)) { state.gesture = null; return; }
+            g.dragging = true;
+            try { hint.setPointerCapture(e.pointerId); } catch (_) {}
+          }
+          e.preventDefault();
+          wrapper.scrollLeft = g.startScroll - dx;
+          state.suppressClick = true;
+        };
+        const onPointerUp = e => {
+          if (state.gesture && state.gesture.pointerId === e.pointerId) endGesture(false);
+        };
+        const onPointerCancel = e => {
+          if (state.gesture && state.gesture.pointerId === e.pointerId) endGesture(true);
+        };
+        const onLostPointerCapture = e => {
+          if (state.gesture && state.gesture.pointerId === e.pointerId) state.gesture = null;
+        };
         const onClick = e => {
           e.preventDefault();
           e.stopPropagation();
+          if (state.suppressClick) { state.suppressClick = false; return; }
           const container = wrapper.querySelector('.paper-report-container');
           if (container) container.click();
         };
         wrapper.addEventListener('scroll', onScroll, {passive: true});
         hint.addEventListener('wheel', onWheel, {passive: false});
         hint.addEventListener('click', onClick);
+        hint.addEventListener('pointerdown', onPointerDown);
+        hint.addEventListener('pointermove', onPointerMove, {passive: false});
+        hint.addEventListener('pointerup', onPointerUp);
+        hint.addEventListener('pointercancel', onPointerCancel);
+        hint.addEventListener('lostpointercapture', onLostPointerCapture);
         const mutationObserver = new MutationObserver(records => {
           let affected = false;
           for (const record of records) {
@@ -180,7 +239,9 @@
           }
           if (affected && wrapper.isConnected) scheduleScrollHintMeasure(wrapper);
         });
-        state = { hint, host, onScroll, onWheel, onClick, mutationObserver,
+        state = { hint, host, onScroll, onWheel, onClick, onPointerDown, onPointerMove,
+          onPointerUp, onPointerCancel, onLostPointerCapture, mutationObserver,
+          gesture: null, suppressClick: false,
           wrapperVisible: false, clientWidth: 0, maxRightContent: null, table: null, pending: false };
         hintStates.set(wrapper, state);
         hintResizeObserver.observe(wrapper);

@@ -4,9 +4,13 @@
 Требование плана (этап 7, п.29): указатель дополнительных рейсов виден,
 пока справа за краем листа остаются реальные рейсы; исчезает на правом краю
 и при отсутствии переполнения (в том числе когда прокрутить можно только
-пустой хвост или осталась широкая шапка «Нет смены»). Указатель не перехватывает
-касания, не увеличивает scrollWidth, не попадает в клон листа, просмотрщик и
-PNG, не плодит копии и наблюдатели при перерисовках и восстановлении архива.
+пустой хвост или осталась широкая шапка «Нет смены»). Указатель живёт в
+зарезервированном жёлобе справа от листа, не перекрывает текст и не
+увеличивает scrollWidth, не попадает в клон листа, просмотрщик и PNG, не
+плодит копии и наблюдатели при перерисовках и восстановлении архива.
+Касание по указателю открывает просмотрщик, горизонтальный свайп от него
+прокручивает нужный лист (без открытия просмотрщика), вертикальный жест
+не перехватывается, колесо прокручивает лист.
 
 Фикстура (вымышленные локальные данные, предел 30 машин × 20 рейсов на линию):
   * 30 машин × 20 рейсов: t1..t29 обычные, t30 — ГАИ; t2 и t29 целиком «по месту»
@@ -22,8 +26,13 @@ PNG, не плодит копии и наблюдатели при перери�
     (`.paper-trip-num`): есть ли ячейка рейса правее видимого края обёртки
     (допуск 1 CSS px), а не с числом рейсов или числом непустых ячеек;
   * на 320/360/393×852/430 и планшете 1024×768: начало/середина/правый край/
-    возврат, реальная видимость внутри обёртки, pointer-events:none и hit test,
-    доступность последней ячейки, отсутствие роста scrollWidth;
+    возврат, реальная видимость в жёлобе вне обёртки, hit test по указателю,
+    доступность последней ячейки, отсутствие роста scrollWidth, пересечение с
+    реальными текстовыми фрагментами (Range) и читаемость итога;
+  * физический touch-ввод через CDP (не DOM-события, не mouse): свайп от
+    центра указателя и от листа рядом на сводке/архиве 320 и 393, нажатие без
+    движения, колесо, вертикальный жест, отмена и завершение жеста, смена
+    листа во время жеста, архив 320 (итог и крайний рейс №20);
   * перерисовки (3 раза), смена вкладки, изменение ширины, независимость
     сводки/ГАИ/архива, восстановление позиции архива и запоздалое название
     материала, смена типа/даты архива, «Нет смены», разные длины листа;
@@ -484,6 +493,54 @@ def oracle(page, sel):
 def scroll_to(page, sel, frac, wait=180):
     page.evaluate(SCROLL_TO, {"sel": sel, "frac": frac})
     page.wait_for_timeout(wait)
+
+
+def cdp_touch(cdp, kind, points):
+    cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+
+def touch_point(x, y, ident=1):
+    return {"x": x, "y": y, "id": ident, "radiusX": 4, "radiusY": 4, "force": 1}
+
+
+def touch_swipe(page, cdp, start_x, start_y, delta_x, delta_y=0, steps=12,
+                hold_ms=16, settle_ms=450):
+    """Физический свайп через браузерный ввод CDP (не DOM TouchEvent, не мышь)."""
+    cdp_touch(cdp, "touchStart", [touch_point(start_x, start_y)])
+    for i in range(1, steps + 1):
+        cdp_touch(cdp, "touchMove", [touch_point(start_x + delta_x * i / steps,
+                                                  start_y + delta_y * i / steps)])
+        page.wait_for_timeout(hold_ms)
+    cdp_touch(cdp, "touchEnd", [])
+    page.wait_for_timeout(settle_ms)
+
+
+def touch_tap(page, cdp, x, y, settle_ms=350):
+    cdp_touch(cdp, "touchStart", [touch_point(x, y)])
+    page.wait_for_timeout(40)
+    cdp_touch(cdp, "touchEnd", [])
+    page.wait_for_timeout(settle_ms)
+
+
+def touch_point_info(page, x, y):
+    return page.evaluate("""({x, y}) => {
+      const el = document.elementFromPoint(x, y);
+      const hint = el && el.closest ? el.closest('[data-paper-more]') : null;
+      const wrap = el && el.closest ? el.closest('.paper-scroll-wrapper') : null;
+      const cont = el && el.closest ? el.closest('.paper-report-container') : null;
+      return {tag: el ? el.tagName + '.' + String(el.className || '').slice(0, 40) : null,
+        isHint: !!hint, inWrapper: !!wrap, inContainer: !!cont,
+        touchAction: el ? getComputedStyle(el).touchAction : null};
+    }""", {"x": x, "y": y})
+
+
+def viewer_state(page, dialog_id):
+    return page.evaluate("""(id) => {
+      const all = [...document.querySelectorAll('dialog.paper-sheet-dialog')];
+      const d = document.querySelector('#' + id);
+      return {open: !!(d && d.open), id: d ? d.id : null, count: all.length,
+        dialogs: all.map(x => ({id: x.id, open: x.open}))};
+    }""", dialog_id)
 
 
 def assert_hint(failures, label, data, expect_visible=None, require_hit=False,
@@ -1385,6 +1442,294 @@ def main():
                       and arch1["size"] == arch3["size"], "%r vs %r" % (arch1, arch3))
                 page.evaluate("() => closeArchiveModal()")
                 page.wait_for_timeout(250)
+
+                # --- 13. Touch: свайп от указателя/листа, тап, колесо, жесты ---
+                page.evaluate(RESTORE_BASE)
+                page.wait_for_timeout(300)
+                page.evaluate("() => closeArchiveModal()")
+                page.wait_for_timeout(150)
+                cdp = context.new_cdp_session(page)
+                measured["touch"] = {}
+
+                def close_dialog(dialog_id):
+                    page.keyboard.press("Escape")
+                    page.wait_for_function(
+                        "(id) => !document.querySelector('#' + id)", arg=dialog_id, timeout=5000)
+                    page.wait_for_timeout(200)
+
+                def touch_case(kind, sel, width, dialog_id, other_sel):
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(250)
+                    scroll_to(page, sel, 0)
+                    scroll_to(page, other_sel, 0) if other_sel != sel else None
+                    d = oracle(page, sel)
+                    hint = d.get("hintRect")
+                    wr = d.get("wrapperRect")
+                    rec = {"kind": kind, "width": width, "before": d.get("scrollLeft"),
+                           "oracle": {k: d.get(k) for k in
+                             ("scrollWidth", "clientWidth", "overflow", "maxScroll",
+                              "expectedVisible", "hintVisible", "hintRect", "wrapperRect",
+                              "totalFullyVisible", "hintOverlapsCount", "hostPaddingRight")}}
+                    if not hint or not wr:
+                        failures.append("touch/%s/%d: нет указателя или обёртки" % (kind, width))
+                        measured["touch"]["%s_%d" % (kind, width)] = rec
+                        return
+                    hx = hint["l"] + hint["w"] / 2
+                    hy = hint["t"] + hint["h"] / 2
+                    rec["arrow_point"] = touch_point_info(page, hx, hy)
+                    # Свайп влево от центра стрелки: лист едет вправо, просмотрщик закрыт.
+                    touch_swipe(page, cdp, hx, hy, -110, 0)
+                    rec["after_arrow_swipe"] = page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", sel)
+                    rec["other_after_arrow_swipe"] = page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", other_sel)
+                    rec["viewer_after_arrow_swipe"] = viewer_state(page, dialog_id)
+                    check(failures, "touch/%s/%d/свайп-от-стрелки-прокручивает" % (kind, width),
+                          rec["after_arrow_swipe"] > rec["before"] + 1,
+                          "до=%r после=%r" % (rec["before"], rec["after_arrow_swipe"]))
+                    check(failures, "touch/%s/%d/свайп-от-стрелки-чужой-лист-не-двигает" % (kind, width),
+                          rec["other_after_arrow_swipe"] == 0,
+                          repr(rec["other_after_arrow_swipe"]))
+                    check(failures, "touch/%s/%d/свайп-от-стрелки-без-просмотрщика" % (kind, width),
+                          rec["viewer_after_arrow_swipe"]["open"] is False
+                          and rec["viewer_after_arrow_swipe"]["count"] == 0,
+                          repr(rec["viewer_after_arrow_swipe"]))
+                    if rec["viewer_after_arrow_swipe"]["open"]:
+                        close_dialog(dialog_id)
+                    scroll_to(page, sel, 0)
+
+                    # Тот же свайп с листа рядом (внутри обёртки) работает как раньше.
+                    sx = wr["r"] - 40
+                    rec["sheet_point"] = touch_point_info(page, sx, hy)
+                    touch_swipe(page, cdp, sx, hy, -110, 0)
+                    rec["after_sheet_swipe"] = page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", sel)
+                    rec["viewer_after_sheet_swipe"] = viewer_state(page, dialog_id)
+                    check(failures, "touch/%s/%d/свайп-с-листа-прокручивает" % (kind, width),
+                          rec["after_sheet_swipe"] > rec["before"] + 1,
+                          "до=%r после=%r" % (rec["before"], rec["after_sheet_swipe"]))
+                    check(failures, "touch/%s/%d/свайп-с-листа-без-просмотрщика" % (kind, width),
+                          rec["viewer_after_sheet_swipe"]["open"] is False,
+                          repr(rec["viewer_after_sheet_swipe"]))
+                    if rec["viewer_after_sheet_swipe"]["open"]:
+                        close_dialog(dialog_id)
+                    scroll_to(page, sel, 0)
+
+                    # Колесо над стрелкой по-прежнему прокручивает лист.
+                    cdp.send("Input.dispatchMouseEvent", {
+                        "type": "mouseWheel", "x": hx, "y": hy,
+                        "deltaX": 60, "deltaY": 0})
+                    page.wait_for_timeout(250)
+                    rec["after_wheel_on_arrow"] = page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", sel)
+                    rec["viewer_after_wheel"] = viewer_state(page, dialog_id)
+                    check(failures, "touch/%s/%d/колесо-по-стрелке-прокручивает" % (kind, width),
+                          rec["after_wheel_on_arrow"] > rec["before"] + 1,
+                          "до=%r после=%r" % (rec["before"], rec["after_wheel_on_arrow"]))
+                    check(failures, "touch/%s/%d/колесо-без-просмотрщика" % (kind, width),
+                          rec["viewer_after_wheel"]["open"] is False,
+                          repr(rec["viewer_after_wheel"]))
+                    if rec["viewer_after_wheel"]["open"]:
+                        close_dialog(dialog_id)
+                    scroll_to(page, sel, 0)
+
+                    # Нажатие без движения в той же точке открывает ровно один просмотрщик.
+                    touch_tap(page, cdp, hx, hy)
+                    rec["after_tap"] = viewer_state(page, dialog_id)
+                    check(failures, "touch/%s/%d/тап-по-стрелке-открывает-один-просмотрщик" % (kind, width),
+                          rec["after_tap"]["open"] is True and rec["after_tap"]["id"] == dialog_id
+                          and rec["after_tap"]["count"] == 1,
+                          repr(rec["after_tap"]))
+                    if rec["after_tap"]["open"]:
+                        close_dialog(dialog_id)
+                    scroll_to(page, sel, 0)
+                    measured["touch"]["%s_%d" % (kind, width)] = rec
+                    check(failures, "touch/%s/%d/точка-старта-указатель" % (kind, width),
+                          rec["arrow_point"]["isHint"] is True, repr(rec["arrow_point"]))
+                    check(failures, "touch/%s/%d/точка-старта-лист" % (kind, width),
+                          rec["sheet_point"]["inWrapper"] is True
+                          and rec["sheet_point"]["isHint"] is False, repr(rec["sheet_point"]))
+
+                for width in (320, 393):
+                    page.set_viewport_size({"width": width, "height": 852})
+                    page.wait_for_timeout(200)
+                    page.evaluate(RESTORE_BASE)
+                    page.wait_for_timeout(300)
+                    touch_case("сводка", SUMMARY, width, "summary-sheet-dialog", GAI)
+                    page.evaluate("() => openArchiveModal('a1')")
+                    page.wait_for_timeout(500)
+                    touch_case("архив", ARCHIVE, width, "archive-sheet-dialog", SUMMARY)
+                    page.evaluate("() => closeArchiveModal()")
+                    page.wait_for_timeout(250)
+
+                # Вертикальный свайп от стрелки не перехватывается: страница едет
+                # вниз, лист вбок не двигается, просмотрщик не открыт.
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
+                page.evaluate(RESTORE_BASE)
+                page.wait_for_timeout(300)
+                scroll_to(page, SUMMARY, 0)
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                dv = oracle(page, SUMMARY)
+                hv = dv["hintRect"]
+                hx_v = hv["l"] + hv["w"] / 2
+                hy_v = hv["t"] + hv["h"] / 2
+                y_before = page.evaluate("() => window.scrollY")
+                touch_swipe(page, cdp, hx_v, hy_v, 0, -110, steps=12, hold_ms=16, settle_ms=450)
+                vert = {
+                    "before": {"scrollY": y_before, "scrollLeft": 0},
+                    "after": {"scrollY": page.evaluate("() => window.scrollY"),
+                              "scrollLeft": page.evaluate(
+                                  "(sel) => document.querySelector(sel).scrollLeft", SUMMARY)},
+                    "viewer": viewer_state(page, "summary-sheet-dialog"),
+                }
+                measured["touch_vertical"] = vert
+                check(failures, "touch/вертикальный-свайп-прокручивает-страницу",
+                      vert["after"]["scrollY"] > vert["before"]["scrollY"] + 10,
+                      repr(vert))
+                check(failures, "touch/вертикальный-свайп-не-двигает-лист-вбок",
+                      vert["after"]["scrollLeft"] == 0, repr(vert))
+                check(failures, "touch/вертикальный-свайп-без-просмотрщика",
+                      vert["viewer"]["open"] is False, repr(vert["viewer"]))
+                if vert["viewer"]["open"]:
+                    close_dialog("summary-sheet-dialog")
+                page.evaluate("() => window.scrollTo(0, 0)")
+                scroll_to(page, SUMMARY, 0)
+
+                # Отмена жеста (touchCancel): нет зависшего состояния, тап и свайп работают.
+                dc = oracle(page, SUMMARY)
+                hc = dc["hintRect"]
+                hx_c = hc["l"] + hc["w"] / 2
+                hy_c = hc["t"] + hc["h"] / 2
+                cdp_touch(cdp, "touchStart", [touch_point(hx_c, hy_c)])
+                for i in range(1, 5):
+                    cdp_touch(cdp, "touchMove", [touch_point(hx_c - 25 * i / 4, hy_c)])
+                    page.wait_for_timeout(16)
+                cdp_touch(cdp, "touchCancel", [])
+                page.wait_for_timeout(350)
+                cancel_rec = {
+                    "scrollLeft": page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", SUMMARY),
+                    "viewer": viewer_state(page, "summary-sheet-dialog"),
+                }
+                check(failures, "touch/отмена-жеста-без-просмотрщика",
+                      cancel_rec["viewer"]["open"] is False, repr(cancel_rec))
+                scroll_to(page, SUMMARY, 0)
+                touch_tap(page, cdp, hx_c, hy_c)
+                cancel_rec["after_tap"] = viewer_state(page, "summary-sheet-dialog")
+                check(failures, "touch/после-отмены-тап-открывает-просмотрщик",
+                      cancel_rec["after_tap"]["open"] is True
+                      and cancel_rec["after_tap"]["id"] == "summary-sheet-dialog"
+                      and cancel_rec["after_tap"]["count"] == 1,
+                      repr(cancel_rec["after_tap"]))
+                if cancel_rec["after_tap"]["open"]:
+                    close_dialog("summary-sheet-dialog")
+                scroll_to(page, SUMMARY, 0)
+                dc2 = oracle(page, SUMMARY)
+                touch_swipe(page, cdp, dc2["hintRect"]["l"] + 13,
+                            dc2["hintRect"]["t"] + 13, -90, 0)
+                cancel_rec["after_swipe"] = page.evaluate(
+                    "(sel) => document.querySelector(sel).scrollLeft", SUMMARY)
+                check(failures, "touch/после-отмены-свайп-прокручивает",
+                      cancel_rec["after_swipe"] > 1, repr(cancel_rec))
+                measured["touch_cancel"] = cancel_rec
+                scroll_to(page, SUMMARY, 0)
+
+                # Смена листа во время жеста: отпускание не застревает, новый лист работает.
+                ds = oracle(page, SUMMARY)
+                hs = ds["hintRect"]
+                hx_s = hs["l"] + hs["w"] / 2
+                hy_s = hs["t"] + hs["h"] / 2
+                cdp_touch(cdp, "touchStart", [touch_point(hx_s, hy_s)])
+                for i in range(1, 5):
+                    cdp_touch(cdp, "touchMove", [touch_point(hx_s - 40 * i / 4, hy_s)])
+                    page.wait_for_timeout(16)
+                page.evaluate("() => toggleReportType()")
+                page.wait_for_timeout(350)
+                cdp_touch(cdp, "touchEnd", [])
+                page.wait_for_timeout(350)
+                switch_rec = {
+                    "gai_scroll": page.evaluate(
+                        "(sel) => document.querySelector(sel).scrollLeft", GAI),
+                    "viewer": viewer_state(page, "summary-sheet-dialog"),
+                }
+                check(failures, "touch/смена-листа-в-жесте-без-просмотрщика",
+                      switch_rec["viewer"]["open"] is False
+                      and switch_rec["viewer"]["count"] == 0, repr(switch_rec))
+                dg = oracle(page, GAI)
+                check(failures, "touch/смена-листа-указатель-нового-листа-виден",
+                      dg["hintVisible"] is True, repr(dg.get("hintVisible")))
+                gh = dg["hintRect"]
+                gx = gh["l"] + gh["w"] / 2
+                gy = gh["t"] + gh["h"] / 2
+                touch_swipe(page, cdp, gx, gy, -100, 0)
+                switch_rec["gai_after_swipe"] = page.evaluate(
+                    "(sel) => document.querySelector(sel).scrollLeft", GAI)
+                check(failures, "touch/смена-листа-свайп-нового-листа-прокручивает",
+                      switch_rec["gai_after_swipe"] > 1, repr(switch_rec))
+                scroll_to(page, GAI, 0)
+                touch_tap(page, cdp, gx, gy)
+                switch_rec["gai_after_tap"] = viewer_state(page, "summary-sheet-dialog")
+                check(failures, "touch/смена-листа-тап-нового-листа-открывает-один-просмотрщик",
+                      switch_rec["gai_after_tap"]["open"] is True
+                      and switch_rec["gai_after_tap"]["id"] == "summary-sheet-dialog"
+                      and switch_rec["gai_after_tap"]["count"] == 1,
+                      repr(switch_rec["gai_after_tap"]))
+                if switch_rec["gai_after_tap"]["open"]:
+                    close_dialog("summary-sheet-dialog")
+                measured["touch_sheet_switch"] = switch_rec
+                page.evaluate("() => toggleReportType()")
+                page.wait_for_timeout(400)
+                page.evaluate(RESTORE_BASE)
+                page.wait_for_timeout(300)
+
+                # Архив 320: итог читается полностью, крайний рейс 20 доступен.
+                page.set_viewport_size({"width": 320, "height": 852})
+                page.wait_for_timeout(250)
+                page.evaluate("() => openArchiveModal('a1')")
+                page.wait_for_timeout(500)
+                scroll_to(page, ARCHIVE, 0)
+                da320 = oracle(page, ARCHIVE)
+                measured["archive_320_left"] = {k: da320.get(k) for k in
+                    ("scrollWidth", "clientWidth", "scrollLeft", "maxScroll", "overflow",
+                     "tripCells", "expectedVisible", "hintVisible", "hintRect", "wrapperRect",
+                     "hintInGutter", "hintOutsideWrapper", "hintOverlapsCount",
+                     "totalFullyVisible", "totalOverlap", "totalRectsCount")}
+                check(failures, "архив/320/переполнение", da320["overflow"] is True,
+                      "scrollWidth=%r clientWidth=%r" % (da320["scrollWidth"], da320["clientWidth"]))
+                check(failures, "архив/320/итог-читается",
+                      da320["totalFullyVisible"] is True and da320["totalOverlap"] == 0
+                      and da320["hintOverlapsCount"] == 0,
+                      "total=%r overlap=%r" % (da320.get("totalFullyVisible"),
+                      da320.get("hintOverlaps")))
+                assert_hint(failures, "архив/320/начало", da320, expect_visible=True,
+                            require_hit=True, require_in_viewport=True)
+                snap("archive-left-320.png")
+                scroll_to(page, ARCHIVE, 1)
+                da320r = oracle(page, ARCHIVE)
+                hit20 = page.evaluate(LAST_TRIP_HIT, ARCHIVE)
+                measured["archive_320_right"] = {
+                    **{k: da320r.get(k) for k in
+                       ("scrollLeft", "maxScroll", "expectedVisible", "hintVisible",
+                        "lastTrip", "lastTripInsideX")},
+                    "hit20": hit20}
+                check(failures, "архив/320/правый-край-скрыт",
+                      da320r["scrollLeft"] >= da320r["maxScroll"] - 1
+                      and da320r["expectedVisible"] is False
+                      and da320r["hintVisible"] is False, repr(da320r.get("scrollLeft")))
+                check(failures, "архив/320/крайний-рейс-20-внутри",
+                      da320r["lastTripInsideX"] is True, repr(da320r.get("lastTrip")))
+                check(failures, "архив/320/крайняя-ячейка-20-доступна",
+                      hit20 and hit20.get("text") == "20" and hit20.get("insideX") is True
+                      and hit20.get("hitIsCell") is True, repr(hit20))
+                snap("archive-right-320.png")
+                page.evaluate("() => closeArchiveModal()")
+                page.wait_for_timeout(250)
+                page.set_viewport_size({"width": 393, "height": 852})
+                page.wait_for_timeout(200)
+                page.evaluate(RESTORE_BASE)
+                page.wait_for_timeout(300)
 
                 # --- 13. Данные не изменились и итоговые счётчики ---
                 data_after = page.evaluate("""() => ({

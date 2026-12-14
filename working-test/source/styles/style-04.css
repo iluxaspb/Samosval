@@ -422,6 +422,7 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
       pointer-events: auto;
       cursor: zoom-in;
+      touch-action: pan-y;
       user-select: none;
       -webkit-user-select: none;
       -webkit-tap-highlight-color: transparent;
