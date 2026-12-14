@@ -40,9 +40,13 @@
      относительно BASE ограничен (не «зафиксирована старая высота»).
   S6 настоящая видимая бегущая строка на всех ширинах: шапка показана
      штатным входом (`wtShowAuthScreens`, а не подменой display), слайд
-     запускается штатным `renderStatusTicker()` по настоящему уведомлению,
-     движение наблюдается в нескольких кадрах, после завершения полный текст
-     внутри полосы, `.ticker-time` 10 px.
+     запускается штатным `renderStatusTicker()` по настоящему уведомлению.
+     Движение считается по разнице положения/прозрачности между кадрами
+     ОДНОГО узла: два узла и класс `leave` есть и при замороженном переходе,
+     поэтому их количество движением не считается. Обёртка и активный узел
+     обязаны существовать на каждой ширине с ненулевыми размерами; текст
+     сравнивается целиком после нормализации пробелов, границы проверяются
+     по X и по Y, плюс видимость в полосе и в окне.
   S7 журнал рейсов и аудит на всех ширинах: `.log-meta` и `.audit-time`
      12 px на настоящих непустых записях, записи прокручены в видимую часть,
      попадают в свой контейнер, сняты отдельными снимками; исключения
@@ -72,7 +76,10 @@
     содержимое, иначе копия встаёт сразу после первого блока). Сборка не
     выполняется, файлы не пишутся: подмена живёт только в ответе локального
     http-сервера. Каскад сохраняется: исходники встают на место сборки, а не
-    поверх неё в конец `<head>`.
+    поверх неё в конец `<head>`. В начале прогона печатаются SHA-256 байтов
+    всех четырёх подставленных файлов: по логу видно, какие именно байты
+    попали на экран (сверяются с `git show REV:путь`). Тест не читает git и
+    работает в копии дерева без истории.
   * `--built` — собранная страница как есть. На отстающей сборке режим честно
     красный (правка живёт в исходниках), это не повод запускать его в CI.
     `--built` обязателен локально после штатной сборки кандидата.
@@ -87,6 +94,7 @@
 Код возврата: 0 — все сценарии совпали с ожиданием, 1 — есть провалы.
 """
 import argparse
+import hashlib
 import http.server
 import json
 import os
@@ -437,9 +445,19 @@ TICKER = r"""() => {
   const time = t && t.querySelector('.ticker-time');
   const active = t && t.querySelector('.ticker-left.active');
   const wrap = t && t.querySelector('.ticker-text-wrapper');
+  // Устойчивый номер узла: движение считается только между кадрами одного и
+  // того же элемента, иначе подмена узла выглядела бы как «переезд».
+  const pid = el => {
+    if (!el) return null;
+    if (!el.dataset.probeId) {
+      window.__probeSeq = (window.__probeSeq || 0) + 1;
+      el.dataset.probeId = 'p' + window.__probeSeq;
+    }
+    return el.dataset.probeId;
+  };
   const box = el => { if (!el) return null; const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    return {w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10,
+    return {id: pid(el), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10,
       l: r.left, r: r.right, t: r.top, b: r.bottom,
       display: cs.display, opacity: cs.opacity, transform: cs.transform,
       font: cs.fontSize, text: (el.textContent || '').trim().replace(/\s+/g, ' '),
@@ -451,11 +469,13 @@ TICKER = r"""() => {
     const q = [...rg.getClientRects()].filter(x => x.width > 0 || x.height > 0);
     const wr = wrap.getBoundingClientRect();
     textInside = {rects: q.length,
-      outside: q.filter(x => x.left < wr.left - 1 || x.right > wr.right + 1).length};
+      outsideX: q.filter(x => x.left < wr.left - 1 || x.right > wr.right + 1).length,
+      outsideY: q.filter(x => x.top < wr.top - 1 || x.bottom > wr.bottom + 1).length};
   }
   const lefts = t ? [...t.querySelectorAll('.ticker-left')] : [];
   return {header: box(hdr), ticker: box(t), time: box(time),
     active: box(active), wrap: box(wrap), textInside,
+    vw: window.innerWidth, vh: window.innerHeight,
     lefts: lefts.length, leaving: lefts.filter(e => e.classList.contains('leave')).length};
 }"""
 
@@ -485,6 +505,115 @@ def build_id():
     return json.loads((APP / "build-manifest.json").read_text())["version"]
 
 
+# Ожидаемый текст слайда S6: сравнивается целиком после нормализации пробелов,
+# а не по одному слову «Погрузка».
+TICKER_EXPECTED = "⚡ Погрузка: Мерседес 2 к102хм199"
+MOVE_MIN_X = 8.0     # наблюдаемое смещение, px
+MOVE_MIN_OP = 0.2    # наблюдаемая разница прозрачности
+
+
+def translate_x(transform):
+    """Смещение по X из computed transform (matrix или matrix3d)."""
+    if not transform or transform == "none":
+        return 0.0
+    m = re.match(r"matrix3d\(([^)]+)\)", transform)
+    if m:
+        parts = [float(x) for x in m.group(1).split(",")]
+        return parts[12] if len(parts) >= 16 else 0.0
+    m = re.match(r"matrix\(([^)]+)\)", transform)
+    if m:
+        parts = [float(x) for x in m.group(1).split(",")]
+        return parts[4] if len(parts) >= 6 else 0.0
+    return 0.0
+
+
+def ticker_motion(samples):
+    """Движение слайда по кадрам одного и того же узла.
+
+    Прежняя проверка считала движение по «lefts > 1 или leaving > 0»: два узла
+    в DOM есть всегда, даже если переход заморожен, поэтому она проходила и
+    без движения (замечание R1-Q). Здесь движение — это разница положения или
+    прозрачности между кадрами одного узла; порог не зависит от конкретного
+    промежуточного кадра.
+    """
+    frames = []
+    for t, st in samples:
+        a = st.get("active") or {}
+        frames.append({"t": t, "id": a.get("id"), "tx": translate_x(a.get("transform")),
+                       "op": float(a.get("opacity") or 0),
+                       "lefts": st.get("lefts", 0), "leaving": st.get("leaving", 0)})
+    dx = dop = 0.0
+    same = []
+    for i in range(len(frames)):
+        for j in range(i + 1, len(frames)):
+            a, b = frames[i], frames[j]
+            if not a["id"] or not b["id"] or a["id"] != b["id"]:
+                continue
+            dx = max(dx, abs(b["tx"] - a["tx"]))
+            dop = max(dop, abs(b["op"] - a["op"]))
+            same.append([a["t"], b["t"]])
+    old_moved = any(f["lefts"] > 1 or f["leaving"] > 0 or f["tx"] < -0.5 for f in frames)
+    return {"frames": frames, "pairs": same, "dx": round(dx, 1), "dop": round(dop, 2),
+            "old_moved": old_moved, "new_moved": dx >= MOVE_MIN_X or dop >= MOVE_MIN_OP}
+
+
+def _inside(a, b):
+    """Прямоугольник a целиком внутри b (с допуском TOL)."""
+    if not a or not b:
+        return False
+    return (a["l"] >= b["l"] - TOL and a["r"] <= b["r"] + TOL
+            and a["t"] >= b["t"] - TOL and a["b"] <= b["b"] + TOL)
+
+
+def _in_viewport(a, st):
+    return bool(a) and (a["l"] >= -TOL and a["r"] <= st["vw"] + TOL
+                        and a["t"] >= -TOL and a["b"] <= st["vh"] + TOL)
+
+
+def ticker_layout_checks(state):
+    """Проверки раскладки полосы: по одной записи на требование.
+
+    Отсутствие обёртки или активного узла — это запись с ошибкой, а не повод
+    пропустить остальные проверки (замечание M2). Возвращает словарь
+    {имя: (ok, сообщение)}; main() и диагностический прогон используют его же.
+    """
+    tick, wrap = state.get("ticker"), state.get("wrap")
+    active, ti = state.get("active"), state.get("textInside")
+    out = {}
+    out["полоса"] = (bool(tick) and tick["display"] != "none"
+                     and tick["w"] > 0 and tick["h"] > 0,
+                     "бегущая строка не показана: %r" % (tick,))
+    out["обёртка"] = (bool(wrap) and wrap["w"] > 0 and wrap["h"] > 0,
+                      "нет .ticker-text-wrapper или он нулевой: %r" % (wrap,))
+    out["активный-узел"] = (bool(active) and active["w"] > 0 and active["h"] > 0,
+                            "нет .ticker-left.active или он нулевой: %r" % (active,))
+    out["текст-целиком"] = (bool(active) and active["text"] == TICKER_EXPECTED,
+                            "текст слайда %r вместо %r"
+                            % (active["text"] if active else None, TICKER_EXPECTED))
+    out["обёртка-в-полосе"] = (_inside(wrap, tick),
+                               "обёртка выходит за полосу: %r / %r" % (wrap, tick))
+    out["обёртка-в-окне"] = (_in_viewport(wrap, state),
+                             "обёртка вне видимой части окна: %r" % (wrap,))
+    out["узел-в-обёртке"] = (_inside(active, wrap),
+                             "активный текст выходит за обёртку по X/Y: %r / %r"
+                             % (active, wrap))
+    out["текст-разложен"] = (bool(ti) and ti.get("rects", 0) > 0,
+                             "Range.getClientRects() пуст — текст не разложен: %r" % (ti,))
+    out["текст-по-X"] = (bool(ti) and ti.get("outsideX") == 0,
+                         "текст выходит за обёртку по X в %r местах"
+                         % (ti.get("outsideX") if ti else None,))
+    out["текст-по-Y"] = (bool(ti) and ti.get("outsideY") == 0,
+                         "текст выходит за обёртку по Y в %r местах"
+                         % (ti.get("outsideY") if ti else None,))
+    out["слайд-завершён"] = (bool(active) and abs(translate_x(active["transform"])) <= 1.0,
+                             "слайд не завершён: transform %r"
+                             % (active["transform"] if active else None,))
+    out["прозрачность"] = (bool(active) and abs(float(active["opacity"]) - 1) < 0.01,
+                           "текст полосы прозрачен: %r"
+                           % (active["opacity"] if active else None,))
+    return out
+
+
 def source_page():
     """Страница канала с исходниками пункта вместо сборки.
 
@@ -499,6 +628,10 @@ def source_page():
     показала бы не тот экран, что у владельца.
     """
     html = (ROOT / "index-working-test.html").read_text()
+    # SHA-256 байтов каждого подставленного файла: по логу видно, ЧТО именно
+    # попало на экран. Без этого одинаковые строки «РЕЖИМ: исходники…» у RED и
+    # GREEN не позволяют воспроизвести прогон (замечание R1-S).
+    digests = []
     for module in MODULES:
         name = module.rsplit("/", 1)[-1]
         tag = re.search(
@@ -506,12 +639,18 @@ def source_page():
             % re.escape(name), html)
         if not tag:
             raise SystemExit("в index-working-test.html не найден тег модуля " + name)
-        body = (SOURCE / module).read_text()
+        raw = (SOURCE / module).read_bytes()
+        body = raw.decode("utf-8")
         if "</script" in body:
             raise SystemExit("в исходнике %s есть '</script' — inline-подмена невозможна" % name)
+        digests.append({"file": module, "sha256": hashlib.sha256(raw).hexdigest(),
+                        "bytes": len(raw)})
         html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
-    css = (SOURCE / STYLE_FILE).read_text()
+    raw_css = (SOURCE / STYLE_FILE).read_bytes()
+    css = raw_css.decode("utf-8")
+    digests.append({"file": STYLE_FILE, "sha256": hashlib.sha256(raw_css).hexdigest(),
+                    "bytes": len(raw_css)})
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")
@@ -528,7 +667,10 @@ def source_page():
                 + css + "\n  </style>" + html[close + len("</style>"):])
     print("РЕЖИМ: исходники %s + style-04, стили подставлены: %s (сборка %s)"
           % (", ".join(m.rsplit("/", 1)[-1] for m in MODULES), mode, build_id()))
-    return html, mode
+    for d in digests:
+        print("  ИСТОЧНИК: %-28s sha256=%s  %d байт"
+              % (d["file"], d["sha256"], d["bytes"]))
+    return html, mode, digests
 
 
 def make_handler(page_override=None):
@@ -586,7 +728,8 @@ def main():
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
 
-    page_override, style_mode = source_page() if use_source else (None, None)
+    page_override, style_mode, source_digests = (
+        source_page() if use_source else (None, None, []))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = "http://127.0.0.1:%d" % server.server_port
@@ -594,7 +737,7 @@ def main():
 
     failures = []
     external = []
-    measured = {}
+    measured = {"sources": source_digests, "mode": style_mode}
 
     def check(name, ok, message):
         if not ok:
@@ -1146,24 +1289,9 @@ def main():
                     for at in (120, 350, 650, 1000):
                         page.wait_for_timeout(at - samples[-1][0])
                         samples.append((at, page.evaluate(TICKER)))
-                    measured["S6/%d" % width] = {
-                        "samples": [dict(t=s[0], lefts=s[1]["lefts"], leaving=s[1]["leaving"],
-                                         transform=(s[1]["active"] or {}).get("transform"),
-                                         opacity=(s[1]["active"] or {}).get("opacity"),
-                                         text=(s[1]["active"] or {}).get("text", "")[:40])
-                                    for s in samples]}
-
-                    def translate_x(transform):
-                        m = re.match(r"matrix\(([^)]+)\)", transform or "")
-                        if not m:
-                            return 0.0
-                        parts = [float(x) for x in m.group(1).split(",")]
-                        return parts[4] if len(parts) >= 6 else 0.0
-
                     final = samples[-1][1]
-                    moved = any(s[1]["lefts"] > 1 or s[1]["leaving"] > 0
-                                or translate_x((s[1]["active"] or {}).get("transform")) < -0.5
-                                for s in samples)
+                    motion = ticker_motion(samples)
+                    measured["S6/%d" % width] = motion
                     check("S6/%d/шапка" % width, final["header"]
                           and final["header"]["display"] != "none"
                           and final["header"]["w"] > 0 and final["header"]["h"] > 0,
@@ -1172,38 +1300,31 @@ def main():
                           and final["ticker"]["display"] != "none"
                           and final["ticker"]["w"] > 0 and final["ticker"]["h"] > 0,
                           "бегущая строка не показана: %r" % (final["ticker"],))
-                    check("S6/%d/движение" % width, moved,
-                          "слайд по штатному пути не наблюдался: %r"
-                          % (measured["S6/%d" % width]["samples"],))
-                    check("S6/%d/текст-отрисован" % width, final["active"]
-                          and final["active"]["text"] and "Погрузка" in final["active"]["text"],
-                          "текст действия не отрисован: %r"
-                          % (final["active"]["text"] if final["active"] else None,))
+                    # Движение — разница кадров одного узла, а не число узлов:
+                    # два узла и класс leave есть и при замороженном переходе.
+                    check("S6/%d/движение" % width, motion["new_moved"],
+                          "смещение/прозрачность между кадрами не менялись "
+                          "(dx %g, dop %g): %r"
+                          % (motion["dx"], motion["dop"], motion["frames"]))
+                    for name, (ok, message) in ticker_layout_checks(final).items():
+                        check("S6/%d/%s" % (width, name), ok, message)
                     tinfo = probe("ticker-time", "#statusTicker .ticker-time", 10,
                                   "S6/%d/time" % width)
                     if tinfo:
                         check("S6/%d/время-непустое" % width, bool(tinfo["text"]),
                               "время полосы пустое")
-                    if final["active"] and final["wrap"]:
-                        check("S6/%d/слайд-завершён" % width,
-                              final["active"]["transform"] in
-                              ("none", "matrix(1, 0, 0, 1, 0, 0)"),
-                              "слайд не завершён: transform %r"
-                              % (final["active"]["transform"],))
-                        check("S6/%d/прозрачность" % width,
-                              abs(float(final["active"]["opacity"]) - 1) < 0.01,
-                              "текст полосы прозрачен: %r" % (final["active"]["opacity"],))
-                        check("S6/%d/полный-текст" % width, final["textInside"]
-                              and final["textInside"]["rects"] > 0
-                              and final["textInside"]["outside"] == 0,
-                              "полный текст действия не помещается в полосу: %r"
-                              % (final["textInside"],))
-                        print("  %d: полоса %gx%g, время %r %s, слайд %s, текст %r"
-                              % (width, final["ticker"]["w"], final["ticker"]["h"],
-                                 final["time"]["text"] if final["time"] else None,
-                                 final["time"]["font"] if final["time"] else "?",
-                                 "наблюдался" if moved else "НЕ ВИДЕН",
-                                 final["active"]["text"][:40]))
+                    print("  %d: полоса %gx%g, время %r %s, движение %s "
+                          "(dx %g px, dop %g; старая проверка: %s), текст %r"
+                          % (width, final["ticker"]["w"], final["ticker"]["h"],
+                             final["time"]["text"] if final["time"] else None,
+                             final["time"]["font"] if final["time"] else "?",
+                             "наблюдалось" if motion["new_moved"] else "НЕ ВИДЕНО",
+                             motion["dx"], motion["dop"],
+                             "да" if motion["old_moved"] else "нет",
+                             final["active"]["text"][:40] if final["active"] else None))
+                    if shots:
+                        page.screenshot(path=str(shots / ("ticker-%d.png" % width)),
+                                        clip={"x": 0, "y": 0, "width": width, "height": 160})
                     if shots:
                         page.screenshot(path=str(shots / ("ticker-%d.png" % width)),
                                         clip={"x": 0, "y": 0, "width": width, "height": 160})
