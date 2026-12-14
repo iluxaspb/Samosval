@@ -909,12 +909,17 @@ def main():
                     gai = probe("info-trip ГАИ", *EXPECT["info_trip_gai"],
                                 "S1/%d/info-trip-gai" % width)
                     if trip:
-                        check("S1/%d/рейсы" % width, "20-й рейсов" in trip["text"],
+                        # П.24: счётчик — порядковое «20-й рейс» (было «20-й
+                        # рейсов»). Здесь только ожидание текста; сравнение
+                        # точное, чтобы подстрока «20-й рейс» не пропустила
+                        # старое «20-й рейсов». Геометрия строки не ослаблена.
+                        check("S1/%d/рейсы" % width,
+                              trip["text"] == "20-й рейс · 600 м³",
                               "в итоге нет числа рейсов: %r" % trip["text"])
                         check("S1/%d/объём" % width, "600 м³" in trip["text"],
                               "в итоге нет объёма: %r" % trip["text"])
                     if gai:
-                        check("S1/%d/гаи" % width, "20-й рейсов" in gai["text"],
+                        check("S1/%d/гаи" % width, gai["text"] == "20-й рейс",
                               "у ГАИ нет числа рейсов: %r" % gai["text"])
                     probe("card-status", *EXPECT["status_label"], "S1/%d/status" % width)
 

@@ -82,6 +82,8 @@ jobs:
         run: node --test working-test/source/core/35-push-badge-icon.test.mjs
       - name: Line statistics single-pass regression
         run: node --test working-test/source/features/line-stats-single-pass.test.mjs
+      - name: Line trip counter regression
+        run: node --test working-test/source/features/line-trip-counter.test.mjs
       - name: Release source and asset hashes
         run: python3 tools/verify-working-test.py
       - name: Android shell static checks
@@ -154,6 +156,15 @@ jobs:
           # итогов карточек и смены на собранном модуле и актуальном исходнике.
           python3 -u tests/global/line-stats-single-pass-browser.py
           python3 -u tests/global/line-stats-single-pass-browser.py --source
+          # Аудит 106, пункт 24: счётчик рейсов на карточке «Линии» —
+          # порядковое «N-й рейс» для 1, 2, 5, 11 и 20, ноль — «Нет рейсов»;
+          # ГАИ печатает ту же форму без м³. Сценарии S1–S7: текст у каждой
+          # машины, живое обновление после добавления рейса, ширины 320 и 393,
+          # 0 pageerror и 0 внешних запросов. В CI меряется исходник
+          # (--source — режим по умолчанию): правка живёт в anim-speeds.js, а
+          # собранная страница в этом workflow не пересобирается. Режим
+          # --built обязателен локально после штатной сборки кандидата.
+          python3 -u tests/global/line-trip-counter-browser.py --source
           # Аудит 106, пункт 21: области касания телефона и шестерёнки на
           # карточке «Линии» и органов окон «Телефон водителя»/«Настройки» —
           # от 44×44 без перекрытия. В CI меряются исходники (--source): правка
