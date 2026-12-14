@@ -767,6 +767,10 @@ def make_handler(page_override=None):
     return Handler
 
 
+class NumericPreflightFailed(Exception):
+    """Числовой предполётный контроль не прошёл — запуск до FIX запрещён."""
+
+
 def stats12(values):
     """Медиана, p90, минимум и максимум — тем же способом, что в замере BASE."""
     s = sorted(values)
@@ -813,6 +817,7 @@ def main():
     failures = []
     results = {}
     external = []
+    external_boot = []
     try:
         with sync_playwright() as play:
             browser = play.chromium.launch(executable_path=args.chromium, headless=headless,
@@ -845,7 +850,12 @@ def main():
                 for line in numeric["lines"]:
                     print(line)
                 if not numeric["ok"]:
+                    bad = [line for line in numeric["lines"] if "ПРОВАЛ" in line]
                     failures.append("числовой контроль пределов: есть провалы")
+                    print("ЧИСЛОВОЙ ПРЕДОХРАНИТЕЛЬ: провал числового предполёта "
+                          "(%d): %s" % (len(bad), "; ".join(bad) or "numeric.ok=false"))
+                    print("ЗАПУСК ОСТАНОВЛЕН ДО FIX: данные приложения не создавались")
+                    raise NumericPreflightFailed()
                 page.evaluate(FIX)
                 page.evaluate(HELPER)
                 page.evaluate("() => window.__lt.settleNow()")
@@ -1578,6 +1588,8 @@ def main():
                     failures.append("запросы наружу: " + repr(external[:5]))
             finally:
                 browser.close()
+    except NumericPreflightFailed:
+        pass
     finally:
         server.shutdown()
 
