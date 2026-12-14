@@ -103,8 +103,8 @@
     <div class="auth-title">🚛 Учет самосвалов</div>
     <div class="version-text auth-version" id="authVersionText">Версия: 1.17.107</div>
     <div id="authError" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true"></div>
-    <div class="form-group"><label for="authEmail">Email</label><input type="email" id="authEmail" name="email" class="form-control" placeholder="you@example.com" autocomplete="username" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
-    <div class="form-group"><label for="authPassword">Пароль</label><input type="password" id="authPassword" name="password" class="form-control" placeholder="••••••••" autocomplete="current-password" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
+    <div class="form-group"><label for="authEmail">Email</label><input type="email" id="authEmail" name="email" class="form-control" placeholder="you@example.com" autocomplete="username" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.repeat&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
+    <div class="form-group"><label for="authPassword">Пароль</label><input type="password" id="authPassword" name="password" class="form-control" placeholder="••••••••" autocomplete="current-password" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.repeat&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
     <div class="auth-actions">
       <button type="button" id="loginBtn" class="btn btn-quick flex-1" onclick="handleLogin()">Войти</button>
       <button type="button" id="registerBtn" class="btn btn-secondary flex-1" onclick="handleRegister()">Регистрация</button>

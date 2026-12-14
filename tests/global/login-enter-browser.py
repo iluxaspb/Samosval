@@ -270,11 +270,12 @@ class AuthRun:
                 return
             path = parts.path
             method = req.method
-            if path == "/working-test/synology/session-client.mjs":
+            if (method == "GET" and parts.query == ""
+                    and path == "/working-test/synology/session-client.mjs"):
                 # После успешного входа приложение поднимает NAS-рантайм.
                 # Настоящий клиент требует https и внешний сервер, которых в
-                # локальной проверке формы нет; пустая заглушка не меняет ни
-                # вход, ни его запрос, а лишь не пускает приложение в NAS.
+                # локальной проверке формы нет; заглушка отдаётся только на
+                # точный GET этого модуля и не меняет ни вход, ни его запрос.
                 route_obj.fulfill(status=200, content_type="text/javascript",
                                   body=NAS_STUB_MODULE)
                 return
@@ -316,18 +317,35 @@ class AuthRun:
             if msg.type != "error":
                 return
             text = msg.text
-            # Браузер пишет ошибку ресурса на намеренно возвращённый местным
-            # стендом 400/401 или оборванный синтетический сетевой запрос.
-            # Это управляемый отказ сценария, а не ошибка модуля/страницы.
-            status_fail = ("Failed to load resource: the server responded with a status of"
-                           in text and ("401" in text or "400" in text or "500" in text))
-            net_fail = ("Failed to load resource: net::ERR_FAILED" in text)
-            auth_failure = any(cs["plan"].get(k) in ("error", "network")
-                               for k in ("login", "register"))
-            if (status_fail or net_fail) and auth_failure:
-                self.expected_console.append({"label": label, "text": text[:300]})
+            # Ожидаемой считается только ошибка ресурса на намеренный отказ
+            # местной заглушки: точный свой origin, точный путь входа или
+            # регистрации, заданный сценарием метод/режим и статус. Всё
+            # остальное (модули, прочие адреса, не тот статус) — ошибка.
+            loc = (msg.location or {}).get("url") or ""
+            lp = urllib.parse.urlsplit(loc)
+            own_loc = (lp.scheme == "http" and lp.hostname == "127.0.0.1"
+                       and lp.port == port)
+            kind = None
+            if lp.path == "/api/v1/auth/login":
+                kind = "login"
+            elif lp.path == "/api/v1/auth/register":
+                kind = "register"
+            expected = False
+            if own_loc and kind:
+                mode = cs["plan"].get(kind)
+                if mode == "error":
+                    code = cs["plan"].get(kind + "_code", "invalid-credentials")
+                    status = 401 if code == "invalid-credentials" else 400
+                    expected = ("Failed to load resource: the server responded with "
+                                "a status of %d" % status) in text
+                elif mode == "network":
+                    expected = "Failed to load resource: net::ERR_FAILED" in text
+            if expected:
+                self.expected_console.append({"label": label, "path": lp.path,
+                                              "text": text[:300]})
             else:
-                self.console_errors.append({"label": label, "text": text[:300]})
+                self.console_errors.append({"label": label, "url": loc[:200],
+                                            "text": text[:300]})
 
         def on_failed(req):
             parts = urllib.parse.urlsplit(req.url)
@@ -612,13 +630,17 @@ def scenario_busy_click_control(run):
     held_ok = len(cs["held"]) == 1 and len(cs["auth_requests"]) == 1
     run.check("E1/клик «Войти»: запрос удержан", held_ok,
               "запросов=%d удержано=%d" % (len(cs["auth_requests"]), len(cs["held"])))
-    # Контроль существующей защиты wtAuthBusy: повторные клики не дают второй запрос.
+    # Контроль существующей защиты wtAuthBusy: прямой вызов handleLogin().
+    # Клик по disabled-кнопке не доходит до обработчика и сам по себе
+    # защиту wtAuthBusy не доказывает, поэтому вызываем обработчик напрямую.
     page.evaluate("""() => {
-      const b = document.querySelector('#authOverlay button[onclick="handleLogin()"]');
-      if (b) { b.click(); b.click(); }
+      if (typeof window.handleLogin === 'function') {
+        window.handleLogin();
+        window.handleLogin();
+      }
     }""")
     page.wait_for_timeout(100)
-    run.check("E1/контроль: повторные клики во время запроса дают один запрос",
+    run.check("E1/контроль wtAuthBusy: повторные вызовы handleLogin() во время запроса дают один запрос",
               len(cs["auth_requests"]) == 1 and len(cs["held"]) == 1,
               "запросов=%d удержано=%d" % (len(cs["auth_requests"]), len(cs["held"])))
     st = run.state(page)
@@ -662,11 +684,13 @@ def scenario_busy_enter(run):
     page.locator("#authEmail").focus()
     page.keyboard.press("Enter")
     page.evaluate("""() => {
-      const b = document.querySelector('#authOverlay button[onclick="handleLogin()"]');
-      if (b) { b.click(); b.click(); }
+      if (typeof window.handleLogin === 'function') {
+        window.handleLogin();
+        window.handleLogin();
+      }
     }""")
     page.wait_for_timeout(120)
-    run.check("E2/повтор Enter и клики во время запроса не дают второй запрос",
+    run.check("E2/повтор Enter и прямые вызовы handleLogin() во время запроса не дают второй запрос",
               len(cs["auth_requests"]) == 1 and len(cs["held"]) == 1,
               "запросов=%d удержано=%d" % (len(cs["auth_requests"]), len(cs["held"])))
     st = run.state(page)
@@ -919,6 +943,69 @@ def scenario_composition(run):
     ctx.close()
 
 
+def scenario_hold_repeat(run):
+    """Удержание Enter: keydown → быстрый отказ → repeat keydown без keyup → keyup.
+
+    Автоповтор удерживаемой клавиши (event.repeat=true) не должен запускать
+    вход повторно, даже если местный ответ уже успел быстро отказать и
+    wtAuthBusy снова снят. Новое отдельное нажатие после keyup работает.
+    """
+    for field_id, tag in (("authEmail", "почта"), ("authPassword", "пароль")):
+        ctx, page, cs = run.new_page(393, 852)
+        cs["plan"]["login"] = "error"
+        run.fill(page, TEST_EMAIL, TEST_PASSWORD)
+
+        def dispatch(kind, repeat):
+            page.evaluate("""({id, kind, repeat}) => {
+              const el = document.getElementById(id);
+              if (!el) return;
+              el.focus();
+              const ev = new KeyboardEvent(kind, {
+                key: 'Enter', code: 'Enter', repeat: !!repeat,
+                bubbles: true, cancelable: true
+              });
+              if (kind === 'keydown') {
+                Object.defineProperty(ev, 'keyCode', { get: () => 13 });
+                Object.defineProperty(ev, 'which', { get: () => 13 });
+              }
+              el.dispatchEvent(ev);
+            }""", {"id": field_id, "kind": kind, "repeat": repeat})
+
+        dispatch("keydown", False)
+        wait_until(page, lambda: len(cs["auth_requests"]) >= 1
+                   and run.state(page)["errText"] == "Неверная почта или пароль.",
+                   timeout_ms=1500)
+        first = len(cs["auth_requests"])
+        run.check("L/%s: keydown Enter дал один быстрый отказ" % tag,
+                  first == 1 and run.busy_cleared(run.state(page)),
+                  "запросов=%d" % first)
+        # Автоповтор удерживаемой клавиши без keyup после уже полученного отказа.
+        dispatch("keydown", True)
+        page.wait_for_timeout(150)
+        st_repeat = run.state(page)
+        run.check("L/%s: repeat keydown без keyup не даёт второй отправки" % tag,
+                  len(cs["auth_requests"]) == 1 and run.busy_cleared(st_repeat),
+                  "запросов=%d текст=%r disabled=%r" % (
+                      len(cs["auth_requests"]), st_repeat["errText"],
+                      st_repeat["btnDisabled"]))
+        dispatch("keyup", True)
+        page.wait_for_timeout(60)
+        # Новое отдельное нажатие после отпускания клавиши снова работает.
+        dispatch("keydown", False)
+        wait_until(page, lambda: len(cs["auth_requests"]) >= 2, timeout_ms=1500)
+        page.wait_for_timeout(100)
+        st_new = run.state(page)
+        run.check("L/%s: новое нажатие после keyup отправляет второй запрос" % tag,
+                  len(cs["auth_requests"]) == 2
+                  and cs["auth_requests"][1]["path"] == "/api/v1/auth/login"
+                  and st_new["errText"] == "Неверная почта или пароль."
+                  and run.busy_cleared(st_new),
+                  "запросов=%d текст=%r disabled=%r" % (
+                      len(cs["auth_requests"]), st_new["errText"],
+                      st_new["btnDisabled"]))
+        ctx.close()
+
+
 def scenario_widths(run):
     for width, height in WIDTHS:
         tag = "%dx%d" % (width, height)
@@ -1030,6 +1117,7 @@ def main():
                 scenario_register(run)
                 scenario_recovery(run)
                 scenario_composition(run)
+                scenario_hold_repeat(run)
                 scenario_widths(run)
                 # Итоговые счётчики и отчёт.
                 check(failures, "ошибки страницы (pageerror): 0", len(run.page_errors) == 0,
