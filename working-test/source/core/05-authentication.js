@@ -364,6 +364,22 @@
     element.style.color = isError ? 'var(--danger)' : 'var(--text)';
     element.textContent = text || '';
   }
+  // Видимое и доступное состояние ожидания кнопки «Войти»: кнопка
+  // недоступна для повтора, подпись меняется, aria-busy сообщает о занятости.
+  // Сообщение «⏳ Вход...» остаётся в #authError вне кнопки.
+  function wtSetLoginBusy(busy) {
+    const button = document.getElementById('loginBtn')
+      || document.querySelector('#authOverlay button[onclick="handleLogin()"]');
+    if (!button) return;
+    button.disabled = !!busy;
+    if (busy) {
+      if (typeof button.setAttribute === 'function') button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Вход…';
+    } else {
+      if (typeof button.removeAttribute === 'function') button.removeAttribute('aria-busy');
+      button.textContent = 'Войти';
+    }
+  }
   async function handleLogin() {
     if (wtAuthBusy) return;
     const emailField = document.getElementById('authEmail');
@@ -373,6 +389,7 @@
     const password = passwordField ? passwordField.value : '';
     if (!email || !password) { wtAuthError(error, 'Укажите почту и пароль.', true); return; }
     wtAuthBusy = true;
+    wtSetLoginBusy(true);
     wtAuthError(error, '⏳ Вход...', false);
     try {
       const data = await wtAuthRequest('/api/v1/auth/login', { email, password, device: wtDeviceInfo() });
@@ -389,7 +406,10 @@
       wtApplyLocalSession(session.profile);
     } catch (failure) {
       wtAuthError(error, failure.message || wtAuthMessage(failure.code), true);
-    } finally { wtAuthBusy = false; }
+    } finally {
+      wtAuthBusy = false;
+      wtSetLoginBusy(false);
+    }
   }
   // Заявку создаёт сервер при регистрации: повторная запись в Firebase не нужна.
   async function ensurePendingAccount() { return null; }

@@ -307,6 +307,20 @@ jobs:
           # working-test/source/features/back-layer.js, shell.html и modules.json,
           # а собранная страница в этом workflow не пересобирается.
           python3 -u tests/global/back-layer-browser.py --source --headless --shots "/tmp/opencode/shots/back-layer-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 34: вход с клавиатуры. Enter в поле почты и поле
+          # пароля вызывает тот же handleLogin(), что и кнопка «Войти» (ровно
+          # один POST /api/v1/auth/login); Enter не срабатывает в блоке
+          # восстановления, на кнопке регистрации и при составном символе.
+          # Поля связаны с подписями, ошибка объявлена (role=alert), порядок Tab
+          # почта → пароль → «Войти» → «Регистрация». Во время запроса кнопка
+          # недоступна и подписана, видно «⏳ Вход...», повторный клик/Enter не
+          # шлёт второй запрос; после ошибки/обрыва/успеха ожидание снято,
+          # пароль очищается только при успехе. 320/360/393×852/430 без
+          # горизонтальной прокрутки, 0 pageerror, 0 ошибок консоли/модулей и
+          # 0 внешних запросов. В CI меряются исходники (--source): правка живёт
+          # в working-test/source/shell.html и core/05-authentication.js, а
+          # собранная страница в этом workflow не пересобирается.
+          python3 -u tests/global/login-enter-browser.py --source --headless --shots "/tmp/opencode/shots/login-enter-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
