@@ -184,53 +184,6 @@
     showToastEl('Сервер данных один — Ubuntu. Firebase используется только для входа.', false);
     return Promise.resolve(false);
   }
-  function setTestBackendModeLegacy(mode) {
-    const policy = window.WorkingTestSwitchPolicy;
-    return (async () => {
-    // Перед решением обязательно читаем общий режим: иначе поколение ещё
-    // неизвестно и переключение ошибочно объявляется неподтверждённым.
-    await ensureWorkingAuthority();
-    const key = testBackendPreferenceKey();
-    const pending = typeof offlinePendingOps === 'function' ? offlinePendingOps().length : 0;
-    const plan = policy.decideSwitchPlan({
-      target: mode,
-      authenticated: !!currentUid,
-      isAdmin: canAdmin(),
-      permissionsLoaded: permissionsLoaded,
-      pending: pending,
-      currentProvider: window.WorkingTestAuthority.runtimeProvider,
-      generation: window.WorkingTestAuthority.generation
-    });
-    if (!plan.ok) {
-      renderTestBackendControls();
-      showError(plan.error);
-      return false;
-    }
-    if (plan.noop) {
-      renderTestBackendControls();
-      showToastEl('Сервер данных уже ' + TEST_BACKEND_MODE_LABELS[mode], false);
-      return true;
-    }
-    if (!key) {
-      renderTestBackendControls();
-      showError('Не удалось определить устройство для сохранения режима.');
-      return false;
-    }
-    // Локальная отметка — только для показа на этом устройстве. Владельца
-    // записи меняет сервер, поэтому перезагрузка идёт лишь после подтверждения.
-    try { localStorage.setItem(key, mode); } catch (_) {}
-    updateSyncUI();
-    showToastEl('Переключаем сервер данных…', false);
-    const switching = pushAuthorityToServer(mode);
-    if (typeof location !== 'undefined' && typeof location.reload === 'function') {
-      Promise.resolve(switching).then(next => {
-        if (!next) { renderTestBackendControls(); return; }
-        setTimeout(() => location.reload(), 500);
-      });
-    }
-    return true;
-    })();
-  }
   watchWorkingAuthority();
 
   function getTestBackendIndicator(status) {
