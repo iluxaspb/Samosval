@@ -39,6 +39,7 @@
 """
 import argparse
 import http.server
+import importlib.util
 import json
 import re
 import threading
@@ -52,6 +53,19 @@ SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 
 
+# Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
+# tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
+# одиночная правка помощника запускает те же девять сценариев.
+RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
+
+
+def load_rules_page():
+    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def source_page():
     """Страница с direction-ui и style-04 из исходников (без сборки).
 
@@ -61,6 +75,8 @@ def source_page():
     копия перебила бы по порядку более поздние правила (цвет номера версии).
     """
     html = (ROOT / "index-working-test.html").read_text()
+    rules_page = load_rules_page()
+    html, rules_mode = rules_page.ensure(html, SOURCE, ROOT)
     tag = re.search(
         r'<script[^>]*src="\./working-test/build/[0-9a-f]+/direction-ui\.js"[^>]*></script>',
         html)
@@ -80,9 +96,13 @@ def source_page():
         raise SystemExit("в index-working-test.html нет первого блока стилей")
     inner = html[html.find(">", first) + 1:close]
     if inner.strip() == css.strip():
-        return html[:html.find(">", first) + 1] + "\n" + css + "\n" + html[close:]
-    return (html[:close + len("</style>")] + '\n  <style id="source-style-04">\n'
-            + css + "\n  </style>" + html[close + len("</style>"):])
+        out = html[:html.find(">", first) + 1] + "\n" + css + "\n" + html[close:]
+    else:
+        out = (html[:close + len("</style>")] + '\n  <style id="source-style-04">\n'
+               + css + "\n  </style>" + html[close + len("</style>"):])
+    print("ПРАВИЛА МАТЕРИАЛА: %s, %s"
+          % (rules_mode, rules_page.verify(out, "report-edit-material")))
+    return out
 
 FIX = """(() => {
   hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;

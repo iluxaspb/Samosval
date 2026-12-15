@@ -36,6 +36,7 @@
 import argparse
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 import re
@@ -135,6 +136,19 @@ FIXTURE = r"""(() => {
 })()"""
 
 
+# Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
+# tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
+# одиночная правка помощника запускает те же девять сценариев.
+RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
+
+
+def load_rules_page():
+    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def build_core_body(base_dir=None):
     spec = json.loads((APP / "modules.json").read_text())
     modules = {m["name"]: m for m in spec["modules"]}
@@ -146,6 +160,8 @@ def source_page(base_dir=None):
     """Страница канала с актуальными исходниками пункта на своих местах."""
     root = Path(base_dir) if base_dir else SOURCE
     html = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
+    rules_page = load_rules_page()
+    html, rules_mode = rules_page.ensure(html, root, ROOT)
     digests = []
 
     def replace_script(tag_html, body, label):
@@ -187,6 +203,8 @@ def source_page(base_dir=None):
         mode = "сразу после первого блока"
         html = (html[:close + len("</style>")] + '\n  <style id="source-style-04">\n'
                 + css + "\n  </style>" + html[close + len("</style>"):])
+    print("ПРАВИЛА МАТЕРИАЛА: %s, %s"
+          % (rules_mode, rules_page.verify(html, "log-buttons")))
     return html, mode, digests
 
 

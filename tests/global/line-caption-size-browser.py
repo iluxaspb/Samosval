@@ -96,6 +96,7 @@
 import argparse
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 import re
@@ -501,6 +502,19 @@ VISIBLE = r"""(sel) => {
 }"""
 
 
+# Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
+# tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
+# одиночная правка помощника запускает те же девять сценариев.
+RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
+
+
+def load_rules_page():
+    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def build_id():
     return json.loads((APP / "build-manifest.json").read_text())["version"]
 
@@ -628,6 +642,8 @@ def source_page():
     показала бы не тот экран, что у владельца.
     """
     html = (ROOT / "index-working-test.html").read_text()
+    rules_page = load_rules_page()
+    html, rules_mode = rules_page.ensure(html, SOURCE, ROOT)
     # SHA-256 байтов каждого подставленного файла: по логу видно, ЧТО именно
     # попало на экран. Без этого одинаковые строки «РЕЖИМ: исходники…» у RED и
     # GREEN не позволяют воспроизвести прогон (замечание R1-S).
@@ -670,6 +686,8 @@ def source_page():
     for d in digests:
         print("  ИСТОЧНИК: %-28s sha256=%s  %d байт"
               % (d["file"], d["sha256"], d["bytes"]))
+    print("ПРАВИЛА МАТЕРИАЛА: %s, %s"
+          % (rules_mode, rules_page.verify(html, "line-caption-size")))
     return html, mode, digests
 
 

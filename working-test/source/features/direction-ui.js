@@ -28,6 +28,26 @@
 
   var win = (typeof window !== 'undefined') ? window : null;
 
+  // ===== Общий источник правил материала и направления (план 106, №41) =====
+  // Очистка названия материала и разбор направления — общие с Табелем
+  // (tabel-v2/line-materials.mjs). Один исполняемый источник —
+  // tabel-v2/material-rules.js: в странице он подключён классическим тегом
+  // раньше этого модуля, поэтому к первому вызову объект уже готов. Своего
+  // повтора здесь нет намеренно: иначе правила снова разойдутся.
+  function materialRulesAt(root) {
+    var sources = [root, (typeof globalThis !== 'undefined' ? globalThis : null)];
+    for (var i = 0; i < sources.length; i++) {
+      var candidate = sources[i];
+      if (!candidate) continue;
+      var rules = candidate.SamosvalMaterialRules;
+      if (rules && typeof rules.normalizeMaterialName === 'function'
+        && typeof rules.normalizeDestination === 'function') return rules;
+    }
+    throw new Error('direction-ui.js: нет SamosvalMaterialRules — не подключён tabel-v2/material-rules.js');
+  }
+
+  var RULES = materialRulesAt(win);
+
   // ===== Безопасный доступ к функциям и данным core.js =====
   function G(name) {
     try { if (win && typeof win[name] === 'function') return win[name]; } catch (_) {}
@@ -100,12 +120,9 @@
   // ===== Чистые функции: направление =====
   var MODES = { default: 'по умолчанию', local: 'по месту' };
 
-  function normalizeDestination(value) {
-    if (!value || typeof value !== 'object') return { mode: 'default', label: '' };
-    var mode = value.mode === 'local' ? 'local' : value.mode === 'object' ? 'object' : 'default';
-    if (mode === 'object') return { mode: 'object', label: String(value.label == null ? '' : value.label).trim() };
-    return { mode: mode, label: '' };
-  }
+  // Разбор направления — из общего источника (№41); здесь только подписи и
+  // ключ Линии: они прикладные и у Табеля свои.
+  var normalizeDestination = RULES.normalizeDestination;
 
   function directionLabel(destination) {
     var dest = normalizeDestination(destination);
@@ -330,12 +347,11 @@
   // Материал — свободная подпись, пустая строка означает материал по умолчанию
   // из настроек смены Табеля. Справочника нет: список собирается из рейсов и
   // планов этой смены, поэтому он одинаков на всех устройствах.
-  var MATERIAL_MAX = 40;
+  var MATERIAL_MAX = RULES.MATERIAL_MAX;
 
-  function normalizeMaterialName(value) {
-    var text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
-    return text.length > MATERIAL_MAX ? text.slice(0, MATERIAL_MAX) : text;
-  }
+  // Ограничение и очистка — из общего источника (№41): то же правило
+  // действует в Табеле, поэтому maxlength поля и значение совпадают.
+  var normalizeMaterialName = RULES.normalizeMaterialName;
 
   function tripMaterial(log) {
     return normalizeMaterialName(log && log.material);

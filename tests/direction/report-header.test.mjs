@@ -17,6 +17,18 @@ const build = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).
 const source = readFileSync(
   path.join(root, 'working-test', 'build', build, 'direction-ui.js'), 'utf8');
 
+// №41: очистка материала и разбор направления приходят из общего источника
+// tabel-v2/material-rules.js. В странице он подключён тегом раньше модуля,
+// поэтому в тесте кладём его в тот же fakeWindow до загрузки модуля.
+const rulesSource = readFileSync(
+  path.join(root, 'working-test', 'tabel-v2', 'material-rules.js'), 'utf8');
+
+function loadRules(fakeWindow) {
+  const module = {exports: {}};
+  new Function('window', 'module', 'exports', rulesSource)(fakeWindow, module, module.exports);
+  return module.exports;
+}
+
 // ---------- Минимальный DOM: только то, что нужно шапке листка ----------
 
 class TextNode {
@@ -145,6 +157,7 @@ function buildSheet() {
 
 function loadModule() {
   const fakeWindow = {};
+  loadRules(fakeWindow);
   const module = {exports: {}};
   const factory = new Function('window', 'document', 'module', 'exports', source);
   factory(fakeWindow, undefined, module, module.exports);

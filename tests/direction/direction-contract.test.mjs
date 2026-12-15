@@ -17,6 +17,18 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const build = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).build;
 const moduleSource = readFileSync(path.join(root, 'working-test', 'build', build, 'direction-ui.js'), 'utf8');
 
+// №41: очистка материала и разбор направления приходят из общего источника
+// tabel-v2/material-rules.js. В странице он подключён тегом раньше модуля,
+// поэтому в тесте кладём его в тот же fakeWindow до загрузки модуля.
+const rulesSource = readFileSync(
+  path.join(root, 'working-test', 'tabel-v2', 'material-rules.js'), 'utf8');
+
+function loadRules(fakeWindow) {
+  const module = {exports: {}};
+  new Function('window', 'module', 'exports', rulesSource)(fakeWindow, module, module.exports);
+  return module.exports;
+}
+
 // ---------- 1. session-client: отправка direction ----------
 
 function makeClient({onFetch}) {
@@ -156,6 +168,7 @@ function fakeWorkerFrom(fakeWindow) {
 
 function loadDirectionModule(state, globals = {}) {
   const fakeWindow = Object.assign({state}, globals);
+  loadRules(fakeWindow);
   const module = {exports: {}};
   const factory = new Function('window', 'document', 'module', 'exports', moduleSource);
   factory(fakeWindow, undefined, module, module.exports);

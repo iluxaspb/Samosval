@@ -2,20 +2,21 @@
 // Только чистые функции: без DOM и без store.mjs — считается и проверяется
 // в Node, а запись в смену Табеля живёт в workspace.mjs (Task 3).
 
-const MATERIAL_MAX=40;
+// Правила материала и направления — общий исполняемый источник с Линией
+// (план 106, №41). Файл классический (без export), поэтому импорт побочный:
+// он сам выставляет globalThis.SamosvalMaterialRules и при повторном
+// исполнении не подменяет готовый объект.
+import './material-rules.js';
+
+const RULES=globalThis.SamosvalMaterialRules;
+if(!RULES) throw new Error('line-materials.mjs: не загрузился tabel-v2/material-rules.js');
+
+export const MATERIAL_MAX=RULES.MATERIAL_MAX;
 
 // Как normalizeMaterial в direction-ui.js: trim, схлопывание пробелов, 40 символов.
-export function normalizeMaterialName(value) {
-  const text=String(value==null?'':value).replace(/\s+/g,' ').trim();
-  return text.length>MATERIAL_MAX ? text.slice(0,MATERIAL_MAX) : text;
-}
+export const normalizeMaterialName=RULES.normalizeMaterialName;
 
-function normalizeDestination(value) {
-  if(!value || typeof value!=='object') return {mode:'default',label:''};
-  const mode=value.mode==='local' ? 'local' : value.mode==='object' ? 'object' : 'default';
-  if(mode==='object') return {mode,label:String(value.label==null?'':value.label).trim()};
-  return {mode,label:''};
-}
+const normalizeDestination=RULES.normalizeDestination;
 
 // {material,direction} — стабильный ключ пары. Материал рейса — свой; пустой
 // материал означает материал по умолчанию из labels. Пустые labels дают пустые

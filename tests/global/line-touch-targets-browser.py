@@ -77,6 +77,7 @@
 """
 import argparse
 import http.server
+import importlib.util
 import json
 import os
 import re
@@ -423,6 +424,19 @@ RESET_EDIT = """() => {
 }"""
 
 
+# Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
+# tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
+# одиночная правка помощника запускает те же девять сценариев.
+RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
+
+
+def load_rules_page():
+    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def build_id():
     return json.loads((APP / "build-manifest.json").read_text())["version"]
 
@@ -441,6 +455,8 @@ def source_page():
     номера версии), и проверка показала бы не тот экран, что у владельца.
     """
     html = (ROOT / "index-working-test.html").read_text()
+    rules_page = load_rules_page()
+    html, rules_mode = rules_page.ensure(html, SOURCE, ROOT)
     tag = re.search(
         r'<script[^>]*src="\./working-test/build/[0-9a-f]+/direction-ui\.js"[^>]*></script>',
         html)
@@ -468,6 +484,8 @@ def source_page():
                 + css + "\n  </style>" + html[close + len("</style>"):])
     print("РЕЖИМ: исходники direction-ui + style-04, стили подставлены: %s (сборка %s)"
           % (mode, build_id()))
+    print("ПРАВИЛА МАТЕРИАЛА: %s, %s"
+          % (rules_mode, rules_page.verify(html, "line-touch-targets")))
     return html, mode
 
 

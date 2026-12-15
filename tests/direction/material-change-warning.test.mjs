@@ -12,8 +12,16 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const build = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).build;
 const source = readFileSync(path.join(root, 'working-test', 'build', build, 'direction-ui.js'), 'utf8');
 
+// №41: очистка материала и разбор направления приходят из общего источника
+// tabel-v2/material-rules.js. В странице он подключён тегом раньше модуля,
+// поэтому в тесте кладём его в тот же fakeWindow до загрузки модуля.
+const rulesSource = readFileSync(
+  path.join(root, 'working-test', 'tabel-v2', 'material-rules.js'), 'utf8');
+
 function loadModule() {
   const fakeWindow = {};
+  const rulesModule = {exports: {}};
+  new Function('window', 'module', 'exports', rulesSource)(fakeWindow, rulesModule, rulesModule.exports);
   const module = {exports: {}};
   const factory = new Function('window', 'document', 'module', 'exports', source);
   factory(fakeWindow, undefined, module, module.exports);
