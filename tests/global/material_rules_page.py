@@ -33,7 +33,17 @@ RULES_NAME = "material-rules.js"
 RULES_TAG = '<script src="./working-test/tabel-v2/material-rules.js"></script>'
 DIRECTION_TAG = re.compile(
     r'<script[^>]*src="\./working-test/build/[0-9a-f]+/direction-ui\.js"[^>]*></script>')
-DIRECTION_MARK = "function materialRulesAt"
+# Встроенный модуль Линии узнаётся по любой из его функций. Именно так, а не
+# по `materialRulesAt`: в старой копии `direction-ui.js` этой функции ещё нет
+# (общие правила тогда жили внутри неё), а страница с ней всё равно должна
+# проверяться.
+DIRECTION_MARK = re.compile(
+    r'function (?:materialRulesAt|directionKey|directionLabel|directionTotals)\b')
+# Встроенная копия файла правил. `normalizeMaterialName` для этого не годится:
+# старая копия direction-ui.js тоже содержала функцию с таким именем, и
+# проверка принимала её за правила. Хвост инициализации есть только в самом
+# файле правил.
+RULES_MARK = re.compile(r'root\.SamosvalMaterialRules\s*=\s*api')
 
 
 def rules_file(source_tree):
@@ -70,18 +80,36 @@ def ensure(html, source_tree, page_root=None):
     tag = DIRECTION_TAG.search(html)
     if not tag:
         raise SystemExit("в index-working-test.html не найден тег модуля direction-ui")
-    if RULES_TAG in html:
+    tags = html.count(RULES_TAG)
+    inline_rules = RULES_MARK.search(html)
+    if tags > 1:
+        raise SystemExit("тег общих правил материала повторяется в странице %d раза" % tags)
+    if tags and inline_rules:
+        raise SystemExit("копия правил материала задвоена: и тег, и встроенный текст")
+    if tags:
         if html.index(RULES_TAG) > tag.start():
             raise SystemExit("тег общих правил материала стоит после модуля Линии")
-        if page_root is not None:
+        # Файл правил проверяется только у исходника, которому он нужен:
+        # старым копиям без зависимости подменять нечего.
+        if page_root is not None and _source_needs_rules(source_tree):
             served = Path(page_root) / "working-test" / RULES_DIR / RULES_NAME
             taken = rules_file(source_tree)
+            if not taken.is_file():
+                raise SystemExit("нет общих правил материала: %s (рядом с %s)"
+                                 % (taken, source_tree))
+            if not served.is_file():
+                raise SystemExit("нет общих правил материала: %s (страница грузит его)"
+                                 % served)
             if (served.resolve() != taken.resolve()
                     and served.read_bytes() != taken.read_bytes()):
                 raise SystemExit(
                     "страница грузит правила из %s, а исходники взяты из %s — "
                     "проверка смешала бы два дерева" % (served, taken))
         return html, "тег уже есть"
+    if inline_rules:
+        if inline_rules.start() > tag.start():
+            raise SystemExit("встроенная копия правил материала стоит после модуля Линии")
+        return html, "вставлены"
     if not _source_needs_rules(source_tree):
         return html, "не нужны: исходник без общих правил"
     path = rules_file(source_tree)
@@ -98,25 +126,37 @@ def ensure(html, source_tree, page_root=None):
 def verify(html, where="source_page"):
     """Проверить готовый HTML: правила есть и стоят раньше модуля Линии.
 
-    Срабатывает только на видимых признаках: подменённый новый исходник
-    (`function materialRulesAt`) обязан иметь правила выше себя, тег сборки —
-    стоять раньше модуля Линии. Старый исходник без зависимости признаков не
-    оставляет и проверку проходит: ему правила не нужны (см. `ensure`).
+    Проверка не зависит от того, чем закончилась сборка страницы:
+      * внешний тег правил (страница после штатной сборки) и встроенная
+        копия (вставка помощником) считаются равнозначно;
+      * модуль Линии узнаётся и по тегу сборки, и по встроенному тексту;
+      * старая копия исходника без зависимости признаков правил не оставляет
+        и проверку проходит: ей правила не нужны (см. `ensure`).
+    Повторный тег и одновременный тег со встроенной копией — ошибка: такая
+    страница выполнит правила дважды.
     """
-    inline_at = html.find(DIRECTION_MARK)
-    if inline_at >= 0:
-        rules_at = html.find("function normalizeMaterialName")
-        if rules_at < 0 or rules_at > inline_at:
+    tags = html.count(RULES_TAG)
+    if tags > 1:
+        raise SystemExit("в странице %s тег правил материала повторяется" % where)
+    inline_rules = RULES_MARK.search(html)
+    if tags and inline_rules:
+        raise SystemExit("в странице %s копия правил материала задвоена: "
+                         "и тег, и встроенный текст" % where)
+    inline_mark = DIRECTION_MARK.search(html)
+    module_at = DIRECTION_TAG.search(html)
+    inline_at = inline_mark.start() if inline_mark else -1
+    module_at = module_at.start() if module_at else -1
+    anchor = inline_at if inline_at >= 0 else module_at
+    if anchor < 0:
+        raise SystemExit("в странице %s нет модуля Линии — проверять нечего" % where)
+    if tags:
+        if html.index(RULES_TAG) > anchor:
+            raise SystemExit("в странице %s тег правил материала после модуля Линии"
+                             % where)
+        return "правила перед Линией" if inline_at >= 0 else "тег перед Линией"
+    if inline_rules:
+        if inline_rules.start() > anchor:
             raise SystemExit("в странице %s правила материала после модуля Линии"
                              % where)
         return "правила перед Линией"
-    tag_at = html.find(RULES_TAG)
-    module_at = html.find('/direction-ui.js"')
-    if module_at < 0:
-        raise SystemExit("в странице %s нет модуля Линии — проверять нечего" % where)
-    if tag_at < 0:
-        return "не требуются: исходник без общих правил"
-    if tag_at > module_at:
-        raise SystemExit("в странице %s тег правил материала после модуля Линии"
-                         % where)
-    return "тег перед Линией"
+    return "не требуются: исходник без общих правил"

@@ -23,9 +23,9 @@
 """
 import argparse
 import http.server
-import importlib.util
 import json
 import re
+import sys
 import threading
 from pathlib import Path
 
@@ -39,15 +39,11 @@ PAGE_PATH = "/index-working-test.html"
 
 # Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
 # tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
-# одиночная правка помощника запускает те же девять сценариев.
-RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
-
-
-def load_rules_page():
-    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# одиночная правка помощника запускает те же девять сценариев. Сценарий лежит
+# в tests/direction, поэтому каталог помощника добавляется в sys.path явно:
+# запуск из любого cwd и через importlib по пути от этого не зависит.
+sys.path.insert(0, str(ROOT / "tests" / "global"))
+import material_rules_page as rules_page  # noqa: E402
 
 
 def source_page():
@@ -59,7 +55,6 @@ def source_page():
     копия перебила бы по порядку более поздние правила (цвет номера версии).
     """
     html = (ROOT / "index-working-test.html").read_text()
-    rules_page = load_rules_page()
     html, rules_mode = rules_page.ensure(html, SOURCE, ROOT)
     tag = re.search(
         r'<script[^>]*src="\./working-test/build/[0-9a-f]+/direction-ui\.js"[^>]*></script>',

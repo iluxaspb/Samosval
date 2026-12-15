@@ -58,7 +58,6 @@
 import argparse
 import hashlib
 import http.server
-import importlib.util
 import json
 import os
 import re
@@ -244,15 +243,10 @@ API_LIST = {
 
 # Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
 # tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
-# одиночная правка помощника запускает те же девять сценариев.
-RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
-
-
-def load_rules_page():
-    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# одиночная правка помощника запускает те же девять сценариев. Сценарий
+# запускается скриптом из своего каталога, поэтому tests/global уже первый в
+# sys.path и обвязка importlib здесь не нужна.
+import material_rules_page as rules_page
 
 
 def read_spec(root):
@@ -263,7 +257,6 @@ def read_spec(root):
 def source_page(base_dir=None):
     root = Path(base_dir) if base_dir else SOURCE
     html = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
-    rules_page = load_rules_page()
     html, rules_mode = rules_page.ensure(html, root, ROOT)
     spec = read_spec(root)
     digests = []

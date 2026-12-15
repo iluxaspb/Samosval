@@ -96,7 +96,6 @@
 import argparse
 import hashlib
 import http.server
-import importlib.util
 import json
 import os
 import re
@@ -504,15 +503,10 @@ VISIBLE = r"""(sel) => {
 
 # Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
 # tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
-# одиночная правка помощника запускает те же девять сценариев.
-RULES_PAGE = ROOT / "tests/global/material_rules_page.py"
-
-
-def load_rules_page():
-    spec = importlib.util.spec_from_file_location("material_rules_page", RULES_PAGE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# одиночная правка помощника запускает те же девять сценариев. Сценарий
+# запускается скриптом из своего каталога, поэтому tests/global уже первый в
+# sys.path и обвязка importlib здесь не нужна.
+import material_rules_page as rules_page
 
 
 def build_id():
@@ -642,7 +636,6 @@ def source_page():
     показала бы не тот экран, что у владельца.
     """
     html = (ROOT / "index-working-test.html").read_text()
-    rules_page = load_rules_page()
     html, rules_mode = rules_page.ensure(html, SOURCE, ROOT)
     # SHA-256 байтов каждого подставленного файла: по логу видно, ЧТО именно
     # попало на экран. Без этого одинаковые строки «РЕЖИМ: исходники…» у RED и

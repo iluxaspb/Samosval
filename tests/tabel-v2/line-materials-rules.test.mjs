@@ -56,14 +56,32 @@ function loadRulesIn(sandbox, source = rulesSource) {
   return {rules: sandbox.SamosvalMaterialRules, exported: box.exports};
 }
 
+// Фиктивный документ: direction-ui.js при инициализации ставит перехват
+// выгрузки PNG через document.addEventListener. В Node настоящего документа
+// нет, но `undefined` давал TypeError внутри installPngHook и прятал
+// инициализацию. Ошибки не глушим: сломанный скрипт по-прежнему упадёт.
+function stubDocument() {
+  const listeners = [];
+  return {
+    head: null,
+    listeners,
+    addEventListener(type, handler) { listeners.push({type, handler}); },
+    removeEventListener(type, handler) {
+      const at = listeners.findIndex((it) => it.type === type && it.handler === handler);
+      if (at >= 0) listeners.splice(at, 1);
+    },
+  };
+}
+
 function loadDirection(source = directionSource, rules = null) {
   assert.equal(typeof source, 'string', 'direction-ui.js не найден');
   const fakeWindow = {};
   if (rules) fakeWindow.SamosvalMaterialRules = rules;
   const module = {exports: {}};
+  const document = stubDocument();
   const factory = new Function('window', 'document', 'module', 'exports', source);
-  factory(fakeWindow, undefined, module, module.exports);
-  return {api: module.exports, fakeWindow};
+  factory(fakeWindow, document, module, module.exports);
+  return {api: module.exports, fakeWindow, document};
 }
 
 const MATERIALS = [
@@ -253,9 +271,13 @@ test('повторная инициализация не подменяет об
   assert.equal(second.exported, first.rules, 'module.exports расходится с глобальным объектом');
 
   // Тот же объект приходит в Линию, даже если классический скрипт уже отработал.
-  const {api, fakeWindow} = loadDirection(directionSource, first.rules);
+  const {api, fakeWindow, document} = loadDirection(directionSource, first.rules);
   assert.equal(fakeWindow.SamosvalMaterialRules, first.rules);
   assert.equal(api.normalizeMaterialName, first.rules.normalizeMaterialName);
+  // Фиктивный документ принял перехват PNG: инициализация дошла до него и не
+  // упала на undefined (иначе TypeError прятался в console.warn).
+  assert.ok(document.listeners.some((item) => item.type === 'wt-lazy-loaded'),
+    'installPngHook не установил перехват: фиктивный документ не подошёл');
 });
 
 test('отдельный вход в Табель: только импорт, без открытой Линии', () => {
@@ -328,6 +350,65 @@ test('формат итога смены не изменился: округле
     {material: 'Обочина', direction: 'Карьер', volume: 30},
     {material: 'Песок мытый', direction: 'По месту', volume: 0.3},
   ]);
+});
+
+test('группировка держит пару: один материал с разными направлениями и разные материалы с одним', () => {
+  assert.equal(lmError, null, 'line-materials.mjs не загрузился: ' + (lmError && lmError.message));
+  const labels = {material: 'Гранулят', direction: 'Пушкин АБЗ-1', local: 'По месту'};
+  // Один материал, два разных направления: слить их в одну строку нельзя.
+  const oneMaterial = [
+    {volume: 5, material: 'Песок', destination: {mode: 'object', label: 'Карьер'}},
+    {volume: 7, material: 'Песок', destination: {mode: 'object', label: 'Полигон'}},
+  ];
+  // Разные материалы, одно направление: тоже две строки, материал не теряется.
+  const oneDirection = [
+    {volume: 5, material: 'Песок', destination: {mode: 'object', label: 'Карьер'}},
+    {volume: 3, material: 'Щебень', destination: {mode: 'object', label: 'Карьер'}},
+  ];
+  assert.deepEqual(LM.aggregateLineMaterials(oneMaterial, labels), [
+    {material: 'Песок', direction: 'Карьер', volume: 5},
+    {material: 'Песок', direction: 'Полигон', volume: 7},
+  ]);
+  assert.deepEqual(LM.aggregateLineMaterials(oneDirection, labels), [
+    {material: 'Песок', direction: 'Карьер', volume: 5},
+    {material: 'Щебень', direction: 'Карьер', volume: 3},
+  ]);
+});
+
+// Контрольный счётчик: заведомо неверная группировка только по одному полю.
+function aggregateLossy(trips, labels, field) {
+  const groups = new Map();
+  for (const trip of trips) {
+    const pair = LM.lineMaterialKey(trip, labels);
+    const key = field === 'material' ? pair.material : pair.direction;
+    const group = groups.get(key) || (field === 'material'
+      ? {material: pair.material, direction: '*', volume: 0}
+      : {material: '*', direction: pair.direction, volume: 0});
+    group.volume += Number(trip.volume) || 0;
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+test('негативный контроль: потеря направления или материала ломает ожидаемый итог', () => {
+  assert.equal(lmError, null, 'line-materials.mjs не загрузился: ' + (lmError && lmError.message));
+  const labels = {material: 'Гранулят', direction: 'Пушкин АБЗ-1', local: 'По месту'};
+  const oneMaterial = [
+    {volume: 5, material: 'Песок', destination: {mode: 'object', label: 'Карьер'}},
+    {volume: 7, material: 'Песок', destination: {mode: 'object', label: 'Полигон'}},
+  ];
+  const oneDirection = [
+    {volume: 5, material: 'Песок', destination: {mode: 'object', label: 'Карьер'}},
+    {volume: 3, material: 'Щебень', destination: {mode: 'object', label: 'Карьер'}},
+  ];
+  // Потеря направления сливает два рейса в одну строку — проверка выше это ловит.
+  const byMaterial = aggregateLossy(oneMaterial, labels, 'material');
+  assert.equal(byMaterial.length, 1, 'контроль не потерял направление — он не контроль');
+  assert.notDeepEqual(byMaterial, LM.aggregateLineMaterials(oneMaterial, labels));
+  // Потеря материала сливает два разных материала с одним направлением.
+  const byDirection = aggregateLossy(oneDirection, labels, 'direction');
+  assert.equal(byDirection.length, 1, 'контроль не потерял материал — он не контроль');
+  assert.notDeepEqual(byDirection, LM.aggregateLineMaterials(oneDirection, labels));
 });
 
 test('правила подключены в shell.html до модуля Линии', () => {
