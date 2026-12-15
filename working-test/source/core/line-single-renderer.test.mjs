@@ -244,6 +244,93 @@ test('исключение в before или after не ломает отрисо
   assert.equal(ctx.renders, 2, 'сломанный хук не останавливает линию');
 });
 
+// ===== 4.1. Изоляция ctx между регистрациями (раунд 1/5) =====
+//
+// На BASE каждая регистрация была отдельной обёрткой и на каждый вызов брала
+// свой `const ctx = {}`. Реестр первого раунда сделал ctx общим на всю
+// отрисовку: ключи не пересекались только потому, что их владельцы случайно
+// не совпали (loaded/fresh/priorAnimationRunning у offline-feedback, softMotion
+// у line-motion-test, reset-hold after ctx не трогает). Будущий хук с тем же
+// ключом молча получил бы чужое состояние. Здесь контракт закреплён тестом:
+// у каждой регистрации свой ctx на каждый вызов, пара before/after делит его.
+
+test('одинаковые ключи ctx разных регистраций не пересекаются', () => {
+  const ctx = makeContext();
+  vm.runInContext(registrySource(), ctx);
+  const seen = [];
+  ctx.seen = seen;
+  ctx.window.renderLine = function () { return 'r'; };
+  vm.runInContext(`
+    registerLineHook({
+      before(c){ c.loaded = 'A'; c.fresh = true; },
+      after(c){ seen.push(['A', c.loaded, c.fresh]); }
+    });
+    registerLineHook({
+      before(c){ c.loaded = 'B'; c.fresh = false; },
+      after(c){ seen.push(['B', c.loaded, c.fresh]); }
+    });
+  `, ctx);
+  vm.runInContext('window.renderLine()', ctx);
+  assert.equal(JSON.stringify(seen),
+    JSON.stringify([['A', 'A', true], ['B', 'B', false]]),
+    'after каждой регистрации обязан видеть свой ctx, а не состояние соседа');
+});
+
+test('ctx создаётся заново на каждый вызов и переживает свою пару before/after', () => {
+  const ctx = makeContext();
+  vm.runInContext(registrySource(), ctx);
+  const seen = [];
+  ctx.seen = seen;
+  ctx.window.renderLine = function () { return 'r'; };
+  vm.runInContext(`
+    let calls = 0;
+    registerLineHook({
+      before(c){ calls++; c.mark = 'call' + calls; },
+      after(c){ seen.push(c.mark); }
+    });
+  `, ctx);
+  vm.runInContext('window.renderLine()', ctx);
+  vm.runInContext('window.renderLine()', ctx);
+  assert.equal(JSON.stringify(seen), JSON.stringify(['call1', 'call2']),
+    'before и after одной пары делят ctx, но следующая отрисовка начинает с пустого');
+});
+
+test('правка ctx.result и ctx.error в одном хуке не меняет итог и соседей', () => {
+  // Успешная отрисовка: after хука A портит ctx.result, B обязан увидеть
+  // настоящий результат, а window.renderLine обязан вернуть его же.
+  const ok = makeContext();
+  vm.runInContext(registrySource(), ok);
+  const okSeen = [];
+  ok.seen = okSeen;
+  ok.window.renderLine = function () { return 'real-result'; };
+  vm.runInContext(`
+    registerLineHook({ after(c){ c.result = 'испорченный'; } });
+    registerLineHook({ after(c){ seen.push(['B', c.result]); } });
+  `, ok);
+  const returned = vm.runInContext('window.renderLine()', ok);
+  assert.equal(returned, 'real-result', 'возвращаемое значение не зависит от записи хука');
+  assert.equal(JSON.stringify(okSeen), JSON.stringify([['B', 'real-result']]),
+    'соседний after видит настоящий результат, а не испорченный');
+
+  // Ошибка отрисовщика: after хука A подменяет ctx.error, но наружу обязан
+  // уйти исходный объект ошибки, а B — увидеть исходную ошибку.
+  const bad = makeContext();
+  vm.runInContext(registrySource(), bad);
+  const badSeen = [];
+  bad.seen = badSeen;
+  bad.original = Error('boom');
+  bad.window.renderLine = function () { throw bad.original; };
+  vm.runInContext(`
+    registerLineHook({ after(c){ c.error = Error('fake'); } });
+    registerLineHook({ after(c){ seen.push(['B', c.error && c.error.message]); } });
+  `, bad);
+  let thrown = null;
+  try { vm.runInContext('window.renderLine()', bad); } catch (e) { thrown = e; }
+  assert.equal(thrown, bad.original, 'наружу уходит исходная ошибка отрисовщика');
+  assert.equal(JSON.stringify(badSeen), JSON.stringify([['B', 'boom']]),
+    'соседний after видит исходную ошибку, а не подменённую');
+});
+
 // ===== 5. Одна отрисовка = один вызов хука =====
 
 test('повторная регистрация не удваивает вызовы хука', () => {

@@ -7,33 +7,41 @@
   // anim-speeds не теряется: свою версию anim-speeds отдаёт через
   // setLineRenderer (аудит 106, п.42). Порядок эффектов прежний: before — от
   // последней регистрации к первой, after — наоборот, то есть
-  // line-motion-test → offline-feedback → anim-speeds. before и after одной
-  // регистрации делят общий объект ctx: before может положить туда
-  // состояние, after — прочитать (в т.ч. ctx.result и ctx.error).
+  // line-motion-test → offline-feedback → anim-speeds. Каждая регистрация на
+  // каждый вызов получает СВОЙ объект ctx: before и after одной пары делят его
+  // (before кладёт состояние — after читает, в т.ч. ctx.result и ctx.error), а
+  // соседние регистрации не видят ключей друг друга, даже если назовут их
+  // одинаково. Раунд 1/5: общий ctx на всю отрисовку занижал контракт и ломал
+  // изоляцию — хук с тем же ключом получал бы чужое состояние.
   const registeredLineHooks = [];
   let lineRenderTarget = null;
   let lineDispatchInstalled = false;
   function lineRenderDispatch() {
-    const ctx = {};
     // Снимок списка: хук, зарегистрированный во время отрисовки, начнёт
     // работать со следующей — без удвоения вызовов в текущей.
     const hooks = registeredLineHooks.slice();
-    for (let i = hooks.length - 1; i >= 0; i--) {
-      const spec = hooks[i].spec;
+    const frames = hooks.map(entry => ({ spec: entry.spec, ctx: {} }));
+    for (let i = frames.length - 1; i >= 0; i--) {
+      const spec = frames[i].spec;
       if (typeof spec.before !== 'function') continue;
-      try { spec.before(ctx); } catch (e) { console.error('[line-hook:before]', e); }
+      try { spec.before(frames[i].ctx); } catch (e) { console.error('[line-hook:before]', e); }
     }
-    let result, failed = false;
+    // Результат и ошибка хранятся в локальных переменных: записи хуков в их
+    // собственные ctx не меняют ни возвращаемое значение, ни пробрасываемую
+    // ошибку — наружу всегда уходит исходный итог отрисовщика.
+    let result, error, failed = false;
     try {
       if (typeof lineRenderTarget === 'function') result = lineRenderTarget.apply(this, arguments);
-    } catch (e) { ctx.error = e; failed = true; }
-    ctx.result = result;
-    for (let i = 0; i < hooks.length; i++) {
-      const spec = hooks[i].spec;
-      if (typeof spec.after !== 'function') continue;
-      try { spec.after(ctx); } catch (e) { console.error('[line-hook:after]', e); }
+    } catch (e) { error = e; failed = true; }
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      const ctx = frame.ctx;
+      ctx.result = result;
+      if (failed) ctx.error = error;
+      if (typeof frame.spec.after !== 'function') continue;
+      try { frame.spec.after(ctx); } catch (e) { console.error('[line-hook:after]', e); }
     }
-    if (failed) throw ctx.error;
+    if (failed) throw error;
     return result;
   }
   function installLineDispatch() {
