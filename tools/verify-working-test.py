@@ -1074,6 +1074,8 @@ def check_modules(entry_text, model, manifest, build_id):
         # Звук и музыка мини-игр (замечание владельца 06.12.2026): сначала
         # только тестовый канал, в рабочую версию пока не входит.
         'road-arcade-sound',
+        # Кнопка Android «Назад» (№33): модуль только тестового канала.
+        'back-layer',
     }
     WT_REMOVED_MODULES = {
         'built-in-patches',
@@ -1206,6 +1208,13 @@ def check_hashes(entry_text, manifest, model):
     urls = [a.get('url') for a in assets]
     if len(urls) != len(set(urls)):
         fail('хеши/манифест', 'в манифесте повторяются ресурсы')
+    # №36: firebase-storage исключён из поставки, его не подключает ни одна
+    # страница; app/auth/firestore нужны synology/migration-export.html.
+    if './working-test/vendor/firebase-storage-compat-10.8.0.js' in urls:
+        fail('хеши/манифест', 'в манифесте остался неиспользуемый firebase-storage-compat')
+    for name in ('app', 'auth', 'firestore'):
+        if './working-test/vendor/firebase-%s-compat-10.8.0.js' % name not in urls:
+            fail('хеши/манифест', 'в манифесте нет firebase-%s-compat, нужного migration-export.html' % name)
     if urls[0] != './index-working-test.html':
         fail('хеши/манифест', 'первый ресурс манифеста %r, ожидался ./index-working-test.html'
              % urls[0])
