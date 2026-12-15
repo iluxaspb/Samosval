@@ -1194,7 +1194,12 @@ window.WORKING_TEST_RELEASE={version:'1.17.107',label:'Рабочая тесто
     const dialog=document.createElement('dialog');dialog.id='releaseHistoryDialog';dialog.className='release-dialog';dialog.setAttribute('aria-labelledby','releaseHistoryTitle');
     const header=document.createElement('div');header.className='release-heading';const title=document.createElement('h2');title.id='releaseHistoryTitle';title.textContent='История версий';const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Закрыть историю версий');close.onclick=()=>dialog.close();header.append(title,close);dialog.append(header);
     const body=document.createElement('div');body.className='release-body';for(const release of releases){const section=document.createElement('section'),h=document.createElement('h3'),ul=document.createElement('ul');h.textContent=release.version+' — '+release.title;for(const item of release.items){const li=document.createElement('li');li.textContent=item;ul.append(li);}section.append(h,ul);body.append(section);}
-    const note=document.createElement('p');note.className='release-note';note.textContent='Указаны версии и изменения, подтверждённые сохранённым кодом. История более ранних обновлений неполная.';body.append(note);dialog.append(body);document.body.append(dialog);dialog.addEventListener('close',()=>{dialog.remove();button.focus();},{once:true});dialog.showModal();close.focus();
+    const note=document.createElement('p');note.className='release-note';note.textContent='Указаны версии и изменения, подтверждённые сохранённым кодом. История более ранних обновлений неполная.';body.append(note);dialog.append(body);document.body.append(dialog);dialog.addEventListener('close',()=>{dialog.remove();
+      // Пункт 35: возврат только на видимую кнопку. Если за время открытия
+      // экран сменился или кнопка скрыта, безопасно встаём на активную вкладку.
+      if(typeof __wtFocusReturn==='function')__wtFocusReturn(button,()=>document.querySelector('#mainHeader .version-text'));
+      else if(button&&button.isConnected)button.focus();
+    },{once:true});dialog.showModal();close.focus();
   };
   // Пункт 19 плана: модуль истории грузится по нажатию на номер версии.
   // Кнопки к этому моменту уже создал загрузчик в shell.html (__wtLazy), и его

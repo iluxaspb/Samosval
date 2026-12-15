@@ -128,6 +128,7 @@
   // Слой полноэкранного просмотра снимка (жалоба №68): узел в body, пока
   // человек рассматривает картинку. Один на окно, закрывается вместе с ним.
   let shotView = null;
+  let dialogOpener = null, shotViewOpener = null;
 
   // ===================== мелкие помощники =====================
 
@@ -579,9 +580,17 @@
 
   // Полноэкранный просмотр снимка (жалоба №68, 05.12.2026). Слой лежит в body:
   // окно жалобы — маленькая карточка, а разглядеть обводку нужно целиком.
-  function closeShotView() {
+  function closeShotView(restoreFocus) {
+    const opener = shotViewOpener;
+    shotViewOpener = null;
     if (shotView) { shotView.remove(); shotView = null; }
     document.removeEventListener('keydown', onShotViewKey);
+    if (restoreFocus !== false && opener && typeof __wtFocusReturn === 'function') {
+      __wtFocusReturn(opener, () => {
+        if (dialog && dialog.open) return field('[data-bug-shot-open]') || field('[data-bug-message]');
+        return document.getElementById('bugReportButton') || document.querySelector('[data-bug-report]');
+      });
+    }
   }
 
   function onShotViewKey(event) {
@@ -593,7 +602,8 @@
 
   function openShotView() {
     if (!shot || !shotAllowed(shot)) return;
-    closeShotView();
+    closeShotView(false);
+    shotViewOpener = document.activeElement;
     const layer = document.createElement('div');
     layer.className = 'bug-report-shot-view';
     layer.setAttribute('role', 'dialog');
@@ -630,14 +640,15 @@
   function clearShot() {
     shot = '';
     shotNote = '';
-    closeShotView();
+    closeShotView(false);
     paintShotPreview();
   }
 
   async function takeShot(mark) {
     if (capturing || !dialog) return;
     // Новый снимок не должен открываться поверх старого просмотра.
-    closeShotView();
+    closeShotView(false);
+    const shotOpener = document.activeElement;
     capturing = true;
     const buttons = dialog.querySelectorAll('[data-bug-shot],[data-bug-mark]');
     buttons.forEach(node => { node.disabled = true; });
@@ -652,6 +663,9 @@
     } finally {
       capturing = false;
       buttons.forEach(node => { node.disabled = false; });
+      if (shotOpener && typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(shotOpener, () => field('[data-bug-mark]') || field('[data-bug-shot]'));
+      }
     }
   }
 
@@ -1050,7 +1064,13 @@
       }
     });
     // Esc закрывает окно, но следующий показ должен получить новый номер жалобы.
-    dialog.addEventListener('close', () => { reportId = ''; endDrag(); closeShotView(); });
+    dialog.addEventListener('close', () => {
+      reportId = ''; endDrag(); closeShotView(false);
+      const opener = dialogOpener; dialogOpener = null;
+      if (opener && typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, () => document.getElementById('bugReportButton') || document.querySelector('[data-bug-report]'));
+      }
+    });
     document.body.append(dialog);
     return dialog;
   }
@@ -1086,6 +1106,7 @@
       return;
     }
     reportId = newReportId();
+    dialogOpener = document.activeElement;
     const message = field('[data-bug-message]');
     // Галочка плана сбрасывается: новое окно всегда начинает с жалобы.
     const plan = field('[data-bug-plan]');

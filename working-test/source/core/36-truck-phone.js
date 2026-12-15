@@ -1,5 +1,6 @@
 /* Phone data is deliberately separate from cached line/catalog payloads. */
 let truckPhoneRows=new Map(),truckPhoneSequence=0,truckPhoneWrite=null,truckPhoneModalNode=null;
+let truckPhoneOpener=null,truckPhoneId=null;
 function resetTruckPhones(){truckPhoneSequence++;truckPhoneRows.clear();truckPhoneWrite=null;}
 function truckPhoneEntry(id){const row=truckPhoneRows.get(id);return row?{phone:row.phone||'',driverName:row.driverName==null?null:row.driverName}:null;}
 function truckPhoneValidNumber(phone){return typeof phone==='string'&&/^\+[1-9][0-9]{7,14}$/.test(phone);}
@@ -56,15 +57,24 @@ function truckPhoneModalMarkup(view){
  const edit=hasPermission('add_truck_phone')?'<button type="button" class="btn btn-secondary" data-tp="edit">Изменить/добавить</button>':'';
  return head+rows+`<div class="tp-actions">${call}${edit}</div>`;
 }
-function closeTruckPhoneModal(){
+function closeTruckPhoneModal(restoreFocus){
  const node=truckPhoneModalNode;truckPhoneModalNode=null;
+ if(restoreFocus===false){truckPhoneOpener=null;truckPhoneId=null;}
+ const opener=truckPhoneOpener,id=truckPhoneId;truckPhoneOpener=null;truckPhoneId=null;
  if(node&&node.remove)node.remove();
+ if(opener&&typeof __wtFocusReturn==='function')__wtFocusReturn(opener,function(){
+  const card=id==null?null:document.querySelector('.truck-card[data-truck-id="'+String(id).replace(/"/g,'\\"')+'"]');
+  return card?card.querySelector('.truck-phone-btn'):null;
+ });
 }
 function openTruckPhoneModal(id,options){
  if(!hasPermission('view_truck_phone'))return;
  const truck=typeof findTruck==='function'?findTruck(id):null;
  if(!truck)return;
- closeTruckPhoneModal();
+ const wasOpen=!!truckPhoneModalNode,prevOpener=truckPhoneOpener,prevId=truckPhoneId;
+ closeTruckPhoneModal(false);
+ if(wasOpen){truckPhoneOpener=prevOpener;truckPhoneId=prevId;}
+ else{truckPhoneOpener=document.activeElement;truckPhoneId=id;}
  const overlay=document.createElement('div');
  overlay.className='tp-overlay';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');
  const card=document.createElement('div');card.className='tp-card';

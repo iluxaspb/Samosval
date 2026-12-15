@@ -856,6 +856,7 @@
 
   // ===== Окно настройки направления =====
   var directionModalNode = null;
+  var directionModalOpener = null, directionModalTruckId = null;
 
   function choiceChip(attributes, text, active) {
     return '<button type="button" class="dir-chip' + (active ? ' active' : '') + '" ' + attributes + '>' + esc(text) + '</button>';
@@ -936,10 +937,19 @@
       + '</div>';
   }
 
-  function closeDirectionModal() {
+  function closeDirectionModal(restoreFocus) {
     var node = directionModalNode;
     directionModalNode = null;
+    if (restoreFocus === false) { directionModalOpener = null; directionModalTruckId = null; }
+    var opener = directionModalOpener, truckId = directionModalTruckId;
+    directionModalOpener = null; directionModalTruckId = null;
     if (node && node.parentNode) node.parentNode.removeChild(node);
+    if (opener && typeof window.__wtFocusReturn === 'function') {
+      window.__wtFocusReturn(opener, function () {
+        var card = truckId == null ? null : document.querySelector('.truck-card[data-truck-id="' + String(truckId).replace(/"/g, '\\"') + '"]');
+        return card ? (card.querySelector('.truck-gear-btn') || card.querySelector('.dir-chip')) : null;
+      });
+    }
   }
 
   function openDirectionModal(truckId) {
@@ -947,7 +957,10 @@
     var truck = findTruckRef(truckId);
     if (!truck) return;
     if (typeof document === 'undefined' || !document.body) return;
-    closeDirectionModal();
+    var wasOpen = !!directionModalNode, prevOpener = directionModalOpener, prevId = directionModalTruckId;
+    closeDirectionModal(false);
+    if (wasOpen) { directionModalOpener = prevOpener; directionModalTruckId = prevId; }
+    else { directionModalOpener = document.activeElement; directionModalTruckId = truckId; }
     var current = directionForTruck(truckId);
     var view = {
       truck: truck,

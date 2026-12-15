@@ -37,6 +37,7 @@
   let backdrop = null;
   let state = CLOSED;
   let outTimer = 0;     // ожидание конца анимации сворачивания
+  let opener = null;    // кто открыл окно: сюда вернём фокус после сворачивания
   let headerWatch = null; // ResizeObserver на шапку, пока окно открыто
   let watching = false;   // слежение за шапкой уже включено
 
@@ -312,6 +313,7 @@
     }
 
     if (!ensure()) return false;
+    opener = document.activeElement;
 
     placePanel();
     // Показываем до измерения: у скрытой панели нет размеров.
@@ -328,6 +330,10 @@
 
     state = OPEN;
     watchHeader();
+    const input = byId('chatText');
+    if (input && typeof input.focus === 'function') {
+      try { input.focus({ preventScroll: true }); } catch (error) { /* фокус не критичен */ }
+    }
     fire(true);
     return true;
   }
@@ -351,6 +357,11 @@
       if (backdrop) backdrop.hidden = true;
       if (tab && tab.classList) tab.classList.remove('active');
       if (document.body && document.body.classList) document.body.classList.remove('chat-window-open');
+      const returnTo = opener;
+      opener = null;
+      if (typeof root.__wtFocusReturn === 'function') {
+        root.__wtFocusReturn(returnTo, function () { return byId('chatBubble'); });
+      }
       fire(false);
     };
 
@@ -394,6 +405,12 @@
     const key = event && (event.key || event.code);
     if (key !== 'Escape' && key !== 'Esc') return;
     if (typeof root.__closeActiveConfirmation === 'function') return;
+    // Escape закрывает только верхний слой: если фокус в окне выше чата
+    // (подтверждение, жалоба, настройки, диагностика, меню и т. п.), чат
+    // остаётся открытым.
+    const target = event && event.target;
+    if (target && typeof target.closest === 'function'
+        && target.closest('dialog[open], .pcm-overlay.pcm-open, .bug-report-dialog[open], .bug-report-shot-view, .bug-report-mark, .bug-bulk-modal, #wtDiagOverlay.is-open, #settingsModal.open, #settingsCategoryModal.open, #wtAccountMenu, .tp-overlay, .modal.open, #onlineSheet:not([hidden])')) return;
     if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
     close();
   }

@@ -761,11 +761,26 @@
       if (!node || rec.tpl !== parts.tpl) {
         const fresh = makeCardNode(fillLiveText(parts.tpl, parts.live));
         if (!fresh) return;
+        // Пункт 35: если фокус был внутри заменяемой карточки (например, на
+        // кнопке действия), переносим его на ту же кнопку новой карточки.
+        const focused = node && node.contains(document.activeElement) ? document.activeElement : null;
         if (node && node.parentElement === c) {
           // Старый узел стоял на месте курсора — курсор переезжает на его
           // соседа, иначе insertBefore получит узел уже не из этого списка.
           if (cursor === node) cursor = node.nextSibling;
           c.replaceChild(fresh, node);
+          if (focused) {
+            let next = null;
+            if (focused.id) next = fresh.querySelector('#' + focused.id.replace(/"/g, '\\"'));
+            if (!next) {
+              const cls = String(focused.className || '').trim().split(/\s+/).filter(Boolean);
+              const sel = focused.tagName.toLowerCase() + (cls.length ? '.' + cls.join('.') : '');
+              try { next = fresh.querySelector(sel); } catch (e) { next = null; }
+            }
+            if (next && !next.disabled && typeof next.focus === 'function') {
+              try { next.focus({ preventScroll: true }); } catch (e) { /* не критично */ }
+            }
+          }
         }
         node = fresh;
         lineCardIndex.set(t.id, { node, tpl: parts.tpl });

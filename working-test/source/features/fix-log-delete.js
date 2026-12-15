@@ -54,6 +54,7 @@
   // удаляем, а просим проверить заново. Пропавшая запись даёт понятную ошибку.
   window.deleteLog = async function(id) {
     if (typeof requireEdit === 'function' && !requireEdit('edit_logs')) return;
+    const opener = document.activeElement;
     const found = state.logs.find(l => l.id === id);
     if (!found) { if (typeof showError === 'function') showError('Рейс не найден'); return; }
     const before = typeof deleteTripVersion === 'function' ? deleteTripVersion(found) : null;
@@ -77,6 +78,9 @@
       const result = await nasReportAction('report.delete',log);
       if (result && result.outcome === 'cancelled') return;
       forceRenderAll();
+      if (typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, () => document.getElementById('nav-report'));
+      }
       showToastEl('🗑 Рейс удалён: ' + (log.truckName || '') + ' (+' + (log.volume || 0) + ' м³)',false);
     }catch(e){showError(e.message);}
   };

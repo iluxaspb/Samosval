@@ -1498,7 +1498,7 @@ test('№68: слой просмотра выше окна жалобы и за�
   const clear = /function clearShot\(\)[\s\S]*?\n  \}/.exec(reportSource);
   assert.ok(clear, 'сброс снимка найден');
   assert.match(clear[0], /closeShotView/, 'сброс снимка закрывает просмотр');
-  assert.match(reportSource, /function closeShotView\(\)/, 'есть функция закрытия слоя');
+  assert.match(reportSource, /function closeShotView\(restoreFocus\)/, 'есть функция закрытия слоя');
   assert.match(reportSource, /event\.key === 'Escape'/, 'Esc закрывает слой');
   assert.match(reportSource, /className = 'bug-report-shot-view'/, 'слой создаётся в body');
 });

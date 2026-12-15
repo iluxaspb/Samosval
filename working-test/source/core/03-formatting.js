@@ -521,10 +521,154 @@
   // снизу: до нижней кнопки можно добраться прокруткой, верхняя всегда видна
   // (решение владельца 01.12.2026). Текст кладётся в <pre> как есть — без
   // экранирования и без потери переносов строк.
+  // Аудит 106, п.35: общий возврат фокуса после закрытия окна. Окно запоминает
+  // инициатора при открытии и зовёт __wtFocusReturn(opener, fallback) после
+  // закрытия. Возвращаем только видимую и доступную цель (её центр реально
+  // принимает указатель), не прокручиваем страницу и не отбираем фокус у нового
+  // окна/слоя, открытого за время закрытия. Если инициатор исчез, скрыт,
+  // перекрыт или отключён, берём безопасную замену fallback (элемент, селектор
+  // или функция) того же контекста, иначе активную вкладку нижнего меню.
+  function __wtFocusCanReceive(el) {
+    if (!el || typeof el.focus !== 'function') return false;
+    if (el.hasAttribute && el.hasAttribute('tabindex')) return true;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'SUMMARY') return !el.disabled;
+    if (tag === 'A' && el.hasAttribute && el.hasAttribute('href')) return true;
+    return !!(el.isContentEditable);
+  }
+  function __wtFocusTargetUsable(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    if (!el.isConnected || el.disabled || typeof el.focus !== 'function') return false;
+    if (!__wtFocusCanReceive(el)) return false;
+    if (el.closest && el.closest('[inert]')) return false;
+    if (!el.getClientRects().length) return false;
+    const cs = getComputedStyle(el);
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || Number(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
+    // Большой лист может быть выше или шире экрана: центр всего элемента
+    // оказался бы за пределами окна, и проверка напрасно отклоняла бы его.
+    // Берём центр видимой части пересечения с окном.
+    const vx = Math.max(0, r.left), vy = Math.max(0, r.top);
+    const vr = Math.min(innerWidth, r.right), vb = Math.min(innerHeight, r.bottom);
+    if (vr <= vx || vb <= vy) return false;
+    const hit = document.elementFromPoint(vx + (vr - vx) / 2, vy + (vb - vy) / 2);
+    // Подложка или другое окно поверх не пропускают указатель: точка должна
+    // попадать в сам элемент или его потомка, а не в предка (body тоже содержит
+    // любой узел и не должен сходить за попадание).
+    return !!hit && (hit === el || el.contains(hit));
+  }
+  // Замена исчезнувшего инициатора того же контекста: если узел перерисован
+  // (журнал, карточка машины, архив), ищем новый видимый узел с той же
+  // привязкой (id, data-log-id/action, data-archive-id, та же карточка и
+  // класс кнопки). Не путаем две похожие записи: привязка обязательна.
+  function __wtFocusReplacement(opener) {
+    if (!opener || opener.nodeType !== 1) return null;
+    if (opener.id) {
+      const byId = document.getElementById(opener.id);
+      if (byId && byId !== opener) return byId;
+    }
+    const data = opener.dataset || {};
+    if (data.logId && data.logAction) {
+      const list = document.querySelectorAll('[data-log-id][data-log-action]');
+      for (let i = 0; i < list.length; i++) {
+        const node = list[i];
+        if (node !== opener && node.dataset && node.dataset.logId === data.logId
+            && node.dataset.logAction === data.logAction) return node;
+      }
+    }
+    if (data.archiveId) {
+      const list = document.querySelectorAll('[data-archive-id]');
+      for (let i = 0; i < list.length; i++) {
+        const node = list[i];
+        if (node !== opener && node.dataset && node.dataset.archiveId === data.archiveId) return node;
+      }
+    }
+    const card = opener.closest ? opener.closest('.truck-card[data-truck-id]') : null;
+    if (card) {
+      const id = card.getAttribute('data-truck-id');
+      if (id) {
+        const fresh = document.querySelector('.truck-card[data-truck-id="' + String(id).replace(/"/g, '\\"') + '"]');
+        if (fresh && fresh !== card) {
+          const tag = String(opener.tagName || '').toLowerCase();
+          const classes = String(opener.className || '').split(/\s+/).filter(Boolean);
+          const sel = tag ? (classes.length ? tag + '.' + classes.join('.') : tag) : '';
+          if (sel) {
+            try {
+              const found = fresh.querySelector(sel);
+              if (found) return found;
+            } catch (e) { /* нестандартный селектор — остаётся общий запасной путь */ }
+          }
+        }
+      }
+    }
+    return null;
+  }
+  function __wtFocusKeepCurrent(except) {
+    const active = document.activeElement;
+    if (!active || active === except) return false;
+    return __wtFocusTargetUsable(active);
+  }
+  function __wtFocusReturn(opener, fallback) {
+    if (typeof document === 'undefined') return false;
+    if (__wtFocusKeepCurrent(opener)) return false;
+    const candidates = [];
+    if (__wtFocusTargetUsable(opener)) candidates.push(opener);
+    else {
+      const replacement = __wtFocusReplacement(opener);
+      if (replacement) candidates.push(replacement);
+    }
+    let candidate = null;
+    try {
+      if (typeof fallback === 'function') candidate = fallback(opener);
+      else if (typeof fallback === 'string') candidate = document.querySelector(fallback);
+      else candidate = fallback || null;
+    } catch (e) { candidate = null; }
+    if (candidate) candidates.push(candidate);
+    candidates.push(document.querySelector('#bottomNav .nav-btn.active')
+      || document.querySelector('#bottomNav .nav-btn'));
+    for (let i = 0; i < candidates.length; i++) {
+      const target = candidates[i];
+      if (!__wtFocusTargetUsable(target)) continue;
+      try { target.focus({ preventScroll: true }); } catch (e) { continue; }
+      if (document.activeElement === target) return true;
+    }
+    return false;
+  }
+  // Нативные dialog (табель messages.mjs, история версий, просмотрщик листа):
+  // запоминаем, кто был в фокусе до showModal, и возвращаем фокус после
+  // штатного close/onclose/удаления. Если инициатор к этому времени скрыт или
+  // удалён, __wtFocusReturn оставит фокус на видимом элементе текущего экрана.
+  if (typeof HTMLDialogElement !== 'undefined' && HTMLDialogElement.prototype
+      && !HTMLDialogElement.prototype.__wtFocusHooked) {
+    const nativeShowModal = HTMLDialogElement.prototype.showModal;
+    if (typeof nativeShowModal === 'function') {
+      HTMLDialogElement.prototype.showModal = function () {
+        const dialog = this;
+        if (!dialog.__wtOpener) dialog.__wtOpener = document.activeElement;
+        if (!dialog.__wtCloseHooked) {
+          dialog.__wtCloseHooked = true;
+          dialog.addEventListener('close', function () {
+            const opener = dialog.__wtOpener;
+            dialog.__wtOpener = null;
+            // Штатный обработчик закрытия мог уже вернуть фокус (например,
+            // история версий возвращает его на свою кнопку) — не перебиваем.
+            if (typeof __wtFocusKeepCurrent === 'function' && __wtFocusKeepCurrent(opener)) return;
+            if (typeof __wtFocusReturn === 'function') __wtFocusReturn(opener);
+          });
+        }
+        return nativeShowModal.apply(this, arguments);
+      };
+      HTMLDialogElement.prototype.__wtFocusHooked = true;
+    }
+  }
+
   function openDiagnosticsDialog(text) {
     if (typeof document === 'undefined' || !document.body) return null;
     const previous = document.getElementById('wtDiagOverlay');
     if (previous && previous.parentNode) previous.parentNode.removeChild(previous);
+    const opener = document.activeElement;
 
     const overlay = document.createElement('div');
     overlay.className = 'wt-diag-overlay';
@@ -577,6 +721,9 @@
       overlay.classList.remove('is-open');
       setTimeout(function () {
         if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        __wtFocusReturn(opener, function () {
+          return document.querySelector('#onlineSheet:not([hidden]) .online-diag');
+        });
       }, 180);
     }
     function onKey(event) { if (event.key === 'Escape') close(); }

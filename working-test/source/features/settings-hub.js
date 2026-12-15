@@ -30,7 +30,7 @@ modal.innerHTML='<div class="modal-content" role="dialog" aria-modal="true" aria
 '<button type="button" class="btn btn-quick settings-back-bottom" data-back>К разделам</button></div>';
 document.body.append(modal);
 const panes=new Map(),tiles=new Map();
-let current=null,last=null,scheduled=false;
+let current=null,last=null,scheduled=false,settingsOpener=null;
 for(const s of sections){
  const b=document.createElement('button');b.type='button';b.className='settings-tile';b.dataset.category=s.key;
  for(const [cls,value] of [['settings-tile-icon',s.icon],['settings-tile-label',s.label],['settings-tile-note',s.desc]]){
@@ -86,17 +86,33 @@ function show(s,button){
  setTimeout(()=>{if(current===s.key)gather();},160);
 }
 function back(){
+ const target=last, key=current;
  current=null;modal.classList.remove('open');main.classList.add('open');gather();
- if(last&&!last.hidden)requestAnimationFrame(()=>last.focus({preventScroll:true}));
+ if(target&&!target.hidden)requestAnimationFrame(()=>{
+  if(typeof __wtFocusReturn==='function')__wtFocusReturn(target,()=>tiles.get(key)||document.querySelector('.settings-tile'));
+  else target.focus({preventScroll:true});
+ });
 }
 const priorOpen=window.openSettingsModal,priorClose=window.closeSettingsModal;
-window.openSettingsModal=function(){const result=priorOpen?.apply(this,arguments);
+window.openSettingsModal=function(){
+ if(!main.classList.contains('open')&&!modal.classList.contains('open'))settingsOpener=document.activeElement;
+ const result=priorOpen?.apply(this,arguments);
  current=null;modal.classList.remove('open');main.classList.add('open');gather();
  setTimeout(gather,60);setTimeout(gather,170);return result;};
-window.closeSettingsModal=function(){current=null;modal.classList.remove('open');
- if(typeof priorClose==='function')return priorClose.apply(this,arguments);main.classList.remove('open');};
+window.closeSettingsModal=function(){const opener=settingsOpener;settingsOpener=null;
+ current=null;modal.classList.remove('open');
+ const result=typeof priorClose==='function'?priorClose.apply(this,arguments):(main.classList.remove('open'),undefined);
+ if(typeof __wtFocusReturn==='function')__wtFocusReturn(opener,()=>document.querySelector('.gear-btn'));
+ return result;};
 modal.querySelectorAll('[data-back]').forEach(b=>b.addEventListener('click',back));
 modal.querySelector('[data-close]').addEventListener('click',()=>window.closeSettingsModal());
 modal.addEventListener('click',e=>{if(e.target===modal)back();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal.classList.contains('open')){e.preventDefault();back();}});
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Escape')return;
+ const target=e.target;
+ if(target&&typeof target.closest==='function'
+   &&target.closest('dialog[open], .pcm-overlay, .bug-report-dialog[open], .bug-report-shot-view, .bug-report-mark, .bug-bulk-modal, #wtDiagOverlay, #wtAccountMenu, .tp-overlay, #chatWindow, #onlineSheet:not([hidden])'))return;
+ if(modal.classList.contains('open')){e.preventDefault();back();return;}
+ if(main.classList.contains('open')){e.preventDefault();window.closeSettingsModal();}
+});
 })();

@@ -1,8 +1,15 @@
   // Аудит 106, п.30: две различимые кнопки записи журнала. Разметка одна для
   // активной смены и для журнала восстановленных смен; показ по-прежнему решают
   // права в renderReport (в объединённом журнале offlinePending без кнопок).
+  let editLogReturn = null;
+  function logActionButton(id, action) {
+    const nodes = document.querySelectorAll('#logsContainer [data-log-id][data-log-action="' + action + '"]');
+    for (const node of nodes) if (node.dataset && node.dataset.logId === String(id)) return node;
+    return null;
+  }
   function logActionsHtml(l) {
-    return `<div class="log-actions"><button type="button" class="btn-edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">Изменить</button><button type="button" class="btn-del" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">Удалить</button></div>`;
+    const id = escapeHtml(String(l.id));
+    return `<div class="log-actions"><button type="button" class="btn-edit" data-log-id="${id}" data-log-action="edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">Изменить</button><button type="button" class="btn-del" data-log-id="${id}" data-log-action="delete" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">Удалить</button></div>`;
   }
   function renderReport() {
     if (!hasTabAccess('report')) return; // === SECURITY ===
@@ -100,8 +107,16 @@
     renderRestoredShifts();
   }
   function toggleReportType() { if (!hasPermission('view_gai_report')) { showError('Нет прав'); return; } showGAITable = !showGAITable; renderReport(); }
-  function openEditLog(id) { if(!requireEdit('edit_logs')) return; let l=state.logs.find(x=>x.id===id); if(!l) return; editingLogId=id; document.getElementById('editLogTruckInfo').innerHTML=`<b>${escapeHtml(l.truckName)}</b>`; document.getElementById('editLogVolume').value=l.volume; document.getElementById('editLogTime').value=l.timeStr; document.getElementById('editLogComment').value=l.comment || ''; document.getElementById('editLogModal').classList.add('open'); }
-  function closeEditLogModal() { document.getElementById('editLogModal').classList.remove('open'); editingLogId=null; }
+  function openEditLog(id) { if(!requireEdit('edit_logs')) return; let l=state.logs.find(x=>x.id===id); if(!l) return; editLogReturn = { opener: document.activeElement, logId: String(id) }; editingLogId=id; document.getElementById('editLogTruckInfo').innerHTML=`<b>${escapeHtml(l.truckName)}</b>`; document.getElementById('editLogVolume').value=l.volume; document.getElementById('editLogTime').value=l.timeStr; document.getElementById('editLogComment').value=l.comment || ''; document.getElementById('editLogModal').classList.add('open'); }
+  function closeEditLogModal() {
+    document.getElementById('editLogModal').classList.remove('open');
+    const ret = editLogReturn;
+    editingLogId=null;
+    editLogReturn = null;
+    if (ret && typeof __wtFocusReturn === 'function') {
+      __wtFocusReturn(ret.opener, () => logActionButton(ret.logId, 'edit') || document.getElementById('nav-report'));
+    }
+  }
   async function saveLogEdit() {
     if(!requireEdit('edit_logs') || !editingLogId) return;
     let l=state.logs.find(x=>x.id===editingLogId); if(!l) return closeEditLogModal();
@@ -113,7 +128,7 @@
       // успехе, ни закрытия окна быть не должно, черновик остаётся на месте.
       let r;try{r=await nasReportAction('report.update',l,{volume:v,timeStr:t,comment:comm});}catch(e){showError(e.message);return;}
       if(r&&r.outcome==='cancelled')return;
-      closeEditLogModal();renderReport();showToastEl('✅ Рейс обновлен',false);return;
+      renderReport();closeEditLogModal();showToastEl('✅ Рейс обновлен',false);return;
     }
     let ts=l.timestamp; if(ts){ let d=new Date(ts), p=t.split(':'); d.setHours(p[0],p[1],0,0); ts=d.getTime(); }
     const logIdToSave = editingLogId;
@@ -127,6 +142,7 @@
   // версии. Пропавшая запись — понятная ошибка, а не удаление соседней.
   async function deleteLog(id) {
     if (!requireEdit('edit_logs')) return;
+    const opener = document.activeElement;
     const found = state.logs.find(x => x.id === id);
     if (!found) { showError('Рейс не найден'); return; }
     const before = deleteTripVersion(found);
@@ -135,7 +151,12 @@
     if (!log) { showError('Рейс не найден'); return; }
     const changed = deleteTripChangedMessage(before, log);
     if (changed) { showError(changed); return; }
-    if(isNasRuntime()){try{const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); tf(refs.logs.doc(id).delete());
+    const restore = () => {
+      if (typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, () => document.getElementById('nav-report'));
+      }
+    };
+    if(isNasRuntime()){try{const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();restore();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); restore(); tf(refs.logs.doc(id).delete());
   }
 
   // === ВОССТАНОВЛЕННЫЕ АРХИВНЫЕ СМЕНЫ (правки параллельно с активной линией) ===

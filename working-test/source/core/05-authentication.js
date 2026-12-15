@@ -501,9 +501,20 @@
     return lobby && typeof lobby === 'object' ? lobby : null;
   }
 
-  function wtCloseAccountMenu() {
+  let wtAccountOpener = null;
+  function wtCloseAccountMenu(restoreFocus) {
     const node = document.getElementById('wtAccountMenu');
     if (node && node.parentNode) node.parentNode.removeChild(node);
+    if (restoreFocus !== false && wtAccountOpener) {
+      const opener = wtAccountOpener;
+      wtAccountOpener = null;
+      if (typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, function () {
+          return document.querySelector('#lobbyScreen:not([hidden]) .lobby-hello')
+            || document.querySelector('.user-badge');
+        });
+      }
+    }
   }
 
   function wtShowAccountError(text) {
@@ -579,7 +590,9 @@
   }
 
   function wtOpenAccountMenu() {
-    wtCloseAccountMenu();
+    const hadMenu = !!document.getElementById('wtAccountMenu');
+    if (!hadMenu) wtAccountOpener = document.activeElement;
+    wtCloseAccountMenu(false);
     const lobby = wtAccountLobby();
     const shift = lobby && typeof lobby.activeShift === 'function' ? lobby.activeShift() : null;
     const canLeave = !!(shift && lobby && typeof lobby.canLeaveShift === 'function' && lobby.canLeaveShift());

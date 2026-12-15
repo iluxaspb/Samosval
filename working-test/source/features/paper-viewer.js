@@ -6,6 +6,25 @@
   const tab = document.getElementById('tab-report');
   const host = document.getElementById('archiveModal');
   let viewer = null, archiveSnapshot = null, disposeArchiveHold = null, archiveRenderedKey = null;
+  let archiveOpener = null;
+  // Аудит 106, п.35: блокировка прокрутки тела принадлежит всем открытым
+  // просмотрщикам сразу. Закрытие нижнего (родительский архив) не снимает
+  // 'hidden', пока открыт верхний лист.
+  const scrollLocks = [];
+  let scrollBase = null;
+  function lockBodyScroll(owner) {
+    if (!scrollLocks.length) scrollBase = document.body.style.overflow;
+    if (!scrollLocks.includes(owner)) scrollLocks.push(owner);
+    document.body.style.overflow = 'hidden';
+  }
+  function unlockBodyScroll(owner) {
+    const i = scrollLocks.indexOf(owner);
+    if (i >= 0) scrollLocks.splice(i, 1);
+    if (!scrollLocks.length) {
+      document.body.style.overflow = scrollBase == null ? '' : scrollBase;
+      scrollBase = null;
+    }
+  }
   const esc = value => escapeHtml(value);
   const allowed = kind => hasTabAccess(kind === 'archive' ? 'archive' : 'report');
   const gaiAllowed = kind => allowed(kind) && hasPermission('view_gai_report');
@@ -341,7 +360,10 @@
     if (!source || !allowed(kind) || viewer) return;
     // Clone before showing the dialog. No observers copy later/live report data.
     const frozenPaper = clonePaper(source);
-    const opener = document.activeElement, oldOverflow = document.body.style.overflow;
+    const opener = document.activeElement;
+    // Лист — обычный div без tabindex: без него вернуть фокус на сам лист
+    // после закрытия просмотрщика нельзя (фокус остался бы на body).
+    if (source && !source.hasAttribute('tabindex')) source.setAttribute('tabindex', '-1');
     const dialog = document.createElement('dialog');
     dialog.id = kind === 'archive' ? 'archive-sheet-dialog' : 'summary-sheet-dialog';
     dialog.className = 'paper-sheet-dialog';
@@ -359,8 +381,19 @@
       if (dialog.open) dialog.close();
       dialog.remove();
       if (viewer?.dialog === dialog) viewer = null;
-      document.body.style.overflow = oldOverflow;
-      if (opener?.isConnected) opener.focus();
+      unlockBodyScroll(dialog);
+      if (typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, function () {
+          if (kind === 'archive') {
+            return (host && host.classList.contains('open')
+              ? (host.querySelector('.archive-toggle-icon')
+                || host.querySelector('#archive-paper-wrapper .paper-report-container'))
+              : null);
+          }
+          return document.getElementById('toggleReportBtn')
+            || document.querySelector('#tab-report .paper-scroll-wrapper');
+        });
+      } else if (opener?.isConnected) opener.focus();
     }
     function paint() {
       if (closed || !page.offsetWidth || !page.offsetHeight) return;
@@ -414,7 +447,7 @@
       if (!host.classList.contains('open')) close();
     }) : null;
     viewer = {kind, dialog, close};
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll(dialog);
     document.body.append(dialog); dialog.showModal(); fit(); resize.observe(stage); resize.observe(page);
     hostObserver?.observe(host, {attributes:true,attributeFilter:['class']});
     dialog.addEventListener('close', close);
@@ -632,6 +665,7 @@
       if(!allowed('archive'))return;
       const record=state.archive.find(item=>item.id===id);
       if(!record)return;
+      if(!host.classList.contains('open')) archiveOpener = document.activeElement;
       // Realtime list refresh calls this same entry point. Do not silently replace
       // the selected frozen record or reset its current regular/GAI choice.
       if(!archiveSnapshot || archiveSnapshot.id!==id || !host.classList.contains('open')) {
@@ -652,10 +686,21 @@
       viewingArchiveGAITable=!viewingArchiveGAITable; renderFrozenArchive();
     };
     window.closeArchiveModal=function() {
+      const opener = archiveOpener, closingId = viewingArchiveId;
+      archiveOpener = null;
       if(viewer?.kind==='archive')closeViewer();
       disposeArchiveHold?.(); disposeArchiveHold=null; archiveSnapshot=null; archiveRenderedKey=null;
       if(typeof legacyClose==='function')legacyClose();
       else {host.classList.remove('open');viewingArchiveId=null;}
+      if (typeof __wtFocusReturn === 'function') {
+        __wtFocusReturn(opener, function () {
+          if (closingId) {
+            const items = document.querySelectorAll('[data-archive-id]');
+            for (const item of items) if (item.dataset && item.dataset.archiveId === String(closingId)) return item;
+          }
+          return document.getElementById('nav-archive');
+        });
+      }
     };
     host.addEventListener('click',e=>{
       if(!e.target.closest('#archive-paper-wrapper .paper-report-container'))return;

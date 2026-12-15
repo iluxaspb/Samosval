@@ -147,6 +147,9 @@
       function restoreFocus() {
         if (window.__closeActiveConfirmation) return;
         if (document.querySelector('.pcm-overlay')) return;
+        // Пока подтверждение закрывалось (280 мс), мог открыться новый слой
+        // (например, немодальная жалоба). Его фокус не отбираем.
+        if (typeof window.__wtFocusKeepCurrent === 'function' && window.__wtFocusKeepCurrent(opener)) return;
         if (!opener || opener === document.body || opener === document.documentElement) return;
         if (!opener.isConnected || opener.disabled || typeof opener.focus !== 'function') return;
         // Не отдаём фокус скрытому инициатору: смена экрана могла спрятать его

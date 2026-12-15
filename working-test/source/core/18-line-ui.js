@@ -837,16 +837,27 @@
   }
 
   // === НАСТРОЙКИ ===
+  let settingsModalOpener = null;
   function openSettingsModal() {
+    const modal = document.getElementById('settingsModal');
+    // Пункт 35: инициатор запоминается только при первом открытии; вложенные
+    // обёртки (anim-speeds, nav-sort и др.) не перезаписывают его.
+    if (modal && !modal.classList.contains('open')) settingsModalOpener = document.activeElement;
     document.getElementById('settingHoldLoad').value = settings.holdLoad;
     document.getElementById('settingHoldArrive').value = settings.holdArrive;
     document.getElementById('settingHoldTtn').value = settings.holdTtn;
     document.getElementById('settingCycleMinutes').disabled=!canAdmin();
     document.getElementById('settingCycleMinutes').value = Math.max(MIN_CYCLE_MINUTES, settings.cycleMinutes || MIN_CYCLE_MINUTES);
     for(const name of ['hapticArrive','hapticLoad','hapticTtn'])document.getElementById(name).checked=!!settings[name];
-    document.getElementById('settingsModal').classList.add('open');
+    if (modal) modal.classList.add('open');
   }
-  function closeSettingsModal() { document.getElementById('settingsModal').classList.remove('open'); }
+  function closeSettingsModal() {
+    const modal = document.getElementById('settingsModal');
+    if (!modal || !modal.classList.contains('open')) return;
+    modal.classList.remove('open');
+    const opener = settingsModalOpener; settingsModalOpener = null;
+    if (typeof __wtFocusReturn === 'function') __wtFocusReturn(opener, () => document.querySelector('.gear-btn'));
+  }
   function updateHoldSetting(t,v) { let f=parseFloat(v); f = isNaN(f)?0.5:Math.max(0,Math.min(5,f)); if(t==='load') settings.holdLoad=f; else if(t==='arrive') settings.holdArrive=f; else settings.holdTtn=f; localStorage.setItem('working-test-settings', JSON.stringify(settings)); }
   async function updateCycleMinutes(v) {
     if(!canAdmin()){showError('Время ходки задаёт администратор');return;}

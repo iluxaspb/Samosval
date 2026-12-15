@@ -149,8 +149,10 @@
     } catch(e){ console.error('[closeShift:'+phase+']',e);const human=closeErrorText(e);showError(human||('Не удалось завершить закрытие ('+phase+'): '+(e.message||e.code||e)+'. Сохранённый архив не удалён; можно повторить закрытие.')); }
     finally {closeShiftInFlight=false;if(button){button.disabled=false;button.textContent=oldLabel||'🔄 Закрыть смену';}}
   }
+  let startShiftOpener = null;
   function openStartShiftModal() {
     if (!requireEdit('start_shift')) return;
+    startShiftOpener = document.activeElement;
     let c = document.getElementById('existingObjectsList');
     let objs = state.objects.slice().sort((a,b)=>a.name.localeCompare(b.name));
     c.innerHTML = objs.length === 0 ? '<div style="color:var(--muted);font-size:12px;">Нет объектов</div>' : objs.map(o=>`<div style="background:var(--bg);padding:10px;border-radius:8px;margin-bottom:6px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;"><span>🏢 <b>${escapeHtml(o.name)}</b></span><button class="btn btn-quick btn-small" onclick="startShiftFromBase('${o.id}')">Выбрать</button></div>`).join('');
@@ -158,7 +160,11 @@
     selectWorkShift(null);
     document.getElementById('startShiftModal').classList.add('open');
   }
-  function closeStartShiftModal() { document.getElementById('startShiftModal').classList.remove('open'); }
+  function closeStartShiftModal() {
+    document.getElementById('startShiftModal').classList.remove('open');
+    const opener = startShiftOpener; startShiftOpener = null;
+    if (typeof __wtFocusReturn === 'function') __wtFocusReturn(opener, () => document.getElementById('startShiftBtn') || document.getElementById('nav-line'));
+  }
   // Тип смены выбирается явно при открытии и фиксируется вместе с датой: время
   // закрытия (01:00–03:00, через 2 дня) больше не влияет на тип и дату смены.
   function selectWorkShift(kind) {
@@ -177,13 +183,19 @@
     if (ex) await startShiftWithObject(ex.name, ex.id, workShift);
     else { try { if(isNasRuntime()){const result=await nasSaveRecord('object','',{name:n},0);await startShiftWithObject(n,result.result.id,workShift);return;}let r=refs.objects.doc(); await tfAwait(r.set({name:n, createdAt:Date.now(), createdBy:getUserName()})); await startShiftWithObject(n, r.id, workShift); } catch(e){ showError(e.message); } }
   }
+  let changeObjectOpener = null;
   function openChangeObjectModal() {
     if (!requireEdit('edit_line') || !state.shift) return;
+    changeObjectOpener = document.activeElement;
     let c = document.getElementById('changeObjList');
     c.innerHTML = state.objects.map(o=>{ let isC = state.shift.objectId === o.id || state.shift.objectName === o.name; return `<div style="background:var(--bg);padding:10px;border-radius:8px;margin-bottom:6px;border:1px solid ${isC?'var(--success)':'var(--border)'};display:flex;justify-content:space-between;align-items:center;"><span>🏢 <b>${escapeHtml(o.name)}</b> ${isC?'(текущий)':''}</span><button class="btn btn-quick btn-small" onclick="applyChangeObject('${o.id}')">Выбрать</button></div>`; }).join('');
     document.getElementById('changeObjCustomInput').value = ''; document.getElementById('changeObjectModal').classList.add('open');
   }
-  function closeChangeObjectModal() { document.getElementById('changeObjectModal').classList.remove('open'); }
+  function closeChangeObjectModal() {
+    document.getElementById('changeObjectModal').classList.remove('open');
+    const opener = changeObjectOpener; changeObjectOpener = null;
+    if (typeof __wtFocusReturn === 'function') __wtFocusReturn(opener, () => document.getElementById('changeObjBtn') || document.getElementById('nav-line'));
+  }
   async function applyChangeObject(id) { let o = state.objects.find(x=>x.id===id); if(!o || !state.shift) return; if (state.shift.objectId === id) { closeChangeObjectModal(); return; } try { if(isNasRuntime()){await nasBusinessCommand('control','shift-object:'+state.shift.id,{type:'shift.object',shiftId:state.shift.id,objectId:o.id,expectedObjectId:state.shift.objectId||''});await nasRefreshLine();closeChangeObjectModal();return;}await tfAwait(refs.shift.update({objectId:o.id, objectName:o.name})); addAudit(`🏢 Изменен объект: ${o.name}`).catch(()=>{}); closeChangeObjectModal(); showToastEl('Объект изменен', false); } catch(e){ showError(e.message); } }
   async function confirmChangeObject() {
     let n = document.getElementById('changeObjCustomInput').value.trim();

@@ -321,6 +321,21 @@ jobs:
           # в working-test/source/shell.html и core/05-authentication.js, а
           # собранная страница в этом workflow не пересобирается.
           python3 -u tests/global/login-enter-browser.py --source --headless --shots "/tmp/opencode/shots/login-enter-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 35: фокус после закрытия окна. Общий возврат фокуса
+          # __wtFocusReturn (core/03-formatting.js) возвращает инициатора или
+          # безопасную видимую замену того же контекста, не прокручивает
+          # страницу, не крадёт фокус у нового слоя и не трогает подтверждения
+          # и права. Матрица окон×закрытий: журнал (правка, удаление,
+          # подтверждение над правкой), настройки (Escape, крестик, повтор),
+          # жалоба (Escape, крестик, разметка, просмотр снимка, №33 «Назад»),
+          # чат, просмотрщик листа и архив, диагностика, меню аккаунта, линия,
+          # объект, выбор машин, старт смены, история версий, поздние закрытия,
+          # скрытая вкладка и узкий экран 320×640; реальный activeElement,
+          # следующий Tab, без произвольной прокрутки; 0 pageerror, 0
+          # неожиданных ошибок консоли, 0 внешних запросов. В CI меряются
+          # исходники (--source): правка живёт в working-test/source/core и
+          # features, а собранная страница в этом workflow не пересобирается.
+          python3 -u tests/global/focus-return-browser.py --source --headless --shots "/tmp/opencode/shots/focus-return-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

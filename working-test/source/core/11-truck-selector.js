@@ -46,7 +46,12 @@
     try { if(isNasRuntime()){const result=await nasSaveRecord('truck','',{brand,number:num,defaultVol:isGAI?0:vol,isGAI},0);document.getElementById('truckSearchInput').value='';await nasChangeMembership(result.result.id,true);renderSelectorList();return;}let r = refs.trucks.doc(); await tfAwait(r.set({ brand, number: num, defaultVol: isGAI ? 0 : vol, isGAI, createdAt: Date.now(), createdBy: getUserName() })); await addTruckToLine(r.id); document.getElementById('truckSearchInput').value = ''; renderSelectorList(); }
     catch(e) { showError(e.message); }
   }
-  function openSelectorModal() { if(!requireEdit('edit_line') || !state.shift) return; const search=document.getElementById('truckSearchInput');if(search)search.value=''; document.getElementById('selectorModal').classList.add('open'); renderSelectorList(); }
-  function closeSelectorModal() { document.getElementById('selectorModal').classList.remove('open'); }
+  let selectorModalOpener = null;
+  function openSelectorModal() { if(!requireEdit('edit_line') || !state.shift) return; selectorModalOpener = document.activeElement; const search=document.getElementById('truckSearchInput');if(search)search.value=''; document.getElementById('selectorModal').classList.add('open'); renderSelectorList(); }
+  function closeSelectorModal() {
+    document.getElementById('selectorModal').classList.remove('open');
+    const opener = selectorModalOpener; selectorModalOpener = null;
+    if (typeof __wtFocusReturn === 'function') __wtFocusReturn(opener, () => document.getElementById('selectTrucksBtn') || document.getElementById('nav-line'));
+  }
   async function toggleLineTruck(id) { if(!requireEdit('edit_line')) return; if(getActiveLineIds().includes(id)) await removeTruckFromLine(id); else await addTruckToLine(id); renderSelectorList(); }
 
