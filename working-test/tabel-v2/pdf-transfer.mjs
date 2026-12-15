@@ -2,11 +2,17 @@ import * as D from './table-domain.mjs';
 import {esc,dialog,btn} from './messages.mjs';
 import {download} from './file-transfer.mjs';
 let loading;
+function ensureAutonomy(){try{globalThis.__wtEnsureExportAutonomy?.();}catch(_){}}
 async function library() {
-  if(globalThis.html2pdf)return globalThis.html2pdf;
+  if(globalThis.html2pdf){ensureAutonomy();return globalThis.html2pdf;}
+  const lazy=globalThis.__wtLazy;
+  if(lazy&&typeof lazy.load==='function'){
+    try{await lazy.load('export');}catch(_){/* загрузчик недоступен — грузим модуль сами */}
+    if(globalThis.html2pdf){ensureAutonomy();return globalThis.html2pdf;}
+  }
   return loading ||= new Promise((resolve,reject)=>{
     const script=document.createElement('script');script.src=new URL('../vendor/html2pdf-0.10.1.bundle.min.js',import.meta.url);
-    script.onload=()=>resolve(globalThis.html2pdf);script.onerror=()=>{loading=null;script.remove();reject(Error('Не удалось загрузить модуль PDF'));};document.head.append(script);
+    script.onload=()=>{ensureAutonomy();resolve(globalThis.html2pdf);};script.onerror=()=>{loading=null;script.remove();reject(Error('Не удалось загрузить модуль PDF'));};document.head.append(script);
   });
 }
 export async function preparePdf(sheet) {

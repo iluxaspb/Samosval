@@ -476,7 +476,7 @@
       const opt = worker && worker.opt;
       if (!opt) return;
       const h2c = opt.html2canvas || (opt.html2canvas = {});
-      if (h2c.__wtExportAutonomyWrapped) return;
+      if (h2c.__wtExportAutonomyWrapped || (h2c.onclone && h2c.onclone.__wtExportAutonomyWrapped)) return;
       const userOnclone = typeof h2c.onclone === 'function' ? h2c.onclone : null;
       const wrapped = async function (doc) {
         try {
@@ -492,7 +492,7 @@
               throw new Error('Шрифт Caveat не загрузился в копии документа');
             }
           }
-          if (userOnclone) return await userOnclone.call(this, doc);
+          if (userOnclone) return await userOnclone.apply(this, arguments);
         } catch (error) {
           // html2canvas не убирает свой iframe при ошибке onclone — убираем
           // сами, чтобы повторная выгрузка шла на чистой странице.
@@ -507,6 +507,7 @@
       };
       wrapped.__wtExportAutonomyWrapped = true;
       h2c.onclone = wrapped;
+      h2c.__wtExportAutonomyWrapped = true;
     }
 
     function installExportAutonomy() {
@@ -540,29 +541,10 @@
 
     // Штатный путь может продолжить работу и при ошибке load('export'),
     // если window.html2pdf уже доступен (bug-report.js:358). Поэтому
-    // установка не зависит от события: она повторяется после любого исхода
-    // загрузки и не теряет исходную ошибку загрузчика.
-    function hookLazyLoader() {
-      const lazy = window.__wtLazy;
-      if (!lazy || typeof lazy.load !== 'function' || lazy.load.__wtExportAutonomy) return;
-      const originalLoad = lazy.load;
-      const wrappedLoad = function () {
-        let result;
-        try { result = originalLoad.apply(this, arguments); }
-        catch (error) { installExportAutonomy(); throw error; }
-        if (result && typeof result.then === 'function') {
-          return result.then(function (value) { installExportAutonomy(); return value; },
-                             function (error) { installExportAutonomy(); throw error; });
-        }
-        installExportAutonomy();
-        return result;
-      };
-      wrappedLoad.__wtExportAutonomy = true;
-      lazy.load = wrappedLoad;
-    }
-
+    // установка не зависит от события: она выполняется при выполнении
+    // модуля, по событиям загрузчика и по явному вызову Табеля; сам
+    // __wtLazy.load не оборачиваем, чтобы не менять его контракт.
     installExportAutonomy();
-    hookLazyLoader();
     window.__wtEnsureExportAutonomy = installExportAutonomy;
     document.addEventListener('wt-lazy-loaded', function (event) {
       if (event && event.detail && event.detail.group === 'export') installExportAutonomy();
