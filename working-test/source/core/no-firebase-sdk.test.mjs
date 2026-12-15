@@ -108,10 +108,41 @@ test('modules.json не содержит встроенных патчей', () 
 // №36: из пользовательского комплекта исключается только firebase-storage
 // (его не подключает ни одна страница). app/auth/firestore нужны странице
 // synology/migration-export.html, лицензия и исходник остаются в репозитории.
+// №37: из комплекта исключаются 24 служебных материала tabel/tabel-v2
+// (документация, тесты, старые фото, патчи, правила, утилита, данные).
+// Их точный перечень задан здесь независимо и не считывается из сборщика.
 // Тест проверяет чистый расчёт путей сборщика (input_paths/asset_paths/
 // build_id_for) без build(), sync_pwa() и без чтения старых артефактов.
-test('сборщик исключает из inputs и assets только firebase-storage, не трогая migration-export', () => {
+test('сборщик исключает из inputs и assets только согласованные служебные файлы №36–37, не трогая migration-export и нужные ресурсы', () => {
   const storage = 'working-test/vendor/firebase-storage-compat-10.8.0.js';
+  const service37 = [
+    ['working-test/tabel-v2/FIREBASE-SETUP.md', 3730],
+    ['working-test/tabel-v2/PLAN-2026-10-28.txt', 93498],
+    ['working-test/tabel-v2/README.md', 22127],
+    ['working-test/tabel-v2/request-address.test.mjs', 1982],
+    ['working-test/tabel/ACCEPTANCE.md', 9462],
+    ['working-test/tabel/CHANGED_FILES.txt', 4286],
+    ['working-test/tabel/CHANGELOG.md', 2767],
+    ['working-test/tabel/ETALON_PERVOGO_LISTA.jpg', 346562],
+    ['working-test/tabel/PROTECTED_CHANGES.md', 4804],
+    ['working-test/tabel/README.md', 8503],
+    ['working-test/tabel/SPECIFICATION.md', 66150],
+    ['working-test/tabel/firestore.sandbox.rules', 7381],
+    ['working-test/tabel/prepare-protected-diffs.py', 4767],
+    ['working-test/tabel/proposals/FIREBASE-READINESS-20261027.md', 5937],
+    ['working-test/tabel/proposals/firebase-integration-NOT-APPLIED.patch', 12055],
+    ['working-test/tabel/proposals/firebase-live-deployment.json', 1456],
+    ['working-test/tabel/proposals/firebase-live-integration.patch', 17911],
+    ['working-test/tabel/proposals/firebase-published-confirmation-20261027.jpg', 41488],
+    ['working-test/tabel/proposals/firestore.integrated-emulator.rules', 27896],
+    ['working-test/tabel/proposals/firestore.live-before-20261027.rules', 12334],
+    ['working-test/tabel/proposals/firestore.live-integrated.rules', 29436],
+    ['working-test/tabel/releases/3.4.16-files.txt', 1933],
+    ['working-test/tabel/releases/3.4.16.md', 3308],
+    ['working-test/tabel/test-results.json', 515]
+  ];
+  const service37Paths = service37.map(([p]) => p);
+  const excludedPaths = [storage, ...service37Paths];
   const probeBuildId = '0000000000000000';
   const probeBuildDir = path.join(root, 'working-test', 'build', probeBuildId);
   const env = { ...process.env };
@@ -157,10 +188,19 @@ print(json.dumps({
     visit(absDir, relDir);
     return out;
   };
-  const excluded = new Set([storage]);
+  const excluded = new Set(excludedPaths);
   const selected = dirs => dirs
     .flatMap(d => walk(`working-test/${d}`))
     .filter(p => !excluded.has(p));
+
+  // №37: сначала фиксируем именно 24 лишних в каждом наборе, чтобы RED был
+  // однозначным: служебные файлы не должны попадать ни в inputs, ни в assets.
+  const leftovers = {
+    inputs: actual.inputs.filter(p => service37Paths.includes(p)).sort(),
+    assets: actual.assets.filter(p => service37Paths.includes(p)).sort()
+  };
+  assert.deepEqual(leftovers, { inputs: [], assets: [] },
+    `№37: служебные материалы остаются в наборах сборщика (inputs: ${leftovers.inputs.length}, assets: ${leftovers.assets.length})`);
 
   const expectedInputs = [
     'working-test/modules.json',
@@ -183,14 +223,20 @@ print(json.dumps({
       .map(m => `working-test/build/${probeBuildId}/${m.name}.js`)
   ].sort();
 
-  assert.deepEqual(actual.excluded, [storage], 'список исключений сборщика — ровно firebase-storage');
+  assert.deepEqual(actual.excluded, [...excludedPaths].sort(),
+    'список исключений сборщика — ровно firebase-storage и 24 согласованных материала №37');
   assert.equal(new Set(actual.inputs).size, actual.inputs.length, 'inputs без дублей');
   assert.equal(new Set(actual.assets).size, actual.assets.length, 'assets без дублей');
   assert.ok(!actual.inputs.includes(storage), 'firebase-storage не должен входить в inputs');
   assert.ok(!actual.assets.includes(storage), 'firebase-storage не должен входить в assets');
+  for (const rel of service37Paths) {
+    assert.ok(!actual.inputs.includes(rel), `${rel} не должен входить в inputs`);
+    assert.ok(!actual.assets.includes(rel), `${rel} не должен входить в assets`);
+  }
   assert.deepEqual([...actual.inputs].sort(), expectedInputs, 'inputs: полный набор путей совпадает с точным списком');
   assert.deepEqual([...actual.assets].sort(), expectedAssets, 'assets: полный набор путей совпадает с точным списком');
 
+  // №36: три нужные библиотеки и лицензия остаются в репозитории и наборах.
   for (const name of ['app', 'auth', 'firestore']) {
     const lib = `working-test/vendor/firebase-${name}-compat-10.8.0.js`;
     assert.ok(existsSync(path.join(root, lib)), `${lib} остаётся в репозитории`);
@@ -210,6 +256,51 @@ print(json.dumps({
   }
   assert.ok(!migrationScripts.some(src => src.includes('firebase-storage-compat')),
     'migration-export.html не подключает firebase-storage скриптом');
+
+  // №37: 24 файла остаются на диске в репозитории, их байты не меняются.
+  let service37Bytes = 0;
+  for (const [rel, size] of service37) {
+    const abs = path.join(root, rel);
+    assert.ok(existsSync(abs), `${rel} остаётся в репозитории и не удаляется с диска`);
+    assert.equal(statSync(abs).size, size, `${rel}: размер исходника не изменился (${size} Б)`);
+    service37Bytes += size;
+  }
+  assert.equal(service37Bytes, 730288, 'суммарный размер 24 служебных материалов — 730 288 Б');
+
+  // №37: нужные ресурсы не потеряны; фильтр не отключает проверку ресурсов и
+  // не выкидывает все .md/.json/.txt подряд (vendor/README.md и sources.json,
+  // лицензии, view.html, plugin.js, app-map.json, иконки, рабочие модули).
+  const neededBoth = [
+    'working-test/vendor/README.md',
+    'working-test/vendor/sources.json',
+    'working-test/vendor/Caveat-OFL.txt',
+    'working-test/vendor/ExcelJS-LICENSE.txt',
+    'working-test/vendor/Firebase-LICENSE.txt',
+    'working-test/vendor/html2pdf-LICENSE.txt',
+    'working-test/tabel-v2/view.html',
+    'working-test/tabel-v2/entry.mjs',
+    'working-test/tabel-v2/workspace.css',
+    'working-test/tabel-v2/ui.css',
+    'working-test/tabel-v2/material-transfer.mjs',
+    'working-test/tabel/plugin.js',
+    'working-test/synology/migration-export.html',
+    'working-test/synology/migration-export.mjs',
+    'working-test/synology/line-transport.mjs',
+    'working-test/synology/migration-snapshot.mjs',
+    'working-test/icons/icon-monochrome-192.png',
+    'working-test/app-map.json'
+  ];
+  for (const rel of neededBoth) {
+    assert.ok(existsSync(path.join(root, rel)), `${rel} остаётся на диске`);
+    assert.ok(actual.inputs.includes(rel), `${rel} остаётся в inputs`);
+    assert.ok(actual.assets.includes(rel), `${rel} остаётся в assets`);
+  }
+  for (const rel of ['working-test/modules.json', 'working-test/src/pwa.js', 'manifest-working-test.webmanifest']) {
+    assert.ok(actual.inputs.includes(rel), `${rel} остаётся в inputs`);
+  }
+  for (const rel of ['index-working-test.html', 'working-test/src/storage.js', 'manifest-working-test.webmanifest']) {
+    assert.ok(actual.assets.includes(rel), `${rel} остаётся в assets`);
+  }
 
   assert.match(actual.build_id, /^[0-9a-f]{16}$/, 'чистый расчёт build id возвращает 16 hex-символов');
   assert.equal(actual.build_id, actual.build_id_again, 'чистый расчёт build id детерминирован');

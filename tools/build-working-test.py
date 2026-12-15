@@ -9,7 +9,36 @@ sha=lambda b: hashlib.sha256(b).hexdigest()
 # №36: узкий список исключений из поставки (inputs и assets). Только
 # firebase-storage не подключает ни одна страница; app/auth/firestore нужны
 # synology/migration-export.html:16-18. Исходники и лицензии не удаляются.
-EXCLUDED = {'working-test/vendor/firebase-storage-compat-10.8.0.js'}
+# №37: 24 служебных материала tabel/tabel-v2 (документация, тесты, старые
+# фото, патчи, правила, утилита, данные) не загружаются приложением; файлы
+# остаются в репозитории и на диске. Список точный, не по расширениям.
+EXCLUDED = {
+    'working-test/vendor/firebase-storage-compat-10.8.0.js',
+    'working-test/tabel-v2/FIREBASE-SETUP.md',
+    'working-test/tabel-v2/PLAN-2026-10-28.txt',
+    'working-test/tabel-v2/README.md',
+    'working-test/tabel-v2/request-address.test.mjs',
+    'working-test/tabel/ACCEPTANCE.md',
+    'working-test/tabel/CHANGED_FILES.txt',
+    'working-test/tabel/CHANGELOG.md',
+    'working-test/tabel/ETALON_PERVOGO_LISTA.jpg',
+    'working-test/tabel/PROTECTED_CHANGES.md',
+    'working-test/tabel/README.md',
+    'working-test/tabel/SPECIFICATION.md',
+    'working-test/tabel/firestore.sandbox.rules',
+    'working-test/tabel/prepare-protected-diffs.py',
+    'working-test/tabel/proposals/FIREBASE-READINESS-20261027.md',
+    'working-test/tabel/proposals/firebase-integration-NOT-APPLIED.patch',
+    'working-test/tabel/proposals/firebase-live-deployment.json',
+    'working-test/tabel/proposals/firebase-live-integration.patch',
+    'working-test/tabel/proposals/firebase-published-confirmation-20261027.jpg',
+    'working-test/tabel/proposals/firestore.integrated-emulator.rules',
+    'working-test/tabel/proposals/firestore.live-before-20261027.rules',
+    'working-test/tabel/proposals/firestore.live-integrated.rules',
+    'working-test/tabel/releases/3.4.16-files.txt',
+    'working-test/tabel/releases/3.4.16.md',
+    'working-test/tabel/test-results.json',
+}
 def included(path):
     return path.relative_to(ROOT).as_posix() not in EXCLUDED
 
