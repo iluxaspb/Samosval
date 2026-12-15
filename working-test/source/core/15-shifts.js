@@ -152,7 +152,8 @@
   let startShiftOpener = null;
   function openStartShiftModal() {
     if (!requireEdit('start_shift')) return;
-    startShiftOpener = document.activeElement;
+    const startModal = document.getElementById('startShiftModal');
+    if (!startModal.classList.contains('open')) startShiftOpener = document.activeElement;
     let c = document.getElementById('existingObjectsList');
     let objs = state.objects.slice().sort((a,b)=>a.name.localeCompare(b.name));
     c.innerHTML = objs.length === 0 ? '<div style="color:var(--muted);font-size:12px;">Нет объектов</div>' : objs.map(o=>`<div style="background:var(--bg);padding:10px;border-radius:8px;margin-bottom:6px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;"><span>🏢 <b>${escapeHtml(o.name)}</b></span><button class="btn btn-quick btn-small" onclick="startShiftFromBase('${o.id}')">Выбрать</button></div>`).join('');
@@ -186,7 +187,8 @@
   let changeObjectOpener = null;
   function openChangeObjectModal() {
     if (!requireEdit('edit_line') || !state.shift) return;
-    changeObjectOpener = document.activeElement;
+    const changeModal = document.getElementById('changeObjectModal');
+    if (!changeModal.classList.contains('open')) changeObjectOpener = document.activeElement;
     let c = document.getElementById('changeObjList');
     c.innerHTML = state.objects.map(o=>{ let isC = state.shift.objectId === o.id || state.shift.objectName === o.name; return `<div style="background:var(--bg);padding:10px;border-radius:8px;margin-bottom:6px;border:1px solid ${isC?'var(--success)':'var(--border)'};display:flex;justify-content:space-between;align-items:center;"><span>🏢 <b>${escapeHtml(o.name)}</b> ${isC?'(текущий)':''}</span><button class="btn btn-quick btn-small" onclick="applyChangeObject('${o.id}')">Выбрать</button></div>`; }).join('');
     document.getElementById('changeObjCustomInput').value = ''; document.getElementById('changeObjectModal').classList.add('open');

@@ -47,7 +47,7 @@
     catch(e) { showError(e.message); }
   }
   let selectorModalOpener = null;
-  function openSelectorModal() { if(!requireEdit('edit_line') || !state.shift) return; selectorModalOpener = document.activeElement; const search=document.getElementById('truckSearchInput');if(search)search.value=''; document.getElementById('selectorModal').classList.add('open'); renderSelectorList(); }
+  function openSelectorModal() { if(!requireEdit('edit_line') || !state.shift) return; const modal=document.getElementById('selectorModal'); if(!modal.classList.contains('open')) selectorModalOpener = document.activeElement; const search=document.getElementById('truckSearchInput');if(search)search.value=''; modal.classList.add('open'); renderSelectorList(); }
   function closeSelectorModal() {
     document.getElementById('selectorModal').classList.remove('open');
     const opener = selectorModalOpener; selectorModalOpener = null;

@@ -502,7 +502,16 @@
   }
 
   let wtAccountOpener = null;
+  function wtAccountMenuKeydown(event) {
+    const key = event && (event.key || event.code);
+    if (key !== 'Escape' && key !== 'Esc') return;
+    if (typeof __wtHasLayerAbove === 'function'
+        && __wtHasLayerAbove(10085, document.getElementById('wtAccountMenu'))) return;
+    if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
+    wtCloseAccountMenu();
+  }
   function wtCloseAccountMenu(restoreFocus) {
+    document.removeEventListener('keydown', wtAccountMenuKeydown);
     const node = document.getElementById('wtAccountMenu');
     if (node && node.parentNode) node.parentNode.removeChild(node);
     if (restoreFocus !== false && wtAccountOpener) {
@@ -635,7 +644,7 @@
     close.className = 'wt-acct-close';
     close.setAttribute('aria-label', 'Закрыть');
     close.textContent = '✕';
-    close.addEventListener('click', wtCloseAccountMenu);
+    close.addEventListener('click', function () { wtCloseAccountMenu(); });
     head.appendChild(close);
     sheet.appendChild(head);
 
@@ -775,6 +784,7 @@
       if (event.target === overlay) wtCloseAccountMenu();
     });
     document.body.appendChild(overlay);
+    document.addEventListener('keydown', wtAccountMenuKeydown);
   }
 
   function handleUserBadgeClick() {

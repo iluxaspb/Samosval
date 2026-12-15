@@ -22,17 +22,24 @@
   * чат: поле чата при открытии, Escape → сворачивание 220 мс → инициатор
     или плавающая иконка; подтверждение над чатом не закрывает чат;
   * архив/сводка: просмотрщик листа (крестик/Escape/__wtCloseTopLayer) →
-    видимая замена, overflow восстановлен; закрытие архива под просмотрщиком;
+    видимая замена, overflow восстановлен (pointer-events не меняется и чужая
+    блокировка сохраняется); запись архива доступна с клавиатуры; закрытие
+    архива под просмотрщиком возвращает фокус на ту же запись;
   * диагностика (180 мс задержки снятия) → инициатор;
   * меню аккаунта через шапку (.user-badge) и лобби (.lobby-hello);
   * телефон водителя, направление, выбор машин, окно смены/объекта;
   * табель dialog.tn (messages.mjs, удаление по onclose) и история версий
     (в т.ч. недействительный инициатор → безопасная видимая замена);
   * «Назад» (__wtCloseTopLayer) не отдаёт фокус скрытой вкладке;
-  * повторное открытие без дублей, следующий Tab после закрытия проверяется
+  * повторное открытие без дублей (в т.ч. выбор машин, объект, старт смены
+    не теряют исходного инициатора), следующий Tab после закрытия проверяется
     на конкретную цель/контекст (соседняя кнопка, плитка, поле того же окна;
     для кнопок шапки/меню — следующий элемент шапки/нижнего меню), прокрутка
-    не меняется, body overflow/pointer-events восстановлены;
+    не меняется, body overflow восстановлен (pointer-events не трогается);
+  * Escape закрывает верхний слой (меню аккаунта/диагностика над чатом и
+    настройками), карточка с id со спецсимволами перерисовывается без
+    исключения, повторный showModal до close не теряет инициатора,
+    закрывающийся слой не считается новым;
   * узкий экран 320×640 — ключевые окна.
 
 Режимы:
@@ -471,6 +478,11 @@ def main():
     def active(page):
         return page.evaluate(ACTIVE_JS)
 
+    def body_state(page):
+        return page.evaluate("() => ({inline: document.body.style.pointerEvents, "
+                             "computed: getComputedStyle(document.body).pointerEvents, "
+                             "overflow: document.body.style.overflow})")
+
     def focus_ok(page, name, selector=None, log_id=None, action=None, any_of=None,
                  scroll_y=None, need_hit=True, extra=""):
         a = active(page)
@@ -762,6 +774,64 @@ def main():
                 page.evaluate("() => { window.closeSettingsModal(); }")
                 page.wait_for_timeout(150)
                 focus_ok(page, "настройки/повторное-закрытие-фокус-на-шестерёнке", selector=".gear-btn", scroll_y=base_scroll)
+                # Escape при настройках под меню аккаунта и под диагностикой:
+                # закрывается верхний слой, настройки остаются открытыми.
+                page.focus(".gear-btn")
+                click_ui(page, ".gear-btn")
+                page.wait_for_timeout(150)
+                page.focus('.settings-tile[data-category="hold"]')
+                page.evaluate("() => { window.wtOpenAccountMenu(); }")
+                page.wait_for_timeout(120)
+                check("настройки/меню-поверх-открыто", exists(page, "#wtAccountMenu"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                settings_menu = page.evaluate("""() => ({
+                  menu: !!document.getElementById('wtAccountMenu'),
+                  settings: !!document.querySelector('#settingsModal.open'),
+                  active: document.activeElement && document.activeElement.getAttribute
+                    ? document.activeElement.getAttribute('data-category') : null
+                })""")
+                check("настройки/Escape-закрыл-верхнее-меню-а-не-настройки",
+                      settings_menu["menu"] is False and settings_menu["settings"] is True,
+                      repr(settings_menu))
+                if settings_menu["menu"]:
+                    page.evaluate("() => { if (typeof window.wtCloseAccountMenu === 'function') window.wtCloseAccountMenu(true); }")
+                    page.wait_for_timeout(120)
+                if not page.evaluate("() => !!document.querySelector('#settingsModal.open')"):
+                    page.evaluate("() => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); }")
+                    page.wait_for_timeout(150)
+                    page.focus('.settings-tile[data-category="hold"]')
+                focus_ok(page, "настройки/после-Escape-меню-фокус-на-плитке",
+                         selector='.settings-tile[data-category="hold"]')
+                page.focus('.settings-tile[data-category="hold"]')
+                page.evaluate("() => { if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics(); }")
+                page.wait_for_timeout(120)
+                check("настройки/диагностика-поверх-открыта", exists(page, "#wtDiagOverlay.is-open"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                settings_diag = page.evaluate("""() => ({
+                  diag: !!document.querySelector('#wtDiagOverlay.is-open'),
+                  diagNode: !!document.getElementById('wtDiagOverlay'),
+                  settings: !!document.querySelector('#settingsModal.open'),
+                  active: document.activeElement && document.activeElement.getAttribute
+                    ? document.activeElement.getAttribute('data-category') : null
+                })""")
+                check("настройки/Escape-закрыл-верхнюю-диагностику-а-не-настройки",
+                      settings_diag["diag"] is False and settings_diag["diagNode"] is False
+                      and settings_diag["settings"] is True,
+                      repr(settings_diag))
+                if settings_diag["diagNode"]:
+                    page.evaluate("() => { const n = document.getElementById('wtDiagOverlay'); if (n) n.remove(); }")
+                if not page.evaluate("() => !!document.querySelector('#settingsModal.open')"):
+                    page.evaluate("() => { if (typeof window.openSettingsModal === 'function') window.openSettingsModal(); }")
+                    page.wait_for_timeout(150)
+                    page.focus('.settings-tile[data-category="hold"]')
+                focus_ok(page, "настройки/после-Escape-диагностики-фокус-на-плитке",
+                         selector='.settings-tile[data-category="hold"]')
+                page.evaluate("() => { window.closeSettingsModal(); }")
+                page.wait_for_timeout(150)
+                focus_ok(page, "настройки/после-проверки-Escape-фокус-на-шестерёнке",
+                         selector=".gear-btn", scroll_y=base_scroll)
                 snap(page, "02-settings-closed.png")
 
                 # ============ 3. Жалоба и её слои ============
@@ -891,24 +961,134 @@ def main():
                 page.wait_for_timeout(320)
                 check("чат/повторно-без-дублей", page.evaluate("() => document.querySelectorAll('#chatWindow').length === 1 && !window.wtChatWindow.isOpen()") is True)
                 focus_ok(page, "чат/повторное-закрытие-фокус-на-инициаторе", selector=".gear-btn", scroll_y=base_scroll)
+                # Escape при чате под меню аккаунта и под диагностикой: закрывается
+                # верхний слой, чат остаётся открытым.
+                page.focus(".gear-btn")
+                page.evaluate("() => { window.wtChatWindow.open(); }")
+                page.wait_for_timeout(160)
+                page.focus("#chatText")
+                page.evaluate("() => { window.wtOpenAccountMenu(); }")
+                page.wait_for_timeout(120)
+                check("чат/меню-поверх-открыто", exists(page, "#wtAccountMenu"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                chat_menu = page.evaluate("""() => ({
+                  menu: !!document.getElementById('wtAccountMenu'),
+                  chat: window.wtChatWindow.isOpen(),
+                  active: document.activeElement ? document.activeElement.id : ''
+                })""")
+                check("чат/Escape-закрыл-верхнее-меню-а-не-чат",
+                      chat_menu["menu"] is False and chat_menu["chat"] is True
+                      and chat_menu["active"] == "chatText",
+                      repr(chat_menu))
+                if chat_menu["menu"]:
+                    page.evaluate("() => { if (typeof window.wtCloseAccountMenu === 'function') window.wtCloseAccountMenu(true); }")
+                    page.wait_for_timeout(120)
+                focus_ok(page, "чат/после-Escape-меню-фокус-в-поле-чата", selector="#chatText")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(320)
+                check("чат/Escape-после-меню-закрыл-чат", page.evaluate("() => !window.wtChatWindow.isOpen()") is True)
+                focus_ok(page, "чат/после-закрытия-фокуса-инициатор", selector=".gear-btn", scroll_y=base_scroll)
+                page.focus(".gear-btn")
+                page.evaluate("() => { window.wtChatWindow.open(); }")
+                page.wait_for_timeout(160)
+                page.focus("#chatText")
+                page.evaluate("() => { if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics(); }")
+                page.wait_for_timeout(120)
+                check("чат/диагностика-поверх-открыта", exists(page, "#wtDiagOverlay.is-open"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                chat_diag = page.evaluate("""() => ({
+                  diag: !!document.querySelector('#wtDiagOverlay.is-open'),
+                  diagNode: !!document.getElementById('wtDiagOverlay'),
+                  chat: window.wtChatWindow.isOpen(),
+                  active: document.activeElement ? document.activeElement.id : ''
+                })""")
+                check("чат/Escape-закрыл-верхнюю-диагностику-а-не-чат",
+                      chat_diag["diag"] is False and chat_diag["diagNode"] is False
+                      and chat_diag["chat"] is True,
+                      repr(chat_diag))
+                if chat_diag["diagNode"]:
+                    page.evaluate("() => { const n = document.getElementById('wtDiagOverlay'); if (n) n.remove(); }")
+                focus_ok(page, "чат/после-Escape-диагностики-фокус-в-поле-чата", selector="#chatText")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(320)
+                check("чат/Escape-после-диагностики-закрыл-чат", page.evaluate("() => !window.wtChatWindow.isOpen()") is True)
+                focus_ok(page, "чат/после-диагностики-фокус-на-инициаторе", selector=".gear-btn", scroll_y=base_scroll)
 
                 # ============ 5. Архив, сводка и просмотрщик листа ============
                 reset_layers(page)
                 page.evaluate("() => { switchTab('report'); }")
                 page.wait_for_timeout(200)
+                ptr_before = body_state(page)
                 click_ui(page, "#paperReportContainer")
                 page.wait_for_selector("#summary-sheet-dialog[open]", timeout=3000)
                 page.wait_for_timeout(150)
                 check("сводка/просмотр-открыт", exists(page, "#summary-sheet-dialog[open]"))
                 check("сводка/overflow-заблокирован", active(page)["overflow"] == "hidden", repr(active(page)["overflow"]))
+                ptr_open = body_state(page)
+                check("сводка/pointer-events-не-изменён-при-открытии",
+                      ptr_open["inline"] == ptr_before["inline"] and ptr_open["computed"] == ptr_before["computed"]
+                      and ptr_open["overflow"] == "hidden", repr({"before": ptr_before, "open": ptr_open}))
+                summary_hit = page.evaluate("""() => {
+                  const b = document.querySelector('#summary-sheet-dialog [data-action="close"]');
+                  if (!b) return false;
+                  const r = b.getBoundingClientRect();
+                  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                  return !!(hit && (hit === b || b.contains(hit)));
+                }""")
+                check("сводка/кнопка-закрытия-реально-кликабельна", summary_hit is True)
                 snap(page, "07-summary-viewer.png")
                 click_ui(page, '#summary-sheet-dialog [data-action="close"]')
                 page.wait_for_timeout(150)
                 check("сводка/просмотр-закрыт", not exists(page, "#summary-sheet-dialog"))
+                ptr_closed = body_state(page)
+                check("сводка/pointer-events-сохранён-после-закрытия",
+                      ptr_closed["inline"] == ptr_before["inline"] and ptr_closed["computed"] == ptr_before["computed"]
+                      and ptr_closed["overflow"] == "", repr({"before": ptr_before, "closed": ptr_closed}))
                 focus_ok(page, "сводка/после-закрытия-видимая-замена", scroll_y=base_scroll,
                          any_of=["#toggleReportBtn", "#paperReportContainer", "#nav-report"])
                 tab_next(page, "TAB/сводка-закрытие", expect_selector='#logsContainer [data-log-id="l2"][data-log-action="edit"]', context_selector="#logsContainer")
                 check("сводка/overflow-восстановлен", active(page)["overflow"] == "", repr(active(page)["overflow"]))
+                # Чужая блокировка pointer-events до открытия и после открытия:
+                # просмотрщик управляет только overflow и не снимает чужое.
+                page.evaluate("() => { document.body.style.pointerEvents = 'none'; }")
+                page.evaluate("() => { const n = document.getElementById('paperReportContainer'); if (n) n.click(); }")
+                page.wait_for_selector("#summary-sheet-dialog[open]", timeout=3000)
+                page.wait_for_timeout(100)
+                foreign_open = body_state(page)
+                check("сводка/чужой-pointer-events-до-открытия-сохранён",
+                      foreign_open["inline"] == "none" and foreign_open["computed"] == "none"
+                      and foreign_open["overflow"] == "hidden", repr(foreign_open))
+                page.evaluate("""() => {
+                  const d = document.querySelector('#summary-sheet-dialog');
+                  const b = d && d.querySelector('[data-action="close"]');
+                  if (b) b.click();
+                }""")
+                page.wait_for_timeout(150)
+                foreign_closed = body_state(page)
+                check("сводка/чужой-pointer-events-не-снят-после-закрытия",
+                      foreign_closed["inline"] == "none" and foreign_closed["computed"] == "none"
+                      and foreign_closed["overflow"] == "", repr(foreign_closed))
+                page.evaluate("(v) => { document.body.style.pointerEvents = v; }", ptr_before["inline"])
+                page.evaluate("() => { const n = document.getElementById('paperReportContainer'); if (n) n.click(); }")
+                page.wait_for_selector("#summary-sheet-dialog[open]", timeout=3000)
+                page.wait_for_timeout(100)
+                page.evaluate("() => { document.body.style.pointerEvents = 'none'; }")
+                page.wait_for_timeout(40)
+                page.evaluate("""() => {
+                  const d = document.querySelector('#summary-sheet-dialog');
+                  const b = d && d.querySelector('[data-action="close"]');
+                  if (b) b.click();
+                }""")
+                page.wait_for_timeout(150)
+                foreign_late = body_state(page)
+                check("сводка/чужой-pointer-events-после-открытия-сохранён",
+                      foreign_late["inline"] == "none" and foreign_late["computed"] == "none"
+                      and foreign_late["overflow"] == "", repr(foreign_late))
+                page.evaluate("(v) => { document.body.style.pointerEvents = v; }", ptr_before["inline"])
+                check("сводка/pointer-events-возвращён-к-исходному",
+                      body_state(page)["inline"] == ptr_before["inline"], repr(body_state(page)))
                 # Архив: список → модалка → просмотр листа → закрытие.
                 page.evaluate("() => { switchTab('archive'); }")
                 page.wait_for_timeout(250)
@@ -917,9 +1097,28 @@ def main():
                 if has_arch:
                     click_ui(page, '.archive-group-toggle')
                     page.wait_for_timeout(120)
-                    click_ui(page, '.archive-shift-item[data-archive-id="a1"]')
+                    item_attrs = page.evaluate("""() => {
+                      const el = document.querySelector('.archive-shift-item[data-archive-id="a1"]');
+                      return el ? {tabindex: el.getAttribute('tabindex'), role: el.getAttribute('role'),
+                                   tag: el.tagName} : null;
+                    }""")
+                    check("архив/запись-доступна-с-клавиатуры",
+                          item_attrs is not None and item_attrs["tabindex"] == "0"
+                          and item_attrs["role"] == "button", repr(item_attrs))
+                    page.focus('.archive-shift-item[data-archive-id="a1"]')
+                    page.wait_for_timeout(60)
+                    item_focused = page.evaluate("""() => {
+                      const a = document.activeElement;
+                      return !!(a && a.matches && a.matches('.archive-shift-item[data-archive-id="a1"]'));
+                    }""")
+                    check("архив/запись-получает-фокус", item_focused is True)
+                    page.keyboard.press("Enter")
                     page.wait_for_timeout(200)
-                    check("архив/модалка-открыта", exists(page, "#archiveModal.open"))
+                    arch_opened = exists(page, "#archiveModal.open")
+                    check("архив/модалка-открыта", arch_opened)
+                    if not arch_opened:
+                        page.evaluate("() => { const el = document.querySelector('.archive-shift-item[data-archive-id=\"a1\"]'); if (el) el.click(); }")
+                        page.wait_for_timeout(200)
                     snap(page, "08-archive.png")
                     click_ui(page, "#archive-paper-wrapper .paper-report-container")
                     page.wait_for_selector("#archive-sheet-dialog[open]", timeout=3000)
@@ -931,22 +1130,49 @@ def main():
                     check("архив/просмотр-закрыт", not exists(page, "#archive-sheet-dialog"))
                     check("архив/модалка-осталась", exists(page, "#archiveModal.open"))
                     focus_ok(page, "архив/после-закрытия-просмотра-видимая-замена",
-                             any_of=[".archive-toggle-icon", "#archive-paper-wrapper .paper-report-container", "#nav-archive"])
+                             any_of=[".archive-toggle-icon", "#archive-paper-wrapper .paper-report-container"])
+                    archive_focus_ctx = page.evaluate("""() => {
+                      const a = document.activeElement, m = document.getElementById('archiveModal');
+                      return {inside: !!(a && m && m.contains(a))};
+                    }""")
+                    check("архив/после-просмотра-фокус-внутри-архива", archive_focus_ctx["inside"] is True, repr(archive_focus_ctx))
                     tab_next(page, "TAB/архив-просмотр", expect_selector="#archiveRestoreBtn", context_selector="#archiveModal")
                     check("архив/overflow-после-просмотра", active(page)["overflow"] == "", repr(active(page)["overflow"]))
                     # Повторно открыть просмотр и закрыть родительский архив:
-                    # просмотр закрывается, overflow не остаётся hidden.
+                    # просмотр закрывается, overflow не остаётся hidden, чужая
+                    # блокировка pointer-events при вложенном закрытии сохранена.
                     click_ui(page, "#archive-paper-wrapper .paper-report-container")
                     page.wait_for_selector("#archive-sheet-dialog[open]", timeout=3000)
                     page.wait_for_timeout(120)
+                    page.evaluate("() => { document.body.style.pointerEvents = 'none'; }")
                     page.evaluate("() => { window.closeArchiveModal(); }")
                     page.wait_for_timeout(150)
                     check("архив/закрытие-родителя-закрыло-просмотр",
                           not exists(page, "#archive-sheet-dialog") and not exists(page, "#archiveModal.open"))
                     check("архив/overflow-после-закрытия-родителя", active(page)["overflow"] == "", repr(active(page)["overflow"]))
-                    focus_ok(page, "архив/закрытие-родителя-видимый-фокус", scroll_y=base_scroll,
-                             any_of=['.archive-shift-item[data-archive-id="a1"]', "#nav-archive", ".archive-toggle-icon"])
-                    tab_next(page, "TAB/архив-родитель", expect_selector="#nav-trucks", context_selector="#bottomNav")
+                    nested_lock = body_state(page)
+                    check("архив/чужой-pointer-events-при-вложенном-закрытии-сохранён",
+                          nested_lock["inline"] == "none" and nested_lock["computed"] == "none"
+                          and nested_lock["overflow"] == "", repr(nested_lock))
+                    page.evaluate("(v) => { document.body.style.pointerEvents = v; }", ptr_before["inline"])
+                    page.wait_for_timeout(260)
+                    # Обычное закрытие родителя (без чужой блокировки): фокус
+                    # возвращается на ту же запись архива, Tab идёт дальше.
+                    page.focus('.archive-shift-item[data-archive-id="a1"]')
+                    page.keyboard.press("Enter")
+                    page.wait_for_timeout(220)
+                    check("архив/повторно-открыт", exists(page, "#archiveModal.open"))
+                    click_ui(page, "#archive-paper-wrapper .paper-report-container")
+                    page.wait_for_selector("#archive-sheet-dialog[open]", timeout=3000)
+                    page.wait_for_timeout(120)
+                    page.evaluate("() => { window.closeArchiveModal(); }")
+                    page.wait_for_timeout(150)
+                    check("архив/закрытие-родителя-закрыло-просмотр-2",
+                          not exists(page, "#archive-sheet-dialog") and not exists(page, "#archiveModal.open"))
+                    focus_ok(page, "архив/закрытие-родителя-фокус-на-той-же-записи", scroll_y=base_scroll,
+                             selector='.archive-shift-item[data-archive-id="a1"]')
+                    page.wait_for_timeout(260)  # закрывающийся хвост окна (220 мс) уже скрыт
+                    tab_next(page, "TAB/архив-родитель", expect_selector="#nav-tabel-v2", context_selector="#bottomNav")
 
                 # ============ 6. Диагностика ============
                 reset_layers(page)
@@ -960,6 +1186,15 @@ def main():
                 check("диагностика/закрыта", not exists(page, "#wtDiagOverlay"))
                 focus_ok(page, "диагностика/фокус-на-инициаторе", selector="#hdrConnBtn", scroll_y=base_scroll)
                 tab_next(page, "TAB/диагностика", expect_selector="#userBadgeLabel", context_selector="#mainHeader")
+                # Штатный Escape тоже закрывает диагностику и возвращает фокус.
+                page.focus("#hdrConnBtn")
+                page.evaluate("() => { if (typeof showSyncDiagnostics === 'function') showSyncDiagnostics(); }")
+                page.wait_for_timeout(120)
+                check("диагностика/Escape-открыта", exists(page, "#wtDiagOverlay.is-open"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                check("диагностика/Escape-закрыта", not exists(page, "#wtDiagOverlay"))
+                focus_ok(page, "диагностика/Escape-фокус-на-инициаторе", selector="#hdrConnBtn", scroll_y=base_scroll)
 
                 # ============ 7. Меню аккаунта: шапка и лобби ============
                 reset_layers(page)
@@ -972,6 +1207,15 @@ def main():
                 check("аккаунт-шапка/меню-закрыто", not exists(page, "#wtAccountMenu"))
                 focus_ok(page, "аккаунт-шапка/фокус-на-бейдже", selector=".user-badge", scroll_y=base_scroll)
                 tab_next(page, "TAB/аккаунт-шапка", expect_selector="#historyBtn", context_selector="#mainHeader")
+                # Штатный Escape закрывает меню аккаунта и возвращает фокус на бейдж.
+                page.focus(".user-badge")
+                click_ui(page, ".user-badge")
+                page.wait_for_timeout(150)
+                check("аккаунт-шапка/Escape-меню-открыто", exists(page, "#wtAccountMenu"))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+                check("аккаунт-шапка/Escape-меню-закрыто", not exists(page, "#wtAccountMenu"))
+                focus_ok(page, "аккаунт-шапка/Escape-фокус-на-бейдже", selector=".user-badge", scroll_y=base_scroll)
                 # Через лобби: в фикстуре без NAS-моста создаём экран лобби тем же
                 # штатным createLobby, что и приложение.
                 page.evaluate("""() => {
@@ -1051,6 +1295,19 @@ def main():
                     check("выбор-машин/закрыт", not exists(page, "#selectorModal.open"))
                     focus_ok(page, "выбор-машин/фокус-на-кнопке", selector="#selectTrucksBtn", scroll_y=base_scroll)
                     tab_next(page, "TAB/выбор-машин", expect_selector="#shiftManagementBtn", context_selector="#tab-line.active")
+                    # Повторное открытие уже открытого окна не перезаписывает
+                    # инициатора элементом внутри окна.
+                    page.focus("#historyBtn")
+                    page.evaluate("() => { window.openSelectorModal(); }")
+                    page.wait_for_timeout(120)
+                    check("выбор-машин/повторно-открыт", exists(page, "#selectorModal.open"))
+                    page.focus("#truckSearchInput")
+                    page.evaluate("() => { window.openSelectorModal(); }")
+                    page.wait_for_timeout(80)
+                    click_ui(page, "#selectorModal .btn-del")
+                    page.wait_for_timeout(150)
+                    focus_ok(page, "выбор-машин/повторное-открытие-не-теряет-инициатора",
+                             selector="#historyBtn", scroll_y=base_scroll)
                 # Карточка №27: перерисовка карточки при смене разметки не теряет
                 # фокус; закрытие диалога поверх неё возвращает фокус на карточку.
                 if exists(page, ".truck-card[data-truck-id='t1'] .btn-arrive"):
@@ -1061,6 +1318,27 @@ def main():
                     check("карточка/перерисовка-сохранила-фокус-на-кнопке",
                           a_after["tag"] == "BUTTON" and not a_after["isBody"] and a_after["visible"],
                           repr(a_after))
+                    # Спецсимволы в id сфокусированной кнопки не должны ломать
+                    # поиск той же кнопки в новой карточке (исключения нет).
+                    page.focus(".truck-card[data-truck-id='t1'] .btn-arrive")
+                    errs_before_spec = len(page_errors)
+                    spec_err = None
+                    try:
+                        page.evaluate("""() => {
+                          const b = document.querySelector(".truck-card[data-truck-id='t1'] .btn-arrive");
+                          if (b) b.id = 'p35:"[x].y"';
+                          const t = state.trucks.find(x => x.id === 't1');
+                          if (t) t.brand = 'КАМАЗ-спец';
+                          renderLine();
+                        }""")
+                    except Exception as exc:
+                        spec_err = str(exc).splitlines()[-1]
+                    page.wait_for_timeout(220)
+                    check("карточка/перерисовка-id-со-спецсимволами-без-исключения",
+                          spec_err is None and len(page_errors) == errs_before_spec,
+                          repr({"err": spec_err, "page_errors": page_errors[errs_before_spec:]}))
+                    focus_ok(page, "карточка/перерисовка-id-со-спецсимволами-фокус-на-кнопке",
+                             selector=".truck-card[data-truck-id='t1'] .btn-arrive", scroll_y=base_scroll)
                     # Диалог из карточки, затем смена разметки карточки (opener исчезает)
                     # и закрытие диалога → безопасная видимая замена, не BODY.
                     page.evaluate("() => { window.SamosvalBugReport.open(); }")
@@ -1082,6 +1360,17 @@ def main():
                     page.wait_for_timeout(120)
                     focus_ok(page, "объект/фокус-на-видимом-инициаторе", selector="#nav-line", scroll_y=base_scroll)
                     tab_next(page, "TAB/объект", expect_selector="#nav-report", context_selector="#bottomNav")
+                    page.focus("#historyBtn")
+                    page.evaluate("() => { window.openChangeObjectModal(); }")
+                    page.wait_for_timeout(120)
+                    check("объект/повторно-открыт", exists(page, "#changeObjectModal.open"))
+                    page.focus("#changeObjCustomInput")
+                    page.evaluate("() => { window.openChangeObjectModal(); }")
+                    page.wait_for_timeout(80)
+                    click_ui(page, "#changeObjectModal .modal-head-row .btn-del")
+                    page.wait_for_timeout(120)
+                    focus_ok(page, "объект/повторное-открытие-не-теряет-инициатора",
+                             selector="#historyBtn", scroll_y=base_scroll)
 
                 # ============ 9. Табель dialog.tn и история версий ============
                 reset_layers(page)
@@ -1175,6 +1464,17 @@ def main():
                     page.wait_for_timeout(150)
                     focus_ok(page, "смена/фокус-на-кнопке-старта", selector="#startShiftBtn", scroll_y=base_scroll)
                     tab_next(page, "TAB/смена", expect_selector="#tabelCreateRequestBtn", context_selector=".tab-content.active")
+                    page.focus("#historyBtn")
+                    page.evaluate("() => { window.openStartShiftModal(); }")
+                    page.wait_for_timeout(120)
+                    check("смена/повторно-открыто", exists(page, "#startShiftModal.open"))
+                    page.focus("#newObjectNameInput")
+                    page.evaluate("() => { window.openStartShiftModal(); }")
+                    page.wait_for_timeout(80)
+                    click_ui(page, "#startShiftModal .modal-head-row .btn-del")
+                    page.wait_for_timeout(150)
+                    focus_ok(page, "смена/повторное-открытие-не-теряет-инициатора",
+                             selector="#historyBtn", scroll_y=base_scroll)
                 else:
                     check("смена/кнопка-старта", False, "нет #startShiftBtn без смены")
 
@@ -1334,6 +1634,148 @@ def main():
                 page.evaluate("() => { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }")
                 page.evaluate("() => { window.__p35HoldOps = false; window.scrollTo(0, 0); switchTab('line'); }")
                 page.wait_for_timeout(150)
+
+                # ============ 9c. showModal: повтор до close и закрывающийся слой ============
+                reset_layers(page)
+                page.evaluate("""() => {
+                  const old = document.getElementById('p35RepeatDialog');
+                  if (old) old.remove();
+                  const d = document.createElement('dialog');
+                  d.id = 'p35RepeatDialog';
+                  d.innerHTML = '<button id="p35RepeatBtn" type="button">ok</button>';
+                  document.body.append(d);
+                }""")
+                page.focus("#historyBtn")
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  d.showModal();
+                  window.__p35RepeatOpener1 = d.__wtOpener && d.__wtOpener.id ? d.__wtOpener.id : null;
+                }""")
+                page.wait_for_timeout(80)
+                check("showModal/первый-opener-запомнен",
+                      page.evaluate("() => window.__p35RepeatOpener1") == "historyBtn",
+                      repr(page.evaluate("() => window.__p35RepeatOpener1")))
+                page.focus("#p35RepeatBtn")
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  let threw = false;
+                  try { d.showModal(); } catch (e) { threw = true; }
+                  window.__p35RepeatTwice = {threw: threw,
+                    opener: d.__wtOpener && d.__wtOpener.id ? d.__wtOpener.id : null};
+                }""")
+                twice = page.evaluate("() => window.__p35RepeatTwice")
+                check("showModal/повтор-на-открытом-не-перезаписывает-opener",
+                      twice.get("opener") == "historyBtn", repr(twice))
+                page.evaluate("() => { const d = document.getElementById('p35RepeatDialog'); if (d && d.open) d.close(); }")
+                page.wait_for_timeout(150)
+                focus_ok(page, "showModal/после-закрытия-фокус-на-инициаторе",
+                         selector="#historyBtn", scroll_y=base_scroll)
+                # Закрытие и повторный showModal до обработки прошлого close:
+                # opener обновляется на нового инициатора, старый close не сбрасывает.
+                page.focus("#historyBtn")
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  d.showModal();
+                  d.close();
+                  const b = document.createElement('button');
+                  b.id = 'p35ReopenB'; b.type = 'button'; b.textContent = 'B';
+                  b.style.cssText = 'position:fixed;left:8px;top:120px;z-index:20000';
+                  document.body.append(b);
+                  b.focus();
+                  d.showModal();
+                }""")
+                page.wait_for_timeout(160)
+                reopen_state = page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  return {open: !!(d && d.open),
+                          opener: d && d.__wtOpener && d.__wtOpener.id ? d.__wtOpener.id : null,
+                          active: document.activeElement && document.activeElement.id};
+                }""")
+                check("showModal/повтор-до-close-обновляет-opener-и-не-сбрасывается",
+                      reopen_state["open"] is True and reopen_state["opener"] == "p35ReopenB",
+                      repr(reopen_state))
+                page.evaluate("""() => {
+                  const old = document.getElementById('p35ReopenB');
+                  if (old) old.remove();
+                  const b2 = document.createElement('button');
+                  b2.id = 'p35ReopenB'; b2.type = 'button'; b2.textContent = 'B2';
+                  b2.style.cssText = 'position:fixed;left:8px;top:160px;z-index:20000';
+                  document.body.append(b2);
+                  const d = document.getElementById('p35RepeatDialog');
+                  if (d && d.open) d.close();
+                }""")
+                page.wait_for_timeout(180)
+                reopen_after = page.evaluate("() => ({active: document.activeElement && document.activeElement.id})")
+                check("showModal/закрытие-возвращает-фокус-новому-opener-через-замену",
+                      reopen_after["active"] == "p35ReopenB", repr(reopen_after))
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  if (d) d.remove();
+                  const b = document.getElementById('p35ReopenB');
+                  if (b) b.remove();
+                  const layer = document.createElement('div');
+                  layer.className = 'wt-diag-overlay p35-closing-layer';
+                  layer.style.cssText = 'position:fixed;left:20px;top:160px;width:140px;height:70px;inset:auto;display:block;padding:0;background:transparent;z-index:12100;opacity:1;pointer-events:auto';
+                  const btn = document.createElement('button');
+                  btn.id = 'p35ClosingBtn'; btn.type = 'button'; btn.textContent = 'closing';
+                  btn.style.cssText = 'width:120px;height:44px;pointer-events:auto;opacity:1';
+                  layer.append(btn);
+                  document.body.append(layer);
+                }""")
+                page.evaluate("""() => {
+                  const btn = document.getElementById('p35ClosingBtn');
+                  btn.focus();
+                  const opener = document.querySelector('.gear-btn');
+                  if (typeof window.__wtFocusReturn !== 'function') {
+                    window.__p35Closing = {ret: null, active: 'no-helper'};
+                    return;
+                  }
+                  const ret = window.__wtFocusReturn(opener, () => opener);
+                  window.__p35Closing = {
+                    ret: ret,
+                    active: document.activeElement === opener ? 'gear'
+                      : (document.activeElement && (document.activeElement.id || document.activeElement.tagName))
+                  };
+                }""")
+                closing = page.evaluate("() => window.__p35Closing")
+                check("фокус/закрывающийся-слой-не-считается-новым",
+                      closing is not None and closing.get("ret") is True and closing.get("active") == "gear",
+                      repr(closing))
+                page.evaluate("""() => {
+                  const layer = document.querySelector('.p35-closing-layer');
+                  if (layer) layer.remove();
+                  const g = document.querySelector('.gear-btn');
+                  if (g) g.focus();
+                }""")
+                page.wait_for_timeout(60)
+                # Диалог открыт без инициатора (фокус на body): закрытие не
+                # уводит фокус на нижнее меню, а оставляет как было.
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35RepeatDialog');
+                  if (d) d.remove();
+                  const nd = document.createElement('dialog');
+                  nd.id = 'p35NoOpenerDialog';
+                  nd.innerHTML = '<button id="p35NoOpenerBtn" type="button">ok</button>';
+                  document.body.append(nd);
+                  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+                  nd.showModal();
+                  nd.close();
+                }""")
+                page.wait_for_timeout(180)
+                no_opener = page.evaluate("""() => ({
+                  body: document.activeElement === document.body,
+                  id: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '',
+                  nav: !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('#bottomNav'))
+                })""")
+                check("showModal/без-инициатора-не-уводит-фокус-на-нижнее-меню",
+                      no_opener["body"] is True and no_opener["nav"] is False, repr(no_opener))
+                page.evaluate("""() => {
+                  const d = document.getElementById('p35NoOpenerDialog');
+                  if (d) d.remove();
+                  const g = document.querySelector('.gear-btn');
+                  if (g) g.focus();
+                }""")
+                page.wait_for_timeout(60)
 
                 # ============ 10. Узкий экран 320×640 ============
                 context.close()

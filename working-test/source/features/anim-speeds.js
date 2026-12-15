@@ -758,6 +758,7 @@
       const parts = partsById[t.id];
       const rec = lineCardIndex.get(t.id);
       let node = rec && rec.node;
+      let refocus = null;
       if (!node || rec.tpl !== parts.tpl) {
         const fresh = makeCardNode(fillLiveText(parts.tpl, parts.live));
         if (!fresh) return;
@@ -771,15 +772,17 @@
           c.replaceChild(fresh, node);
           if (focused) {
             let next = null;
-            if (focused.id) next = fresh.querySelector('#' + focused.id.replace(/"/g, '\\"'));
+            if (focused.id) {
+              // id может содержать спецсимволы селектора — сравниваем строкой.
+              const sameId = Array.from(fresh.querySelectorAll('[id]')).find(el => el.id === focused.id);
+              if (sameId) next = sameId;
+            }
             if (!next) {
               const cls = String(focused.className || '').trim().split(/\s+/).filter(Boolean);
               const sel = focused.tagName.toLowerCase() + (cls.length ? '.' + cls.join('.') : '');
               try { next = fresh.querySelector(sel); } catch (e) { next = null; }
             }
-            if (next && !next.disabled && typeof next.focus === 'function') {
-              try { next.focus({ preventScroll: true }); } catch (e) { /* не критично */ }
-            }
+            refocus = next;
           }
         }
         node = fresh;
@@ -791,6 +794,11 @@
       used.add(t.id);
       if (node !== cursor) c.insertBefore(node, cursor);
       cursor = node.nextSibling;
+      // Фокус ставим после вставки узла: перенос узла insertBefore сам по себе
+      // сбрасывает фокус в body.
+      if (refocus && !refocus.disabled && typeof refocus.focus === 'function') {
+        try { refocus.focus({ preventScroll: true }); } catch (e) { /* не критично */ }
+      }
     });
     // 5. Индекс не должен пережить отрисовку с лишними записями.
     lineCardIndex.forEach((rec, id) => { if (!used.has(id)) lineCardIndex.delete(id); });

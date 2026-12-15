@@ -605,10 +605,43 @@
     }
     return null;
   }
+  // Закрывающийся слой (анимация ухода) ещё виден и может держать фокус,
+  // но это не «новый слой»: его элемент не должен отменять возврат фокуса.
+  function __wtFocusInClosingLayer(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest('.pcm-overlay:not(.pcm-open), .modal:not(.open), .error-panel:not(.open), .wt-diag-overlay:not(.is-open), #wtDiagOverlay:not(.is-open), #chatWindow.chat-window-out');
+  }
   function __wtFocusKeepCurrent(except) {
     const active = document.activeElement;
     if (!active || active === except) return false;
+    if (__wtFocusInClosingLayer(active)) return false;
     return __wtFocusTargetUsable(active);
+  }
+  // Видимый слой выше указанного z-index (для Escape: закрывается только
+  // верхний слой). Нативные dialog[open] всегда в верхнем слое браузера.
+  function __wtLayerVisible(el) {
+    if (!el || !el.isConnected || !el.getClientRects().length) return false;
+    const cs = getComputedStyle(el);
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return false;
+    return Number(cs.opacity) !== 0;
+  }
+  function __wtHasLayerAbove(z, exclude) {
+    const dialogs = document.querySelectorAll('dialog[open]');
+    for (let i = 0; i < dialogs.length; i++) {
+      const d = dialogs[i];
+      if (exclude && (d === exclude || (exclude.contains && exclude.contains(d)))) continue;
+      if (__wtLayerVisible(d)) return true;
+    }
+    const sel = '.pcm-overlay, #wtDiagOverlay, .wt-diag-overlay, #wtAccountMenu, .bug-report-dialog[open], .bug-report-shot-view, .bug-report-mark, .bug-bulk-modal, .tp-overlay, .modal, #onlineSheet:not([hidden])';
+    const nodes = document.querySelectorAll(sel);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (el === exclude || (exclude && exclude.contains && exclude.contains(el))) continue;
+      if (!__wtLayerVisible(el)) continue;
+      const zz = parseInt(getComputedStyle(el).zIndex, 10);
+      if (!isNaN(zz) && zz > z) return true;
+    }
+    return false;
   }
   function __wtFocusReturn(opener, fallback) {
     if (typeof document === 'undefined') return false;
@@ -646,12 +679,21 @@
     if (typeof nativeShowModal === 'function') {
       HTMLDialogElement.prototype.showModal = function () {
         const dialog = this;
-        if (!dialog.__wtOpener) dialog.__wtOpener = document.activeElement;
+        // Повторный showModal по уже открытому окну не меняет инициатора;
+        // новое открытие (в т.ч. до прихода прошлого события close) обновляет
+        // его на фактический фокус.
+        if (!dialog.open) dialog.__wtOpener = document.activeElement;
         if (!dialog.__wtCloseHooked) {
           dialog.__wtCloseHooked = true;
           dialog.addEventListener('close', function () {
+            // Устаревшее событие close от прошлого закрытия, пока окно уже
+            // открыто снова, не должно сбрасывать нового инициатора.
+            if (dialog.open) return;
             const opener = dialog.__wtOpener;
             dialog.__wtOpener = null;
+            // Без инициатора (фокус был на body) оставляем фокус как есть,
+            // не уводя его на нижнее меню.
+            if (!opener || opener === document.body || opener === document.documentElement) return;
             // Штатный обработчик закрытия мог уже вернуть фокус (например,
             // история версий возвращает его на свою кнопку) — не перебиваем.
             if (typeof __wtFocusKeepCurrent === 'function' && __wtFocusKeepCurrent(opener)) return;
@@ -726,7 +768,12 @@
         });
       }, 180);
     }
-    function onKey(event) { if (event.key === 'Escape') close(); }
+    function onKey(event) {
+      if (event.key !== 'Escape' && event.key !== 'Esc') return;
+      if (typeof __wtHasLayerAbove === 'function' && __wtHasLayerAbove(12100, overlay)) return;
+      if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
+      close();
+    }
 
     [closeTop, closeBottom].forEach(function (button) {
       button.addEventListener('click', close);

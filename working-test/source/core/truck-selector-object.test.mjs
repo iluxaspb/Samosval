@@ -24,7 +24,7 @@ class FakeElement {
     this.textContent = '';
     this.innerHTML = '';
     this.hidden = false;
-    this.classList = { add() {}, remove() {} };
+    this.classList = { add() {}, remove() {}, contains() { return false; } };
   }
 }
 

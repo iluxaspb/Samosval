@@ -110,7 +110,8 @@ modal.addEventListener('click',e=>{if(e.target===modal)back();});
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;
  const target=e.target;
- if(target&&typeof target.closest==='function'
+ if(typeof __wtHasLayerAbove==='function'){if(__wtHasLayerAbove(10080,null))return;}
+ else if(target&&typeof target.closest==='function'
    &&target.closest('dialog[open], .pcm-overlay, .bug-report-dialog[open], .bug-report-shot-view, .bug-report-mark, .bug-bulk-modal, #wtDiagOverlay, #wtAccountMenu, .tp-overlay, #chatWindow, #onlineSheet:not([hidden])'))return;
  if(modal.classList.contains('open')){e.preventDefault();back();return;}
  if(main.classList.contains('open')){e.preventDefault();window.closeSettingsModal();}

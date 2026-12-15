@@ -405,11 +405,13 @@
     const key = event && (event.key || event.code);
     if (key !== 'Escape' && key !== 'Esc') return;
     if (typeof root.__closeActiveConfirmation === 'function') return;
-    // Escape закрывает только верхний слой: если фокус в окне выше чата
-    // (подтверждение, жалоба, настройки, диагностика, меню и т. п.), чат
-    // остаётся открытым.
+    // Escape закрывает только верхний слой: если над чатом открыт видимый
+    // слой (подтверждение, жалоба, настройки, диагностика, меню, окно), чат
+    // остаётся открытым — независимо от того, куда сейчас поставлен фокус.
     const target = event && event.target;
-    if (target && typeof target.closest === 'function'
+    if (typeof root.__wtHasLayerAbove === 'function') {
+      if (root.__wtHasLayerAbove(10070, panel)) return;
+    } else if (target && typeof target.closest === 'function'
         && target.closest('dialog[open], .pcm-overlay.pcm-open, .bug-report-dialog[open], .bug-report-shot-view, .bug-report-mark, .bug-bulk-modal, #wtDiagOverlay.is-open, #settingsModal.open, #settingsCategoryModal.open, #wtAccountMenu, .tp-overlay, .modal.open, #onlineSheet:not([hidden])')) return;
     if (event.cancelable && typeof event.preventDefault === 'function') event.preventDefault();
     close();
