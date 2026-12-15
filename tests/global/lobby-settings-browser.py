@@ -41,6 +41,12 @@ version.json отдаётся с тем же build, что у открытой �
     всех 48 значений из ответа, без второго POST;
   * ноль ошибок страницы, консоли, сорванных запросов, ответов с ошибкой и
     внешних обращений; вымышленные данные ≤ 30 машин × 20 рейсов.
+
+Стенд лобби-маршрута принимает строго GET (чтение) и POST (сохранение): любой
+другой метод получает 405, матрицу не меняет, попадает в `unexpected_methods` и
+роняет проверки «ровно один POST» и порядка методов. Ожидаемый порядок на каждой
+ширине — GET, GET, POST, GET: первое открытие, повтор после перезагрузки,
+сохранение, повторное открытие после сохранения.
 В JSON пишутся действительные SHA источника/сборки, ошибки наблюдения и
 счётчики запросов обеих ширин.
 
@@ -183,6 +189,7 @@ MATRIX_STATE_JS = r"""() => {
   const distinctChat = document.querySelector('[data-role="viewer"][data-section="chat"]');
   const distinctGames = document.querySelector('[data-role="senior_foreman"][data-section="games"]');
   const status = document.querySelector('.lobby-settings-status');
+  const errorText = document.querySelector('.lobby-settings-error');
   const headerStatus = document.getElementById('hdrStatusText');
   const root = document.documentElement;
   const box = matrix ? matrix.getBoundingClientRect() : null;
@@ -200,6 +207,7 @@ MATRIX_STATE_JS = r"""() => {
     saveInViewport: !!hitBox && hitBox.top >= -0.5 && hitBox.bottom <= window.innerHeight + 0.5
       && hitBox.width > 0 && hitBox.height > 0,
     status: status ? status.textContent : '',
+    error: errorText ? errorText.textContent : '',
     toggleExists: !!toggle,
     toggleChecked: toggle ? toggle.getAttribute('aria-checked') : null,
     toggleDisabled: toggle ? !!toggle.disabled : null,
@@ -428,6 +436,7 @@ def main():
             "posts_body": [],
             "get_revisions": [],
             "requests": [],
+            "unexpected_methods": [],
         })
 
     def route_request(route_obj):
@@ -450,6 +459,10 @@ def main():
                 except ValueError:
                     body = None
                 if parsed.path == "/api/v2/lobby/sections/admin":
+                    # Метод сверяется строго: чтение — только GET, сохранение —
+                    # только POST. Любой другой метод (PUT, PATCH, DELETE…)
+                    # не считается сохранением, матрицу не меняет и роняет
+                    # проверки „ровно один POST“ и порядка методов.
                     if method == "GET":
                         lobby_state["gets"] += 1
                         lobby_state["get_revisions"].append(lobby_state["revision"])
@@ -457,7 +470,7 @@ def main():
                                    "revision": lobby_state["revision"],
                                    "sections": lobby_state["sections"]}
                         status = 200
-                    else:
+                    elif method == "POST":
                         lobby_state["posts"] += 1
                         lobby_state["posts_body"].append(body)
                         if (not isinstance(body, dict)
@@ -474,6 +487,12 @@ def main():
                             payload = {"format": "samosval-lobby-sections",
                                        "revision": lobby_state["revision"],
                                        "sections": lobby_state["sections"]}
+                    else:
+                        lobby_state["unexpected_methods"].append(method)
+                        status = 405
+                        payload = {"error": {"code": "method-not-allowed",
+                                             "details": {"allowed": ["GET", "POST"],
+                                                         "got": method}}}
                     entry = {"method": method, "path": parsed.path, "body": body, "status": status}
                     lobby_state["requests"].append(entry)
                     observed["lobby_requests"].append(entry)
@@ -707,9 +726,15 @@ def main():
             click_toggle(page)
             state = click_save(page)
             page.locator('.pcm-btn-confirm').click()
+            # Ждём любой конечный исход: успех или текст ошибки. Успешный
+            # сценарий всё равно проверяется отдельно строгим равенством ниже,
+            # а сломанный кандидат доходит до точных проверок, а не падает по
+            # таймауту в середине.
             page.wait_for_function(
                 "() => { const s = document.querySelector('.lobby-settings-status');"
-                " return !!s && s.textContent === 'Настройки сохранены.'; }",
+                " const e = document.querySelector('.lobby-settings-error');"
+                " return (!!s && s.textContent === 'Настройки сохранены.')"
+                " || (!!e && e.textContent.length > 0); }",
                 timeout=5000)
             page.wait_for_timeout(80)
             state = page.evaluate(MATRIX_STATE_JS)
@@ -721,9 +746,10 @@ def main():
                   repr({"posts": lobby_state["posts"], "problem": problem,
                         "body": body if problem else "ok"}))
             check("сохранение/%s/экран-подтверждает-и-остальные-клетки-целы" % label,
-                  state["status"] == "Настройки сохранены."
+                  state["status"] == "Настройки сохранены." and state["error"] == ""
                   and state["toggleChecked"] == "true" and lobby_state["revision"] == 2,
-                  repr({"status": state["status"], "toggle": state["toggleChecked"],
+                  repr({"status": state["status"], "error": state["error"],
+                        "toggle": state["toggleChecked"],
                         "revision": lobby_state["revision"]}))
             snap(page, "05-saved-%s.png" % width)
 
@@ -752,6 +778,12 @@ def main():
                         "cells": len(cells), "mismatch": mismatch}))
             check("повторное-открытие/%s/без-второго-POST" % label,
                   lobby_state["posts"] == 1, repr({"posts": lobby_state["posts"]}))
+            methods = [r["method"] for r in lobby_state["requests"]]
+            check("порядок/%s/строго-GET-GET-POST-GET" % label,
+                  methods == ["GET", "GET", "POST", "GET"]
+                  and not lobby_state["unexpected_methods"],
+                  repr({"methods": methods,
+                        "unexpected": lobby_state["unexpected_methods"]}))
             snap(page, "05b-reopen-saved-%s.png" % width)
         finally:
             widths[label] = {
@@ -760,6 +792,8 @@ def main():
                 "posts": lobby_state.get("posts", 0),
                 "get_revisions": list(lobby_state.get("get_revisions", [])),
                 "revision": lobby_state.get("revision"),
+                "methods": [r["method"] for r in lobby_state.get("requests", [])],
+                "unexpected_methods": list(lobby_state.get("unexpected_methods", [])),
                 "requests": [dict(r) for r in lobby_state.get("requests", [])],
             }
             context.close()
@@ -792,6 +826,10 @@ def main():
           repr(observed["failed_requests"]))
     check("наблюдение/нет-ответов-с-ошибкой", len(observed["bad_responses"]) == 0,
           repr(observed["bad_responses"]))
+    check("наблюдение/только-GET-и-POST-в-лобби",
+          all(r["method"] in ("GET", "POST") for r in observed["lobby_requests"]),
+          repr([{"method": r["method"], "status": r["status"]}
+                for r in observed["lobby_requests"]]))
     check("наблюдение/вымышленные-данные-в-пределах",
           0 <= observed["max_trucks"] <= 30 and 0 <= observed["max_trips"] <= 20,
           repr({"trucks": observed["max_trucks"], "trips": observed["max_trips"]}))
