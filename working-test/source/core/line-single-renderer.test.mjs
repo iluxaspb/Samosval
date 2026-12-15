@@ -331,6 +331,230 @@ test('правка ctx.result и ctx.error в одном хуке не меня�
     'соседний after видит исходную ошибку, а не подменённую');
 });
 
+// ===== 4.2. Ранний вызов до готовности отрисовщика (раунд 2/5) =====
+//
+// renderLine зовут голым именем из 04-subscriptions.js (scheduleRenderLine) и
+// из 19-navigation.js, и это может случиться раньше первого хука и раньше
+// загрузки anim-speeds (modules.json: reset-hold → anim-speeds → direction-ui →
+// offline-feedback). После удаления мёртвой функции ядра (п.42) вызов до
+// регистрации падал ReferenceError, а вызов после регистрации без отрисовщика
+// молча терялся (qa42-early-probe: H0 ошибка, H1 запрос не доехал до данных).
+// Контракт: функция доступна с загрузки ядра, ранний запрос запоминается и при
+// установке отрисовщика выполняется ровно одно обновление на уже свежих данных.
+
+function bareRegistry() {
+  const ctx = makeContext();
+  vm.runInContext(registrySource(), ctx, { filename: '18-line-ui.registry.js' });
+  return ctx;
+}
+
+test('ранний вызов до первого хука: голое имя и window.renderLine существуют', () => {
+  const ctx = bareRegistry();
+  assert.equal(vm.runInContext('typeof renderLine', ctx), 'function',
+    'голое имя renderLine обязано существовать с загрузки ядра');
+  assert.equal(vm.runInContext('typeof window.renderLine', ctx), 'function',
+    'window.renderLine обязан существовать с загрузки ядра');
+  // Молча без цели: запрос запоминается, исключения нет — ни у голого имени,
+  // ни у window.
+  vm.runInContext('state.logs = [{ id: "l1" }];', ctx);
+  assert.doesNotThrow(() => vm.runInContext('renderLine()', ctx),
+    'ранний вызов голым именем без отрисовщика не должен бросать');
+  assert.doesNotThrow(() => vm.runInContext('window.renderLine()', ctx),
+    'ранний вызов через window без отрисовщика не должен бросать');
+});
+
+test('ранние запросы без цели сводятся к одному обновлению на свежих данных', () => {
+  const ctx = bareRegistry();
+  // Отрисовщик определяется внутри контекста: его данные — state контекста.
+  vm.runInContext(`
+    __probe = { draws: 0, seen: null };
+    window.liveRenderer = function () {
+      __probe.draws++;
+      __probe.seen = state.logs[0] && state.logs[0].id;
+      return 'live-result';
+    };
+    state.logs = [{ id: 'ранние' }];
+    renderLine();
+    state.logs = [{ id: 'поздние' }];
+    window.renderLine();
+    // Данные меняются ЕЩЁ РАЗ после последнего раннего вызова, до готовности:
+    // фактическое обновление обязано взять именно их, а не снимок запроса.
+    state.logs = [{ id: 'финальные' }];
+  `, ctx);
+  assert.equal(ctx.__probe.draws, 0, 'до готовности фактической отрисовки нет');
+  vm.runInContext('setLineRenderer(liveRenderer);', ctx);
+  assert.equal(ctx.__probe.draws, 1, 'ранние запросы выполняются одним фактическим обновлением');
+  assert.equal(ctx.__probe.seen, 'финальные', 'обновление читает актуальные данные после последнего раннего вызова');
+  // Обычный вызов после готовности работает по одному разу и возвращает итог.
+  assert.equal(vm.runInContext('window.renderLine()', ctx), 'live-result');
+  assert.equal(ctx.__probe.draws, 2, 'после готовности каждый вызов — одна отрисовка');
+});
+
+test('обычный запуск без раннего запроса не делает лишней отрисовки', () => {
+  const ctx = bareRegistry();
+  vm.runInContext(`
+    __probe = { draws: 0 };
+    registerLineHook({ after() { } });
+    setLineRenderer(function () { __probe.draws++; return 'ok'; });
+  `, ctx);
+  assert.equal(ctx.__probe.draws, 0, 'установка отрисовщика сама по себе не рисует');
+});
+
+test('ранний запрос после регистрации хука: один вызов и один хуковый цикл', () => {
+  const ctx = bareRegistry();
+  vm.runInContext(`
+    __probe = { draws: 0, before: 0, after: 0 };
+    registerLineHook({ before() { __probe.before++; }, after() { __probe.after++; } });
+    renderLine();
+    window.renderLine();
+  `, ctx);
+  assert.equal(ctx.__probe.draws, 0, 'до готовности отрисовки нет');
+  assert.equal(ctx.__probe.before, 0, 'before не гоняется вхолостую до готовности');
+  assert.equal(ctx.__probe.after, 0, 'after не гоняется вхолостую до готовности');
+  vm.runInContext('setLineRenderer(function () { __probe.draws++; return "ok"; });', ctx);
+  assert.equal(ctx.__probe.draws, 1, 'одно фактическое обновление');
+  assert.equal(ctx.__probe.before, 1, 'before ровно один раз — при фактической отрисовке');
+  assert.equal(ctx.__probe.after, 1, 'after ровно один раз — при фактической отрисовке');
+});
+
+test('отложенный запрос не ломает загрузку при ошибке отрисовщика', () => {
+  const ctx = bareRegistry();
+  vm.runInContext(`
+    window.badRenderer = function () { throw Error('boom'); };
+    renderLine();
+  `, ctx);
+  assert.doesNotThrow(() => vm.runInContext('setLineRenderer(badRenderer);', ctx),
+    'ошибка отложенной отрисовки не должна валить установку отрисовщика');
+  // Обычный вызов после готовности по-прежнему пробрасывает ошибку.
+  let thrown = null;
+  try { vm.runInContext('window.renderLine()', ctx); } catch (e) { thrown = e; }
+  assert.equal(thrown && thrown.message, 'boom', 'обычный вызов пробрасывает ошибку отрисовщика');
+});
+
+test('обёртка direction-ui поверх отрисовщика не затирается поздней регистрацией', () => {
+  const ctx = bareRegistry();
+  vm.runInContext(`
+    __probe = { draws: 0, wrapped: 0 };
+    // Фактический порядок modules.json (block/строки 161/171/240): anim-speeds
+    // отдаёт отрисовщик реестру, ПОСЛЕ него direction-ui оборачивает
+    // window.renderLine, ещё позже регистрируются хуки (offline-feedback).
+    setLineRenderer(function () { __probe.draws++; return 'ok'; });
+    const inner = window.renderLine;
+    window.renderLine = function wrappedByDirection() {
+      __probe.wrapped++; return inner.apply(this, arguments);
+    };
+    window.renderLine.__directionWrapped = true;
+    registerLineHook({ after() { } });
+  `, ctx);
+  assert.equal(vm.runInContext('window.renderLine.__directionWrapped', ctx), true,
+    'поздняя регистрация хука не должна снимать обёртку direction-ui');
+  vm.runInContext('window.renderLine();', ctx);
+  assert.equal(ctx.__probe.wrapped, 1, 'обёртка вызвана один раз');
+  assert.equal(ctx.__probe.draws, 1, 'отрисовщик вызван один раз, без рекурсии');
+});
+
+test('ранний запрос доезжает до реального отрисовщика и оформляет первую карточку', () => {
+  const ctx = bareRegistry();
+  // Функции оформления карточки: те же заглушки, что в стенде 39-line-calm.
+  Object.assign(ctx, {
+    getActiveLineIds: () => ['t1'],
+    getLogs: () => [{ truckId: 't1', volume: 5, timestamp: 1700000000000 }],
+    findTruck: id => ({ id: 't1', brand: 'Тест', number: 'А123ВС77', isGAI: false }),
+    renderRussianPlate: s => String(s), svgTtnIcon: () => '<svg></svg>',
+    svgNoReturnIcon: () => '<svg></svg>', formatReis: n => String(n),
+    formatLoadAge: () => 'только что', formatTimeAgo: () => 'только что',
+    offlinePendingForTruck: () => null, truckPhoneIcon: () => '',
+  });
+  // Ранний запрос до готовности: отрисовщика ещё нет, запрос запоминается.
+  vm.runInContext('renderLine();', ctx);
+  // Готовность = загрузка anim-speeds: его модуль сам вызывает setLineRenderer.
+  vm.runInContext(RENDERER, ctx, { filename: 'anim-speeds.renderLine.js' });
+  const html = vm.runInContext('document.getElementById("trucksLineList").innerHTML', ctx);
+  assert.match(html, /class="truck-card/, 'раннее обновление собирает настоящую карточку');
+  assert.match(html, /data-truck-id="t1"/);
+  assert.match(html, /А123ВС77/, 'первая карточка содержит номер машины');
+});
+
+test('уже существующая функция становится базой и не теряется', () => {
+  // В продукте 18-line-ui.js идёт первым, поэтому голое имя создаёт ядро, а
+  // чужую функцию (например, назначенную напрямую) захватывает регистрация
+  // хука: она же и ставит диспетчер.
+  const ctx = bareRegistry();
+  let baseCalls = 0;
+  ctx.window.renderLine = function existingRenderer() { baseCalls++; return 'base-result'; };
+  vm.runInContext('registerLineHook({ after() { } });', ctx);
+  assert.equal(vm.runInContext('window.renderLine()', ctx), 'base-result',
+    'диспетчер зовёт уже существующую функцию как базу');
+  assert.equal(baseCalls, 1);
+  assert.equal(vm.runInContext('renderLine()', ctx), 'base-result',
+    'голое имя ведёт к тому же диспетчеру');
+  assert.equal(baseCalls, 2);
+  vm.runInContext('setLineRenderer(function () { return "new-result"; });', ctx);
+  assert.equal(vm.runInContext('window.renderLine()', ctx), 'new-result');
+  assert.equal(baseCalls, 2, 'после setLineRenderer старая база больше не вызывается');
+});
+
+test('две обёртки подряд не дают цикл, а ранний запрос не теряется', () => {
+  // Фича может обернуть уже установленный диспетчер: window.renderLine =
+  // (...args) => prev(...args), где prev — диспетчер. Две такие обёртки подряд
+  // дали бы диспетчер → обёртка → диспетчер → … Повторный вход обрывается, и
+  // отложенный ранний запрос при этом обязан сохраниться.
+  const ctx = bareRegistry();
+  ctx.__probe = { draws: 0 };
+  vm.runInContext(`
+    renderLine();                       // ранний запрос до готовности
+    let prev = window.renderLine;
+    window.renderLine = (...args) => prev(...args);
+    registerLineHook({ after() { } });
+    prev = window.renderLine;
+    window.renderLine = (...args) => prev(...args);
+    registerLineHook({ after() { } });
+    renderLine();                       // вложенный вызов не должен зациклиться
+    window.renderLine();
+  `, ctx);
+  assert.equal(ctx.__probe.draws, 0, 'до отрисовщика фактической отрисовки нет');
+  assert.equal(vm.runInContext('lineRenderPending', ctx), true,
+    'ранний запрос не потерян вложенными вызовами');
+  vm.runInContext('setLineRenderer(function () { __probe.draws++; return "ok"; });', ctx);
+  assert.equal(ctx.__probe.draws, 1, 'отложенный запрос выполняется ровно один раз');
+  assert.equal(vm.runInContext('window.renderLine()', ctx), 'ok',
+    'после установки отрисовщика диспетчер снова точка входа');
+  assert.equal(ctx.__probe.draws, 2, 'каждый вызов — одна отрисовка');
+});
+
+test('direction-ui оформляет уже построенную карточку сразу при установке обёртки', () => {
+  // Ранний запрос: карточка строится при установке отрисовщика в anim-speeds,
+  // то есть ДО загрузки direction-ui. installWrappers обязан оформить её
+  // сразу, не ожидая следующего события: без второй отрисовки и таймера.
+  const ctx = bareRegistry();
+  Object.assign(ctx, {
+    getActiveLineIds: () => ['t1'],
+    getLogs: () => [{ truckId: 't1', volume: 5, timestamp: 1700000000000 }],
+    findTruck: id => ({ id: 't1', brand: 'Тест', number: 'А123ВС77', isGAI: false }),
+    renderRussianPlate: s => String(s), svgTtnIcon: () => '<svg></svg>',
+    svgNoReturnIcon: () => '<svg></svg>', formatReis: n => String(n),
+    formatLoadAge: () => 'только что', formatTimeAgo: () => 'только что',
+    offlinePendingForTruck: () => null, truckPhoneIcon: () => '',
+  });
+  vm.runInContext('renderLine();', ctx);
+  vm.runInContext(RENDERER, ctx, { filename: 'anim-speeds.renderLine.js' });
+  const cards = () => (vm.runInContext('document.getElementById("trucksLineList").innerHTML', ctx)
+    .match(/class="truck-card/g) || []).length;
+  assert.equal(cards(), 1, 'ранний запрос построил карточку до direction-ui');
+
+  const dui = read('features/direction-ui.js');
+  const wrap = /if \(typeof win\.renderLine === 'function' && !win\.renderLine\.__directionWrapped\) \{([\s\S]*?)\n    \}/.exec(dui);
+  assert.ok(wrap, 'код установки обёртки renderLine в direction-ui не найден');
+  // Выполняем настоящий код установки из direction-ui, подменив только
+  // оформление карточки счётчиком: важно, что оно вызывается при установке.
+  const decorated = [];
+  const install = new Function('win', 'decorateCards', 'console', wrap[1]);
+  install(ctx.window, () => decorated.push(cards()), { warn() {} });
+  assert.deepEqual(decorated, [1], 'уже построенная карточка оформляется сразу при установке');
+  assert.equal(vm.runInContext('window.renderLine.__directionWrapped === true', ctx), true,
+    'обёртка direction-ui стоит поверх диспетчера');
+});
+
 // ===== 5. Одна отрисовка = один вызов хука =====
 
 test('повторная регистрация не удваивает вызовы хука', () => {

@@ -16,7 +16,24 @@
   const registeredLineHooks = [];
   let lineRenderTarget = null;
   let lineDispatchInstalled = false;
-  function lineRenderDispatch() {
+  let lineRenderPending = false;
+  // Произвольные обёртки вокруг диспетчера (window.renderLine = (...args) =>
+  // prev(...args), где prev — диспетчер) не поддерживаем: по контракту фичи
+  // используют registerLineHook. Защита от повторного входа нужна только
+  // чтобы такая обёртка не увела загрузку в бесконечный цикл.
+  let lineDispatchDepth = 0;
+  // Диспетчер хуков: лексическая привязка, поэтому присваивание
+  // window.renderLine не может её затереть, и после чужой подмены диспетчер
+  // возвращается на место.
+  const lineRenderDispatch = function () {
+    // Повторный вход = обёртка вокруг диспетчера вызвала его заново. Хуки уже
+    // держит внешний вызов, поэтому здесь ничего не делаем: без рекурсии и без
+    // второго цикла хуков. pending не трогаем — отложенный запрос не теряется.
+    if (lineDispatchDepth > 0) return undefined;
+    // Отрисовщик ещё не готов (anim-speeds не загружен): ранний запрос не
+    // теряется и не бросает — одно фактическое обновление выполнит
+    // setLineRenderer, когда отрисовщик появится, на уже свежих данных.
+    if (typeof lineRenderTarget !== 'function') { lineRenderPending = true; return; }
     // Снимок списка: хук, зарегистрированный во время отрисовки, начнёт
     // работать со следующей — без удвоения вызовов в текущей.
     const hooks = registeredLineHooks.slice();
@@ -30,9 +47,10 @@
     // собственные ctx не меняют ни возвращаемое значение, ни пробрасываемую
     // ошибку — наружу всегда уходит исходный итог отрисовщика.
     let result, error, failed = false;
+    lineDispatchDepth++;
     try {
       if (typeof lineRenderTarget === 'function') result = lineRenderTarget.apply(this, arguments);
-    } catch (e) { error = e; failed = true; }
+    } catch (e) { error = e; failed = true; } finally { lineDispatchDepth--; }
     for (let i = 0; i < frames.length; i++) {
       const frame = frames[i];
       const ctx = frame.ctx;
@@ -43,20 +61,33 @@
     }
     if (failed) throw error;
     return result;
-  }
+  };
+  // Голое имя renderLine из core/04 и core/19 резолвится через глобальное
+  // свойство, как на BASE: своей лексической привязки у него нет, поэтому
+  // renderLine === window.renderLine, а обёртка direction-ui, заменяя
+  // свойство, действует и для голых вызовов. У диспетчера привязка отдельная
+  // (lineRenderDispatch), поэтому подмена window.renderLine его не затирает.
   function installLineDispatch() {
     if (lineDispatchInstalled) return;
     lineDispatchInstalled = true;
     window.renderLine = lineRenderDispatch;
   }
   // Базовый отрисовщик ставит владелец разметки (features/anim-speeds.js).
-  // Готовую обёртку другого модуля (decorations) реестр не перетирает:
-  // диспетчер ставится один раз, ниже декораций, и сам зовёт актуальную
-  // версию, поэтому подмена базового отрисовщика не снимает хуки.
+  // Диспетчер установлен с загрузки ядра, а direction-ui (modules.json: после
+  // anim-speeds) оборачивает уже его, поэтому поздняя регистрация хука обёртку
+  // не снимает, а подмена базового отрисовщика не теряет хуки.
   function setLineRenderer(fn) {
-    if (typeof fn !== 'function') return null;
+    // Обёртку, которая уже стоит в window (direction-ui) или сам диспетчер
+    // базой не берём: такая обёртка зовёт диспетчер заново — была бы рекурсия.
+    if (typeof fn !== 'function' || fn === lineRenderDispatch || window.renderLine === fn) return null;
     lineRenderTarget = fn;
     installLineDispatch();
+    if (lineRenderPending) {
+      lineRenderPending = false;
+      // Ошибка отложенной отрисовки не валит загрузку модуля-владельца;
+      // обычный вызов после готовности пробрасывает её как раньше.
+      try { lineRenderDispatch(); } catch (e) { console.error('[line] отложенная перерисовка не удалась:', e); }
+    }
     return fn;
   }
   function registerLineHook(phaseOrSpec, maybeFn) {
@@ -64,9 +95,13 @@
       ? phaseOrSpec
       : { [phaseOrSpec]: maybeFn };
     if (typeof spec.before !== 'function' && typeof spec.after !== 'function') return () => {};
-    // Отрисовщик мог появиться до первых хуков — считаем его базовым один раз.
-    if (!lineDispatchInstalled && typeof window.renderLine === 'function') {
+    // Функция, назначенная в window напрямую, становится базой; диспетчер
+    // возвращается на место (обёртку direction-ui не трогаем). Если это была
+    // обёртка диспетчера, см. защиту от повторного входа в самом диспетчере.
+    if (typeof window.renderLine === 'function' && window.renderLine !== lineRenderDispatch
+        && !window.renderLine.__directionWrapped) {
       lineRenderTarget = window.renderLine;
+      window.renderLine = lineRenderDispatch;
     }
     const entry = { spec };
     registeredLineHooks.push(entry);
@@ -77,6 +112,14 @@
       registeredLineHooks.splice(i, 1);
     };
   }
+  // Диспетчер ставится сразу при загрузке ядра: голое имя renderLine и
+  // window.renderLine существуют до первого хука и до anim-speeds, а ранний
+  // запрос запоминается до setLineRenderer (раунд 2/5).
+  if (typeof window.renderLine === 'function' && window.renderLine !== lineRenderDispatch
+      && !window.renderLine.__directionWrapped) {
+    lineRenderTarget = window.renderLine;
+  }
+  installLineDispatch();
   // === П4: заморозка пересборки линии при удержании/касании ===
   // Карточки линии пересобираются через innerHTML; событие другого оператора
   // могло уничтожить кнопку прямо во время удержания (holdTimer из core/17

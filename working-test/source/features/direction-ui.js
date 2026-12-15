@@ -1717,6 +1717,10 @@
       };
       wrappedRenderLine.__directionWrapped = true;
       win.renderLine = wrappedRenderLine;
+      // Карточка могла быть построена раньше этого модуля: ранний запрос
+      // выполняется при установке отрисовщика в anim-speeds. Оформляем
+      // готовую карточку сразу, без повторной отрисовки и нового таймера.
+      try { decorateCards(); } catch (error) { console.warn('[direction] cards', error); }
     }
 
     if (typeof win.renderReport === 'function' && !win.renderReport.__directionWrapped) {
