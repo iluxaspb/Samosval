@@ -14,6 +14,11 @@
     снимка (крестик/Escape → картинка снимка); отмена разметки (вымышленный
     снимок) → кнопка «Указать на объект»; запоздалое закрытие подтверждения
     (в пределах 280 мс) не отбирает фокус у открытой жалобы;
+  * редактор жалобы в админке: две похожие карточки с разными id; сохранение
+    комментария, «Отмена» и закрытие той же кнопкой возвращают фокус на
+    кнопку действия той же записи (не на соседнюю и не на body); обновление
+    ленты сохраняет поле и курсор; поздний ответ не крадёт фокус у нового
+    окна или другой записи; следующий Tab уходит на конкретную кнопку;
   * чат: поле чата при открытии, Escape → сворачивание 220 мс → инициатор
     или плавающая иконка; подтверждение над чатом не закрывает чат;
   * архив/сводка: просмотрщик листа (крестик/Escape/__wtCloseTopLayer) →
@@ -24,8 +29,10 @@
   * табель dialog.tn (messages.mjs, удаление по onclose) и история версий
     (в т.ч. недействительный инициатор → безопасная видимая замена);
   * «Назад» (__wtCloseTopLayer) не отдаёт фокус скрытой вкладке;
-  * повторное открытие без дублей, Tab после закрытия уходит в контекст,
-    прокрутка не меняется, body overflow/pointer-events восстановлены;
+  * повторное открытие без дублей, следующий Tab после закрытия проверяется
+    на конкретную цель/контекст (соседняя кнопка, плитка, поле того же окна;
+    для кнопок шапки/меню — следующий элемент шапки/нижнего меню), прокрутка
+    не меняется, body overflow/pointer-events восстановлены;
   * узкий экран 320×640 — ключевые окна.
 
 Режимы:
@@ -139,7 +146,6 @@ FIXTURE = r"""() => {
     };
     return worker;
   };
-  try { if (window.__wtLazy) window.__wtLazy = {load: function () { return Promise.resolve(); }}; } catch (e) {}
   document.body.classList.remove('kb-open');
   const navEl = document.getElementById('bottomNav');
   if (navEl) navEl.style.display = 'flex';
@@ -201,10 +207,30 @@ ACTIVE_JS = r"""() => {
   return info;
 }"""
 
+REPORT_1 = {
+    "report_id": "bug_" + "a1" * 16, "number": 69, "status": "ready", "kind": "complaint",
+    "message": "При редактировании жалобы поле ввода теряет фокус",
+    "expected": "", "author_name": "Иван Петров", "author_role": "master",
+    "screen": "line", "screen_title": "Линия", "category": "bug", "severity": "medium",
+    "value_score": 3, "reward_coins": 0, "created_at": 1796159000000, "updated_at": 1796159100000,
+    "notes": [], "work_state": "done", "work_stage": "tests", "steps": [],
+    "diagnosis": {"verdict": "confirmed", "severity": "medium", "value": 3},
+    "publish": {"state": "none", "version": None, "build": None, "reason": None, "at": None},
+    "tech": {"version": "1.17.107", "build": "p35local", "screen": "line", "role": "master",
+             "console": [], "net": []},
+}
+REPORT_2 = dict(REPORT_1, report_id="bug_" + "b2" * 16, number=70,
+                message="При редактировании жалобы поле ввода теряет курсор",
+                author_name="Пётр Сидоров", created_at=1796159200000, updated_at=1796159300000)
 API_LIST = {
     "format": "samosval-bugs", "version": 1, "source": "ubuntu",
-    "worker": {"alive": True, "lastRunAt": None, "note": None},
-    "counts": {}, "categories": {}, "reports": [], "stats": {},
+    "worker": {"alive": True, "lastRunAt": 1796159000000, "note": None},
+    "counts": {"new": 0, "checking": 0, "checked": 0, "analysis": 0, "working": 0, "ready": 2,
+               "released": 0, "archived": 0},
+    "categories": {"bug": 2, "suggestion": 0, "critical": 0, "none": 0},
+    "reports": [REPORT_1, REPORT_2],
+    "stats": {"total": 2, "confirmed": 2, "working": 0, "waiting": 2, "released": 0, "archived": 0,
+              "authors": [], "fixers": []},
 }
 
 
@@ -359,8 +385,9 @@ def main():
         raise SystemExit("запрещённые DISPLAY/WAYLAND_DISPLAY в окружении: окна и :99 запрещены")
 
     page_override, digests, missing = (None, [], [])
+    source_root = Path(args.from_dir) if args.from_dir else SOURCE
     if use_source:
-        base = Path(args.from_dir) if args.from_dir else SOURCE
+        base = source_root
         page_override, digests, missing = source_page(args.from_dir)
         print("РЕЖИМ: исходники %s (core, %s, CSS)" % (base, ", ".join(FEATURE_MODULES)))
         print("  ИСТОЧНИКОВ подставлено: %d" % len(digests))
@@ -417,6 +444,15 @@ def main():
             route_obj.continue_()
             return
         if parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port == server.server_port:
+            # Отложенные модули (админка жалоб) берём из того же дерева исходников,
+            # что и остальные подмены: --source или копия --from для RED.
+            if use_source and parsed.path.startswith("/working-test/build/") and parsed.path.endswith(".js"):
+                fname = parsed.path.rsplit("/", 1)[-1]
+                candidate = source_root / "features" / fname
+                if candidate.is_file():
+                    route_obj.fulfill(status=200, content_type="text/javascript",
+                                      body=candidate.read_text(encoding="utf-8"))
+                    return
             if parsed.path.startswith("/api/") or parsed.path == "/version.json":
                 try:
                     body = route_obj.request.post_data or ""
@@ -530,14 +566,34 @@ def main():
         }""")
         page.wait_for_timeout(320)
 
-    def tab_moves(page, name):
+    def tab_next(page, name, expect_selector=None, context_selector=None,
+                 any_of=None, scroll_y=None):
         page.evaluate("() => { window.__focusPrev = document.activeElement; }")
         page.keyboard.press("Tab")
+        page.wait_for_timeout(60)
         moved = page.evaluate("() => document.activeElement !== window.__focusPrev")
         a = active(page)
-        ok = moved and not a["isBody"] and a["visible"] and not a["hiddenTab"]
-        check(name, ok, repr(a))
+        ok = moved and not a["isBody"] and a["connected"] and a["visible"] and a["hit"] and not a["hiddenTab"]
+        detail = dict(a)
+        if expect_selector is not None:
+            match = page.evaluate("(sel) => { const a = document.activeElement; return !!(a && a.matches && a.matches(sel)); }", expect_selector)
+            ok = ok and match
+            detail["expectTab"] = expect_selector
+        if any_of:
+            match = page.evaluate("(sels) => { const a = document.activeElement; return !!(a && a.matches && sels.some(s => a.matches(s))); }", any_of)
+            ok = ok and match
+            detail["expectTabAny"] = any_of
+        if context_selector is not None:
+            match = page.evaluate("(sel) => { const a = document.activeElement; return !!(a && a.closest && a.closest(sel)); }", context_selector)
+            ok = ok and match
+            detail["expectContext"] = context_selector
+        if scroll_y is not None:
+            ok = ok and abs(a["scrollY"] - scroll_y) < 1
+        check(name, ok, repr(detail))
         return a
+
+    def tab_moves(page, name):
+        return tab_next(page, name)
 
     def snap(page, name):
         if shots:
@@ -617,7 +673,7 @@ def main():
                     click_ui(page, "#editLogModal .modal-head-row .btn-del")
                     page.wait_for_timeout(120)
                     focus_ok(page, "журнал/правка-закрыта-та-же-кнопка", log_id="l1", action="edit", scroll_y=base_scroll)
-                    tab_moves(page, "журнал/Tab-после-правки")
+                    tab_next(page, "TAB/журнал-правка", expect_selector='#logsContainer [data-log-id="l1"][data-log-action="delete"]', context_selector="#logsContainer")
                     # 1b. Правка при штатной перерисовке: старый узел кнопки заменён.
                     page.focus('#logsContainer [data-log-id="l1"][data-log-action="edit"]')
                     page.keyboard.press("Enter")
@@ -630,6 +686,7 @@ def main():
                     focus_ok(page, "журнал/правка-после-перерисовки-та-же-запись",
                              log_id="l1", action="edit", scroll_y=base_scroll,
                              extra="не соседняя запись l2")
+                    tab_next(page, "TAB/журнал-перерисовка", expect_selector='#logsContainer [data-log-id="l1"][data-log-action="delete"]', context_selector="#logsContainer")
                     # 1c. Удаление рейса l2 с подтверждением: после перерисовки —
                     # безопасная видимая замена, не BODY и не кнопка другой записи.
                     page.focus('#logsContainer [data-log-id="l2"][data-log-action="delete"]')
@@ -642,6 +699,7 @@ def main():
                     check("журнал/рейс-l2-удалён-локально", left == ["l1"], repr(left))
                     focus_ok(page, "журнал/после-удаления-видимая-замена", scroll_y=base_scroll,
                              extra="не BODY и не кнопка другой записи")
+                    tab_next(page, "TAB/журнал-удаление", expect_selector="#nav-archive", context_selector="#bottomNav")
                     # Возвращаем l2 в синтетику для остальных сценариев.
                     page.evaluate("""() => {
                       state.logs.push({id:'l2', shiftId:'s1', truckId:'t2', truckName:'МАЗ В456ЕК178', volume:10,
@@ -664,6 +722,7 @@ def main():
                 click_ui(page, "#settingsCategoryModal [data-back]")
                 page.wait_for_timeout(150)
                 focus_ok(page, "настройки/назад-к-плитке", selector='.settings-tile[data-category="hold"]')
+                tab_next(page, "TAB/настройки-плитка", expect_selector='.settings-tile[data-category="cycle"]', context_selector="#settingsModal")
                 # Подтверждение над настройками: Escape закрывает только подтверждение.
                 page.evaluate("() => { window.showConfirmModal('Настройки?', 'Только вопрос', {}); }")
                 page.wait_for_timeout(100)
@@ -685,6 +744,7 @@ def main():
                 page.wait_for_timeout(150)
                 check("настройки/Escape-закрыл-сетку", not exists(page, "#settingsModal.open"))
                 focus_ok(page, "настройки/Escape-фокус-на-шестерёнке", selector=".gear-btn", scroll_y=base_scroll)
+                tab_next(page, "TAB/настройки-закрытие", expect_selector=".tabel-object-gear", context_selector=".object-banner-compact")
                 # Закрытие крестиком: повторное открытие без дублей.
                 click_ui(page, ".gear-btn")
                 page.wait_for_timeout(120)
@@ -693,6 +753,8 @@ def main():
                 click_ui(page, "#settingsCategoryModal [data-close]")
                 page.wait_for_timeout(150)
                 focus_ok(page, "настройки/крестик-раздела-фокус-на-шестерёнке", selector=".gear-btn")
+                tab_next(page, "TAB/настройки-крестик", expect_selector=".tabel-object-gear", context_selector=".object-banner-compact")
+                page.focus(".gear-btn")
                 page.evaluate("() => { window.openSettingsModal(); }")
                 page.wait_for_timeout(120)
                 n_open = page.evaluate("() => ({modal: document.querySelectorAll('#settingsModal.open').length, cat: document.querySelectorAll('#settingsCategoryModal.open').length})")
@@ -751,6 +813,7 @@ def main():
                       not exists(page, ".bug-report-mark") and not exists(page, ".bug-report-shot-view"))
                 focus_ok(page, "жалоба/после-отмены-разметки-фокус-на-кнопке",
                          selector="[data-bug-mark]", scroll_y=base_scroll)
+                tab_next(page, "TAB/жалоба-разметка", expect_selector=".bug-report-close", context_selector=".bug-report-dialog[open]")
                 # Снимок и полноэкранный просмотр: крестик и Escape возвращают на картинку.
                 click_ui(page, "[data-bug-shot]")
                 page.wait_for_function("""() => {
@@ -767,6 +830,7 @@ def main():
                 page.wait_for_timeout(120)
                 check("жалоба/просмотр-закрыт-крестиком", not exists(page, ".bug-report-shot-view"))
                 focus_ok(page, "жалоба/просмотр-крестик-фокус-на-снимке", selector="[data-bug-shot-img]")
+                tab_next(page, "TAB/жалоба-просмотр-крестик", expect_selector=".bug-report-shot-remove", context_selector=".bug-report-dialog[open]")
                 page.focus("[data-bug-shot-img]")
                 page.keyboard.press("Enter")
                 page.wait_for_selector(".bug-report-shot-view", timeout=2000)
@@ -818,7 +882,7 @@ def main():
                 check("чат/свёрнут-после-Escape",
                       page.evaluate("() => !window.wtChatWindow.isOpen() && document.getElementById('chatWindow').hidden") is True)
                 focus_ok(page, "чат/после-сворачивания-фокус-на-инициаторе", selector=".gear-btn", scroll_y=base_scroll)
-                tab_moves(page, "чат/Tab-после-сворачивания")
+                tab_next(page, "TAB/чат-закрытие", expect_selector=".tabel-object-gear", context_selector=".object-banner-compact")
                 # Повторное открытие и закрытие без дублей.
                 page.focus(".gear-btn")
                 page.evaluate("() => { window.wtChatWindow.open(); }")
@@ -843,6 +907,7 @@ def main():
                 check("сводка/просмотр-закрыт", not exists(page, "#summary-sheet-dialog"))
                 focus_ok(page, "сводка/после-закрытия-видимая-замена", scroll_y=base_scroll,
                          any_of=["#toggleReportBtn", "#paperReportContainer", "#nav-report"])
+                tab_next(page, "TAB/сводка-закрытие", expect_selector='#logsContainer [data-log-id="l2"][data-log-action="edit"]', context_selector="#logsContainer")
                 check("сводка/overflow-восстановлен", active(page)["overflow"] == "", repr(active(page)["overflow"]))
                 # Архив: список → модалка → просмотр листа → закрытие.
                 page.evaluate("() => { switchTab('archive'); }")
@@ -867,6 +932,7 @@ def main():
                     check("архив/модалка-осталась", exists(page, "#archiveModal.open"))
                     focus_ok(page, "архив/после-закрытия-просмотра-видимая-замена",
                              any_of=[".archive-toggle-icon", "#archive-paper-wrapper .paper-report-container", "#nav-archive"])
+                    tab_next(page, "TAB/архив-просмотр", expect_selector="#archiveRestoreBtn", context_selector="#archiveModal")
                     check("архив/overflow-после-просмотра", active(page)["overflow"] == "", repr(active(page)["overflow"]))
                     # Повторно открыть просмотр и закрыть родительский архив:
                     # просмотр закрывается, overflow не остаётся hidden.
@@ -880,6 +946,7 @@ def main():
                     check("архив/overflow-после-закрытия-родителя", active(page)["overflow"] == "", repr(active(page)["overflow"]))
                     focus_ok(page, "архив/закрытие-родителя-видимый-фокус", scroll_y=base_scroll,
                              any_of=['.archive-shift-item[data-archive-id="a1"]', "#nav-archive", ".archive-toggle-icon"])
+                    tab_next(page, "TAB/архив-родитель", expect_selector="#nav-trucks", context_selector="#bottomNav")
 
                 # ============ 6. Диагностика ============
                 reset_layers(page)
@@ -892,6 +959,7 @@ def main():
                 page.wait_for_timeout(300)  # снятие с задержкой 180 мс
                 check("диагностика/закрыта", not exists(page, "#wtDiagOverlay"))
                 focus_ok(page, "диагностика/фокус-на-инициаторе", selector="#hdrConnBtn", scroll_y=base_scroll)
+                tab_next(page, "TAB/диагностика", expect_selector="#userBadgeLabel", context_selector="#mainHeader")
 
                 # ============ 7. Меню аккаунта: шапка и лобби ============
                 reset_layers(page)
@@ -903,6 +971,7 @@ def main():
                 page.wait_for_timeout(150)
                 check("аккаунт-шапка/меню-закрыто", not exists(page, "#wtAccountMenu"))
                 focus_ok(page, "аккаунт-шапка/фокус-на-бейдже", selector=".user-badge", scroll_y=base_scroll)
+                tab_next(page, "TAB/аккаунт-шапка", expect_selector="#historyBtn", context_selector="#mainHeader")
                 # Через лобби: в фикстуре без NAS-моста создаём экран лобби тем же
                 # штатным createLobby, что и приложение.
                 page.evaluate("""() => {
@@ -936,6 +1005,7 @@ def main():
                     page.wait_for_timeout(150)
                     focus_ok(page, "аккаунт-лобби/фокус-на-карточке-приветствия",
                              selector="#lobbyScreen:not([hidden]) .lobby-hello")
+                    tab_next(page, "TAB/аккаунт-лобби", expect_selector=".lobby-logout", context_selector="#lobbyScreen")
                     page.evaluate("() => { if (window.__wtLobby) { try { window.__wtLobby.hide(); } catch (e) {} } }")
                     page.wait_for_timeout(150)
 
@@ -954,6 +1024,7 @@ def main():
                     check("телефон/закрыт", not exists(page, ".tp-overlay:not(.dir-overlay)"))
                     focus_ok(page, "телефон/фокус-на-кнопке-телефона",
                              selector=".truck-card[data-truck-id='t1'] .truck-phone-btn")
+                    tab_next(page, "TAB/телефон", expect_selector=".truck-card[data-truck-id='t1'] .truck-gear-btn", context_selector=".truck-card[data-truck-id='t1']")
                 else:
                     check("телефон/карточка-с-кнопкой-телефона", False, "нет .truck-phone-btn в карточке t1")
                 if exists(page, ".truck-card[data-truck-id='t1'] .truck-gear-btn"):
@@ -966,6 +1037,7 @@ def main():
                     check("направление/закрыто", not exists(page, ".tp-overlay.dir-overlay"))
                     focus_ok(page, "направление/фокус-на-шестерёнке-карточки",
                              selector=".truck-card[data-truck-id='t1'] .truck-gear-btn")
+                    tab_next(page, "TAB/направление", expect_selector=".truck-card[data-truck-id='t1'] .btn-arrive", context_selector=".truck-card[data-truck-id='t1']")
                 else:
                     check("направление/карточка-с-шестерёнкой", False, "нет .truck-gear-btn в карточке t1")
                 # Выбор машин из базы.
@@ -978,6 +1050,7 @@ def main():
                     page.wait_for_timeout(150)
                     check("выбор-машин/закрыт", not exists(page, "#selectorModal.open"))
                     focus_ok(page, "выбор-машин/фокус-на-кнопке", selector="#selectTrucksBtn", scroll_y=base_scroll)
+                    tab_next(page, "TAB/выбор-машин", expect_selector="#shiftManagementBtn", context_selector="#tab-line.active")
                 # Карточка №27: перерисовка карточки при смене разметки не теряет
                 # фокус; закрытие диалога поверх неё возвращает фокус на карточку.
                 if exists(page, ".truck-card[data-truck-id='t1'] .btn-arrive"):
@@ -998,6 +1071,7 @@ def main():
                     page.wait_for_timeout(150)
                     focus_ok(page, "карточка/диалог-закрыт-после-замены-карточки",
                              selector=".truck-card[data-truck-id='t1'] .btn-arrive")
+                    tab_next(page, "TAB/карточка", expect_selector=".truck-card[data-truck-id='t1'] .btn-ttn", context_selector=".truck-card[data-truck-id='t1']")
                 # Окно смены (старт) и смена объекта — на чистой смене в конце.
                 if exists(page, "#nav-line"):
                     page.focus("#nav-line")
@@ -1007,6 +1081,7 @@ def main():
                     click_ui(page, "#changeObjectModal .modal-head-row .btn-del")
                     page.wait_for_timeout(120)
                     focus_ok(page, "объект/фокус-на-видимом-инициаторе", selector="#nav-line", scroll_y=base_scroll)
+                    tab_next(page, "TAB/объект", expect_selector="#nav-report", context_selector="#bottomNav")
 
                 # ============ 9. Табель dialog.tn и история версий ============
                 reset_layers(page)
@@ -1026,6 +1101,7 @@ def main():
                     page.wait_for_timeout(150)
                     check("табель/окно-удалено", page.evaluate("() => document.querySelectorAll('dialog.tn').length") == 0)
                     focus_ok(page, "табель/фокус-на-инициаторе", selector="#nav-line", scroll_y=base_scroll)
+                    tab_next(page, "TAB/табель", expect_selector="#nav-report", context_selector="#bottomNav")
 
                 # История версий: клик по номеру → закрытие → та же кнопка.
                 page.evaluate("() => { window.scrollTo(0, 0); }")
@@ -1041,6 +1117,7 @@ def main():
                     page.wait_for_timeout(150)
                     check("история/закрыта", not exists(page, "#releaseHistoryDialog"))
                     focus_ok(page, "история/фокус-на-кнопке-версии", selector="#hdrVersionLabel", scroll_y=base_scroll)
+                    tab_next(page, "TAB/история", expect_selector="#selectTrucksBtn", context_selector="#tab-line.active")
                     # Недействительный инициатор (кнопка исчезла до закрытия) →
                     # безопасная видимая замена, не BODY и не скрытая вкладка.
                     page.evaluate("""() => {
@@ -1060,6 +1137,7 @@ def main():
                     focus_ok(page, "история/недействительный-инициатор-видимая-замена",
                              any_of=["#hdrVersionLabel", ".version-text", "#nav-line", ".gear-btn"],
                              scroll_y=base_scroll)
+                    tab_next(page, "TAB/история-замена", expect_selector="#selectTrucksBtn", context_selector="#tab-line.active")
                 # «Назад» не отдаёт фокус скрытой вкладке: открываем правку рейса
                 # на вкладке «Сводка», переключаем вкладку и закрываем через «Назад».
                 if has_log_btn:
@@ -1075,6 +1153,7 @@ def main():
                     check("назад/закрыл-правку-скрытой-вкладки", top2 is True and not exists(page, "#editLogModal.open"), repr(top2))
                     focus_ok(page, "назад/фокус-не-на-скрытой-вкладке", scroll_y=base_scroll,
                              any_of=["#nav-line", ".gear-btn", ".nav-btn.active"])
+                    tab_next(page, "TAB/назад", expect_selector="#nav-report", context_selector="#bottomNav")
                     hidden_ok = page.evaluate("""() => {
                       const a = document.activeElement;
                       if (!a) return false;
@@ -1095,8 +1174,166 @@ def main():
                     click_ui(page, "#startShiftModal .modal-head-row .btn-del")
                     page.wait_for_timeout(150)
                     focus_ok(page, "смена/фокус-на-кнопке-старта", selector="#startShiftBtn", scroll_y=base_scroll)
+                    tab_next(page, "TAB/смена", expect_selector="#tabelCreateRequestBtn", context_selector=".tab-content.active")
                 else:
                     check("смена/кнопка-старта", False, "нет #startShiftBtn без смены")
+
+                # ============ 9b. Редактор жалобы: две похожие карточки ============
+                reset_layers(page)
+                page.evaluate("() => { switchTab('admin'); }")
+                page.wait_for_selector("[data-dash-list]", timeout=8000)
+                click_ui(page, "[data-dash-list]")
+                page.wait_for_function("() => document.querySelectorAll('.bug-admin-item').length === 2", timeout=8000)
+                page.wait_for_timeout(200)
+                id1 = REPORT_1["report_id"]
+                id2 = REPORT_2["report_id"]
+                sel1 = '[data-bug-action="comment"][data-bug-id="%s"]' % id1
+                sel2 = '[data-bug-action="comment"][data-bug-id="%s"]' % id2
+                run1 = '[data-bug-run="comment"][data-bug-id="%s"]' % id1
+                check("редактор/две-похожие-карточки",
+                      exists(page, '[data-bug-toggle="%s"]' % id1) and exists(page, '[data-bug-toggle="%s"]' % id2),
+                      "две карточки с разными id не отрисованы")
+                click_ui(page, '[data-bug-toggle="%s"]' % id1)
+                page.wait_for_timeout(120)
+                click_ui(page, '[data-bug-toggle="%s"]' % id2)
+                page.wait_for_timeout(120)
+                check("редактор/кнопки-действий-двух-карточек", exists(page, sel1) and exists(page, sel2))
+                # Открытие редактора id1, ввод текста и два обновления списка:
+                # фокус и курсор в поле сохраняются, текст не теряется.
+                page.focus(sel1)
+                click_ui(page, sel1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-run="comment"][data-bug-id="%s"]' % id1, timeout=3000)
+                page.focus('#bugAdminRoot [data-bug-field="note"]')
+                page.keyboard.type("Хочу, чтобы строка состояния была снизу")
+                page.evaluate("""() => {
+                  const f = document.querySelector('#bugAdminRoot [data-bug-field="note"]');
+                  if (f && typeof f.setSelectionRange === 'function') f.setSelectionRange(5, 5);
+                }""")
+                before = page.evaluate("""() => {
+                  const f = document.querySelector('#bugAdminRoot [data-bug-field="note"]');
+                  return {value: f ? f.value : null, start: f ? f.selectionStart : null, end: f ? f.selectionEnd : null};
+                }""")
+                page.evaluate("() => { window.renderBugAdmin(); }")
+                page.wait_for_timeout(250)
+                page.evaluate("() => { window.renderBugAdmin(); }")
+                page.wait_for_timeout(250)
+                after_upd = page.evaluate("""() => {
+                  const a = document.activeElement;
+                  const f = document.querySelector('#bugAdminRoot [data-bug-field="note"]');
+                  return {field: !!(a && a.getAttribute && a.getAttribute('data-bug-field') === 'note'),
+                          sameNode: !!(a && f && a === f), value: f ? f.value : null,
+                          start: f ? f.selectionStart : null, end: f ? f.selectionEnd : null};
+                }""")
+                check("редактор/обновление-сохранило-фокус-и-курсор",
+                      after_upd["field"] is True and after_upd["sameNode"] is True
+                      and after_upd["value"] == before["value"]
+                      and after_upd["start"] == before["start"] and after_upd["end"] == before["end"],
+                      repr({"before": before, "after": after_upd}))
+                # Штатное сохранение: редактор закрылся, фокус на «Изменить» id1
+                # (не BODY и не кнопка похожей записи id2).
+                click_ui(page, run1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-action="comment"][data-bug-id="%s"]' % id1, timeout=5000)
+                page.wait_for_timeout(350)
+                editor_gone = not exists(page, '#bugAdminRoot .bug-admin-editor')
+                check("редактор/после-сохранения-закрыт", editor_gone)
+                focus_ok(page, "редактор/после-сохранения-фокус-на-кнопке-той-же-записи",
+                         selector=sel1, scroll_y=active(page)["scrollY"])
+                ops = [r for r in api_requests if r["method"] == "POST" and r["path"] == "/api/v1/bugs/operations"]
+                op_body = json.loads(ops[-1]["body"]) if ops else {}
+                check("редактор/сохранение-ушло-одной-операцией",
+                      len(ops) == 1 and op_body.get("type") == "bug.comment" and op_body.get("reportId") == id1,
+                      repr(ops))
+                tab_next(page, "редактор/Tab-после-сохранения-кнопка-следующего-действия",
+                         expect_selector='[data-bug-action="done"][data-bug-id="%s"]' % id1,
+                         context_selector="#bugAdminRoot")
+                # Штатная «Отмена»: фокус на «Изменить» той же записи, лишней операции нет.
+                click_ui(page, sel1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-edit-cancel]', timeout=3000)
+                click_ui(page, '#bugAdminRoot [data-bug-edit-cancel]')
+                page.wait_for_timeout(150)
+                check("редактор/отмена-закрыла-редактор", not exists(page, '#bugAdminRoot .bug-admin-editor'))
+                focus_ok(page, "редактор/после-отмены-фокус-на-кнопке-той-же-записи", selector=sel1)
+                ops_after_cancel = [r for r in api_requests if r["method"] == "POST" and r["path"] == "/api/v1/bugs/operations"]
+                check("редактор/отмена-без-лишней-операции", len(ops_after_cancel) == 1, repr(ops_after_cancel))
+                tab_next(page, "редактор/Tab-после-отмены-кнопка-следующего-действия",
+                         expect_selector='[data-bug-action="done"][data-bug-id="%s"]' % id1,
+                         context_selector="#bugAdminRoot")
+                # Закрытие той же кнопкой «Изменить»: перерисовка не теряет фокус.
+                click_ui(page, sel1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-edit-cancel]', timeout=3000)
+                click_ui(page, sel1)
+                page.wait_for_timeout(150)
+                check("редактор/закрытие-той-же-кнопкой", not exists(page, '#bugAdminRoot .bug-admin-editor'))
+                focus_ok(page, "редактор/после-закрытия-той-же-кнопкой-фокус-на-ней-же", selector=sel1)
+                # Поздний ответ сохранения id1 не крадёт фокус у другого окна.
+                page.evaluate("""() => {
+                  if (!window.__p35OrigFetch) window.__p35OrigFetch = window.fetch;
+                  window.fetch = function (url, opts) {
+                    if (window.__p35HoldOps && opts && opts.method === 'POST'
+                        && String(url).indexOf('/api/v1/bugs/operations') !== -1) {
+                      return new Promise(function (resolve) {
+                        window.__p35ReleaseOps = function () {
+                          window.__p35HoldOps = false;
+                          resolve(window.__p35OrigFetch(url, opts));
+                        };
+                      });
+                    }
+                    return window.__p35OrigFetch(url, opts);
+                  };
+                  window.__p35HoldOps = true;
+                }""")
+                click_ui(page, sel1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-run="comment"][data-bug-id="%s"]' % id1, timeout=3000)
+                page.focus('#bugAdminRoot [data-bug-field="note"]')
+                page.keyboard.type("Поздний ответ")
+                click_ui(page, run1)
+                page.wait_for_timeout(120)
+                page.evaluate("() => { window.SamosvalBugReport.open(); }")
+                page.wait_for_selector(".bug-report-dialog[open]", timeout=3000)
+                page.focus("[data-bug-message]")
+                page.evaluate("() => { if (window.__p35ReleaseOps) window.__p35ReleaseOps(); }")
+                page.wait_for_timeout(500)
+                focus_ok(page, "редактор/поздний-ответ-не-крадёт-фокус-у-нового-окна",
+                         selector="[data-bug-message]")
+                page.evaluate("() => { const d = document.querySelector('.bug-report-dialog'); if (d) d.close(); }")
+                page.wait_for_timeout(150)
+                page.evaluate("() => { window.scrollTo(0, 0); if (typeof renderBugAdmin === 'function') renderBugAdmin(); }")
+                page.wait_for_timeout(500)
+                # Поздний ответ сохранения id1 не крадёт фокус у другой записи (id2):
+                # сохранение id1 в полёте, затем открыт редактор id2 и фокус в его поле.
+                page.evaluate("() => { window.__p35HoldOps = true; }")
+                click_ui(page, sel1)
+                page.wait_for_selector('#bugAdminRoot [data-bug-run="comment"][data-bug-id="%s"]' % id1, timeout=3000)
+                page.focus('#bugAdminRoot [data-bug-field="note"]')
+                page.keyboard.type("Поздний id1")
+                click_ui(page, run1)
+                page.wait_for_timeout(120)
+                click_ui(page, sel2)
+                page.wait_for_selector('#bugAdminRoot [data-bug-run="comment"][data-bug-id="%s"]' % id2, timeout=3000)
+                page.focus('#bugAdminRoot [data-bug-field="note"]')
+                page.keyboard.type("Другая запись")
+                held_before = page.evaluate("() => ({hold: window.__p35HoldOps === true, release: typeof window.__p35ReleaseOps === 'function', editor: !!document.querySelector('#bugAdminRoot .bug-admin-editor'), field: document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-bug-field')})")
+                check("редактор/поздний-ответ-второй-держится-до-фокуса-в-другой-записи",
+                      held_before["hold"] is True and held_before["release"] is True and held_before["field"] == "note",
+                      repr(held_before))
+                page.evaluate("() => { if (window.__p35ReleaseOps) window.__p35ReleaseOps(); }")
+                page.wait_for_timeout(600)
+                ops_late2 = [r for r in api_requests if r["method"] == "POST" and r["path"] == "/api/v1/bugs/operations"]
+                check("редактор/второе-сохранение-дошло-после-ответа", len(ops_late2) == 3, repr(ops_late2))
+                focus_ok(page, "редактор/поздний-ответ-не-крадёт-фокус-у-другой-записи",
+                         selector='#bugAdminRoot [data-bug-field="note"]')
+                other = page.evaluate("""([id1, id2]) => {
+                  const a = document.activeElement;
+                  const ed = a && a.closest ? a.closest('.bug-admin-editor') : null;
+                  return {value: a && a.value, own: !!(ed && ed.querySelector('[data-bug-run="comment"][data-bug-id="' + id2 + '"]')),
+                          onId1Action: !!(a && a.matches && a.matches('[data-bug-action="comment"][data-bug-id="' + id1 + '"]'))};
+                }""", [id1, id2])
+                check("редактор/поздний-ответ-фокус-в-поле-другой-записи",
+                      other["value"] == "Другая запись" and other["own"] is True and other["onId1Action"] is False,
+                      repr(other))
+                page.evaluate("() => { document.activeElement && document.activeElement.blur && document.activeElement.blur(); }")
+                page.evaluate("() => { window.__p35HoldOps = false; window.scrollTo(0, 0); switchTab('line'); }")
+                page.wait_for_timeout(150)
 
                 # ============ 10. Узкий экран 320×640 ============
                 context.close()
@@ -1131,6 +1368,7 @@ def main():
                     click_ui(narrow, "#editLogModal .modal-head-row .btn-del")
                     narrow.wait_for_timeout(120)
                     focus_ok(narrow, "узкий/правка-фокус-на-той-же-кнопке", log_id="l1", action="edit", scroll_y=n_scroll)
+                    tab_next(narrow, "TAB/узкий-журнал", expect_selector='#logsContainer [data-log-id="l1"][data-log-action="delete"]', context_selector="#logsContainer")
                 narrow.evaluate("() => { window.scrollTo(0, 0); switchTab('line'); }")
                 narrow.wait_for_timeout(120)
                 n_scroll = active(narrow)["scrollY"]
@@ -1148,6 +1386,7 @@ def main():
                 narrow.keyboard.press("Escape")
                 narrow.wait_for_timeout(150)
                 focus_ok(narrow, "узкий/настройки-закрытие-фокус-на-шестерёнке", selector=".gear-btn", scroll_y=n_scroll)
+                tab_next(narrow, "TAB/узкий-настройки", expect_selector=".tabel-object-gear", context_selector=".object-banner-compact")
                 narrow.focus(".gear-btn")
                 narrow.evaluate("() => { window.wtChatWindow.open(); }")
                 narrow.wait_for_timeout(160)
@@ -1155,6 +1394,7 @@ def main():
                 narrow.keyboard.press("Escape")
                 narrow.wait_for_timeout(320)
                 focus_ok(narrow, "узкий/чат-фокус-на-инициаторе", selector=".gear-btn", scroll_y=n_scroll)
+                tab_next(narrow, "TAB/узкий-чат", expect_selector=".tabel-object-gear", context_selector=".object-banner-compact")
                 snap(narrow, "14-narrow-closed.png")
                 narrow_ctx.close()
 
@@ -1164,7 +1404,18 @@ def main():
                 check("контроль/нет внешних запросов", len(external_requests) == 0, repr(external_requests[:3]))
                 check("контроль/нет сбоев локальных запросов", len(failed_local) == 0, repr(failed_local[:3]))
                 posts = [r for r in api_requests if r["method"] == "POST"]
-                check("контроль/нет POST-отправок", len(posts) == 0, repr(posts[:2]))
+                post_ok = len(posts) == 3 and all(
+                    r["path"] == "/api/v1/bugs/operations" for r in posts)
+                notes = []
+                for r in posts:
+                    try:
+                        body = json.loads(r["body"])
+                    except Exception:
+                        body = {}
+                    notes.append((body.get("type"), body.get("reportId"), body.get("note")))
+                    if body.get("type") != "bug.comment" or body.get("reportId") != REPORT_1["report_id"]:
+                        post_ok = False
+                check("контроль/только-местные-операции-редактора", post_ok, repr(notes))
                 check("контроль/пределы-данных", True, "2 машины × 2 рейса ≤ 30×20")
             finally:
                 browser.close()

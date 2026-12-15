@@ -2072,7 +2072,7 @@
     return '<div class="bug-admin-editor">' + hint + valueButtons + fieldHtml +
       '<div class="bug-admin-actions">' +
       '<button type="button" class="btn btn-quick btn-small" data-bug-run="' + esc(kind) + '" data-bug-id="' + esc(id) + '">' + esc(runLabel) + '</button>' +
-      '<button type="button" class="btn btn-secondary btn-small" data-bug-edit-cancel="1">Отмена</button>' +
+      '<button type="button" class="btn btn-secondary btn-small" data-bug-edit-cancel="1" data-bug-run="' + esc(kind) + '" data-bug-id="' + esc(id) + '">Отмена</button>' +
       '</div></div>';
   }
 
@@ -3040,6 +3040,26 @@
     } catch (error) { /* фокус не критичен */ }
   }
 
+  // Кнопка действия той же записи: после перерисовки ленты это новый узел,
+  // поэтому ищем по data-bug-action + data-bug-id, а не по старой ссылке.
+  function bugActionNode(kind, id) {
+    const host = document.getElementById('bugAdminRoot');
+    if (!host || typeof host.querySelectorAll !== 'function') return null;
+    const list = host.querySelectorAll('[data-bug-action][data-bug-id]');
+    for (let i = 0; i < list.length; i++) {
+      const node = list[i];
+      if (node && node.dataset && node.dataset.bugAction === kind && node.dataset.bugId === id) return node;
+    }
+    return null;
+  }
+
+  // Возврат фокуса после закрытия редактора: только на ту же запись и только
+  // если фокус не ушёл в другое окно/другую запись за время ответа.
+  function returnToBugAction(kind, id, opener) {
+    if (typeof __wtFocusReturn !== 'function') return false;
+    return __wtFocusReturn(opener || null, function () { return bugActionNode(kind, id); });
+  }
+
   function paint() {
     const host = document.getElementById('bugAdminRoot');
     if (!host) return;
@@ -3294,8 +3314,10 @@
 
   async function runEditor(kind, id) {
     if (!id) return;
+    const opener = document.activeElement;
     if (kind === 'rescore') {
       await operation('bug.rescore', { reportId: id, valueScore: Number(editor.value) || 0 });
+      if (!editor.reportId) returnToBugAction(kind, id, opener);
       return;
     }
     if (kind === 'rework' || kind === 'done' || kind === 'reject' || kind === 'cancel') {
@@ -3308,6 +3330,7 @@
           : 'Закрыть жалобу и убрать в архив?';
       if (!(await ask(text + (note ? '\n' + note : '')))) return;
       await operation('bug.' + kind, { reportId: id, note: note });
+      if (!editor.reportId) returnToBugAction(kind, id, opener);
       return;
     }
     // Комментарий владельца: служба заново разберёт жалобу с его учётом.
@@ -3316,6 +3339,9 @@
       const note = fieldValue('note');
       if (!note) { fail('Напишите, что изменить или добавить'); return; }
       await operation('bug.comment', { reportId: id, note: note }, 'Комментарий сохранён');
+      // Редактор закрылся штатно (ошибка оставляет его открытым) — вернуть
+      // фокус на кнопку действия той же жалобы, если его не заняли другим.
+      if (!editor.reportId) returnToBugAction(kind, id, opener);
       return;
     }
     if (kind === 'duplicate') {
@@ -3323,6 +3349,7 @@
       if (!duplicateOf) { fail('Укажите номер жалобы-дубля'); return; }
       if (!(await ask('Закрыть жалобу как дубль №' + duplicateOf + '?'))) return;
       await operation('bug.duplicate', { reportId: id, duplicateOf: duplicateOf });
+      if (!editor.reportId) returnToBugAction(kind, id, opener);
     }
   }
 
@@ -3462,8 +3489,10 @@
     if (!id) return;
     if (['analyze', 'launch', 'release', 'restore', 'split', 'quarantineRestore'].includes(kind)) { void runAction(kind, id); return; }
     if (editor.reportId === id && editor.kind === kind) {
+      const opener = document.activeElement;
       editor = emptyEditor();
       paint();
+      returnToBugAction(kind, id, opener);
       return;
     }
     const report = reportById(id);
@@ -3586,9 +3615,16 @@
       }
       const valueButton = target.closest('[data-bug-value]');
       if (valueButton) { editor.value = Number(valueButton.dataset.bugValue) || 0; paint(); return; }
+      if (target.closest('[data-bug-edit-cancel]')) { editor = emptyEditor();
+        const cancel = target.closest('[data-bug-edit-cancel]');
+        paint();
+        if (cancel && cancel.dataset.bugRun && cancel.dataset.bugId) {
+          returnToBugAction(cancel.dataset.bugRun, cancel.dataset.bugId, cancel);
+        }
+        return;
+      }
       const run = target.closest('[data-bug-run]');
       if (run) { void runEditor(run.dataset.bugRun, run.dataset.bugId); return; }
-      if (target.closest('[data-bug-edit-cancel]')) { editor = emptyEditor(); paint(); return; }
       const action = target.closest('[data-bug-action]');
       if (action) { onAction(action.dataset.bugAction, action.dataset.bugId); return; }
     };
