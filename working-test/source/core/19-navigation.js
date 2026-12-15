@@ -1939,11 +1939,14 @@
         return false;
       }
       const module = await import(new URL('./working-test/tabel-v2/entry.mjs', document.baseURI).href);
-      await module.open(tabelV2Host(), settingsOnly, {requestFirst});
+      const tabelOpened = await module.open(tabelV2Host(), settingsOnly, {requestFirst});
       // «Настройки линии» (⚙ в шапке) — это только окно настроек объекта:
       // табель на экран не выходит, вкладки не переключаются, человек остаётся
       // на «Линии» (замечание владельца 01.12.2026).
       if (settingsOnly) return true;
+      // Отмена выбора адреса в «Создать заявку»: entry.mjs возвращает null.
+      // Табель не открылся — не гасим текущую вкладку и не подсвечиваем «Табель».
+      if (!tabelOpened) return false;
       // Табель — отдельный экран поверх приложения: активные вкладки (включая
       // «Админ → Сервер» с его внутренними кнопками) должны быть погашены,
       // иначе под табелем остаются чужие навигационные панели.
