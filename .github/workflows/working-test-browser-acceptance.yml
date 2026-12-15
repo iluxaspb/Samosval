@@ -76,6 +76,11 @@ jobs:
           # значка. Без него проверка падала на импорте PIL, а не на самом дефекте.
           python3 -m pip install playwright==1.56.0 Pillow
           python3 -m playwright install --with-deps chromium
+      # Аудит 106, пункт 41: исполняемая проверка помощника страниц без браузера.
+      # До раунда 2/5 она жила только локально; здесь после установки
+      # зависимостей (сценарии импортируют playwright на верхнем уровне).
+      - name: Material rules page helper regression
+        run: python3 -u tests/global/material_rules_page_test.py
       - name: Domain tests (Node 22)
         run: node --test tests/tabel-v2/*.test.mjs
       - name: Push badge regression

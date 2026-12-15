@@ -17,11 +17,13 @@
 import contextlib
 import importlib.util
 import io
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -147,11 +149,21 @@ class HelperTest(unittest.TestCase):
             self.assertFalse((wt / "tabel-v2" / "material-rules.js").exists())
             html = page(RULES_TAG, DIR_TAG)
             out, mode = helper.ensure(html, src, wt)
-            self.assertEqual(mode, "тег уже есть")
+            self.assertEqual(mode, "не нужны: исходник без общих правил")
+            # Чужой внешний тег из готовой страницы убран: старый
+            # самодостаточный потребитель не должен грузить material-rules.js.
+            self.assertNotIn(RULES_TAG, out)
+            self.assertNotIn("material-rules.js", out)
             inline = replace_direction_tag(out, OLD_INLINE)
-            # Тег уже стоит в странице — правило видно, даже если старому
-            # исходнику оно не нужно.
-            self.assertEqual(helper.verify(inline, "t"), "правила перед Линией")
+            self.assertEqual(helper.verify(inline, "t"),
+                             "не требуются: исходник без общих правил")
+
+    def test_old_source_with_external_tag_after_module_not_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, wt = make_tree(tmp, direction_body="function directionKey(){}\n")
+            html = page(DIR_TAG, RULES_TAG)
+            assert_exit(self, lambda: helper.ensure(html, src, wt),
+                        "после модуля Линии")
 
     def test_old_source_without_rules_file_and_without_tag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -228,6 +240,95 @@ class HelperTest(unittest.TestCase):
             src, wt = make_tree(tmp, rules_body=REAL_RULES)
             html = page(RULES_TAG, INLINE_RULES, DIR_TAG)
             assert_exit(self, lambda: helper.ensure(html, src, wt), "задвоена")
+            assert_exit(self, lambda: helper.verify(html, "t"), "задвоена")
+
+    def test_verify_rejects_new_inline_without_rules(self):
+        """Новый inline-модуль Линии без правил — не старый самодостаточный.
+
+        `verify` обязан отличить его по `materialRulesAt` и отказать: иначе
+        страница нового кода доходила бы до браузера без зависимости.
+        """
+        assert_exit(self, lambda: helper.verify(page(NEW_INLINE), "t"),
+                    "нет общих правил материала для нового модуля Линии")
+
+    def test_verify_accepts_old_inline_without_rules(self):
+        self.assertEqual(helper.verify(page(OLD_INLINE), "t"),
+                         "не требуются: исходник без общих правил")
+
+
+FROM_SCENARIOS = tuple(
+    item for item in SCENARIOS
+    if item[0] in {"log-buttons", "focus-return", "paper-sticky-truck",
+                   "paper-scroll-hint", "paper-viewer-zoom-restore"})
+
+
+def old_consumer_body():
+    """Настоящий старый `direction-ui.js` до выноса правил в общий файл.
+
+    В `2275c68a` у него свои `normalizeMaterialName`, `normalizeDestination`
+    и `MATERIAL_MAX`, поэтому он самодостаточен: `material-rules.js` ему не
+    нужен. Переименование одной функции в текущем файле такой потребитель не
+    моделирует — зависимость остаётся.
+    """
+    rel = "working-test/source/features/direction-ui.js"
+    run = subprocess.run(["git", "-C", str(ROOT), "show", "2275c68a:" + rel],
+                         capture_output=True, text=True, timeout=60)
+    if run.returncode != 0:
+        raise AssertionError("не удалось взять старый direction-ui.js из 2275c68a: %s"
+                             % run.stderr[-800:])
+    return run.stdout
+
+
+def index_with_tag_count(html, count):
+    """Копия index с нужным числом тегов, не скрывая дубль и неверный порядок."""
+    if count not in (0, 1):
+        raise AssertionError("нужно 0 или 1 тега, запрошено %r" % (count,))
+    tag = DIR_TAG_RE.search(html)
+    if not tag:
+        raise AssertionError("в index нет тега direction-ui")
+    tags = html.count(RULES_TAG)
+    if tags > 1:
+        raise AssertionError("в index уже %d тега правил — дубль не скрываю" % tags)
+    if tags == 1 and html.index(RULES_TAG) > tag.start():
+        raise AssertionError("тег правил стоит после Линии — порядок не скрываю")
+    if count == 0:
+        return html.replace(RULES_TAG, "", 1) if tags else html
+    if tags:
+        return html
+    return html[:tag.start()] + RULES_TAG + "\n" + html[tag.start():]
+
+
+def make_page_root(root, tag_count):
+    root = Path(root)
+    html = index_with_tag_count(
+        (ROOT / "index-working-test.html").read_text(encoding="utf-8"), tag_count)
+    (root / "working-test" / "tabel-v2").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "working-test" / "tabel-v2" / "material-rules.js",
+                    root / "working-test" / "tabel-v2" / "material-rules.js")
+    (root / "index-working-test.html").write_text(html, encoding="utf-8")
+    return root
+
+
+def run_source_page(module, page_root, *args):
+    old_root = module.ROOT
+    module.ROOT = page_root
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            result = module.source_page(*args)
+    finally:
+        module.ROOT = old_root
+    return result, buf.getvalue()
+
+
+def copy_source(dest, rules_body=None):
+    dest = Path(dest)
+    shutil.copytree(ROOT / "working-test" / "source", dest)
+    if rules_body is not None:
+        rules = dest.parent / "tabel-v2" / "material-rules.js"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(rules_body, encoding="utf-8")
+    return dest
 
 
 class RealScenariosTest(unittest.TestCase):
@@ -235,104 +336,202 @@ class RealScenariosTest(unittest.TestCase):
     def _html(result):
         return result if isinstance(result, str) else result[0]
 
-    def test_nine_real_source_page_without_browser(self):
-        for name, rel in SCENARIOS:
-            with self.subTest(scenario=name):
-                module = load_scenario(name, rel)
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    result = module.source_page()
-                html = self._html(result)
-                out = buf.getvalue()
-                self.assertIn("ПРАВИЛА МАТЕРИАЛА: вставлены, правила перед Линией", out)
-                self.assertNotIn(RULES_TAG, html)
-                self.assertIn(INLINE_RULES_MARK, html)
-                self.assertLess(html.index(INLINE_RULES_MARK),
-                                html.index("function materialRulesAt"))
-                self.assertEqual(helper.verify(html, name), "правила перед Линией")
-
-    def test_nine_real_source_page_with_external_tag(self):
-        real_index = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
-        tag = DIR_TAG_RE.search(real_index)
+    def test_index_copy_rejects_duplicate_and_wrong_order(self):
+        real = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
+        zero = index_with_tag_count(real, 0)
+        one = index_with_tag_count(real, 1)
+        tag = DIR_TAG_RE.search(zero)
         self.assertIsNotNone(tag)
-        with_rules = real_index[:tag.start()] + RULES_TAG + "\n" + real_index[tag.start():]
+        self.assertEqual(zero.count(RULES_TAG), 0)
+        self.assertEqual(one.count(RULES_TAG), 1)
+        one_tag = DIR_TAG_RE.search(one)
+        self.assertIsNotNone(one_tag)
+        self.assertLess(one.index(RULES_TAG), one_tag.start())
+        duplicate = zero[:tag.start()] + RULES_TAG + "\n" + RULES_TAG + "\n" + zero[tag.start():]
+        with self.assertRaises(AssertionError):
+            index_with_tag_count(duplicate, 0)
+        wrong_order = zero[:tag.end()] + "\n" + RULES_TAG + zero[tag.end():]
+        with self.assertRaises(AssertionError):
+            index_with_tag_count(wrong_order, 0)
+
+    def test_nine_real_source_page_zero_tag_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            (tmp_root / "working-test" / "tabel-v2").mkdir(parents=True)
-            shutil.copyfile(ROOT / "working-test" / "tabel-v2" / "material-rules.js",
-                            tmp_root / "working-test" / "tabel-v2" / "material-rules.js")
-            (tmp_root / "index-working-test.html").write_text(with_rules, encoding="utf-8")
+            page_root = make_page_root(Path(tmp) / "page", 0)
             for name, rel in SCENARIOS:
                 with self.subTest(scenario=name):
                     module = load_scenario(name, rel)
-                    old_root = module.ROOT
-                    module.ROOT = tmp_root
-                    buf = io.StringIO()
-                    try:
-                        with contextlib.redirect_stdout(buf):
-                            result = module.source_page()
-                    finally:
-                        module.ROOT = old_root
+                    result, out = run_source_page(module, page_root)
                     html = self._html(result)
-                    out = buf.getvalue()
-                    self.assertIn("ПРАВИЛА МАТЕРИАЛА: тег уже есть, правила перед Линией", out)
-                    self.assertEqual(html.count(RULES_TAG), 1)
-                    self.assertLess(html.index(RULES_TAG), html.index("function materialRulesAt"))
+                    self.assertIn("ПРАВИЛА МАТЕРИАЛА: вставлены, правила перед Линией", out)
+                    self.assertNotIn(RULES_TAG, html)
+                    self.assertEqual(len(helper.RULES_MARK.findall(html)), 1)
+                    self.assertEqual(html.count(INLINE_RULES_MARK), 1)
+                    self.assertLess(html.index(INLINE_RULES_MARK),
+                                    html.index("function materialRulesAt"))
                     self.assertEqual(helper.verify(html, name), "правила перед Линией")
 
-    def test_old_source_via_from_without_rules(self):
+    def test_nine_real_source_page_one_tag_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            old_src = tmp_root / "working-test" / "source"
-            shutil.copytree(ROOT / "working-test" / "source", old_src)
-            direction = old_src / "features" / "direction-ui.js"
-            body = direction.read_text(encoding="utf-8")
-            self.assertIn("materialRulesAt", body)
-            body = body.replace("materialRulesAt", "rulesLocatorOld")
-            self.assertNotIn("materialRulesAt", body)
-            self.assertIn("function directionKey", body)
-            direction.write_text(body, encoding="utf-8")
-            # рядом с old_src нет tabel-v2/material-rules.js — старому источнику он не нужен
-            self.assertFalse((tmp_root / "working-test" / "tabel-v2" / "material-rules.js").exists())
-            for name, rel in (
-                ("log-buttons", "tests/global/log-buttons-browser.py"),
-                ("paper-sticky-truck", "tests/global/paper-sticky-truck-browser.py"),
-            ):
+            page_root = make_page_root(Path(tmp) / "page", 1)
+            for name, rel in SCENARIOS:
                 with self.subTest(scenario=name):
                     module = load_scenario(name, rel)
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        result = module.source_page(str(old_src))
+                    result, out = run_source_page(module, page_root)
                     html = self._html(result)
-                    out = buf.getvalue()
+                    self.assertIn("ПРАВИЛА МАТЕРИАЛА: тег уже есть, правила перед Линией", out)
+                    self.assertEqual(html.count(RULES_TAG), 1)
+                    self.assertEqual(len(helper.RULES_MARK.findall(html)), 0)
+                    self.assertNotIn(INLINE_RULES_MARK, html)
+                    self.assertLess(html.index(RULES_TAG),
+                                    html.index("function materialRulesAt"))
+                    self.assertEqual(helper.verify(html, name), "правила перед Линией")
+
+    def test_old_self_contained_source_via_from_removes_foreign_tag(self):
+        old_body = old_consumer_body()
+        self.assertNotIn("materialRulesAt", old_body)
+        self.assertNotIn("SamosvalMaterialRules", old_body)
+        self.assertIn("function normalizeMaterialName", old_body)
+        self.assertIn("var MATERIAL_MAX = 40;", old_body)
+        self.assertIn("function directionKey", old_body)
+        with tempfile.TemporaryDirectory() as tmp:
+            page_root = make_page_root(Path(tmp) / "page", 1)
+            old_src = copy_source(Path(tmp) / "old" / "working-test" / "source")
+            (old_src / "features" / "direction-ui.js").write_text(old_body, encoding="utf-8")
+            self.assertFalse((old_src.parent / "tabel-v2" / "material-rules.js").exists())
+            for name, rel in FROM_SCENARIOS:
+                with self.subTest(scenario=name):
+                    module = load_scenario(name, rel)
+                    result, out = run_source_page(module, page_root, str(old_src))
+                    html = self._html(result)
                     self.assertIn("ПРАВИЛА МАТЕРИАЛА: не нужны: исходник без общих правил, "
                                   "не требуются: исходник без общих правил", out)
-                    self.assertNotIn("function materialRulesAt", html)
-                    self.assertNotIn(INLINE_RULES_MARK, html)
+                    self.assertNotIn(RULES_TAG, html)
+                    self.assertIsNone(helper.RULES_MARK.search(html))
+                    self.assertNotIn("materialRulesAt", html)
+                    self.assertNotIn("SamosvalMaterialRules", html)
+                    self.assertIn("function normalizeMaterialName", html)
                     self.assertIn("function directionKey", html)
                     self.assertEqual(helper.verify(html, name),
                                      "не требуются: исходник без общих правил")
 
-    def test_import_and_source_page_from_other_cwd(self):
-        """Путь сценария/помощника не зависит от cwd (как при запуске скрипта)."""
-        code = (
-            "import importlib.util, pathlib, sys\n"
-            "global_dir = pathlib.Path(%r)\n"
-            "sys.path.insert(0, str(global_dir))\n"
-            "import material_rules_page as helper\n"
-            "spec = importlib.util.spec_from_file_location('qa41_cwd_scn', pathlib.Path(%r))\n"
-            "mod = importlib.util.module_from_spec(spec)\n"
-            "spec.loader.exec_module(mod)\n"
-            "res = mod.source_page()\n"
-            "html = res if isinstance(res, str) else res[0]\n"
-            "assert helper.verify(html, 'cwd') == 'правила перед Линией'\n"
-            "print('CWD_OK')\n"
-        ) % (str(HERE), str(ROOT / "tests" / "direction" / "material-modal-browser.py"))
+    def test_from_current_source_keeps_single_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page_root = make_page_root(Path(tmp) / "page", 1)
+            cur_src = copy_source(Path(tmp) / "cur" / "working-test" / "source",
+                                  rules_body=REAL_RULES)
+            for name, rel in FROM_SCENARIOS:
+                with self.subTest(scenario=name):
+                    module = load_scenario(name, rel)
+                    result, out = run_source_page(module, page_root, str(cur_src))
+                    html = self._html(result)
+                    self.assertIn("ПРАВИЛА МАТЕРИАЛА: тег уже есть, правила перед Линией", out)
+                    self.assertEqual(html.count(RULES_TAG), 1)
+                    self.assertIsNone(helper.RULES_MARK.search(html))
+                    self.assertNotIn(INLINE_RULES_MARK, html)
+                    self.assertLess(html.index(RULES_TAG),
+                                    html.index("function materialRulesAt"))
+                    self.assertEqual(helper.verify(html, name), "правила перед Линией")
+
+    def test_from_current_source_zero_tag_uses_copy_rules(self):
+        marker = "/* правила из копии --from */\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            page_root = make_page_root(Path(tmp) / "page", 0)
+            cur_src = copy_source(Path(tmp) / "cur" / "working-test" / "source",
+                                  rules_body=marker + REAL_RULES)
+            for name, rel in FROM_SCENARIOS:
+                with self.subTest(scenario=name):
+                    module = load_scenario(name, rel)
+                    result, out = run_source_page(module, page_root, str(cur_src))
+                    html = self._html(result)
+                    self.assertIn("ПРАВИЛА МАТЕРИАЛА: вставлены, правила перед Линией", out)
+                    self.assertIn(marker, html)
+                    self.assertNotIn(RULES_TAG, html)
+                    self.assertEqual(len(helper.RULES_MARK.findall(html)), 1)
+                    self.assertEqual(helper.verify(html, name), "правила перед Линией")
+
+    def test_from_current_source_mismatch_rules_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page_root = make_page_root(Path(tmp) / "page", 1)
+            cur_src = copy_source(Path(tmp) / "cur" / "working-test" / "source",
+                                  rules_body="/* другая версия */\n" + REAL_RULES)
+            for name, rel in FROM_SCENARIOS:
+                with self.subTest(scenario=name):
+                    module = load_scenario(name, rel)
+                    with self.assertRaises(SystemExit) as caught:
+                        run_source_page(module, page_root, str(cur_src))
+                    self.assertIn("смешала бы два дерева", str(caught.exception))
+
+    def test_from_current_source_missing_rules_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cur_src = copy_source(Path(tmp) / "cur" / "working-test" / "source")
+            self.assertFalse((cur_src.parent / "tabel-v2" / "material-rules.js").exists())
+            for tag_count in (1, 0):
+                page_root = make_page_root(Path(tmp) / ("page-%d" % tag_count), tag_count)
+                for name, rel in FROM_SCENARIOS:
+                    with self.subTest(scenario=name, tags=tag_count):
+                        module = load_scenario(name, rel)
+                        with self.assertRaises(SystemExit) as caught:
+                            run_source_page(module, page_root, str(cur_src))
+                        self.assertIn("нет общих правил материала", str(caught.exception))
+
+    def test_import_all_nine_by_path_clean_process(self):
+        """Импорт каждого сценария по пути из чужого cwd — без подсказок.
+
+        Проверка сделана в отдельном процессе: до импорта сценария помощник
+        не загружен, PYTHONPATH снят, `sys.path` тестом не правится. Именно
+        так сценарий загружает стенд или обёртка, и именно этот способ в
+        раунде 1 был сломан у семи `tests/global`-сценариев.
+        """
+        helper_path = (HERE / "material_rules_page.py").resolve()
+        template = textwrap.dedent("""
+            import importlib.util, os, pathlib, sys
+            assert 'material_rules_page' not in sys.modules, 'помощник уже импортирован'
+            assert 'PYTHONPATH' not in os.environ, 'PYTHONPATH не снят'
+            scenario = pathlib.Path(%r).resolve()
+            spec = importlib.util.spec_from_file_location('qa41_import_only', scenario)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            actual = pathlib.Path(mod.rules_page.__file__).resolve()
+            expected = pathlib.Path(%r).resolve()
+            assert actual == expected, (actual, expected)
+            print('IMPORT_OK', actual)
+        """)
+        for name, rel in SCENARIOS:
+            with self.subTest(scenario=name):
+                code = template % (str(ROOT / rel), str(helper_path))
+                env = os.environ.copy()
+                env.pop("PYTHONPATH", None)
+                for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+                    env.pop(key, None)
+                with tempfile.TemporaryDirectory() as cwd:
+                    run = subprocess.run([sys.executable, "-E", "-c", code], cwd=cwd,
+                                         env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(run.returncode, 0,
+                                 "%s: %s" % (name, run.stderr[-1500:]))
+                self.assertIn("IMPORT_OK", run.stdout)
+                self.assertIn(str(helper_path), run.stdout)
+
+    def test_source_page_from_other_cwd_without_path_help(self):
+        """`source_page` из чужого cwd после импорта по пути, без правок sys.path."""
+        helper_path = (HERE / "material_rules_page.py").resolve()
+        code = textwrap.dedent("""
+            import importlib.util, pathlib, sys
+            assert 'material_rules_page' not in sys.modules, 'помощник уже импортирован'
+            scenario = pathlib.Path(%r).resolve()
+            spec = importlib.util.spec_from_file_location('qa41_cwd_scn', scenario)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            res = mod.source_page()
+            html = res if isinstance(res, str) else res[0]
+            assert mod.rules_page.verify(html, 'cwd') == 'правила перед Линией'
+            print('CWD_OK', pathlib.Path(mod.rules_page.__file__).resolve())
+        """) % str(ROOT / "tests" / "direction" / "material-modal-browser.py")
         with tempfile.TemporaryDirectory() as cwd:
-            run = subprocess.run([sys.executable, "-c", code], cwd=cwd,
+            run = subprocess.run([sys.executable, "-E", "-c", code], cwd=cwd,
                                  capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, 0, run.stderr[-1500:])
         self.assertIn("CWD_OK", run.stdout)
+        self.assertIn(str(helper_path), run.stdout)
 
 
 if __name__ == "__main__":

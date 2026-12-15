@@ -14,16 +14,24 @@
   дерева: в старом исходнике без зависимости (`materialRulesAt` ещё нет)
   правила не нужны и страница не меняется, а новый исходник без файла правил —
   ошибка, а не тихая подстановка из ROOT;
-* если тег уже есть (страница после штатной сборки) — оставляет как есть и
-  только проверяет, что он стоит раньше модуля Линии.
+* если тег уже есть (страница после штатной сборки) — оставляет один тег как
+  есть и только проверяет, что он стоит раньше модуля Линии; старому
+  самодостаточному исходнику (`--from` до выноса правил) чужой тег не нужен и
+  убирается из возвращаемой страницы, иначе она тянула бы `material-rules.js`
+  из другого дерева;
+* повторный тег, тег вместе со встроенной копией и тег после модуля Линии —
+  ошибка, а не тихая нормализация.
 
 `verify()` — обязательная проверка готового HTML до запуска браузера: без
 зависимости новый `direction-ui.js` падает на первом же вызове
 (`materialRulesAt`), поэтому страница без правил не должна доходить до прогона.
-Помощник лежит в `tests/global/`, потому что этот каталог уже входит в фильтр
-`paths` рабочего процесса приёмки: одиночная правка помощника запускает те же
-девять сценариев. Из `tests/direction/` он загружается по пути через
-`importlib`, как `tests/global/lobby-settings-browser.py` грузит свой стенд.
+Новый inline-модуль без правил отличается от старого самодостаточного по
+`materialRulesAt`. Помощник лежит в `tests/global/`, потому что этот каталог уже
+входит в фильтр `paths` рабочего процесса приёмки: одиночная правка помощника
+запускает те же девять сценариев. Сценарии `tests/global` добавляют свой каталог
+в `sys.path` до импорта, сценарии `tests/direction` — каталог `tests/global`:
+так импорт по пути через `importlib` из чужого cwd работает без внешней
+подготовки.
 """
 import re
 from pathlib import Path
@@ -44,6 +52,9 @@ DIRECTION_MARK = re.compile(
 # проверка принимала её за правила. Хвост инициализации есть только в самом
 # файле правил.
 RULES_MARK = re.compile(r'root\.SamosvalMaterialRules\s*=\s*api')
+# Признак нового inline-потребителя: он берёт правила из общего объекта и без
+# них не работает. Старый самодостаточный `direction-ui.js` его не содержит.
+NEW_CONSUMER_MARK = re.compile(r'\bmaterialRulesAt\b')
 
 
 def rules_file(source_tree):
@@ -82,6 +93,7 @@ def ensure(html, source_tree, page_root=None):
         raise SystemExit("в index-working-test.html не найден тег модуля direction-ui")
     tags = html.count(RULES_TAG)
     inline_rules = RULES_MARK.search(html)
+    needs_rules = _source_needs_rules(source_tree)
     if tags > 1:
         raise SystemExit("тег общих правил материала повторяется в странице %d раза" % tags)
     if tags and inline_rules:
@@ -89,9 +101,14 @@ def ensure(html, source_tree, page_root=None):
     if tags:
         if html.index(RULES_TAG) > tag.start():
             raise SystemExit("тег общих правил материала стоит после модуля Линии")
+        if not needs_rules:
+            # Старый самодостаточный исходник из `--from`: страница могла быть
+            # снята после сборки, но чужой тег `material-rules.js` ему не
+            # нужен. Не оставляем ссылку на другое дерево — убираем тег.
+            return html.replace(RULES_TAG, "", 1), "не нужны: исходник без общих правил"
         # Файл правил проверяется только у исходника, которому он нужен:
         # старым копиям без зависимости подменять нечего.
-        if page_root is not None and _source_needs_rules(source_tree):
+        if page_root is not None:
             served = Path(page_root) / "working-test" / RULES_DIR / RULES_NAME
             taken = rules_file(source_tree)
             if not taken.is_file():
@@ -110,7 +127,7 @@ def ensure(html, source_tree, page_root=None):
         if inline_rules.start() > tag.start():
             raise SystemExit("встроенная копия правил материала стоит после модуля Линии")
         return html, "вставлены"
-    if not _source_needs_rules(source_tree):
+    if not needs_rules:
         return html, "не нужны: исходник без общих правил"
     path = rules_file(source_tree)
     if not path.is_file():
@@ -159,4 +176,9 @@ def verify(html, where="source_page"):
             raise SystemExit("в странице %s правила материала после модуля Линии"
                              % where)
         return "правила перед Линией"
+    if NEW_CONSUMER_MARK.search(html):
+        # Это новый inline-потребитель (`materialRulesAt`), а не старый
+        # самодостаточный исходник: без общих правил он не заработает.
+        raise SystemExit("в странице %s нет общих правил материала для нового "
+                         "модуля Линии" % where)
     return "не требуются: исходник без общих правил"

@@ -62,6 +62,7 @@ import math
 import os
 import re
 import struct
+import sys
 import threading
 import time
 import urllib.parse
@@ -426,10 +427,11 @@ EXPORT_INFO = r"""() => ({
 
 # Аудит 106, №41: страница с общими правилами материала. Помощник лежит в
 # tests/global — этот каталог уже входит в фильтр paths приёмки, поэтому
-# одиночная правка помощника запускает те же девять сценариев. Сценарий
-# запускается скриптом из своего каталога, поэтому tests/global уже первый в
-# sys.path и обвязка importlib здесь не нужна.
-import material_rules_page as rules_page
+# одиночная правка помощника запускает те же девять сценариев. При запуске
+# скриптом каталог уже первый в sys.path, но importlib по пути его не
+# добавляет, поэтому каталог сценария добавляется явно.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import material_rules_page as rules_page  # noqa: E402
 
 
 def build_core_body(base_dir=None):
