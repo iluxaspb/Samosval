@@ -84,6 +84,15 @@ jobs:
         run: node --test working-test/source/features/line-stats-single-pass.test.mjs
       - name: Line trip counter regression
         run: node --test working-test/source/features/line-trip-counter.test.mjs
+      # Аудит 106, пункт 40: мёртвые requestRow/headerIcon/showReturn из
+      # core/50-lobby.js и sectionById/roleById из core/52-lobby-settings.js
+      # удалены вместе с обращениями, а живой requestRow в core/51-online.js
+      # вызывается. Оба файла перечислены явно: общего шаблона на core/*.test.mjs
+      # в этом workflow нет, и без явного пути тест не запускался бы вообще.
+      - name: Lobby dead code regression
+        run: |
+          node --test working-test/source/core/50-lobby-dead-code.test.mjs
+          node --test working-test/source/core/52-lobby-settings-dead-code.test.mjs
       - name: Release source and asset hashes
         run: python3 tools/verify-working-test.py
       - name: Android shell static checks
@@ -352,11 +361,24 @@ jobs:
           # исходники (--source): правка живёт в working-test/source/core и
           # features, а собранная страница в этом workflow не пересобирается.
           python3 -u tests/global/focus-return-browser.py --source --headless --shots "/tmp/opencode/shots/focus-return-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, пункт 40: матрица «раздел × роль» на экране настроек
+          # приветственного экрана. Ширины 393×852 и 320×640: один GET, серверные
+          # значения (а не значения по умолчанию), читаемые имена шести ролей,
+          # «Отмена» без POST, ровно один POST строго `{revision, sections}`,
+          # после перезагрузки — GET ревизии 2 и все 48 значений, второй POST
+          # отсутствует; 0 pageerror/ошибок консоли, 0 внешних запросов.
+          # В CI меряются исходники (--source): правка живёт в
+          # core/50-lobby.js и core/52-lobby-settings.js, а собранная страница
+          # в этом workflow не пересобирается. CSS не меняется. Режим --built
+          # обязателен локально после штатной сборки кандидата.
+          python3 -u tests/global/lobby-settings-browser.py --source --headless --json "/tmp/opencode/shots/lobby-settings-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" --shots "/tmp/opencode/shots/lobby-settings-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: working-test-browser-acceptance
-          path: /tmp/opencode/shots/push-badge-browser.png
+          path: |
+            /tmp/opencode/shots/push-badge-browser.png
+            /tmp/opencode/shots/lobby-settings-ci-*
           if-no-files-found: ignore
           retention-days: 7

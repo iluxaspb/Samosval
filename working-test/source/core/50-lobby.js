@@ -580,24 +580,6 @@
       return card;
     }
 
-    function requestRow(row) {
-      const box = el('div', 'lobby-request');
-      const head = el('div', 'lobby-request-head');
-      head.appendChild(el('div', 'lobby-request-name', shiftName(row)));
-      head.appendChild(el('span', 'lobby-chip', STATUS_LABELS[row.status] || STATUS_LABELS.pending));
-      box.appendChild(head);
-      if (isNonEmptyString(row.requestedAt)) {
-        box.appendChild(el('div', 'lobby-request-meta', 'Заявка от ' + dateText(String(row.requestedAt).slice(0, 10))));
-      }
-      const withdraw = el('button', 'lobby-btn lobby-btn-ghost', 'Отозвать');
-      withdraw.type = 'button';
-      withdraw.dataset.action = 'withdraw';
-      withdraw.dataset.shiftId = shiftIdOf(row);
-      withdraw.addEventListener('click', function () { return withdrawRequest(row); });
-      box.appendChild(withdraw);
-      return box;
-    }
-
     function incomingRow(row) {
       const box = el('div', 'lobby-request');
       const head = el('div', 'lobby-request-head');
@@ -631,18 +613,6 @@
       }
       box.appendChild(actions);
       return box;
-    }
-
-    // Кнопка-значок шапки: длинных подписей нет, смысл держат title и
-    // aria-label — иначе две кнопки не влезают во вторую строку 393 px
-    // (решение владельца 01.12.2026).
-    function headerIcon(className, glyph, label, action) {
-      const button = el('button', className, glyph);
-      button.type = 'button';
-      button.title = label;
-      button.setAttribute('aria-label', label);
-      if (action) button.dataset.action = action;
-      return button;
     }
 
     function renderHeader() {
@@ -680,12 +650,6 @@
       // разметка не всплыла.
       if (returnMount) returnMount.hidden = true;
       return returnMount;
-    }
-
-    function showReturn() {
-      show();
-      render();
-      return api;
     }
 
     function renderDenied() {

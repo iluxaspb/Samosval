@@ -61,14 +61,6 @@
     return value !== null && typeof value === 'object' && !Array.isArray(value);
   }
 
-  function sectionById(id) {
-    return SECTIONS.find(item => item.id === id) || null;
-  }
-
-  function roleById(id) {
-    return ROLES.find(item => item.id === id) || null;
-  }
-
   // Настройка главная: включённое видно даже без права раздела (решение
   // владельца 01.12.2026). Единственное исключение — админка: она остаётся
   // только у роли «администратор», и настройкой её никому не выдать.
