@@ -11,7 +11,25 @@ sha=lambda b: hashlib.sha256(b).hexdigest()
 # synology/migration-export.html:16-18. Исходники и лицензии не удаляются.
 EXCLUDED = {'working-test/vendor/firebase-storage-compat-10.8.0.js'}
 def included(path):
-    return str(path.relative_to(ROOT)) not in EXCLUDED
+    return path.relative_to(ROOT).as_posix() not in EXCLUDED
+
+def input_paths():
+    inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
+    inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
+    inputs += sorted(p for d in ('tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
+    return inputs
+
+def build_id_for(inputs):
+    return sha(b''.join(str(p.relative_to(ROOT)).encode()+p.read_bytes() for p in inputs))[:16]
+
+def generated_module_paths(build_dir,spec):
+    return sorted(build_dir/(m['name']+'.js') for m in spec['modules'] if m['kind']!='style')
+
+def asset_paths(build_dir,spec):
+    assets=[ROOT/'index-working-test.html',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
+    assets += sorted(p for d in ('src','tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
+    assets += generated_module_paths(build_dir,spec)
+    return list(dict.fromkeys(assets))
 
 def body(module):
     if 'parts' in module:
@@ -36,10 +54,8 @@ def sync_pwa():
 def build():
     sync_pwa()
     spec=json.loads((APP/'modules.json').read_text())
-    inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
-    inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
-    inputs += sorted(p for d in ('tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
-    build_id=sha(b''.join(str(p.relative_to(ROOT)).encode()+p.read_bytes() for p in inputs))[:16]
+    inputs=input_paths()
+    build_id=build_id_for(inputs)
     out=APP/'build'/build_id; out.mkdir(parents=True,exist_ok=True)
     html=(SOURCE/'shell.html').read_text(); html=re.sub(r'(<meta name="working-test-build" content=")[^"]+',r'\g<1>'+build_id,html)
     release=re.search(r'<meta name="working-test-version" content="([^"]+)"',html).group(1)
@@ -51,10 +67,8 @@ def build():
             tag='<script'+module.get('attributes','')+' src="./working-test/build/'+build_id+'/'+name+'"></script>'
         html=html.replace('<!-- TEST-MODULE:'+module['name']+' -->',tag)
     (ROOT/'index-working-test.html').write_text(html)
-    assets=[ROOT/'index-working-test.html',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
-    assets += sorted(p for d in ('src','tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
-    assets += sorted(out.glob('*.js'))
-    assets=list(dict.fromkeys(assets)); records=[{'url':'./'+str(p.relative_to(ROOT)),'sha256':sha(p.read_bytes())} for p in assets]
+    assets=asset_paths(out,spec)
+    records=[{'url':'./'+str(p.relative_to(ROOT)),'sha256':sha(p.read_bytes())} for p in assets]
     sw=(SOURCE/'service-worker.js').read_text(); sw=re.sub(r"const VERSION = '[^']+';","const VERSION = '"+build_id+"';",sw); sw=re.sub(r'^const PREFIX = .*;$',"const PREFIX = 'samosval-working-test-shell-';",sw,flags=re.M); sw=re.sub(r'^const RECORDS = .*;$',lambda m:'const RECORDS = '+json.dumps(records,separators=(',',':'))+';',sw,flags=re.M); sw=sw.replace('index-test.html','index-working-test.html'); sw=re.sub(r'(?:WORKING_)?TEST_PWA_','WORKING_TEST_PWA_',sw)
     (ROOT/'sw-working-test.js').write_text(sw)
     (APP/'build-manifest.json').write_text(json.dumps({'version':build_id,'channel':'working-'+release,'baseline_commit':spec.get('baseline_commit'),'assets':records},indent=2)+'\n')
