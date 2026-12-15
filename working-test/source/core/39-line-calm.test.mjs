@@ -322,14 +322,24 @@ test('линия: изменившийся снапшот вызывает rende
 });
 
 // ===== Часть 3: FLIP не запускается при неизменных позициях =====
+//
+// Аудит 106, п.42: отрисовщик линии теперь один — живой `renderLine` из
+// features/anim-speeds.js. Прежние проверки читали мёртвую копию в
+// core/18-line-ui.js; контракт «спокойной линии» тот же, поэтому проверяется
+// тот же срез живого отрисовщика, что исполняют truck-phone-line и
+// line-stats-single-pass.
+
+const animSrc = readFileSync(path.join(here, '..', 'features', 'anim-speeds.js'), 'utf8');
+const LIVE_RENDERER = animSrc.split('  // ===== renderLine =====')[1]
+  .split('  // ===== UI в настройках =====')[0];
 
 test('FLIP: анимация сдвига выполняется только при изменении порядка карточек', () => {
-  const body = functionBody(lineUiSrc, 'renderLine');
-  const flipBranch = body.slice(body.indexOf('if (flipNeeded'));
-  assert.ok(flipBranch.length > 0, 'есть ветка FLIP');
-  assert.match(body, /renderLineOrderKey/, 'порядок карточек запоминается между рендерами');
-  assert.match(body, /flipNeeded = renderLineOrderKey === null \|\| renderLineOrderKey !== orderKey/,
-    'первый рендер и смена порядка — единственные поводы для FLIP');
+  assert.doesNotMatch(lineUiSrc, /renderLineOrderKey/,
+    'ключ порядка остался в мёртвом отрисовщике ядра');
+  assert.match(LIVE_RENDERER, /const orderChanged = beforeIds\.join\('\|'\) !== afterIds\.join\('\|'\);/,
+    'порядок карточек сравнивается с прежним');
+  assert.match(LIVE_RENDERER, /if \(!animating && Object\.keys\(oldP\)\.length && orderChanged\) \{/,
+    'первый рендер и смена порядка — единственные поводы для FLIP; правка содержимого не двигает карточки');
 });
 
 // ===== Часть 4: бэкофф nasActiveRefresh =====
@@ -356,54 +366,93 @@ test('ошибка монет при подтверждённом кошельк
 // ===== Страховка: ранний выход renderLine при неизменных данных =====
 
 test('renderLine не пересобирает карточки, когда значимые данные не изменились', () => {
-  const body = functionBody(lineUiSrc, 'renderLine');
-  assert.match(body, /renderLineDataKey/, 'есть ключ данных последней отрисовки');
-  assert.match(body, /if \(renderKey === renderLineDataKey\) return;/, 'неизменный набор данных — ранний выход до innerHTML');
+  assert.doesNotMatch(lineUiSrc, /renderLineDataKey/,
+    'ключ данных остался в мёртвом отрисовщике ядра');
+  assert.match(LIVE_RENDERER, /if \(key === lineRenderKey && lineDomMatches\(c, trucks\) && !lineLayoutAnimating\(c\)\) \{/,
+    'неизменный набор данных — ранний выход до сборки разметки');
+  assert.match(LIVE_RENDERER, /lineRenderKey = null;/, 'упавшая отрисовка сбрасывает ключ');
 });
 
-// ===== Поведенческий прогон renderLine: пересборка и FLIP =====
+// ===== Поведенческий прогон живого renderLine: пересборка и FLIP =====
 
-// Фейковый DOM: контейнер линии умеет «парсить» карточки из innerHTML,
-// каждая карточка знает свою вершину (top), FLIP-таймеры перехватываются.
+// Фейковый DOM: контейнер без узловых операций (нет insertBefore/removeChild),
+// поэтому живой отрисовщик идёт штатным путём полной пересборки через
+// innerHTML — тем же, что и в юнит-стендах. Карточки из разметки «парсятся»,
+// каждая знает свою вершину (offsetTop), таймеры и кадры перехватываются.
 function runRenderLineHarness() {
   const flips = [], timeouts = [];
   let rebuilds = 0, cards = [];
-  const mkCard = (id, top) => ({ dataset: { truckId: id }, style: {}, __top: top, offsetWidth: 0,
-    getBoundingClientRect() { return { top: this.__top }; } });
+  const mkStyle = () => {
+    const st = { transform: '', transition: '', animation: '', opacity: '', filter: '', backgroundColor: '' };
+    st.setProperty = (k, v) => { st[k] = v; };
+    return st;
+  };
+  const mkCard = (id, top) => {
+    const list = new Set(['truck-card']);
+    return {
+      dataset: { truckId: id }, style: mkStyle(),
+      classList: { add: (...n) => n.forEach(x => list.add(x)), remove: (...n) => n.forEach(x => list.delete(x)),
+        contains: n => list.has(n) },
+      offsetTop: top, offsetWidth: 0, isConnected: true, parentElement: null,
+      querySelector: () => null, querySelectorAll: () => [],
+      getBoundingClientRect() { return { top: this.offsetTop, bottom: this.offsetTop + 100 }; },
+    };
+  };
   const container = {
-    set innerHTML(html) { rebuilds++; const ids = [...String(html).matchAll(/data-truck-id="([^"]+)"/g)].map(m => m[1]);
-      cards = ids.map((id, i) => mkCard(id, i * 100)); },
+    children: [],
     get innerHTML() { return ''; },
-    querySelectorAll(sel) { return sel.includes('data-truck-id') || sel === '.truck-card' ? cards : []; },
+    set innerHTML(html) {
+      rebuilds++;
+      const ids = [...String(html).matchAll(/data-truck-id="([^"]+)"/g)].map(m => m[1]);
+      cards = ids.map((id, i) => mkCard(id, i * 100));
+      cards.forEach(n => { n.parentElement = container; });
+      container.children = cards;
+    },
+    querySelectorAll() { return cards; },
+    querySelector: () => null,
+    get offsetWidth() { return 0; },
   };
   const state = {
-    shift: { id: 's1' }, trucks: [
+    shift: { id: 's1' },
+    trucks: [
       { id: 't1', brand: 'КамАЗ', number: 'а123во77', defaultVol: 10 },
       { id: 't2', brand: 'МАЗ', number: 'в222му77', defaultVol: 12 },
     ],
     truckStatus: { t1: { onLine: true, arriveStatus: true }, t2: { onLine: true, arriveStatus: true } },
     logs: [],
   };
+  const elements = {
+    trucksLineList: container,
+    startShiftContainer: { style: {} }, activeShiftContainer: { style: {} }, changeObjBtn: { style: {} },
+  };
+  let captured = null;
   const context = {
-    document: { getElementById: id => ({ trucksLineList: container, startShiftContainer: { style: {} }, activeShiftContainer: { style: {} }, changeObjBtn: { style: {} } })[id] || null },
+    console,
+    document: { getElementById: id => elements[id] || null, querySelectorAll: () => [], querySelector: () => null },
     state,
     settings: { cycleMinutes: 15 },
-    renderLineDataKey: null, renderLineOrderKey: null,
+    window: null,
+    setLineRenderer: fn => { captured = fn; return fn; },
     hasPermission: () => true, hasTabAccess: () => true,
     getActiveLineIds: () => Object.keys(state.truckStatus).filter(id => state.truckStatus[id].onLine === true),
     getLogs: () => state.logs,
     findTruck: id => state.trucks.find(t => t.id === id),
+    getTimings: () => ({ ARRIVE: 0.1, WAVE_MS: 10, BUMP: 0.1, LOAD_OUT: 0.1, LOAD_FILL: 0.1, SETTLE: 0.1, SETTLE_DELAY_MS: 0 }),
     offlinePendingForTruck: () => null,
     truckPhoneIcon: () => '', escapeHtml: s => String(s), renderRussianPlate: () => '',
     svgTtnIcon: () => '<svg></svg>', svgNoReturnIcon: () => '<svg></svg>',
+    formatReis: n => String(n), formatLoadAge: () => 'только что',
     formatIdleDuration: () => '0:00', formatTimeAgo: () => 'только что',
     setTimeout: fn => { timeouts.push(fn); return 1; }, clearTimeout: () => {},
-    requestAnimationFrame: fn => fn(),
-    Date,
+    requestAnimationFrame: fn => { flips.push(fn); return 1; },
+    Date, Math,
   };
-  const render = vm.runInNewContext(functionBody(lineUiSrc, 'renderLine') + '\nrenderLine', context);
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(LIVE_RENDERER, context, { filename: 'anim-speeds.renderLine.js' });
+  assert.equal(typeof captured, 'function', 'живой отрисовщик ставится через setLineRenderer');
   return {
-    render,
+    render: () => captured(),
     flips, timeouts,
     rebuilds: () => rebuilds,
     moved: () => cards.filter(c => c.style.transform).length,
@@ -417,21 +466,20 @@ test('поведение: идентичные данные — ни перес�
   h.setLogs(logT2.slice());
   h.render();
   assert.equal(h.rebuilds(), 1, 'первая отрисовка собирает карточки');
-  assert.equal(h.timeouts.length, 0, 'на первой отрисовке FLIP не нужен');
+  assert.equal(h.moved(), 0, 'на первой отрисовке FLIP не нужен');
   h.render();
   assert.equal(h.rebuilds(), 1, 'повторный рендер с теми же данными не пересобирает карточки');
   // Данные изменились, но порядок прежний: пересборка есть, FLIP — нет.
   h.setLogs([{ ...logT2[0], volume: 9 }]);
   h.render();
   assert.equal(h.rebuilds(), 2, 'изменение данных пересобирает карточки');
-  assert.equal(h.timeouts.length, 0, 'порядок карточек не изменился — FLIP не запускается');
-  assert.equal(h.moved(), 0, 'никакая карточка не получила transform');
+  assert.equal(h.moved(), 0, 'порядок карточек не изменился — FLIP не запускается');
   // Изменился порядок (у t1 рейс позже t2): FLIP запускается.
   h.setLogs([{ id: 'l2', truckId: 't2', volume: 8, timestamp: 1000 }, { id: 'l1', truckId: 't1', volume: 5, timestamp: 2000 }]);
   h.render();
   assert.equal(h.rebuilds(), 3, 'изменение порядка пересобирает карточки');
-  assert.ok(h.timeouts.length > 0, 'реальный сдвиг запускает FLIP-анимацию');
-  assert.ok(h.moved() > 0, 'сдвинутые карточки получают transform');
+  assert.ok(h.moved() > 0, 'сдвинутые карточки получают transform: FLIP запущен');
+  assert.ok(h.timeouts.length > 0, 'FLIP ставит таймеры каскада');
 });
 
 // ===== Поведенческий прогон nasActiveRefresh: бэкофф уважается =====

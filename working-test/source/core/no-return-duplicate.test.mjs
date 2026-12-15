@@ -4,8 +4,9 @@
 // Требования, которые держит этот файл:
 // 1) право action_no_return есть в матрице и включено мастеру, прорабу и
 //    старшему прорабу; у лопатёра и наблюдателя его нет;
-// 2) кнопка нарисована в ОБОИХ рендерерах линии (ядро и анимационный
-//    anim-speeds), с удержанием 0,5 с по умолчанию; на кнопках векторные
+// 2) кнопка нарисована в единственном живом отрисовщике линии (anim-speeds);
+//    второго рендера в ядре больше нет (аудит 106, п.42), и это проверяется
+//    отдельно; удержание 0,5 с по умолчанию; на кнопках векторные
 //    значки (лист у ТТН и самосвал под красным запретом у отметки), слова и
 //    эмодзи не помещаются в ряд;
 // 2а) оформление состояний (решение владельца 28.11.2026): серый фон в покое,
@@ -32,6 +33,10 @@ const offlineSrc = read('16-offline-replay.js');
 const actionsSrc = read('17-trip-actions.js');
 const lineUiSrc = read('18-line-ui.js');
 const animSrc = readFileSync(path.join(here, '..', 'features', 'anim-speeds.js'), 'utf8');
+// Аудит 106, п.42: отрисовщик линии один — живой renderLine в anim-speeds.
+// Прежний мёртвый рендер ядра удалён, поэтому разметка карточки проверяется
+// по одному источнику, а отсутствие второго пути держит отдельный тест ниже.
+const LINE_CARD_RENDERERS = [['anim-speeds.js', animSrc]];
 const reportsSrc = read('09-reports.js');
 const pngSrc = read('08-png-export.js');
 const archiveSrc = read('10-archive.js');
@@ -54,8 +59,8 @@ test('право action_no_return включено мастеру, прораб�
   });
 });
 
-test('кнопка «больше не приедет» нарисована в обоих рендерерах линии', () => {
-  for (const [name, src] of [['18-line-ui.js', lineUiSrc], ['anim-speeds.js', animSrc]]) {
+test('кнопка «больше не приедет» нарисована живым отрисовщиком линии', () => {
+  for (const [name, src] of LINE_CARD_RENDERERS) {
     assert.match(src, /btn-no-return/, `${name}: кнопка отметки`);
     assert.match(src, /startNoReturnHold\(event/, `${name}: удержание кнопки`);
     assert.match(src, /canEditNoReturn/, `${name}: право на кнопку`);
@@ -66,8 +71,18 @@ test('кнопка «больше не приедет» нарисована в 
   assert.match(actionsSrc, /function toggleNoReturn/, 'действие уходит через очередь линии');
 });
 
+test('второго отрисовщика линии нет: ядро не собирает карточки', () => {
+  assert.doesNotMatch(lineUiSrc, /function\s+renderLine\s*\(/,
+    '18-line-ui.js не должен содержать второй renderLine');
+  for (const marker of [/btn-no-return/, /startNoReturnHold\(event/, /active-no-return/, /btn-ttn/,
+    /absent-mark/, /trucks\.sort\(/, /truck-summary/]) {
+    assert.doesNotMatch(lineUiSrc, marker,
+      'в мёртвом отрисовщике ядра осталась разметка карточки: ' + marker);
+  }
+});
+
 test('на кнопках векторные значки, эмодзи и слова не занимают место в ряду', () => {
-  for (const [name, src] of [['18-line-ui.js', lineUiSrc], ['anim-speeds.js', animSrc]]) {
+  for (const [name, src] of LINE_CARD_RENDERERS) {
     assert.doesNotMatch(src, />Дубликат</, `${name}: слово «Дубликат» с кнопки убрано`);
     assert.doesNotMatch(src, /Забрать ТТН<\/button>|📄 ТТН/, `${name}: подпись ТТН с кнопки убрана`);
     assert.doesNotMatch(src, /aria-hidden="true">(🚫|📄)</, `${name}: эмодзи с кнопок убраны`);
@@ -94,7 +109,7 @@ test('выполненное действие: зелёный фон и обща
   assert.ok(noReturnBody, 'функция значка отметки');
   assert.match(noReturnBody[0], /stroke="#ef4444"/, 'запрет не убирается в активном состоянии');
   assert.match(noReturnBody[0], /done \? svgDoneCheck\(\) : ''/, 'галочка добавляется поверх значка');
-  for (const [name, src] of [['18-line-ui.js', lineUiSrc], ['anim-speeds.js', animSrc]]) {
+  for (const [name, src] of LINE_CARD_RENDERERS) {
     assert.match(src, /active-no-return/, `${name}: активный класс отметки`);
     assert.match(src, /btn-ttn[^`]*active-ttn/, `${name}: активный класс ТТН`);
     // Обе кнопки блокируются, когда выполнено любое из действий.
@@ -139,7 +154,7 @@ test('модуль значков объявлен и грузится до ре
 });
 
 test('статус noReturn затемняет карточку и уводит её в конец списка', () => {
-  for (const [name, src] of [['18-line-ui.js', lineUiSrc], ['anim-speeds.js', animSrc]]) {
+  for (const [name, src] of LINE_CARD_RENDERERS) {
     assert.match(src, /noReturn\s*===\s*true/, `${name}: статус читается`);
     // Первый ключ сортировки — «не приехал»: такие машины уходят в самый конец.
     const sortBlock = /trucks\.sort\(([\s\S]*?)\);\n/.exec(src);
@@ -174,7 +189,7 @@ test('«Приехал» снимает статус и не запираетс�
   assert.doesNotMatch(actionsSrc, /if\(type==='arrive' && lastL && \(Date\.now\(\)-lastL\)<gap\)/);
   assert.match(actionsSrc, /type==='arrive' && st\.noReturn!==true && lastL/);
   assert.match(offlineSrc, /type==='arrive'&&!before\.arriveStatus&&before\.noReturn!==true/);
-  for (const [name, src] of [['18-line-ui.js', lineUiSrc], ['anim-speeds.js', animSrc]]) {
+  for (const [name, src] of LINE_CARD_RENDERERS) {
     assert.match(src, /if \(inC && !absent\)|if \(inC && !absent\)/, `${name}: кулдаун не заменяет «Приехал» у «не приехал»`);
   }
 });

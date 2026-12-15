@@ -20,8 +20,10 @@ const subsSrc = readFileSync(path.join(here, "04-subscriptions.js"), "utf8");
 
 // ===== Реальный фрагмент core/18-line-ui.js (трекинг удержания/касания) =====
 function extractLineHoldFragment() {
+  // Аудит 106, п.42: мёртвый renderLine из 18-line-ui.js удалён, поэтому
+  // фрагмент заморозки ограничен следующим объявлением файла, а не им.
   const start = lineUiSrc.indexOf("  // === П4:");
-  const end = lineUiSrc.indexOf("  function renderLine() {", start);
+  const end = lineUiSrc.indexOf("  window.addEventListener('working-test-tabel-v2-records-change'", start);
   assert.ok(start > 0 && end > start, "фрагмент заморозки линии найден в 18-line-ui.js");
   return lineUiSrc.slice(start, end);
 }

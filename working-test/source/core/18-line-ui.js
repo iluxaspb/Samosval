@@ -1,41 +1,72 @@
   // Явный реестр хуков Линии вместо подмен window.renderLine из фич.
   // Все модули канала выполняются в общем глобальном скоупе, поэтому фичи
-  // вызывают registerLineHook напрямую. Хук оборачивает ТЕКУЩИЙ
-  // window.renderLine (включая анимационную версию из anim-speeds), так что
-  // порядок эффектов задаётся порядком регистрации и совпадает с прежними
-  // вложенными обёртками: line-motion-test → offline-feedback → anim-speeds.
-  // before и after одной регистрации делят общий объект ctx: before может
-  // положить туда состояние, after — прочитать (в т.ч. ctx.error).
+  // вызывают registerLineHook напрямую. Хуки лежат списком, а вокруг
+  // единственного базового отрисовщика вызывается один диспетчер — поэтому
+  // снятие выключает хук сразу, а не только последний (прежняя цепочка
+  // обёрток держала снятый хук в замыкании), и регистрация до загрузки
+  // anim-speeds не теряется: свою версию anim-speeds отдаёт через
+  // setLineRenderer (аудит 106, п.42). Порядок эффектов прежний: before — от
+  // последней регистрации к первой, after — наоборот, то есть
+  // line-motion-test → offline-feedback → anim-speeds. before и after одной
+  // регистрации делят общий объект ctx: before может положить туда
+  // состояние, after — прочитать (в т.ч. ctx.result и ctx.error).
   const registeredLineHooks = [];
+  let lineRenderTarget = null;
+  let lineDispatchInstalled = false;
+  function lineRenderDispatch() {
+    const ctx = {};
+    // Снимок списка: хук, зарегистрированный во время отрисовки, начнёт
+    // работать со следующей — без удвоения вызовов в текущей.
+    const hooks = registeredLineHooks.slice();
+    for (let i = hooks.length - 1; i >= 0; i--) {
+      const spec = hooks[i].spec;
+      if (typeof spec.before !== 'function') continue;
+      try { spec.before(ctx); } catch (e) { console.error('[line-hook:before]', e); }
+    }
+    let result, failed = false;
+    try {
+      if (typeof lineRenderTarget === 'function') result = lineRenderTarget.apply(this, arguments);
+    } catch (e) { ctx.error = e; failed = true; }
+    ctx.result = result;
+    for (let i = 0; i < hooks.length; i++) {
+      const spec = hooks[i].spec;
+      if (typeof spec.after !== 'function') continue;
+      try { spec.after(ctx); } catch (e) { console.error('[line-hook:after]', e); }
+    }
+    if (failed) throw ctx.error;
+    return result;
+  }
+  function installLineDispatch() {
+    if (lineDispatchInstalled) return;
+    lineDispatchInstalled = true;
+    window.renderLine = lineRenderDispatch;
+  }
+  // Базовый отрисовщик ставит владелец разметки (features/anim-speeds.js).
+  // Готовую обёртку другого модуля (decorations) реестр не перетирает:
+  // диспетчер ставится один раз, ниже декораций, и сам зовёт актуальную
+  // версию, поэтому подмена базового отрисовщика не снимает хуки.
+  function setLineRenderer(fn) {
+    if (typeof fn !== 'function') return null;
+    lineRenderTarget = fn;
+    installLineDispatch();
+    return fn;
+  }
   function registerLineHook(phaseOrSpec, maybeFn) {
     const spec = (typeof phaseOrSpec === 'object' && phaseOrSpec !== null)
       ? phaseOrSpec
       : { [phaseOrSpec]: maybeFn };
     if (typeof spec.before !== 'function' && typeof spec.after !== 'function') return () => {};
-    const original = window.renderLine;
-    const entry = { spec, original, wrapped: null };
-    entry.wrapped = function () {
-      const ctx = {};
-      if (typeof spec.before === 'function') {
-        try { spec.before(ctx); } catch (e) { console.error('[line-hook:before]', e); }
-      }
-      let result, failed = false;
-      try { result = original.apply(this, arguments); }
-      catch (e) { ctx.error = e; failed = true; }
-      ctx.result = result;
-      if (typeof spec.after === 'function') {
-        try { spec.after(ctx); } catch (e) { console.error('[line-hook:after]', e); }
-      }
-      if (failed) throw ctx.error;
-      return result;
-    };
+    // Отрисовщик мог появиться до первых хуков — считаем его базовым один раз.
+    if (!lineDispatchInstalled && typeof window.renderLine === 'function') {
+      lineRenderTarget = window.renderLine;
+    }
+    const entry = { spec };
     registeredLineHooks.push(entry);
-    window.renderLine = entry.wrapped;
+    installLineDispatch();
     return () => {
       const i = registeredLineHooks.indexOf(entry);
       if (i < 0) return;
       registeredLineHooks.splice(i, 1);
-      if (window.renderLine === entry.wrapped) window.renderLine = entry.original;
     };
   }
   // === П4: заморозка пересборки линии при удержании/касании ===
@@ -89,66 +120,6 @@
     // lostpointercapture — жест отдан системе (аудит 106, п.2): без него флаг
     // касания оставался поднятым и перерисовка линии «замерзала» навсегда.
     document.addEventListener('lostpointercapture', linePointerEnd, true);
-  }
-
-  // Ключ последнего отрисованного порядка карточек: FLIP-анимация сдвига
-  // нужна только когда порядок реально изменился.
-  let renderLineOrderKey = null;
-  // Ключ значимых данных последней отрисовки линии (страховка от лишних
-  // пересборок карточек при неизменном снапшоте).
-  let renderLineDataKey = null;
-  function renderLine() {
-    let sc = document.getElementById('startShiftContainer'), ac = document.getElementById('activeShiftContainer'), cb = document.getElementById('changeObjBtn');
-    // ВНИМАНИЕ: эта функция не установлена в window.renderLine и не рисует
-    // экран — живой рендер и вид экрана без смены живут в anim-speeds.js
-    // (renderLine → syncLineEmptyState, аудит 106, п.26). Логику здесь не
-    // дублируем, чтобы не расходиться с действующим экраном.
-    if (!state.shift) { sc.style.display = (hasPermission('start_shift') || hasTabAccess('timesheet')) ? 'block' : 'none'; ac.style.display = 'none'; cb.style.display = 'none'; return; }
-    sc.style.display = 'none'; ac.style.display = 'block'; cb.style.display = hasPermission('edit_line') ? 'inline-block' : 'none';
-    let c = document.getElementById('trucksLineList'), oldP = {};
-    c.querySelectorAll('.truck-card[data-truck-id]').forEach(x => oldP[x.dataset.truckId] = x.getBoundingClientRect().top);
-    let ids = getActiveLineIds(); if (!ids.length) { c.innerHTML = '<div class="form-card" style="text-align:center;color:var(--muted);">Нет машин</div>'; return; }
-    let logs = getLogs(), lastTs = {}; logs.forEach(l => { if (lastTs[l.truckId] === undefined) lastTs[l.truckId] = l.timestamp||0; });
-    let trucks = ids.map(id => findTruck(id)).filter(Boolean);
-    trucks.sort((a,b)=>{ let sA=state.truckStatus[a.id], sB=state.truckStatus[b.id]; let nA=sA.noReturn===true?1:0, nB=sB.noReturn===true?1:0; if(nA!==nB) return nA-nB; let tA=sA.ttnStatus===true?1:0, tB=sB.ttnStatus===true?1:0; if(tA!==tB) return tA-tB; let aA=sA.arriveStatus?1:0, aB=sB.arriveStatus?1:0; if(aA!==aB) return aB-aA; let lA=lastTs[a.id]||0, lB=lastTs[b.id]||0; if(lA===0&&lB===0) return 0; if(lA===0) return -1; if(lB===0) return 1; return lA-lB; });
-    let now = Date.now(), cyc = (settings.cycleMinutes||15)*60000;
-    let canEditArrive = hasPermission('action_arrive'), canEditLoad = hasPermission('action_load'), canEditTtn = hasPermission('action_ttn'), canEditNoReturn = hasPermission('action_no_return'); let showStats = hasPermission('view_card_stats');
-    // Страховка: если значимые для разметки данные не изменились, карточки не
-    // пересобираются вообще. Таймеры внутри карточек обновляет tickTimers.
-    let stats = {}; logs.forEach(l => { stats[l.truckId] = stats[l.truckId] || { n: 0, v: 0, ts: 0 }; stats[l.truckId].n++; stats[l.truckId].v += l.volume; if ((l.timestamp||0) > stats[l.truckId].ts) stats[l.truckId].ts = l.timestamp||0; });
-    let renderKey = JSON.stringify([trucks.map(t => { let st = state.truckStatus[t.id]||{}; let lastL = st.lastLoadTimestamp||0; let s = stats[t.id]||{n:0,v:0,ts:0};
-      return [t.id, t.brand, t.number, t.defaultVol, !!t.isGAI, !!st.arriveStatus, st.arriveTimestamp||0, st.arriveBy||'', lastL, lastL > 0 && (now-lastL) < cyc, st.ttnStatus===true, st.noReturn===true, s.n, s.v, s.ts, offlinePendingForTruck(t.id)]; }),
-      canEditArrive, canEditLoad, canEditTtn, canEditNoReturn, showStats, typeof truckPhoneEntry==='function' ? trucks.map(t=>truckPhoneEntry(t.id)) : null]);
-    if (renderKey === renderLineDataKey) return;
-    renderLineDataKey = renderKey;
-    // Порядок карточек не изменился — пересортировка FLIP не нужна: таймеры
-    // ходки пересортировывают список каждый рендер, и анимация сдвига
-    // запускалась даже когда карточки остались на своих местах.
-    const orderKey = trucks.map(t => t.id).join('|');
-    const flipNeeded = renderLineOrderKey === null || renderLineOrderKey !== orderKey;
-    renderLineOrderKey = orderKey;
-    c.innerHTML = trucks.map(t => {
-      let st = state.truckStatus[t.id]||{}; let offlineFlag=offlinePendingForTruck(t.id); let tLogs = logs.filter(l=>l.truckId===t.id), sum = tLogs.reduce((s,l)=>s+l.volume,0);
-      let isA = !!st.arriveStatus, lastL = st.lastLoadTimestamp||0, inC = lastL > 0 && (now-lastL)<cyc; let ttn = st.ttnStatus, absent = st.noReturn===true, faded = ttn===true || absent; let lTs = tLogs.length ? tLogs[0].timestamp||0 : 0; let isGAI = !!t.isGAI;
-      let arrBtn;
-      // «Больше не приедет» снимается только кнопкой «Приехал»: кулдаун ходки не
-      // должен запирать машину в этом статусе.
-      if (inC && !absent) arrBtn = `<button class="btn btn-arrive" disabled><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Ходка</span><span class="cooldown-timer" style="font-size:15px;" data-load-ts="${lastL}">${formatIdleDuration(cyc-(now-lastL))}</span></span></button>`;
-      else if (isA) arrBtn = `<button class="btn btn-arrive active-arrive" ${canEditArrive?`onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"`:''} ${!canEditArrive?'disabled':''}><span style="display:flex;flex-direction:column;align-items:center;line-height:1.1;"><span class="idle-label">Простой</span><span class="idle-timer" data-since="${st.arriveTimestamp||now}">${formatIdleDuration(now-(st.arriveTimestamp||now))}</span></span></button>`;
-      else arrBtn = `<button class="btn btn-arrive" ${canEditArrive?`onpointerdown="startArriveHold(event, '${t.id}')" onpointerup="cancelHold(this)"`:''} ${!canEditArrive?'disabled':''}>🚛 Приехал</button>`;
-      // Значки векторные (core/35-line-icons.js): в узкой квадратной кнопке
-      // эмодзи рендерятся по-разному на разных телефонах. Смысл держит
-      // aria-label, собранная ТТН — зелёная кнопка (active-ttn).
-      let ttnTxt = svgTtnIcon(ttn === true), ttnAria = ttn ? 'ТТН забрана' : 'Забрать ТТН';
-      let statsHtml = showStats ? (isGAI ? `<div class="truck-summary">Рейсов: <b>${tLogs.length}</b></div>` : `<div class="truck-summary">Рейсов: <b>${tLogs.length}</b> | <b>${sum} м³</b></div>`) : '';
-      let loadBtnTxt = isGAI ? '⚡ Погрузка' : '⚡ Погрузка (+' + t.defaultVol + 'м³)';
-      return `<div class="truck-card ${isA?'arrived':''} ${faded?'faded':''}" data-truck-id="${t.id}"><div class="truck-header"><div class="truck-name" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>${escapeHtml(t.brand)}</b>${renderRussianPlate(t.number)}<span style="font-size:13px;color:var(--muted);">${isGAI?'': '('+t.defaultVol+' м³)'}</span>${isA?`<span style="color:#f59e0b;font-size:12px;">(${escapeHtml(st.arriveBy||'')})</span>`:''}${absent?'<span class="absent-mark">Больше не приедет</span>':''}${offlineFlag?`<span style="font-size:10px;font-weight:700;color:#f59e0b;">☁️ ОФЛАЙН</span>`:''}</div>${truckPhoneIcon(t)}${statsHtml}</div><div class="last-load-info">⏱ Последняя: <b class="time-ago-card" data-timestamp="${lTs}">${lTs>0?formatTimeAgo(lTs):'—'}</b></div><div class="action-row">${arrBtn}<button class="btn btn-quick" ${!canEditLoad||!isA?'disabled':''} ${canEditLoad&&isA?`onpointerdown="startQuickLoadHold(event, '${t.id}')" onpointerup="cancelHold(this)"`:''}>${loadBtnTxt}</button><button class="btn btn-ttn ${ttn?'active-ttn':''}" aria-label="${ttnAria}" ${!canEditTtn||absent?'disabled':''} ${canEditTtn&&!absent?`onpointerdown="startTtnHold(event, '${t.id}')" onpointerup="cancelHold(this)"`:''}>${ttnTxt}</button><button class="btn btn-no-return ${absent?'active-no-return':''}" aria-label="Самосвал больше не приедет" ${!canEditNoReturn||absent||ttn?'disabled':''} ${canEditNoReturn&&!absent&&!ttn?`onpointerdown="startNoReturnHold(event, '${t.id}')" onpointerup="cancelHold(this)"`:''}>${svgNoReturnIcon(absent===true)}</button></div></div>`;
-    }).join('');
-    if (flipNeeded && Object.keys(oldP).length) {
-      c.querySelectorAll('.truck-card').forEach(card => { let old = oldP[card.dataset.truckId]; if(old === undefined) return; let delta = old - card.getBoundingClientRect().top;
-        if(Math.abs(delta) > 2) { card.style.transform=`translateY(${delta}px)`; card.style.transition='none'; void card.offsetWidth; setTimeout(()=>{ requestAnimationFrame(()=>{ card.style.transition='transform 2.4s cubic-bezier(0.4,0,0.2,1)'; card.style.transform=''; setTimeout(()=>card.style.transition='', 2450); }); }, 1000); }
-      });
-    }
   }
 
   window.addEventListener('working-test-tabel-v2-records-change', () => scheduleRender('renderHeaderStats'));

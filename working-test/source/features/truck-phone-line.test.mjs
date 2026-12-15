@@ -6,7 +6,9 @@ import vm from 'node:vm';
 const read=path=>fs.readFileSync(new URL(path,import.meta.url),'utf8');
 const phone=read('../core/36-truck-phone.js');
 const icons=read('../core/35-line-icons.js');
-const core=read('../core/18-line-ui.js').split("  window.addEventListener(")[0];
+// Аудит 106, п.42: отрисовщик линии один — anim-speeds. Прежний вариант
+// «core» удалён вместе с мёртвым renderLine в 18-line-ui.js; та же гарантия
+// (телефон не попадает в разметку) проверяется у живого отрисовщика.
 const animated=read('./anim-speeds.js').split('  // ===== renderLine =====')[1].split('  // ===== UI в настройках =====')[0];
 
 function render(source,entry,permissions){
@@ -24,6 +26,7 @@ function render(source,entry,permissions){
   renderRussianPlate:value=>value,formatLoadAge:()=>'-'
  });
  context.window=context;
+ context.setLineRenderer=fn=>{context.renderLine=fn;return fn;};
  vm.runInContext(phone,context);
  vm.runInContext(icons,context);
  context.entry=entry;
@@ -36,7 +39,7 @@ function render(source,entry,permissions){
 const masks=[...Array(8).keys()];
 const permissionsFor=mask=>new Set(['view_truck_phone','add_truck_phone','call_truck_phone'].filter((_,i)=>mask&(1<<i)));
 
-for(const [name,source] of [['core',core],['animated replacement',animated]]){
+for(const [name,source] of [['live renderer',animated]]){
  test(`${name}: the card carries only a phone icon button — no tel links at all`,()=>{
   const entry={phone:'+12025550100',driverName:'Иван Петров'};
   for(const mask of masks){

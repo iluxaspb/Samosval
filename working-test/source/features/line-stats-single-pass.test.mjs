@@ -158,6 +158,10 @@ function render(opts = {}) {
     svgNoReturnIcon: () => { counters.markup++; return '<svg/>'; }
   });
   context.window = context;
+  // Аудит 106, п.42: живой отрисовщик ставится через реестр хуков
+  // (core/18-line-ui.js setLineRenderer). Стенд забирает его и вызывает как
+  // renderLine — тело и срез те же, что в продукте.
+  context.setLineRenderer = fn => { context.renderLine = fn; return fn; };
   vm.runInContext(REIS, context);
   context.entry = null;
   vm.runInContext(SLICE, context);
