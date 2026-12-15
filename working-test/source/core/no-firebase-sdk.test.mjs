@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -110,10 +111,12 @@ test('modules.json не содержит встроенных патчей', () 
 // synology/migration-export.html, лицензия и исходник остаются в репозитории.
 // №37: из комплекта исключаются 24 служебных материала tabel/tabel-v2
 // (документация, тесты, старые фото, патчи, правила, утилита, данные).
-// Их точный перечень задан здесь независимо и не считывается из сборщика.
+// №38: старый каталог working-test/tabel/ (35 файлов первого поколения
+// табеля, включая заглушку plugin.js) отделён от действующего комплекта.
+// Перечни заданы здесь независимо и не считываются из сборщика.
 // Тест проверяет чистый расчёт путей сборщика (input_paths/asset_paths/
 // build_id_for) без build(), sync_pwa() и без чтения старых артефактов.
-test('сборщик исключает из inputs и assets только согласованные служебные файлы №36–37, не трогая migration-export и нужные ресурсы', () => {
+test('сборщик исключает из inputs и assets служебные файлы №36–37 и весь старый каталог tabel №38, не трогая migration-export, tabel-v2 и нужные ресурсы', () => {
   const storage = 'working-test/vendor/firebase-storage-compat-10.8.0.js';
   const service37 = [
     ['working-test/tabel-v2/FIREBASE-SETUP.md', 3730],
@@ -142,7 +145,27 @@ test('сборщик исключает из inputs и assets только со�
     ['working-test/tabel/test-results.json', 515]
   ];
   const service37Paths = service37.map(([p]) => p);
+  const oldCode38 = [
+    ['working-test/tabel/app.mjs', 8785],
+    ['working-test/tabel/catalog.mjs', 3248],
+    ['working-test/tabel/domain.mjs', 13546],
+    ['working-test/tabel/editor.mjs', 28131],
+    ['working-test/tabel/entry.mjs', 1025],
+    ['working-test/tabel/forms.mjs', 8573],
+    ['working-test/tabel/plugin.js', 124],
+    ['working-test/tabel/report.mjs', 4202],
+    ['working-test/tabel/request.mjs', 4311],
+    ['working-test/tabel/service.mjs', 14588],
+    ['working-test/tabel/settings.mjs', 9673],
+    ['working-test/tabel/shift.mjs', 13894],
+    ['working-test/tabel/storage-core.mjs', 14500],
+    ['working-test/tabel/tabel.css', 8325],
+    ['working-test/tabel/ui.mjs', 3094]
+  ];
+  const oldCode38Paths = oldCode38.map(([p]) => p);
+  const oldTabelPaths = [...service37Paths.filter(p => p.startsWith('working-test/tabel/')), ...oldCode38Paths];
   const excludedPaths = [storage, ...service37Paths];
+  const excludedForSets = new Set([storage, ...service37Paths, ...oldCode38Paths]);
   const probeBuildId = '0000000000000000';
   const probeBuildDir = path.join(root, 'working-test', 'build', probeBuildId);
   const env = { ...process.env };
@@ -188,19 +211,25 @@ print(json.dumps({
     visit(absDir, relDir);
     return out;
   };
-  const excluded = new Set(excludedPaths);
   const selected = dirs => dirs
     .flatMap(d => walk(`working-test/${d}`))
-    .filter(p => !excluded.has(p));
+    .filter(p => !excludedForSets.has(p));
 
-  // №37: сначала фиксируем именно 24 лишних в каждом наборе, чтобы RED был
-  // однозначным: служебные файлы не должны попадать ни в inputs, ни в assets.
+  // №37–38: сначала фиксируем лишние файлы в каждом наборе, чтобы RED был
+  // однозначным: служебные материалы и весь старый каталог tabel не должны
+  // попадать ни в inputs, ни в assets.
   const leftovers = {
-    inputs: actual.inputs.filter(p => service37Paths.includes(p)).sort(),
-    assets: actual.assets.filter(p => service37Paths.includes(p)).sort()
+    inputs: actual.inputs.filter(p => oldTabelPaths.includes(p)).sort(),
+    assets: actual.assets.filter(p => oldTabelPaths.includes(p)).sort()
   };
   assert.deepEqual(leftovers, { inputs: [], assets: [] },
-    `№37: служебные материалы остаются в наборах сборщика (inputs: ${leftovers.inputs.length}, assets: ${leftovers.assets.length})`);
+    `№38: старый каталог tabel остаётся в наборах сборщика (inputs: ${leftovers.inputs.length}, assets: ${leftovers.assets.length})`);
+
+  const shellSource = readFileSync(path.join(sourceDir, 'shell.html'), 'utf8');
+  assert.ok(!/id=["']tabel-plugin["']/.test(shellSource),
+    'shell.html не подключает старую заглушку tabel-plugin');
+  assert.ok(!/working-test\/tabel\/plugin\.js/.test(shellSource),
+    'shell.html не ссылается на working-test/tabel/plugin.js');
 
   const expectedInputs = [
     'working-test/modules.json',
@@ -233,6 +262,14 @@ print(json.dumps({
     assert.ok(!actual.inputs.includes(rel), `${rel} не должен входить в inputs`);
     assert.ok(!actual.assets.includes(rel), `${rel} не должен входить в assets`);
   }
+  for (const rel of oldTabelPaths) {
+    assert.ok(!actual.inputs.includes(rel), `${rel} не должен входить в inputs`);
+    assert.ok(!actual.assets.includes(rel), `${rel} не должен входить в assets`);
+  }
+  assert.ok(!actual.inputs.some(p => p.startsWith('working-test/tabel/')),
+    'из inputs исключён весь каталог старого поколения tabel/');
+  assert.ok(!actual.assets.some(p => p.startsWith('working-test/tabel/')),
+    'из assets исключён весь каталог старого поколения tabel/');
   assert.deepEqual([...actual.inputs].sort(), expectedInputs, 'inputs: полный набор путей совпадает с точным списком');
   assert.deepEqual([...actual.assets].sort(), expectedAssets, 'assets: полный набор путей совпадает с точным списком');
 
@@ -267,9 +304,29 @@ print(json.dumps({
   }
   assert.equal(service37Bytes, 730288, 'суммарный размер 24 служебных материалов — 730 288 Б');
 
-  // №37: нужные ресурсы не потеряны; фильтр не отключает проверку ресурсов и
+  // №38: 15 файлов старого поколения табеля остаются в репозитории, их байты
+  // не меняются, а заглушка plugin.js цела и по-прежнему пуста.
+  let oldCode38Bytes = 0;
+  for (const [rel, size] of oldCode38) {
+    const abs = path.join(root, rel);
+    assert.ok(existsSync(abs), `${rel} остаётся в репозитории и не удаляется с диска`);
+    assert.equal(statSync(abs).size, size, `${rel}: размер исходника не изменился (${size} Б)`);
+    oldCode38Bytes += size;
+  }
+  assert.equal(oldCode38Bytes, 136019, 'суммарный размер 15 файлов старого поколения — 136 019 Б');
+  const pluginBytes = readFileSync(path.join(root, 'working-test/tabel/plugin.js'));
+  assert.equal(pluginBytes.length, 124, 'старая заглушка plugin.js цела (124 Б)');
+  assert.equal(createHash('sha256').update(pluginBytes).digest('hex'),
+    '9ab13bc8c55d2901181a5592e24bf4c861c0cfedf8010e0eb511a2be6c216fb3',
+    'sha256 старой заглушки plugin.js не изменился');
+  const oldCatalogFiles = walk('working-test/tabel');
+  assert.equal(oldCatalogFiles.length, 35, 'в старом каталоге tabel ровно 35 файлов');
+  assert.equal(oldCatalogFiles.reduce((sum, rel) => sum + statSync(path.join(root, rel)).size, 0),
+    744970, 'суммарный размер старого каталога tabel — 744 970 Б');
+
+  // №37–38: нужные ресурсы не потеряны; фильтр не отключает проверку ресурсов и
   // не выкидывает все .md/.json/.txt подряд (vendor/README.md и sources.json,
-  // лицензии, view.html, plugin.js, app-map.json, иконки, рабочие модули).
+  // лицензии, view.html, app-map.json, иконки, рабочие модули tabel-v2).
   const neededBoth = [
     'working-test/vendor/README.md',
     'working-test/vendor/sources.json',
@@ -279,10 +336,10 @@ print(json.dumps({
     'working-test/vendor/html2pdf-LICENSE.txt',
     'working-test/tabel-v2/view.html',
     'working-test/tabel-v2/entry.mjs',
+    'working-test/tabel-v2/workspace.mjs',
     'working-test/tabel-v2/workspace.css',
     'working-test/tabel-v2/ui.css',
     'working-test/tabel-v2/material-transfer.mjs',
-    'working-test/tabel/plugin.js',
     'working-test/synology/migration-export.html',
     'working-test/synology/migration-export.mjs',
     'working-test/synology/line-transport.mjs',

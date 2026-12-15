@@ -12,6 +12,8 @@ sha=lambda b: hashlib.sha256(b).hexdigest()
 # №37: 24 служебных материала tabel/tabel-v2 (документация, тесты, старые
 # фото, патчи, правила, утилита, данные) не загружаются приложением; файлы
 # остаются в репозитории и на диске. Список точный, не по расширениям.
+# №38: весь старый каталог первого поколения working-test/tabel/ (35 файлов)
+# отделён от комплекта; действующий tabel-v2 и файлы на диске не затрагиваются.
 EXCLUDED = {
     'working-test/vendor/firebase-storage-compat-10.8.0.js',
     'working-test/tabel-v2/FIREBASE-SETUP.md',
@@ -39,8 +41,12 @@ EXCLUDED = {
     'working-test/tabel/releases/3.4.16.md',
     'working-test/tabel/test-results.json',
 }
+EXCLUDED_DIRS = {'working-test/tabel'}
 def included(path):
-    return path.relative_to(ROOT).as_posix() not in EXCLUDED
+    rel = path.relative_to(ROOT).as_posix()
+    if rel in EXCLUDED:
+        return False
+    return not any(rel.startswith(d + '/') for d in EXCLUDED_DIRS)
 
 def input_paths():
     inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
