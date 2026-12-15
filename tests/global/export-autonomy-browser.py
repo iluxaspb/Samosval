@@ -50,6 +50,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from html.parser import HTMLParser
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -135,6 +136,54 @@ def source_page(src_dir):
     if re.search(r"<!-- TEST-MODULE:", html):
         raise SystemExit("остались незаменённые метки TEST-MODULE")
     return html, digests
+
+
+class _LazyScriptParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tags = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "script":
+            return
+        data = {k.lower(): (v or "") for k, v in attrs}
+        if "data-wt-lazy" in data:
+            self.tags.append(data)
+
+    handle_startendtag = handle_starttag
+
+
+def extract_lazy_script_src(html, group):
+    """Точный src тега-заглушки data-wt-lazy=<group> в реально отдаваемой странице."""
+    parser = _LazyScriptParser()
+    parser.feed(html)
+    found = [t for t in parser.tags if t.get("data-wt-lazy") == group]
+    if len(found) != 1:
+        raise SystemExit("ожидался ровно один тег data-wt-lazy=%r, найдено %d" % (group, len(found)))
+    tag = found[0]
+    if tag.get("type") != "text/plain":
+        raise SystemExit("тег data-wt-lazy=%r не заглушка text/plain: %r" % (group, tag.get("type")))
+    src = tag.get("src", "")
+    if not src:
+        raise SystemExit("у тега data-wt-lazy=%r нет src" % group)
+    return src
+
+
+def lazy_module_spec(group):
+    spec = json.loads((APP / "modules.json").read_text(encoding="utf-8"))
+    pat = re.compile(r'(?<![-\w])data-wt-lazy="' + re.escape(group) + r'"')
+    found = [m for m in spec.get("modules", [])
+             if m.get("kind") == "script" and pat.search(m.get("attributes", ""))]
+    if len(found) != 1:
+        raise SystemExit("в modules.json ожидался один модуль data-wt-lazy=%r, найдено %d"
+                         % (group, len(found)))
+    return found[0]
+
+
+def src_to_path(src):
+    if not src.startswith("./"):
+        raise SystemExit("ссылка на ресурс должна начинаться с ./: " + src)
+    return "/" + src[2:]
 
 
 def make_handler(page_override=None, root=None, from_base=None):
@@ -732,6 +781,7 @@ def main():
     digests = []
     base = None
     from_base = None
+    manifest_assets = None
     if use_source:
         base = Path(args.from_dir).resolve() if args.from_dir else SOURCE
         if not (base / "shell.html").is_file():
@@ -744,8 +794,7 @@ def main():
         serve_root = ROOT
         from_base = base
         if args.from_dir:
-            cand = base.parent / "tabel-v2" / "pdf-transfer.mjs"
-            pdf_transfer_path = cand if cand.is_file() else (APP / "tabel-v2" / "pdf-transfer.mjs")
+            pdf_transfer_path = base.parent / "tabel-v2" / "pdf-transfer.mjs"
         else:
             pdf_transfer_path = APP / "tabel-v2" / "pdf-transfer.mjs"
     else:
@@ -755,14 +804,80 @@ def main():
         if not (serve_root / "index-working-test.html").is_file():
             raise SystemExit("нет index-working-test.html в " + str(serve_root))
         print("РЕЖИМ: собранная страница как есть: %s" % serve_root)
-        cand = serve_root / "working-test" / "tabel-v2" / "pdf-transfer.mjs"
-        pdf_transfer_path = cand if cand.is_file() else (APP / "tabel-v2" / "pdf-transfer.mjs")
+        pdf_transfer_path = serve_root / "working-test" / "tabel-v2" / "pdf-transfer.mjs"
 
     if not pdf_transfer_path.is_file():
         raise SystemExit("нет pdf-transfer.mjs: " + str(pdf_transfer_path))
     pdf_transfer_bytes = pdf_transfer_path.read_bytes()
     pdf_transfer_sha = hashlib.sha256(pdf_transfer_bytes).hexdigest()
     print("PDF-TRANSFER: %s sha256=%s %d байт" % (pdf_transfer_path, pdf_transfer_sha, len(pdf_transfer_bytes)))
+
+    # Точные ссылки текущего режима берутся из реально отдаваемой страницы:
+    # без вшитого build, подмены модуля и поиска по части имени.
+    served_html = (page_override if use_source
+                   else (serve_root / "index-working-test.html").read_text(encoding="utf-8"))
+    hist_src = extract_lazy_script_src(served_html, "history")
+    exp_src = extract_lazy_script_src(served_html, "export")
+    hist_mod = lazy_module_spec("history")
+    if use_source:
+        sources = hist_mod.get("sources") or []
+        if "parts" in hist_mod or len(sources) != 1:
+            raise SystemExit("модуль history в modules.json должен иметь один исходник")
+        expected_hist_src = "./working-test/source/" + sources[0]
+        if hist_src != expected_hist_src:
+            raise SystemExit("ссылка history %r не совпала с modules.json %r"
+                             % (hist_src, expected_hist_src))
+        hist_file = (base if args.from_dir else SOURCE) / sources[0]
+        if not hist_file.is_file():
+            raise SystemExit("нет исходника history: " + str(hist_file))
+        exp_file = serve_root / exp_src[2:] if exp_src.startswith("./") else None
+        if exp_file is None or not exp_file.is_file():
+            raise SystemExit("нет файла export по ссылке страницы: " + exp_src)
+        hist_source_note = "modules.json и реальный тег страницы"
+    else:
+        version = json.loads((serve_root / "version.json").read_text(encoding="utf-8"))
+        build_id = version.get("build")
+        if not isinstance(build_id, str) or not re.fullmatch(r"[0-9a-f]{16}", build_id):
+            raise SystemExit("неверный build в version.json: %r" % (build_id,))
+        expected_hist_src = "./working-test/build/%s/%s.js" % (build_id, hist_mod["name"])
+        if hist_src != expected_hist_src:
+            raise SystemExit("ссылка history %r не совпала с ожидаемой для build %s: %r"
+                             % (hist_src, build_id, expected_hist_src))
+        manifest = json.loads(
+            (serve_root / "working-test" / "build-manifest.json").read_text(encoding="utf-8"))
+        manifest_assets = manifest.get("assets", [])
+
+        def manifest_file(url):
+            found = [a for a in manifest_assets if a.get("url") == url]
+            if len(found) != 1:
+                raise SystemExit("в манифесте %d записей для %s" % (len(found), url))
+            if not url.startswith("./"):
+                raise SystemExit("ссылка манифеста должна начинаться с ./: " + url)
+            fp = serve_root / url[2:]
+            if not fp.is_file():
+                raise SystemExit("нет файла по манифесту: " + str(fp))
+            digest = hashlib.sha256(fp.read_bytes()).hexdigest()
+            if digest != found[0].get("sha256"):
+                raise SystemExit("SHA %s не совпал с манифестом: %s != %s"
+                                 % (url, digest, found[0].get("sha256")))
+            return fp
+
+        hist_file = manifest_file(hist_src)
+        exp_file = manifest_file(exp_src)
+        pdf_url = "./working-test/tabel-v2/pdf-transfer.mjs"
+        pdf_assets = [a for a in manifest_assets if a.get("url") == pdf_url]
+        if len(pdf_assets) != 1 or pdf_assets[0].get("sha256") != pdf_transfer_sha:
+            raise SystemExit("pdf-transfer.mjs поставки не совпал с манифестом: %s"
+                             % pdf_transfer_path)
+        hist_source_note = "build-manifest.json и реальный тег страницы"
+    hist_bytes = hist_file.read_bytes()
+    hist_sha = hashlib.sha256(hist_bytes).hexdigest()
+    exp_bytes = exp_file.read_bytes()
+    exp_sha = hashlib.sha256(exp_bytes).hexdigest()
+    print("HISTORY: %s src=%s sha256=%s %d байт (%s)"
+          % (hist_file, hist_src, hist_sha, len(hist_bytes), hist_source_note))
+    print("EXPORT-SCRIPT: %s src=%s sha256=%s %d байт"
+          % (exp_file, exp_src, exp_sha, len(exp_bytes)))
 
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), make_handler(page_override, serve_root, from_base))
@@ -780,11 +895,24 @@ def main():
     all_requests = []
     injected_aborts = []
     page_names = {}
-    fail_state = {"suffix": None, "remaining": 0}
+    fail_state = {"path": None, "remaining": 0}
     report = {
         "mode": "built" if args.built else ("from:" + str(args.from_dir) if args.from_dir else "source"),
         "sources": digests,
         "root": str(serve_root),
+        "history": {
+            "src": hist_src,
+            "path": str(hist_file),
+            "sha256": hist_sha,
+            "bytes": len(hist_bytes),
+            "verified_against": hist_source_note,
+        },
+        "export_script": {
+            "src": exp_src,
+            "path": str(exp_file),
+            "sha256": exp_sha,
+            "bytes": len(exp_bytes),
+        },
         "pdf_transfer": {
             "path": str(pdf_transfer_path),
             "sha256": pdf_transfer_sha,
@@ -825,10 +953,10 @@ def main():
                 return
             if "/vendor/html2pdf-0.10.1.bundle.min.js" in parsed.path:
                 html2pdf_requests.append({"page": label, "url": url})
-            if fail_state["remaining"] > 0 and fail_state["suffix"] and parsed.path.endswith(fail_state["suffix"]):
+            if fail_state["remaining"] > 0 and fail_state["path"] and parsed.path == fail_state["path"]:
                 fail_state["remaining"] -= 1
                 injected_aborts.append({"page": label, "url": url,
-                                        "suffix": fail_state["suffix"],
+                                        "path": fail_state["path"],
                                         "errorText": "net::ERR_FAILED"})
                 route_obj.abort("failed")
                 return
@@ -841,12 +969,12 @@ def main():
         external_requests.append({"page": label, "url": url})
         route_obj.abort()
 
-    def arm_fail(suffix):
-        fail_state["suffix"] = suffix
+    def arm_fail(path):
+        fail_state["path"] = path
         fail_state["remaining"] = 1
 
     def disarm_fail():
-        fail_state["suffix"] = None
+        fail_state["path"] = None
         fail_state["remaining"] = 0
 
     def html2pdf_count(page_name):
@@ -863,7 +991,7 @@ def main():
                 loc = dict(m.location or {})
             except Exception:
                 loc = {}
-            console_errors.append({"page": n, "text": m.text, "location": loc})
+            console_errors.append({"page": n, "type": m.type, "text": m.text, "location": loc})
 
         pg.on("console", on_console)
 
@@ -1345,9 +1473,6 @@ def main():
                       and shared["state"]["overlays"] == 0, repr(shared["state"]))
 
                 # ============ FIX2: I1 — настоящий preparePdf на чистой странице с workspace.css ============
-                hist_src = "./working-test/source/features/release-history.js"
-                exp_src = "./working-test/vendor/html2pdf-0.10.1.bundle.min.js"
-
                 pdfp = open_page("page_pdf")
                 ws_pdf = pdfp.evaluate("() => window.__wtFix1.addWorkspaceLink()")
                 pdf_pre = pdfp.evaluate("""() => ({
@@ -1513,7 +1638,7 @@ def main():
 
                 # --- настоящий отказ загрузчика и повтор (history, export) ---
                 cf = open_page("page_contract_fail")
-                arm_fail("/features/release-history.js")
+                arm_fail(src_to_path(hist_src))
                 hf = cf.evaluate(
                     "([g, s]) => window.__wtFix1.lazyFailProbe(g, s)", ["history", hist_src])
                 disarm_fail()
@@ -1537,7 +1662,7 @@ def main():
                       and hr["tags"] == {"total": 2, "placeholders": 1, "real": 1, "done": 1}
                       and hr["events"] == [{"type": "loaded", "group": "history"}],
                       repr(hr))
-                arm_fail("/vendor/html2pdf-0.10.1.bundle.min.js")
+                arm_fail(src_to_path(exp_src))
                 ef = cf.evaluate(
                     "([g, s]) => window.__wtFix1.lazyFailProbe(g, s)", ["export", exp_src])
                 disarm_fail()
@@ -1572,7 +1697,7 @@ def main():
                 check(failures, "ошибка-загрузки/html2pdf-уже-есть",
                       pre["html2pdf"] == "function" and pre["wrapped"] is False
                       and ws_lf["wsLink"] is True and ws_lf["rules"] > 0, repr(pre) + " ws=" + repr(ws_lf))
-                arm_fail("/vendor/html2pdf-0.10.1.bundle.min.js")
+                arm_fail(src_to_path(exp_src))
                 load_fail = lf.evaluate("() => window.__wtFix1.loadFailProbe()")
                 disarm_fail()
                 check(failures, "ошибка-загрузки/настоящая-ошибка-не-потеряна",
@@ -1674,17 +1799,24 @@ def main():
                 # ============ Сводные проверки ПОСЛЕ всех сценариев и страниц ============
                 expected_failed_pool = []
                 for c in child_requests:
-                    expected_failed_pool.append({"page": c["page"], "url": c["url"]})
+                    expected_failed_pool.append({
+                        "page": c["page"], "url": c["url"],
+                        "errorText": "net::ERR_BLOCKED_BY_CLIENT"})
                 for e in external_requests:
-                    expected_failed_pool.append({"page": e["page"], "url": e["url"]})
+                    expected_failed_pool.append({
+                        "page": e["page"], "url": e["url"],
+                        "errorText": "net::ERR_FAILED"})
                 for a in injected_aborts:
-                    expected_failed_pool.append({"page": a["page"], "url": a["url"]})
+                    expected_failed_pool.append({
+                        "page": a["page"], "url": a["url"],
+                        "errorText": a["errorText"]})
                 pool = list(expected_failed_pool)
                 unexpected_failed = []
                 for ev in request_failed_raw:
                     matched = None
                     for i, x in enumerate(pool):
-                        if x["page"] == ev["page"] and x["url"] == ev["url"]:
+                        if (x["page"] == ev["page"] and x["url"] == ev["url"]
+                                and str(ev.get("errorText", "")).startswith(x["errorText"])):
                             matched = i
                             break
                     if matched is None:
@@ -1692,15 +1824,38 @@ def main():
                     else:
                         pool.pop(matched)
                 expected_aborts_unmatched = pool
-                aborted_urls = {x["url"] for x in expected_failed_pool}
+                # Консоль сопоставляется с заданными отказами попарно: страница,
+                # точный адрес и тип ожидаемой сетевой ошибки; каждый отказ
+                # расходуется один раз, лишняя запись становится неожиданной.
+                console_pool = []
+                for x in expected_failed_pool:
+                    console_pool.append({
+                        "page": x["page"], "url": x["url"],
+                        "errorText": x["errorText"],
+                        "textPrefix": "Failed to load resource: " + x["errorText"],
+                    })
                 expected_console = []
                 unexpected_console = []
+                console_pairs = []
                 for c in console_errors:
                     loc = c.get("location") or {}
-                    if loc.get("url") in aborted_urls:
-                        expected_console.append(c)
-                    else:
+                    matched = None
+                    for i, x in enumerate(console_pool):
+                        if (c.get("page") == x["page"] and loc.get("url") == x["url"]
+                                and c.get("type") == "error"
+                                and str(c.get("text", "")).startswith(x["textPrefix"])):
+                            matched = i
+                            break
+                    if matched is None:
                         unexpected_console.append(c)
+                    else:
+                        x = console_pool.pop(matched)
+                        expected_console.append(c)
+                        console_pairs.append({
+                            "page": c["page"], "url": loc.get("url"),
+                            "errorText": x["errorText"], "text": c.get("text"),
+                        })
+                expected_console_unmatched = console_pool
 
                 check(failures, "итог/нет-дочерних-запросов", len(child_requests) == 0,
                       repr(child_requests[:10]))
@@ -1710,15 +1865,24 @@ def main():
                       repr(page_errors))
                 check(failures, "итог/нет-неожиданных-ошибок-консоли", len(unexpected_console) == 0,
                       repr(unexpected_console[:10]))
+                check(failures, "итог/консоль-заданных-отказов-попарно",
+                      len(expected_console_unmatched) == 0
+                      and len(console_pairs) == len(expected_failed_pool),
+                      repr({"pairs": console_pairs, "unmatched": expected_console_unmatched}))
                 check(failures, "итог/нет-неожиданных-сорванных-локальных", len(unexpected_failed) == 0,
                       repr(unexpected_failed[:10]))
                 check(failures, "итог/все-заданные-отказы-видны",
-                      len(injected_aborts) == 3 and len(expected_aborts_unmatched) == 0,
+                      len(injected_aborts) == 3 and len(expected_aborts_unmatched) == 0
+                      and len(expected_console_unmatched) == 0
+                      and len(console_pairs) == len(expected_failed_pool),
                       repr({"injected": injected_aborts, "unmatched": expected_aborts_unmatched,
+                            "console_pairs": console_pairs,
+                            "console_unmatched": expected_console_unmatched,
                             "raw_failed": request_failed_raw}))
                 counters_ok = (len(page_errors) == 0 and len(unexpected_console) == 0
                                and len(unexpected_failed) == 0 and len(external_requests) == 0
-                               and len(child_requests) == 0 and len(expected_aborts_unmatched) == 0)
+                               and len(child_requests) == 0 and len(expected_aborts_unmatched) == 0
+                               and len(expected_console_unmatched) == 0)
                 report["final"] = final
                 report["results"] = {
                     "baseline": baseline, "late": late["state"],
@@ -1744,13 +1908,15 @@ def main():
 
     ok = (not failures and not page_errors and not unexpected_console
           and not external_requests and not child_requests and not unexpected_failed
-          and not expected_aborts_unmatched)
+          and not expected_aborts_unmatched and not expected_console_unmatched)
     report.update({
         "checks_failed": failures,
         "page_errors": page_errors,
         "console_errors": unexpected_console,
         "console_errors_expected": expected_console,
         "console_errors_raw": console_errors,
+        "console_pairs": console_pairs,
+        "expected_console_unmatched": expected_console_unmatched,
         "request_failed_raw": request_failed_raw,
         "failed_local": unexpected_failed,
         "injected_aborts": injected_aborts,
@@ -1766,7 +1932,8 @@ def main():
         Path(args.json).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({k: report[k] for k in (
         "mode", "ok", "checks_failed", "page_errors", "console_errors",
-        "console_errors_expected", "console_errors_raw",
+        "console_errors_expected", "console_errors_raw", "console_pairs",
+        "expected_console_unmatched",
         "request_failed_raw", "injected_aborts", "expected_aborts_unmatched",
         "external_requests", "child_requests", "failed_local", "html2pdf_requests",
         "requests_total")}, ensure_ascii=False, indent=2))
