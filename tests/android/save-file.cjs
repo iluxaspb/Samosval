@@ -333,7 +333,10 @@ function archiveFixture(saveResult) {
   };
   vm.createContext(context);
   const start = paperSource.indexOf('window.saveArchivePNG=window.exportArchivePNG=async function()');
-  const end = paperSource.indexOf('\n    };\n  }\n})();', start);
+  // Конец функции ищем по её собственному закрытию, а не по хвосту всего
+  // файла: после №29 за функцией идут обёртка renderReport и syncScrollHints,
+  // поэтому прежняя привязка к '\n    };\n  }\n})();' больше не находит конец.
+  const end = paperSource.indexOf('\n    };\n', start);
   assert(start > 0 && end > start, 'не найдена функция архивного PNG в paper-viewer.js');
   vm.runInContext(paperSource.slice(start, end + '\n    };'.length)
     + '\nthis.__archive = window.exportArchivePNG;', context);
