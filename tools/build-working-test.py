@@ -6,6 +6,12 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 APP=ROOT/'working-test'; SOURCE=APP/'source'
 sha=lambda b: hashlib.sha256(b).hexdigest()
+# №36: узкий список исключений из поставки (inputs и assets). Только
+# firebase-storage не подключает ни одна страница; app/auth/firestore нужны
+# synology/migration-export.html:16-18. Исходники и лицензии не удаляются.
+EXCLUDED = {'working-test/vendor/firebase-storage-compat-10.8.0.js'}
+def included(path):
+    return str(path.relative_to(ROOT)) not in EXCLUDED
 
 def body(module):
     if 'parts' in module:
@@ -32,7 +38,7 @@ def build():
     spec=json.loads((APP/'modules.json').read_text())
     inputs=[APP/'modules.json',Path(__file__)]+sorted(p for p in SOURCE.rglob('*') if p.is_file() and p.suffix in ('.js','.css','.html'))
     inputs += [APP/'src'/'pwa.js',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
-    inputs += sorted(p for d in ('tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file())
+    inputs += sorted(p for d in ('tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
     build_id=sha(b''.join(str(p.relative_to(ROOT)).encode()+p.read_bytes() for p in inputs))[:16]
     out=APP/'build'/build_id; out.mkdir(parents=True,exist_ok=True)
     html=(SOURCE/'shell.html').read_text(); html=re.sub(r'(<meta name="working-test-build" content=")[^"]+',r'\g<1>'+build_id,html)
@@ -46,7 +52,7 @@ def build():
         html=html.replace('<!-- TEST-MODULE:'+module['name']+' -->',tag)
     (ROOT/'index-working-test.html').write_text(html)
     assets=[ROOT/'index-working-test.html',ROOT/'manifest-working-test.webmanifest',APP/'app-map.json']
-    assets += sorted(p for d in ('src','tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file())
+    assets += sorted(p for d in ('src','tabel-v2','tabel','synology','vendor','icons') if (APP/d).is_dir() for p in (APP/d).rglob('*') if p.is_file() and included(p))
     assets += sorted(out.glob('*.js'))
     assets=list(dict.fromkeys(assets)); records=[{'url':'./'+str(p.relative_to(ROOT)),'sha256':sha(p.read_bytes())} for p in assets]
     sw=(SOURCE/'service-worker.js').read_text(); sw=re.sub(r"const VERSION = '[^']+';","const VERSION = '"+build_id+"';",sw); sw=re.sub(r'^const PREFIX = .*;$',"const PREFIX = 'samosval-working-test-shell-';",sw,flags=re.M); sw=re.sub(r'^const RECORDS = .*;$',lambda m:'const RECORDS = '+json.dumps(records,separators=(',',':'))+';',sw,flags=re.M); sw=sw.replace('index-test.html','index-working-test.html'); sw=re.sub(r'(?:WORKING_)?TEST_PWA_','WORKING_TEST_PWA_',sw)

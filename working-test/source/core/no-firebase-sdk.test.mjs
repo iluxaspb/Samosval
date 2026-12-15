@@ -5,9 +5,11 @@
 // «Firestore 10.8.0 multi-tab persistence» на телефоне.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, cpSync, rmSync, appendFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceDir = path.resolve(here, '..');
@@ -102,4 +104,67 @@ test('modules.json не содержит встроенных патчей', () 
   const modules = JSON.parse(readFileSync(path.join(sourceDir, '..', 'modules.json'), 'utf8'));
   const names = modules.modules.map(m => m.name);
   assert.ok(!names.includes('built-in-patches'), 'модуль built-in-patches удалён');
+});
+
+// №36: из пользовательского комплекта исключается только firebase-storage
+// (его не подключает ни одна страница). app/auth/firestore нужны странице
+// synology/migration-export.html, лицензия и исходник остаются в репозитории.
+test('сборщик исключает из inputs и assets только firebase-storage, не трогая migration-export', () => {
+  const tempRoot = existsSync('/tmp/opencode') ? '/tmp/opencode' : os.tmpdir();
+  const tmp = mkdtempSync(path.join(tempRoot, 'p36-firebase-'));
+  const build = dir => {
+    const env = { ...process.env };
+    delete env.DISPLAY;
+    delete env.WAYLAND_DISPLAY;
+    const out = execFileSync('python3', ['tools/build-working-test.py'], {
+      cwd: dir, encoding: 'utf8', env
+    });
+    return JSON.parse(out.trim().split('\n').at(-1));
+  };
+  try {
+    mkdirSync(path.join(tmp, 'tools'), { recursive: true });
+    cpSync(path.join(root, 'tools', 'build-working-test.py'), path.join(tmp, 'tools', 'build-working-test.py'));
+    cpSync(path.join(root, 'manifest-working-test.webmanifest'), path.join(tmp, 'manifest-working-test.webmanifest'));
+    cpSync(path.join(root, 'working-test'), path.join(tmp, 'working-test'), {
+      recursive: true,
+      filter: src => !src.startsWith(path.join(root, 'working-test', 'build'))
+    });
+
+    const first = build(tmp);
+    const manifest = JSON.parse(readFileSync(path.join(tmp, 'working-test', 'build-manifest.json'), 'utf8'));
+    const urls = manifest.assets.map(a => a.url);
+    assert.ok(!urls.includes('./working-test/vendor/firebase-storage-compat-10.8.0.js'),
+      'firebase-storage не должен входить в assets');
+    for (const name of ['app', 'auth', 'firestore']) {
+      assert.ok(urls.includes(`./working-test/vendor/firebase-${name}-compat-10.8.0.js`),
+        `firebase-${name} нужен migration-export.html и должен остаться в assets`);
+    }
+    assert.ok(existsSync(path.join(tmp, 'working-test', 'vendor', 'firebase-storage-compat-10.8.0.js')),
+      'исходник firebase-storage не удаляется из vendor');
+    assert.ok(existsSync(path.join(tmp, 'working-test', 'vendor', 'Firebase-LICENSE.txt')),
+      'лицензия Firebase остаётся');
+    const sw = readFileSync(path.join(tmp, 'sw-working-test.js'), 'utf8');
+    const records = JSON.parse(sw.match(/^const RECORDS = (\[.*\]);$/m)[1]);
+    assert.deepEqual(records, manifest.assets, 'RECORDS SW совпадает с assets');
+    assert.ok(!records.some(r => r.url.includes('firebase-storage-compat')),
+      'firebase-storage не должен входить в RECORDS');
+    const html = readFileSync(path.join(tmp, 'index-working-test.html'), 'utf8');
+    assert.ok(!/<script[^>]+src="[^"]*firebase[^"]*"/i.test(html), 'вход не грузит Firebase SDK');
+    const migration = readFileSync(path.join(tmp, 'working-test', 'synology', 'migration-export.html'), 'utf8');
+    for (const name of ['app', 'auth', 'firestore']) {
+      assert.ok(migration.includes(`../vendor/firebase-${name}-compat-10.8.0.js`),
+        `migration-export.html по-прежнему подключает firebase-${name}`);
+    }
+
+    appendFileSync(path.join(tmp, 'working-test', 'vendor', 'firebase-storage-compat-10.8.0.js'), '\n// probe excluded\n');
+    const second = build(tmp);
+    assert.equal(second.build, first.build,
+      'изменение исключённого firebase-storage не должно менять build id');
+    appendFileSync(path.join(tmp, 'working-test', 'tabel-v2', 'material-transfer.mjs'), '\n// probe active\n');
+    const third = build(tmp);
+    assert.notEqual(third.build, first.build,
+      'изменение рабочего ресурса material-transfer.mjs должно менять build id');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
