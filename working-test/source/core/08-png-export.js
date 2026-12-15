@@ -274,4 +274,302 @@
       if (button) button.disabled = false;
     }
   }
+  // === АВТОНОМНЫЕ СТИЛИ ОФЛАЙН-ЭКСПОРТА (№37 FIX1) ===
+  // html2canvas клонирует документ в about:blank-iframe, которым не управляет
+  // service worker. Из-за этого в копии снова запрашивались @import
+  // caveat.css (style-04.css) и link[data-tabel-v2-css] workspace.css.
+  // Перед клонированием (лениво, при первой выгрузке) переводим только эти
+  // два известных ресурса в автономный вид: шрифты — в data-URL из уже
+  // загруженных файлов, правила workspace — во встроенный style с теми же
+  // media и позицией. Vendor, SW, стартовый HTML и остальные ссылки не
+  // трогаем; ошибки не прячем.
+  (function () {
+    const fontDataUrlCache = new Map();
+    let prepareInFlight = null;
+    let inlinedCaveatCss = '';
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать шрифт'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function caveatImportRule(style) {
+      let rules;
+      try { rules = style.sheet && style.sheet.cssRules; } catch (_) { return null; }
+      if (!rules) return null;
+      for (const rule of Array.from(rules)) {
+        if (rule.type !== 3) continue; // CSSRule.IMPORT_RULE
+        let url;
+        try { url = new URL(rule.href || '', document.baseURI); } catch (_) { continue; }
+        if (/\/working-test\/vendor\/caveat\.css$/i.test(url.pathname)) return rule;
+      }
+      return null;
+    }
+
+    function waitForSheet(getter, timeoutMs) {
+      return new Promise((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          let sheet = null;
+          try { sheet = getter(); } catch (_) { sheet = null; }
+          if (sheet) {
+            try {
+              const rules = sheet.cssRules;
+              if (rules && rules.length) { resolve(sheet); return; }
+            } catch (_) { /* недоступные правила — как раньше, ошибка видна */ }
+          }
+          if (Date.now() - started >= timeoutMs) { resolve(null); return; }
+          setTimeout(tick, 25);
+        };
+        tick();
+      });
+    }
+
+    async function fontUrlToDataUrl(rawUrl, baseHref) {
+      const absolute = new URL(rawUrl, baseHref).href;
+      if (fontDataUrlCache.has(absolute)) return fontDataUrlCache.get(absolute);
+      const response = await fetch(absolute);
+      if (!response.ok) throw new Error('Не удалось загрузить шрифт ' + absolute + ' (' + response.status + ')');
+      const dataUrl = await blobToDataUrl(await response.blob());
+      fontDataUrlCache.set(absolute, dataUrl);
+      return dataUrl;
+    }
+
+    async function inlineUrlsInCss(text, baseHref) {
+      const re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi;
+      let out = '';
+      let last = 0;
+      let match;
+      while ((match = re.exec(text))) {
+        const raw = String(match[1] ?? match[2] ?? match[3] ?? '').trim();
+        if (!raw || /^data:/i.test(raw)) continue;
+        out += text.slice(last, match.index);
+        const dataUrl = await fontUrlToDataUrl(raw, baseHref);
+        out += 'url("' + dataUrl + '")';
+        last = re.lastIndex;
+      }
+      return out + text.slice(last);
+    }
+
+    async function inlineCaveatSheet(sheet, baseHref) {
+      const parts = [];
+      for (const rule of Array.from(sheet.cssRules)) {
+        parts.push(await inlineUrlsInCss(rule.cssText, baseHref));
+      }
+      return parts.join('\n');
+    }
+
+    function replaceCaveatImportText(text, importHref, replacement) {
+      const re = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)|"([^"]*)"|'([^']*)')[^;]*;/gi;
+      let replaced = false;
+      const next = text.replace(re, (match, a, b, c, d, e) => {
+        const raw = String(a || b || c || d || e || '').trim();
+        let abs = raw;
+        try { abs = new URL(raw, document.baseURI).href; } catch (_) { /* оставить как есть */ }
+        if (abs !== importHref && !/\/working-test\/vendor\/caveat\.css$/i.test(abs)) return match;
+        replaced = true;
+        return replacement;
+      });
+      return replaced ? next : null;
+    }
+
+    async function prepareCaveatStyle(style) {
+      const rule = caveatImportRule(style);
+      if (!rule) return;
+      const sheet = await waitForSheet(() => rule.styleSheet, 3000);
+      if (!sheet) throw new Error('Не удалось подготовить шрифт Caveat к выгрузке');
+      const baseHref = sheet.href || rule.href || new URL('./working-test/vendor/caveat.css', document.baseURI).href;
+      const inlined = await inlineCaveatSheet(sheet, baseHref);
+      if (!inlined) throw new Error('Не удалось подготовить шрифт Caveat к выгрузке');
+      const importHref = rule.href || baseHref;
+      const next = replaceCaveatImportText(style.textContent, importHref, inlined);
+      if (next === null) throw new Error('Не удалось заменить @import Caveat в стилях');
+      inlinedCaveatCss = inlined;
+      style.textContent = next;
+    }
+
+    async function prepareWorkspaceLink(link) {
+      if (!link.isConnected || !link.parentNode) return;
+      const sheet = await waitForSheet(() => link.isConnected ? link.sheet : null, 3000);
+      if (!sheet) throw new Error('Не удалось подготовить стили табеля к выгрузке');
+      let rules;
+      try { rules = Array.from(sheet.cssRules); }
+      catch (error) { throw new Error('Не удалось прочитать стили табеля: ' + (error && error.message || error)); }
+      if (!rules.length) throw new Error('Стили табеля пусты');
+      const style = document.createElement('style');
+      for (const attr of Array.from(link.attributes)) {
+        if (/^(rel|href|crossorigin|integrity|referrerpolicy|as)$/i.test(attr.name)) continue;
+        style.setAttribute(attr.name, attr.value);
+      }
+      style.setAttribute('data-tabel-v2-css', '');
+      style.textContent = rules.map(rule => rule.cssText).join('\n');
+      link.parentNode.replaceChild(style, link);
+    }
+
+    async function prepareWorkspaceLinks() {
+      const links = Array.from(document.querySelectorAll('link[data-tabel-v2-css]'));
+      for (const link of links) await prepareWorkspaceLink(link);
+    }
+
+    function ensureAutonomousStyles() {
+      if (prepareInFlight) return prepareInFlight;
+      const run = (async () => {
+        for (const style of Array.from(document.querySelectorAll('style'))) {
+          await prepareCaveatStyle(style);
+        }
+        await prepareWorkspaceLinks();
+      })();
+      prepareInFlight = run;
+      run.then(() => { if (prepareInFlight === run) prepareInFlight = null; },
+               () => { if (prepareInFlight === run) prepareInFlight = null; });
+      return run;
+    }
+
+    // Страховка на случай, если ссылка или стиль появились уже после
+    // подготовки родителя: в копии документа не оставляем сетевых ссылок.
+    function fixCloneDocument(doc) {
+      if (!doc) return;
+      if (inlinedCaveatCss) {
+        for (const style of Array.from(doc.querySelectorAll('style'))) {
+          if (!/caveat\.css/i.test(style.textContent || '')) continue;
+          const next = replaceCaveatImportText(style.textContent, '', inlinedCaveatCss);
+          if (next !== null) style.textContent = next;
+        }
+      }
+      let wsRules = null;
+      const parentStyle = document.querySelector('style[data-tabel-v2-css]');
+      if (parentStyle) wsRules = parentStyle.textContent;
+      else {
+        const parentLink = document.querySelector('link[data-tabel-v2-css]');
+        if (parentLink && parentLink.sheet) {
+          try { wsRules = Array.from(parentLink.sheet.cssRules).map(rule => rule.cssText).join('\n'); } catch (_) { wsRules = null; }
+        }
+      }
+      if (wsRules) {
+        for (const link of Array.from(doc.querySelectorAll('link[data-tabel-v2-css]'))) {
+          if (!link.parentNode) continue;
+          const style = doc.createElement('style');
+          for (const attr of Array.from(link.attributes)) {
+            if (/^(rel|href|crossorigin|integrity|referrerpolicy|as)$/i.test(attr.name)) continue;
+            style.setAttribute(attr.name, attr.value);
+          }
+          style.setAttribute('data-tabel-v2-css', '');
+          style.textContent = wsRules;
+          link.parentNode.replaceChild(style, link);
+        }
+      }
+      for (const style of Array.from(doc.querySelectorAll('style'))) {
+        if (/@import[^;]*caveat\.css/i.test(style.textContent || '')) {
+          throw new Error('В копии документа остался @import Caveat');
+        }
+      }
+      if (doc.querySelector('link[data-tabel-v2-css]')) {
+        throw new Error('В копии документа осталась ссылка на стили табеля');
+      }
+    }
+
+    function wrapOnclone(worker) {
+      const opt = worker && worker.opt;
+      if (!opt) return;
+      const h2c = opt.html2canvas || (opt.html2canvas = {});
+      if (h2c.__wtExportAutonomyWrapped) return;
+      const userOnclone = typeof h2c.onclone === 'function' ? h2c.onclone : null;
+      const wrapped = async function (doc) {
+        try {
+          fixCloneDocument(doc);
+          if (doc && doc.fonts && doc.fonts.load) {
+            await Promise.all([
+              doc.fonts.load('400 24px Caveat'),
+              doc.fonts.load('700 24px Caveat')
+            ]);
+            const parentHasCaveat = !!(document.fonts && Array.from(document.fonts).some(face => /Caveat/i.test(face.family)));
+            const hasCaveat = Array.from(doc.fonts).some(face => /Caveat/i.test(face.family));
+            if ((parentHasCaveat || hasCaveat) && (!hasCaveat || !doc.fonts.check('400 24px Caveat') || !doc.fonts.check('700 24px Caveat'))) {
+              throw new Error('Шрифт Caveat не загрузился в копии документа');
+            }
+          }
+          if (userOnclone) return await userOnclone.call(this, doc);
+        } catch (error) {
+          // html2canvas не убирает свой iframe при ошибке onclone — убираем
+          // сами, чтобы повторная выгрузка шла на чистой странице.
+          try {
+            const frame = doc && doc.defaultView && doc.defaultView.frameElement;
+            if (frame && frame.classList && frame.classList.contains('html2canvas-container') && frame.parentNode) {
+              frame.parentNode.removeChild(frame);
+            }
+          } catch (_) {}
+          throw error;
+        }
+      };
+      wrapped.__wtExportAutonomyWrapped = true;
+      h2c.onclone = wrapped;
+    }
+
+    function installExportAutonomy() {
+      if (typeof window.html2pdf !== 'function') return false;
+      const Worker = window.html2pdf.Worker;
+      const proto = Worker && Worker.prototype;
+      if (!proto || typeof proto.toCanvas !== 'function') return false;
+      if (proto.toCanvas.__wtExportAutonomy) return true;
+      const originalToCanvas = proto.toCanvas;
+      const wrappedToCanvas = function () {
+        const self = this;
+        const args = arguments;
+        return this.then(function () {
+          return ensureAutonomousStyles().then(() => {
+            wrapOnclone(this);
+            return originalToCanvas.apply(this, args);
+          });
+        }).catch(function (error) {
+          try {
+            if (self && self.prop && self.prop.overlay && self.prop.overlay.parentNode) {
+              self.prop.overlay.parentNode.removeChild(self.prop.overlay);
+            }
+          } catch (_) {}
+          throw error;
+        });
+      };
+      wrappedToCanvas.__wtExportAutonomy = true;
+      proto.toCanvas = wrappedToCanvas;
+      return true;
+    }
+
+    // Штатный путь может продолжить работу и при ошибке load('export'),
+    // если window.html2pdf уже доступен (bug-report.js:358). Поэтому
+    // установка не зависит от события: она повторяется после любого исхода
+    // загрузки и не теряет исходную ошибку загрузчика.
+    function hookLazyLoader() {
+      const lazy = window.__wtLazy;
+      if (!lazy || typeof lazy.load !== 'function' || lazy.load.__wtExportAutonomy) return;
+      const originalLoad = lazy.load;
+      const wrappedLoad = function () {
+        let result;
+        try { result = originalLoad.apply(this, arguments); }
+        catch (error) { installExportAutonomy(); throw error; }
+        if (result && typeof result.then === 'function') {
+          return result.then(function (value) { installExportAutonomy(); return value; },
+                             function (error) { installExportAutonomy(); throw error; });
+        }
+        installExportAutonomy();
+        return result;
+      };
+      wrappedLoad.__wtExportAutonomy = true;
+      lazy.load = wrappedLoad;
+    }
+
+    installExportAutonomy();
+    hookLazyLoader();
+    window.__wtEnsureExportAutonomy = installExportAutonomy;
+    document.addEventListener('wt-lazy-loaded', function (event) {
+      if (event && event.detail && event.detail.group === 'export') installExportAutonomy();
+    });
+    document.addEventListener('wt-lazy-failed', function (event) {
+      if (event && event.detail && event.detail.group === 'export') installExportAutonomy();
+    });
+  })();
+
   // === ОТЧЕТЫ РЕНДЕР ===

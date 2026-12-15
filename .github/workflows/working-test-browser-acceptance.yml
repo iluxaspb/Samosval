@@ -307,6 +307,17 @@ jobs:
           # working-test/source/features/back-layer.js, shell.html и modules.json,
           # а собранная страница в этом workflow не пересобирается.
           python3 -u tests/global/back-layer-browser.py --source --headless --shots "/tmp/opencode/shots/back-layer-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Аудит 106, №37 FIX1: автономный офлайн-экспорт PNG/PDF. В клоне
+          # html2canvas (about:blank iframe вне service worker) не должно быть
+          # @import caveat.css и link[data-tabel-v2-css] на workspace.css:
+          # стили и оба начертания Caveat готовятся лениво из локальных
+          # ресурсов, каскад/media/позиция сохраняются, чужие onclone и хук
+          # направления работают, ошибка не прячется, повтор восстанавливает
+          # страницу; 0 дочерних запросов, 0 ошибок консоли/страницы,
+          # 0 внешних запросов. В CI меряются исходники (--source): правка
+          # живёт в working-test/source/core/08-png-export.js, а собранная
+          # страница в этом workflow не пересобирается.
+          python3 -u tests/global/export-autonomy-browser.py --source --headless
           # Аудит 106, пункт 34: вход с клавиатуры. Enter в поле почты и поле
           # пароля вызывает тот же handleLogin(), что и кнопка «Войти» (ровно
           # один POST /api/v1/auth/login); Enter не срабатывает в блоке
