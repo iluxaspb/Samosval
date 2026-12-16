@@ -29,8 +29,9 @@ import java.net.URL
  * события жалоб. Сервер не меняется: служба использует те же маршруты
  * `/api/v1/chat` и `/api/v1/bugs/events` с токеном пользователя.
  *
- * Android не даёт держать вечное соединение дёшево, поэтому такт 20 секунд,
- * а после сна системы пропущенное догоняется по номеру последнего сообщения.
+ * Android не даёт держать вечное соединение дёшево, поэтому базовый такт
+ * 20 секунд, а в тишине пауза растёт до 30 секунд (NotifySchedule). После сна
+ * системы пропущенное догоняется по номеру последнего сообщения.
  */
 class NotifyService : Service() {
     private val scope = CoroutineScope(Dispatchers.IO + Job())
@@ -42,9 +43,12 @@ class NotifyService : Service() {
         super.onCreate()
         startForeground(FOREGROUND_ID, serviceNotification())
         loop = scope.launch {
+            var silentTicks = 0
             while (isActive) {
-                runCatching { tick() }
-                delay(TICK_MS)
+                val foundEvent = runCatching { tick() }.getOrDefault(false)
+                val plan = NotifySchedule.afterTick(foundEvent, silentTicks)
+                silentTicks = plan.silentTicks
+                delay(plan.pauseMs)
             }
         }
     }
@@ -71,21 +75,24 @@ class NotifyService : Service() {
             .build()
     }
 
-    private suspend fun tick() {
-        if (!Prefs.notificationsEnabled(this)) return
-        if (!ShellSession.hasSession(this)) return
-        val token = validToken() ?: return
+    /** Один обход: true, если чат или жалобы принесли новое событие. */
+    private suspend fun tick(): Boolean {
+        if (!Prefs.notificationsEnabled(this)) return false
+        if (!ShellSession.hasSession(this)) return false
+        val token = validToken() ?: return false
 
-        checkChat(token)
-        if (ShellSession.isAdmin(this)) checkBugs(token)
+        val chat = checkChat(token)
+        var bugs = false
+        if (ShellSession.isAdmin(this)) bugs = checkBugs(token)
+        return chat || bugs
     }
 
-    private suspend fun checkChat(token: String) {
+    private suspend fun checkChat(token: String): Boolean {
         val after = ShellSession.chatAfter(this)
         val url = Config.BASE + "api/v1/chat?limit=20" +
             (if (after.isNotEmpty()) "&after=" + enc(after) else "")
-        val body = getJson(url, token) ?: return
-        val messages = body.optJSONArray("messages") ?: body.optJSONArray("rows") ?: return
+        val body = getJson(url, token) ?: return false
+        val messages = body.optJSONArray("messages") ?: body.optJSONArray("rows") ?: return false
         val me = ShellSession.uid(this)
         var lastId = after
         var count = 0
@@ -107,18 +114,18 @@ class NotifyService : Service() {
         // Самый первый опрос (курсора ещё нет) — это не «новые сообщения»:
         // иначе после установки телефон получал бы пачку уведомлений обо всей
         // ленте. Просто запоминаем, что уже показано.
-        if (after.isEmpty()) return
-        if (count > 0) {
-            notifyEvent(
-                id = 4201,
-                title = if (count == 1) "Чат: $author" else "Чат: $count новых сообщений",
-                body = text.take(160),
-                route = "chat"
-            )
-        }
+        if (after.isEmpty()) return count > 0
+        if (count == 0) return false
+        notifyEvent(
+            id = 4201,
+            title = if (count == 1) "Чат: $author" else "Чат: $count новых сообщений",
+            body = text.take(160),
+            route = "chat"
+        )
+        return true
     }
 
-    private suspend fun checkBugs(token: String) {
+    private suspend fun checkBugs(token: String): Boolean {
         // Курсор — пара «миллисекунды + номер». Раньше время читалось из поля
         // created_at, которого в ответе нет (там `at` числом), поэтому курсор
         // не сохранялся и каждые 20 секунд приходили все 20 событий с пометкой
@@ -127,8 +134,8 @@ class NotifyService : Service() {
         val sinceId = ShellSession.bugSinceId(this)
         val url = Config.BASE + "api/v1/bugs/events?limit=20" +
             (if (sinceMs > 0L) "&since=" + enc(isoFromMs(sinceMs)) else "")
-        val body = getJson(url, token) ?: return
-        val events = body.optJSONArray("events") ?: body.optJSONArray("rows") ?: return
+        val body = getJson(url, token) ?: return false
+        val events = body.optJSONArray("events") ?: body.optJSONArray("rows") ?: return false
         var newestMs = sinceMs
         var newestId = sinceId
         var count = 0
@@ -164,17 +171,17 @@ class NotifyService : Service() {
         }
         if (newestMs > sinceMs || newestId > sinceId) ShellSession.setBugCursor(this, newestMs, newestId)
         // Первый опрос — только ставим курсор, без пачки старых уведомлений.
-        if (sinceMs <= 0L) return
-        if (count > 0) {
-            val head = title.ifEmpty { "новое событие" }
-            notifyEvent(
-                id = 4202,
-                title = if (count == 1) "Жалобы: $head" else "Жалобы: $count событий",
-                body = detail.take(160),
-                route = "bugs",
-                reportId = reportId
-            )
-        }
+        if (sinceMs <= 0L) return count > 0
+        if (count == 0) return false
+        val head = title.ifEmpty { "новое событие" }
+        notifyEvent(
+            id = 4202,
+            title = if (count == 1) "Жалобы: $head" else "Жалобы: $count событий",
+            body = detail.take(160),
+            route = "bugs",
+            reportId = reportId
+        )
+        return true
     }
 
     /**
@@ -271,7 +278,6 @@ class NotifyService : Service() {
 
     companion object {
         private const val FOREGROUND_ID = 4100
-        private const val TICK_MS = 20_000L
 
         // События жалоб, о которых стоит уведомлять телефон: нужен выпуск,
         // выпуск готов, разбор закончен. Остальные виды — служебный ход работы

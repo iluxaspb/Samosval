@@ -284,6 +284,32 @@ check('служба уведомлений APK читает фактически
   assert.ok(!/K_BUG_SINCE\b/.test(sessionCode), 'старый строковый курсор жалоб остался');
 });
 
+check('служба уведомлений берёт паузу из чистой политики, а не из фиксированного такта', () => {
+  const src = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  // JVM-тест NotifyScheduleTest в CI не гоняется. Здесь проверяется только
+  // подключение: если служба снова начнёт спать фиксированные 20 секунд,
+  // телефон в тишине вернётся к 180 опросам в час, а в CI этого никто не
+  // увидит. Поведение самой политики (121 вместо 180, потолок 30 с, задержка
+  // доставки) проверяет android/app/src/test/.../NotifyScheduleTest.kt.
+  assert.ok(/NotifySchedule\.afterTick\(foundEvent, silentTicks\)/.test(code),
+    'служба не берёт паузу из NotifySchedule');
+  assert.ok(/delay\(plan\.pauseMs\)/.test(code), 'пауза в цикле не из политики');
+  assert.ok(/var silentTicks = 0/.test(code) && /silentTicks = plan\.silentTicks/.test(code),
+    'накопленная тишина не переносится между тиками');
+  assert.ok(!/TICK_MS/.test(code), 'остался фиксированный такт TICK_MS');
+  // Порядок прежний: сначала чат, затем жалобы только у администратора.
+  const chat = code.indexOf('val chat = checkChat(token)');
+  const bugs = code.indexOf('checkBugs(token)');
+  assert.ok(chat > 0 && bugs > chat, 'жалобы опрашиваются раньше чата');
+  assert.ok(/ShellSession\.isAdmin\(this\)\) bugs = checkBugs\(token\)/.test(code),
+    'жалобы опрашиваются не только у администратора');
+  // Политика обязана оставаться чистой: без android.* её можно гонять в JVM.
+  const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifySchedule.kt');
+  assert.ok(!/^import android\./m.test(policy) && !/^import androidx\./m.test(policy),
+    'политика расписания зависит от android.*');
+});
+
 check('нажатие на уведомление ведёт туда, о чём оно (чат и жалоба)', () => {
   const activity = read('android/app/src/main/java/pro/iluxa/samosvaltest/MainActivity.kt');
   const notify = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt');
