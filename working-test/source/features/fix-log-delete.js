@@ -39,7 +39,13 @@
 
   // ===== Перерисовать всё =====
   function forceRenderAll() {
-    if (typeof renderReport === 'function') { try { renderReport(); } catch(e) { console.warn(e); } }
+    // На стендах с потоком снимков ответ на команду не форсирует Сводку:
+    // её перерисует применённый снимок, и только если показанное изменилось
+    // (core/09-reports.js:renderReportIfChanged). Без потока (B2/B3) — как
+    // раньше, одной отрисовкой.
+    if (typeof renderReportIfChanged === 'function' && window.__wtReportSnapshotStream) {
+      try { renderReportIfChanged(); } catch(e) { console.warn(e); }
+    } else if (typeof renderReport === 'function') { try { renderReport(); } catch(e) { console.warn(e); } }
     else { refreshOverlayIfOpen(); }
     if (typeof renderLine === 'function') { try { renderLine(); } catch(e) { console.warn(e); } }
     if (typeof renderHeaderStats === 'function') { try { renderHeaderStats(); } catch(e) { console.warn(e); } }

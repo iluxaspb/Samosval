@@ -11,8 +11,83 @@
     const id = escapeHtml(String(l.id));
     return `<div class="log-actions"><button type="button" class="btn-edit" data-log-id="${id}" data-log-action="edit" onclick="openEditLog('${l.id}')" aria-label="Изменить рейс" title="Изменить рейс">Изменить</button><button type="button" class="btn-del" data-log-id="${id}" data-log-action="delete" onclick="deleteLog('${l.id}')" aria-label="Удалить рейс" title="Удалить рейс">Удалить</button></div>`;
   }
-  function renderReport() {
-    if (!hasTabAccess('report')) return; // === SECURITY ===
+  // ===== П.17/№42: одна отрисовка Сводки на результат =====
+  // Что именно показано в «Сводке» и на её Листе, запоминаем подписью
+  // содержимого. Ревизии для этого не годятся: revisions.logs — это число
+  // записей, shiftRevision — версия смены (server/src/shift-read-v2.mjs:440,
+  // 478–484), а правка только материала приходит с теми же номерами
+  // (40-shift-contexts.js:347–357 принимает равную ревизию).
+  let lastReportSignature = null;
+  // Сводка живёт на своей вкладке. Пока она скрыта, опрос не читает
+  // офлайн-журнал и ничего не перерисовывает: при возврате на вкладку её
+  // рисует обычный renderAll. Узкие стенды без вкладок (нет .tab-content)
+  // ведут себя как раньше.
+  function reportTabIsActive() {
+    const active = document.querySelector('.tab-content.active');
+    if (!active) return true;
+    return active.id === 'tab-report';
+  }
+  function reportViewSignature(logs) {
+    const row = (l) => [l.id, l.truckId, l.truckName, l.volume, l.isGAI ? 1 : 0,
+      l.timeStr, l.comment || '', l.createdBy || '', l.createdByEmail || '',
+      l.timestamp || 0, l.offlinePending ? 1 : 0,
+      l.destination ? [l.destination.mode || '', l.destination.label || ''] : ['', ''],
+      typeof l.material === 'string' ? l.material.trim() : (l.material || '')];
+    const shift = state.shift || {};
+    const statuses = Object.keys(state.truckStatus || {}).sort().map((id) => {
+      const st = state.truckStatus[id] || {};
+      return [id, st.onLine ? 1 : 0, st.noReturn ? 1 : 0, String(st.ttnStatus),
+        st.ttnLogId || '', st.arriveStatus || '', st.arriveBy || ''];
+    });
+    const trucks = (state.trucks || []).map((t) => [t.id, t.brand || '', t.number || '',
+      t.defaultVol || 0, t.isGAI ? 1 : 0]);
+    const restored = (state.restoredShifts || []).map((r) => [r.shift && r.shift.id, (r.logs || []).map(row)]);
+    const perms = typeof hasPermission === 'function'
+      ? [hasPermission('edit_logs') ? 1 : 0, hasPermission('view_gai_report') ? 1 : 0,
+        hasPermission('close_shift') ? 1 : 0]
+      : [];
+    return JSON.stringify([shift.shiftId || shift.id || '', shift.objectId || '',
+      shift.objectName || '', shift.startDate || '', (logs || []).map(row),
+      statuses, trucks, restored, showGAITable ? 1 : 0, perms]);
+  }
+  // Возврат прокрутки и фокуса после перерисовки журнала. Фокус на кнопке
+  // записи после замены innerHTML браузер переводит на body: возвращаем его
+  // на то же действие того же рейса (03-formatting.js:__wtFocusReturn), но
+  // только когда человек не выбрал ничего нового и окно поверх не открыто.
+  function finishReportPaint(journal, focusBefore, scrollBefore, focusInJournal, logs) {
+    if (journal && scrollBefore && journal.scrollTop !== scrollBefore) journal.scrollTop = scrollBefore;
+    if (focusInJournal && focusBefore && !focusBefore.isConnected
+        && document.activeElement === document.body && typeof __wtFocusReturn === 'function') {
+      __wtFocusReturn(focusBefore, () => document.getElementById('nav-report'));
+    }
+    lastReportSignature = reportViewSignature(logs);
+  }
+  // Перерисовать Сводку, только если показанное изменилось. Возвращает true,
+  // если отрисовка была. Подпись считается один раз — по журналу, который
+  // сейчас показан (включая ожидающие рейсы: их видно в журнале и в объёме).
+  function renderReportIfChanged() {
+    if (typeof hasTabAccess === 'function' && !hasTabAccess('report')) return false;
+    if (!reportTabIsActive()) return false;
+    const logs = typeof getLogs === 'function' ? getLogs() : [];
+    if (lastReportSignature !== null && reportViewSignature(logs) === lastReportSignature) return false;
+    return renderReport(logs);
+  }
+  // Путь ответа на команду. На стендах с потоком снимков (маркер ставит
+  // 19-navigation.js) перерисовку решает содержимое: снимок придёт отдельно.
+  // Без потока (узкие стенды B2/B3) ответ обновляет Сводку сам, как раньше.
+  function renderReportAfterResult() {
+    if (typeof renderReportIfChanged === 'function'
+      && typeof window !== 'undefined' && window.__wtReportSnapshotStream) {
+      return renderReportIfChanged();
+    }
+    return renderReport();
+  }
+  function renderReport(prefetchedLogs) {
+    if (!hasTabAccess('report')) return false; // === SECURITY ===
+    const journal = document.getElementById('logsContainer');
+    const focusBefore = document.activeElement;
+    const scrollBefore = journal && typeof journal.scrollTop === 'number' ? journal.scrollTop : 0;
+    const focusInJournal = !!(journal && journal.contains && journal.contains(focusBefore));
     if (!hasPermission('view_gai_report')) showGAITable = false;
     let pO = document.getElementById('paperObjectName'), pD = document.getElementById('paperDateTitle'), pV = document.getElementById('paperTotalVolume');
     let mB = document.getElementById('matrixTableBody'), mH = document.getElementById('matrixTableHeadRow'), lC = document.getElementById('logsContainer');
@@ -32,8 +107,10 @@
         let commHtml = l.comment ? `<div class="log-comment">💬 ${escapeHtml(l.comment)}</div>` : '';
         return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}</div>${commHtml}</div>${canEditR?logActionsHtml(l):''}</div>`;
       }).join('') : '<div class="empty-state">Нет рейсов</div>';
-      pV.textContent='0 м³'; gaiV.textContent='0'; renderRestoredShifts(); return; }
-    let logs = getLogs(); let stdLogs = logs.filter(l=>!l.isGAI); let gaiLogs = logs.filter(l=>l.isGAI);
+      pV.textContent='0 м³'; gaiV.textContent='0'; renderRestoredShifts();
+      finishReportPaint(journal, focusBefore, scrollBefore, focusInJournal, []);
+      return true; }
+    let logs = prefetchedLogs || getLogs(); let stdLogs = logs.filter(l=>!l.isGAI); let gaiLogs = logs.filter(l=>l.isGAI);
     let totV = stdLogs.reduce((s,l)=>s+l.volume,0); pV.textContent = totV + ' м³';
     let aIds = getActiveLineIds().filter(id => { let t = findTruck(id); return t && !t.isGAI; });
     let tIds = new Set(aIds); stdLogs.forEach(l=>tIds.add(l.truckId));
@@ -105,6 +182,8 @@
       return `<div class="log-item"><div><div class="log-info">${truckLabelHtml(l.truckId, l.truckName)} — ${volHtml}</div><div class="log-meta">${escapeHtml(l.timeStr)}${au}${l.offlinePending?' · ☁️ офлайн':''}</div>${commHtml}</div>${canEditL&&!l.offlinePending?logActionsHtml(l):''}</div>`;
     }).join('');
     renderRestoredShifts();
+    finishReportPaint(journal, focusBefore, scrollBefore, focusInJournal, logs);
+    return true;
   }
   function toggleReportType() { if (!hasPermission('view_gai_report')) { showError('Нет прав'); return; } showGAITable = !showGAITable; renderReport(); }
   function openEditLog(id) { if(!requireEdit('edit_logs')) return; let l=state.logs.find(x=>x.id===id); if(!l) return; editLogReturn = { opener: document.activeElement, logId: String(id) }; editingLogId=id; document.getElementById('editLogTruckInfo').innerHTML=`<b>${escapeHtml(l.truckName)}</b>`; document.getElementById('editLogVolume').value=l.volume; document.getElementById('editLogTime').value=l.timeStr; document.getElementById('editLogComment').value=l.comment || ''; document.getElementById('editLogModal').classList.add('open'); }
@@ -128,7 +207,7 @@
       // успехе, ни закрытия окна быть не должно, черновик остаётся на месте.
       let r;try{r=await nasReportAction('report.update',l,{volume:v,timeStr:t,comment:comm});}catch(e){showError(e.message);return;}
       if(r&&r.outcome==='cancelled')return;
-      renderReport();closeEditLogModal();showToastEl('✅ Рейс обновлен',false);return;
+      renderReportAfterResult();closeEditLogModal();showToastEl('✅ Рейс обновлен',false);return;
     }
     let ts=l.timestamp; if(ts){ let d=new Date(ts), p=t.split(':'); d.setHours(p[0],p[1],0,0); ts=d.getTime(); }
     const logIdToSave = editingLogId;
@@ -156,7 +235,7 @@
         __wtFocusReturn(opener, () => document.getElementById('nav-report'));
       }
     };
-    if(isNasRuntime()){try{const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReport();restore();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); restore(); tf(refs.logs.doc(id).delete());
+    if(isNasRuntime()){try{const r=await nasReportAction('report.delete',log);if(r&&r.outcome==='cancelled')return;renderReportAfterResult();restore();}catch(e){showError(e.message);}return;} state.logs=state.logs.filter(x=>x.id!==id); saveCache(); renderReport(); restore(); tf(refs.logs.doc(id).delete());
   }
 
   // === ВОССТАНОВЛЕННЫЕ АРХИВНЫЕ СМЕНЫ (правки параллельно с активной линией) ===

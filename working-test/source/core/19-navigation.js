@@ -1508,6 +1508,11 @@
     const current = state.shift && (state.shift.shiftId || state.shift.id);
     if (active && active !== current) ui.selector.switchTo(active);
   });
+  // Маркер потока снимков: пока он есть, ответ на команду не форсирует
+  // перерисовку Сводки, а решает её содержимое (core/09-reports.js:
+  // renderReportAfterResult). Узкие стенды B2/B3 без слушателя снимка
+  // маркера не ставят и обновляют Сводку ответом, как раньше.
+  window.__wtReportSnapshotStream = true;
   window.addEventListener('samosval-working-test-shift-snapshot', function (event) {
     const ui = ensureShiftUi();
     if (!ui) return;
@@ -1519,32 +1524,6 @@
     const detail = event && event.detail;
     if (!detail || detail.applied !== true) return;
     if (detail.shiftId !== ui.selector.activeShiftId()) return;
-    // П.17: «Сводка» (журнал рейсов и лист) обновляется результатом операции,
-    // а не только возвратом на вкладку. Подпись ниже описывает всё, что
-    // рисует renderReport для выбранной смены, поэтому повтор того же снимка
-    // (опрос каждые 4 секунды) ничего не перерисовывает.
-    function reportViewSignature() {
-      const row = (l) => [l.id, l.truckId, l.truckName, l.volume, l.isGAI ? 1 : 0,
-        l.timeStr, l.comment || '', l.createdBy || '', l.createdByEmail || '',
-        l.timestamp || 0, l.offlinePending ? 1 : 0];
-      const shift = state.shift || {};
-      const statuses = Object.keys(state.truckStatus || {}).sort().map((id) => {
-        const st = state.truckStatus[id] || {};
-        return [id, st.onLine ? 1 : 0, st.noReturn ? 1 : 0, String(st.ttnStatus),
-          st.ttnLogId || '', st.arriveStatus || '', st.arriveBy || ''];
-      });
-      const trucks = (state.trucks || []).map((t) => [t.id, t.brand || '', t.number || '', t.defaultVol || 0, t.isGAI ? 1 : 0]);
-      const pending = (typeof offlinePendingOps === 'function' ? (offlinePendingOps() || []) : [])
-        .map((op) => [op.id, op.type, op.shiftId, op.truckId, op.volume || 0]);
-      const restored = (state.restoredShifts || []).map((r) => [r.shift && r.shift.id, (r.logs || []).map(row)]);
-      return JSON.stringify([shift.shiftId || shift.id || '', shift.objectId || '',
-        shift.objectName || '', shift.startDate || '', (state.logs || []).map(row),
-        statuses, trucks, pending, restored]);
-    }
-    // Что именно нарисовано в «Сводке», запоминаем ДО проекции: после неё
-    // сравниваем и перерисовываем журнал, только если показанные данные
-    // действительно изменились.
-    const reportSigBefore = reportViewSignature();
     ui.bridge.store.projectActiveContextToLegacyState(state);
     // Основа офлайн-проекции := этот снимок. Без этого следующая перерисовка
     // начинала бы с пустой основы (карточки на миг исчезали) или с данных
@@ -1555,13 +1534,14 @@
     // каждые 4 секунды, а renderLine сам пропускает неизменные данные.
     renderHeaderStats();
     scheduleRenderLine();
-    // П.17: результат удаления/правки рейса приходит применённым снимком.
-    // Без этой перерисовки журнал («Сводка», «Лист») оставался с прежними
-    // 12 м³ и кнопками удалённого рейса до ручного переключения вкладки.
-    // Рисуем ровно один раз и только при изменении показанных данных.
-    if (typeof renderReport === 'function' && reportViewSignature() !== reportSigBefore) {
-      renderReport();
-    }
+    // П.17/№42: результат удаления/правки рейса приходит применённым снимком.
+    // Сравнение показанного и правило «один проход» живут в core/09-reports.js:
+    // подпись считается ОДИН раз по содержимому (включая материал и
+    // направление), скрытая вкладка и отсутствие доступа не читают
+    // офлайн-журнал, прокрутка и фокус журнала сохраняются. Прежняя пара
+    // чтений «до/после проекции» давала лишнее чтение на каждом опросе.
+    if (typeof renderReportIfChanged === 'function') renderReportIfChanged();
+    else if (typeof renderReport === 'function') renderReport();
     // Снимок приносит и detached-рейсы выбранной смены: обновляем блок.
     window.__wtRenderDetachedTrips?.();
   });
