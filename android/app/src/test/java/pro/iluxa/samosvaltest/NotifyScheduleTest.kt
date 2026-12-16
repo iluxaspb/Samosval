@@ -25,7 +25,11 @@ private const val HOUR_MS = 3_600_000L
  *
  * Допущение модели: запрос видит событие, только если начался строго после
  * него (`start > eventAt`); поэтому событие ровно в момент старта ждёт полный
- * период. Подавление пачки при первом опросе курсором здесь не моделируется —
+ * период. Наблюдение за событиями идёт по интервалу
+ * `[предыдущий старт, текущий старт)`: событие ровно в прошлом старте видит
+ * следующий опрос, ровно в текущем — не видит этот опрос, а следующий видит
+ * его ровно один раз.
+ * Подавление пачки при первом опросе курсором здесь не моделируется —
  * это обработка очереди, а не расписание; события потока взяты после первого
  * опроса. Середина интервала между началами запросов — выбранная точка
  * проверки, а не статистика.
@@ -98,9 +102,9 @@ class NotifyScheduleTest {
                 }
                 val bugStart = start + dChat
                 val fc = doing && (activityEveryTick ||
-                    eventsChat.any { lastChatStart < it && it < start })
+                    eventsChat.any { lastChatStart <= it && it < start })
                 val fb = doing && admin &&
-                    eventsBugs.any { lastBugStart < it && it < bugStart }
+                    eventsBugs.any { lastBugStart <= it && it < bugStart }
                 val found = fc || fb
                 val plan = pause(found, silent)
                 pauses += plan.pauseMs
@@ -254,8 +258,8 @@ class NotifyScheduleTest {
         assertEquals("новый чат обычного", 116, countInHour(newNormal.chat))
         assertEquals("старый чат администратора", 157, countInHour(oldAdmin.chat))
         assertEquals("старые жалобы администратора", 157, countInHour(oldAdmin.bugs))
-        assertEquals("новый чат администратора", 112, countInHour(newAdmin.chat))
-        assertEquals("новые жалобы администратора", 112, countInHour(newAdmin.bugs))
+        assertEquals("новый чат администратора", 113, countInHour(newAdmin.chat))
+        assertEquals("новые жалобы администратора", 113, countInHour(newAdmin.bugs))
         assertEquals("обычному жалобы не опрашиваются", 0, oldNormal.bugs.size)
         assertEquals(0, newNormal.bugs.size)
 
@@ -269,7 +273,8 @@ class NotifyScheduleTest {
         assertEquals("новый админ: доставка та же, 25 с", 20_000L,
             deliveryDelay(5_000L, newAdmin.chat))
 
-        // Тишина → событие чата 130 с: пауза после находки снова 20 с.
+        // Тишина → событие чата 130 с: у администратора оно совпадает со
+        // стартом запроса чата в 130 с, поэтому его видит следующий опрос.
         assertEquals("старый обычный", 4_000L, deliveryDelay(130_000L, oldNormal.chat))
         assertEquals("новый обычный", 29_000L, deliveryDelay(130_000L, newNormal.chat))
         assertEquals("старый админ", 10_000L, deliveryDelay(130_000L, oldAdmin.chat))
@@ -279,14 +284,14 @@ class NotifyScheduleTest {
         assertEquals(8_000L, deliveryDelay(500_000L, oldNormal.chat))
         assertEquals(18_000L, deliveryDelay(500_000L, newNormal.chat))
         assertEquals(8_000L, deliveryDelay(500_000L, oldAdmin.chat))
-        assertEquals(3_000L, deliveryDelay(500_000L, newAdmin.chat))
+        assertEquals(11_000L, deliveryDelay(500_000L, newAdmin.chat))
 
         // Событие только жалоб 260 с: администратор его находит, обычный — нет.
         assertEquals("жалобы админа", 19_000L, deliveryDelay(260_000L, oldAdmin.bugs))
-        assertEquals(5_000L, deliveryDelay(260_000L, newAdmin.bugs))
+        assertEquals(13_000L, deliveryDelay(260_000L, newAdmin.bugs))
         assertEquals("обычному жалобы не приходят", listOf(1, 6, 18), newNormal.foundTicks())
         assertEquals(listOf(1, 6, 23), oldNormal.foundTicks())
-        assertEquals("админ находит и только-жалобы", listOf(1, 9, 17), newAdmin.foundTicks())
+        assertEquals("админ находит и только-жалобы", listOf(1, 6, 10, 18), newAdmin.foundTicks())
         assertEquals(listOf(1, 6, 12, 22), oldAdmin.foundTicks())
 
         // Сброс 20 → повторный рост 25 → 30 после находки.
@@ -294,12 +299,55 @@ class NotifyScheduleTest {
             assertEquals("новый обычный, тик $tick",
                 listOf(20_000L, 20_000L, 25_000L, 30_000L), newNormal.pauseWindow(tick))
         }
-        assertFalse("новый админ, тик 9 — только жалобы", newAdmin.foundChat[9])
-        assertTrue(newAdmin.foundBugs[9])
-        for (tick in listOf(1, 9, 17)) {
+        assertFalse("новый админ, тик 10 — только жалобы", newAdmin.foundChat[10])
+        assertTrue(newAdmin.foundBugs[10])
+        for (tick in listOf(1, 6, 10, 18)) {
             assertEquals("новый админ, тик $tick",
                 listOf(20_000L, 20_000L, 25_000L, 30_000L), newAdmin.pauseWindow(tick))
         }
+    }
+
+    @Test
+    fun `событие ровно в момент старта видит следующий опрос и сбрасывает паузу`() {
+        // Чат 130 с совпадает со стартом запроса администратора при новом
+        // расписании (0, 23, 46, 69, 97, 130, 163 с), жалобы того же тика
+        // стартуют в 132 с. Интервал наблюдения — [прошлый старт, текущий
+        // старт): в 130 с событие ещё не видно, в 163 с — видно ровно один
+        // раз. Событие жалоб 132 с лежит ровно в старте их запроса.
+        val sim = Sim(newPause, admin = true, dChat = 2_000, dBug = 1_000,
+            eventsChat = streamChat, eventsBugs = streamBugs + 132_000L)
+            .apply { run(HOUR_MS) }
+        assertEquals("запрос чата в 130 с", 130_000L, sim.chat[5].first)
+        assertEquals("следующий запрос чата в 163 с", 163_000L, sim.chat[6].first)
+        assertEquals("запрос жалоб в 132 с", 132_000L, sim.bugs[5].first)
+        assertEquals("следующий запрос жалоб в 165 с", 165_000L, sim.bugs[6].first)
+
+        // В момент старта событие не видит ни один канал.
+        assertFalse("чат 130 с виден в 130 с", sim.foundChat[5])
+        assertFalse("жалобы 132 с видны в 132 с", sim.foundBugs[5])
+        // Следующий опрос видит оба события — по одному обнаружению на канал.
+        assertTrue("чат 130 с потерян", sim.foundChat[6])
+        assertTrue("жалобы 132 с потеряны", sim.foundBugs[6])
+        assertEquals("чат 130 с найден один раз", listOf(1, 6, 18),
+            sim.foundChat.indices.filter { sim.foundChat[it] })
+        assertEquals("жалобы 132 с найдены один раз", listOf(6, 10),
+            sim.foundBugs.indices.filter { sim.foundBugs[it] })
+
+        // Предыдущее окно тишины ещё не сброшено, следующее — сброшено к базе.
+        assertEquals("до находки пауза 30 с", 30_000L, sim.pauses[5])
+        assertEquals("после находки пауза 20 с", 20_000L, sim.pauses[6])
+        assertEquals(listOf(20_000L, 20_000L, 25_000L, 30_000L), sim.pauseWindow(6))
+
+        // Полная задержка — это интервал до следующего опроса плюс ответ.
+        assertEquals("чат: 163 - 130 + 2 с", 35_000L, deliveryDelay(130_000L, sim.chat))
+        assertEquals("жалобы: 165 - 132 + 1 с", 34_000L, deliveryDelay(132_000L, sim.bugs))
+        assertEquals(35_000L, (163_000L - 130_000L) + 2_000L)
+        assertEquals(34_000L, (165_000L - 132_000L) + 1_000L)
+
+        // Сброс от события ровно в старте даёт 113 обращений на канал за час,
+        // а не 112: без него график тишины теряет одно событие.
+        assertEquals(113, countInHour(sim.chat))
+        assertEquals(113, countInHour(sim.bugs))
     }
 
     @Test
@@ -370,7 +418,7 @@ class NotifyScheduleTest {
         assertEquals(listOf(25_000L, 30_000L, 30_000L, 30_000L), broken.pauseWindow(1))
         assertNotEquals(good.pauseWindow(1), broken.pauseWindow(1))
         // И запросов за час меньше: тишина растёт без сброса.
-        assertEquals(112, countInHour(good.chat))
+        assertEquals(113, countInHour(good.chat))
         assertEquals(110, countInHour(broken.chat))
         assertNotEquals(countInHour(good.chat), countInHour(broken.chat))
 
