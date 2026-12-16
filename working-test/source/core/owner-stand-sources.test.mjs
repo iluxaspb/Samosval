@@ -221,24 +221,97 @@ for name, text in items.items():
 print(json.dumps(out, ensure_ascii=False))
 `;
   const both = ['tests/global/back-layer-browser.py', 'tests/global/focus-return-browser.py'];
-  const probe = JSON.parse(execFileSync('python3', ['-I', '-B', '-c', ORDER_PROBE], {
-    input: JSON.stringify(Object.fromEntries(both.map(rel => [rel, readFileSync(join(repo, rel), 'utf8')]))),
-    encoding: 'utf8',
-  }));
   const expectedOther = ['styles/style-05.css', 'styles/bug-report.css',
     'styles/chat.css', 'styles/game-coins-style.css'];
-  for (const rel of both) {
-    const info = probe[rel];
-    assert.deepEqual(info.set_calls, [], `${rel} не заворачивает файлы модуля в set (порядок CSS теряется)`);
-    assert.equal(info.assignment, 'style_module_sources.files(root)',
-      `${rel}: состав модуля — упорядоченный кортеж помощника как есть`);
-    assert.deepEqual(info.other, expectedOther, `${rel}: остальные стили идут после модуля в прежнем порядке`);
+
+  // Один и тот же разбор и одни и те же правила судят и настоящие стенды, и
+  // отрицательные контроли. Проверка возвращает список нарушений, поэтому её
+  // видно и на «хорошем» файле (пусто), и на подставленной старой форме.
+  const orderProblems = (info, expected = expectedOther) => {
+    const out = [];
+    if (!info) return ['разбор не дал результата'];
+    if (info.set_calls.length) out.push(`файлы модуля завёрнуты в set (${info.set_calls[0]}) — порядок CSS теряется`);
+    if (info.assignment !== 'style_module_sources.files(root)') {
+      out.push(`состав модуля: ${info.assignment}, ожидался упорядоченный кортеж помощника`);
+    }
+    if (JSON.stringify(info.other) !== JSON.stringify(expected)) {
+      out.push(`остальные стили: ${JSON.stringify(info.other)}, ожидались ${JSON.stringify(expected)}`);
+    }
     const loop = info.loops.find(it => it.includes('OTHER_STYLE_FILES'));
-    assert.ok(loop, `${rel}: остальные стили добавляются к файлам модуля`);
-    assert.equal(loop, 'module_files + OTHER_STYLE_FILES',
-      `${rel}: порядок — сначала весь модуль, затем остальные стили, без сортировки`);
-    assert.ok(!/sorted\(/.test(loop), `${rel}: сортировка изменила бы порядок каскада`);
+    if (!loop) out.push('остальные стили не добавляются к файлам модуля');
+    else if (loop !== 'module_files + OTHER_STYLE_FILES') {
+      out.push(`порядок вставки: ${loop}, ожидался module_files + OTHER_STYLE_FILES`);
+    }
+    if (loop && /sorted\(/.test(loop)) out.push('сортировка меняет порядок каскада');
+    return out;
+  };
+
+  const analyseOrder = texts => JSON.parse(execFileSync('python3', ['-I', '-B', '-c', ORDER_PROBE], {
+    input: JSON.stringify(texts),
+    encoding: 'utf8',
+  }));
+
+  const probe = analyseOrder(Object.fromEntries(both.map(rel => [rel, readFileSync(join(repo, rel), 'utf8')])));
+  for (const rel of both) {
+    assert.deepEqual(orderProblems(probe[rel]), [], `${rel}: порядок блоков CSS модуля нарушен`);
   }
+
+  // Отрицательные контроли: старая форма подаётся тому же разбору в памяти.
+  // Множество при этом не исполняется — порядок `set` не воспроизводится и не
+  // зависит от PYTHONHASHSEED; проверяется сама форма записи.
+  const fixtures = {
+    'old_set.py': [
+      'import style_module_sources',
+      'OTHER_STYLE_FILES = ("styles/style-05.css", "styles/bug-report.css", "styles/chat.css", "styles/game-coins-style.css")',
+      'def source_page(root):',
+      '    module_files = set(style_module_sources.files(root))',
+      '    for rel in list(module_files) + list(OTHER_STYLE_FILES):',
+      '        pass',
+    ].join('\n'),
+    'old_list.py': [
+      'import style_module_sources',
+      'OTHER_STYLE_FILES = ("styles/style-05.css", "styles/bug-report.css", "styles/chat.css", "styles/game-coins-style.css")',
+      'def source_page(root):',
+      '    module_files = style_module_sources.files(root)',
+      '    for rel in list(module_files) + list(OTHER_STYLE_FILES):',
+      '        pass',
+    ].join('\n'),
+    'sorted_form.py': [
+      'import style_module_sources',
+      'OTHER_STYLE_FILES = ("styles/style-05.css", "styles/bug-report.css", "styles/chat.css", "styles/game-coins-style.css")',
+      'def source_page(root):',
+      '    module_files = style_module_sources.files(root)',
+      '    for rel in sorted(module_files + OTHER_STYLE_FILES):',
+      '        pass',
+    ].join('\n'),
+    'other_first.py': [
+      'import style_module_sources',
+      'OTHER_STYLE_FILES = ("styles/style-05.css", "styles/bug-report.css", "styles/chat.css", "styles/game-coins-style.css")',
+      'def source_page(root):',
+      '    module_files = style_module_sources.files(root)',
+      '    for rel in OTHER_STYLE_FILES + module_files:',
+      '        pass',
+    ].join('\n'),
+    'new_form.py': [
+      'import style_module_sources',
+      'OTHER_STYLE_FILES = ("styles/style-05.css", "styles/bug-report.css", "styles/chat.css", "styles/game-coins-style.css")',
+      'def source_page(root):',
+      '    module_files = style_module_sources.files(root)',
+      '    for rel in module_files + OTHER_STYLE_FILES:',
+      '        pass',
+    ].join('\n'),
+  };
+  const fixturesProbe = analyseOrder(fixtures);
+  assert.match(orderProblems(fixturesProbe['old_set.py']).join('; '), /set \(/,
+    'разбор отвергает прежнюю форму с set(style_module_sources.files(root))');
+  assert.match(orderProblems(fixturesProbe['old_list.py']).join('; '), /порядок вставки/,
+    'разбор отвергает list(module_files) + list(OTHER_STYLE_FILES)');
+  assert.match(orderProblems(fixturesProbe['sorted_form.py']).join('; '), /сортировка/,
+    'разбор отвергает sorted(module_files + OTHER_STYLE_FILES)');
+  assert.match(orderProblems(fixturesProbe['other_first.py']).join('; '), /порядок вставки/,
+    'разбор отвергает вставку остальных стилей раньше модуля');
+  assert.deepEqual(orderProblems(fixturesProbe['new_form.py']), [],
+    'правильная форма проходит тот же разбор — контроль не «красный всегда»');
 
   // Фактическая последовательность блоков: база, владельцы, затем остальные
   // стили. Значения берутся из помощника, а не из ожиданий теста.
@@ -256,25 +329,6 @@ print(json.dumps(list(helper.files(data["root"])) + list(data["other"]), ensure_
     'styles/style-04.css', 'styles/owner-reset-hold.css', 'styles/owner-settings-hub.css',
     ...expectedOther,
   ], 'порядок блоков: база → владельцы → остальные стили');
-
-  // Контроль старой формы: `list(set(...))` зависит от PYTHONHASHSEED и уже
-  // на двух фиксированных seed даёт другой порядок, а не «иногда совпадает».
-  const SET_PROBE = String.raw`
-import json, sys
-sys.path.insert(0, sys.argv[1])
-import style_module_sources as helper
-print(json.dumps(list(set(helper.files(json.load(sys.stdin)["root"]))), ensure_ascii=False))
-`;
-  for (const seed of ['0', '1']) {
-    // -I отключил бы PYTHONHASHSEED: seed задаётся явно, поэтому порядок
-    // набора воспроизводим, а не случайный.
-    const viaSet = JSON.parse(execFileSync('python3', ['-B', '-c', SET_PROBE, join(repo, 'tests', 'global')], {
-      input: JSON.stringify({ root: source }), encoding: 'utf8',
-      env: Object.assign({}, process.env, { PYTHONHASHSEED: seed }),
-    }));
-    assert.notDeepEqual(viaSet, seq.slice(0, 3),
-      `старый вариант set() при PYTHONHASHSEED=${seed} меняет порядок блоков — регрессия теста ловит это`);
-  }
 });
 
 test('в базовом файле не осталось владельцев, а помощник возвращает весь модуль', () => {
