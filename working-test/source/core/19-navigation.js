@@ -1510,9 +1510,11 @@
   });
   // Маркер потока снимков: пока он есть, ответ на команду не форсирует
   // перерисовку Сводки, а решает её содержимое (core/09-reports.js:
-  // renderReportAfterResult). Узкие стенды B2/B3 без слушателя снимка
-  // маркера не ставят и обновляют Сводку ответом, как раньше.
-  window.__wtReportSnapshotStream = true;
+  // renderReportAfterResult). Взводит его только фактически применённый
+  // снимок активной смены (ниже, в обработчике): регистрация слушателя —
+  // не доказательство потока. Полная страница грузит этот модуль всегда, а
+  // стенд B2/B3 без потока получает ответ {ok:true,result:{}} без снимка и
+  // обновляет Сводку ответом, как раньше.
   window.addEventListener('samosval-working-test-shift-snapshot', function (event) {
     const ui = ensureShiftUi();
     if (!ui) return;
@@ -1524,6 +1526,9 @@
     const detail = event && event.detail;
     if (!detail || detail.applied !== true) return;
     if (detail.shiftId !== ui.selector.activeShiftId()) return;
+    // Снимок действительно применён к активной смене: поток снимков есть, и
+    // ответ на команду больше не форсирует перерисовку Сводки.
+    window.__wtReportSnapshotStream = true;
     ui.bridge.store.projectActiveContextToLegacyState(state);
     // Основа офлайн-проекции := этот снимок. Без этого следующая перерисовка
     // начинала бы с пустой основы (карточки на миг исчезали) или с данных

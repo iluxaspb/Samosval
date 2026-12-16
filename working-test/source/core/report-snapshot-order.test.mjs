@@ -17,6 +17,13 @@
 // «Войти в смену?» приходит как {outcome:'cancelled'}, отказ сервера — ошибкой
 // клиента. Искусственное событие вместо транспорта не подставляется.
 //
+// Отдельно — стенд №17 (B2/B3): полная страница регистрирует слушатель снимка,
+// но потока снимков нет, ответ {ok:true,result:{}} данных не меняет. Маркер
+// потока снимков взводит только фактически применённый снимок, а не
+// регистрация слушателя, поэтому ответ обновляет Сводку сам — один раз, как
+// на 800b648f. Проверены обе реализации удаления: переопределение
+// features/fix-log-delete.js и резервная в core/09-reports.js.
+//
 // Ревизии НЕ доказывают изменение: server/src/shift-read-v2.mjs:440,478–484 —
 // revisions.logs это ЧИСЛО записей, shiftRevision это версия смены, а не рейса
 // (40-shift-contexts.js:347–357 принимает равную ревизию). Правка только
@@ -61,11 +68,17 @@ const navigationSrc = read('../core/19-navigation.js');
 const listenerSrc = slice(navigationSrc,
   "  window.addEventListener('samosval-working-test-shift-snapshot', function (event) {",
   '  });\n\n  // Пункт 19, круг 2 ревью:', 'shift-snapshot listener');
-// Маркер потока снимков стоит в 19-navigation.js рядом со слушателем. Берём
-// саму строку файла: стенд не выдумывает её за продукт, а на базе её просто
-// нет (узкий стенд без потока снимков ведёт себя как раньше).
-const streamMarkerSrc = navigationSrc.includes('window.__wtReportSnapshotStream = true;')
-  ? '  window.__wtReportSnapshotStream = true;' : '';
+// Маркер потока снимков (`window.__wtReportSnapshotStream`) стенд не выдумывает
+// и не переставляет за продукт. Если 19-navigation.js ставит его отдельной
+// строкой при загрузке модуля — строка исполняется при регистрации слушателя;
+// если маркер стоит внутри обработчика снимка — он приходит со срезом
+// слушателя и взводится только фактически полученным снимком.
+const streamMarkerAtLoadSrc = (() => {
+  const line = /^[ \t]*window\.__wtReportSnapshotStream = true;[ \t]*$/m.exec(navigationSrc);
+  if (!line) return '';
+  if (listenerSrc.includes(line[0])) return '';
+  return line[0];
+})();
 const forceSrc = slice(read('../features/fix-log-delete.js'),
   '  function forceRenderAll() {',
   '  }\n\n  // ===== Переопределяем deleteLog', 'forceRenderAll');
@@ -618,10 +631,15 @@ function makeEnv(options) {
     objects: [{ id: 'o1', name: 'Объект «Пушкин»' }]
   };
 
+  // Содержимое снимка активной смены меняется по ходу теста (до операции и
+  // после), поэтому держим его отдельно от contexts: срез меняет
+  // setSnapshotLogs, а проекция читает актуальный.
+  const snapshotHolder = { logs: snapshotLogs };
   const contexts = {
     s1: {
       shiftId: 's1', shift: Object.assign({}, SHIFT),
-      snapshot: { logs: snapshotLogs, statuses: [{ id: 't1', onLine: true }, { id: 't2', onLine: true }] }
+      snapshot: { get logs() { return snapshotHolder.logs; },
+        statuses: [{ id: 't1', onLine: true }, { id: 't2', onLine: true }] }
     },
     s2: {
       shiftId: 's2', shift: Object.assign({}, SHIFT, { id: 's2', shiftId: 's2' }),
@@ -716,12 +734,17 @@ function makeEnv(options) {
     return coreRenderReport.apply(this, arguments);
   };
   vm.runInContext(forceSrc, ctx, { filename: 'forceRenderAll.js' });
-  vm.runInContext(deleteSrc, ctx, { filename: 'deleteLog.js' });
+  // Резервная реализация удаления живёт в core/09-reports.js. На стенде с
+  // coreDelete переопределение features/fix-log-delete.js не загружаем —
+  // проверяем именно резервную.
+  if (opt.coreDelete !== true) {
+    vm.runInContext(deleteSrc, ctx, { filename: 'deleteLog.js' });
+  }
   // Оформление Листа и журнала (материал и направление) — настоящий модуль.
   vm.runInContext(directionSrc, ctx, { filename: 'features/direction-ui.js' });
   vm.runInContext(listenerSrc, ctx, { filename: 'shift-snapshot-listener.js' });
-  if (streamMarkerSrc) {
-    vm.runInContext(streamMarkerSrc, ctx, { filename: 'shift-snapshot-stream-marker.js' });
+  if (streamMarkerAtLoadSrc) {
+    vm.runInContext(streamMarkerAtLoadSrc, ctx, { filename: 'shift-snapshot-stream-marker.js' });
   }
 
   const dispatch = (detail) => {
@@ -772,7 +795,8 @@ function makeEnv(options) {
     confirmation, editButton, deleteButton, openEdit, commands,
     draws: () => journalDraws,
     setActive: (id) => { activeShiftId = id; },
-    setConfirm: (value) => { confirmAnswer = value !== false; }
+    setConfirm: (value) => { confirmAnswer = value !== false; },
+    setSnapshotLogs: (list) => { snapshotHolder.logs = list; }
   };
 }
 
@@ -816,9 +840,14 @@ test('контроль: идентичный снимок не меняет по
 // ===== Удаление рейса =====
 
 test('удаление, ответ раньше снимка: одно обновление Сводки и её Листа', async () => {
-  const env = makeEnv({ snapshotLogs: [] });
+  const env = makeEnv({ snapshotLogs: [trip()] });
   env.ctx.renderReport();
   const start = env.draws();
+  // Поток снимков доступен: до команды обычный опрос уже доставил снимок,
+  // совпадающий с показанным. Только после этого ответ решает содержимое.
+  env.snapshot();
+  assert.equal(env.draws() - start, 0, 'идентичный снимок не рисует');
+  env.setSnapshotLogs([]); // результат удаления принесёт пустой журнал
   const opener = env.deleteButton('L1');
   assert.ok(opener, 'кнопка удаления есть');
   opener.focus();
@@ -873,9 +902,14 @@ test('удаление последнего рейса: 0 м³, кнопок н�
 // ===== Правка рейса =====
 
 test('правка объёма, ответ раньше снимка: одно обновление', async () => {
-  const env = makeEnv({ snapshotLogs: [trip({ volume: 15, timeStr: '09:45' })] });
+  const env = makeEnv({ snapshotLogs: [trip()] });
   env.ctx.renderReport();
   const start = env.draws();
+  // Поток снимков доступен: обычный опрос уже доставил снимок, совпадающий с
+  // показанным. Дальше правку принесёт следующий снимок.
+  env.snapshot();
+  assert.equal(env.draws() - start, 0, 'идентичный снимок не рисует');
+  env.setSnapshotLogs([trip({ volume: 15, timeStr: '09:45' })]);
   env.openEdit('L1');
   env.el('editLogVolume').value = '15';
   env.el('editLogTime').value = '09:45';
@@ -1173,23 +1207,81 @@ test('прокрутка журнала сохраняется при обнов
   assert.equal(env.view().volume, '15 м³');
 });
 
-// ===== Совместимость с узкими стендами и защита №17/№35 =====
+// ===== Полная страница без потока снимков: стенд №17 (B2/B3) =====
+// Полная страница грузит 19-navigation.js всегда, поэтому слушатель снимка
+// зарегистрирован. Но потока снимков на стенде №17 нет: ответ на команду —
+// {ok:true,result:{}} (квитанция без log и без изменений данных), снимок не
+// приходит. Прежнее поведение (800b648f): ответ сам перерисовывает Сводку
+// ровно один раз. Значит маркер потока обязан означать доступность потока, а
+// не регистрацию слушателя. Прежняя проверка удаляла маркер вручную — это не
+// B2/B3: она подменяла продукт стендом.
+// Overlay 📄 Лист обновляется обёрткой window.renderReport (fix-log-delete.js),
+// поэтому одна отрисовка Сводки = одно обновление overlay.
 
-test('узкий стенд без слушателя снимка: ответ сам обновляет Сводку', async () => {
-  // B2/B3: маркера потока снимков нет — путь ответа работает как раньше,
-  // одной отрисовкой.
+test('B2: полная регистрация слушателя, неизменные данные, ответ {ok:true,result:{}} — удаление обновляет Сводку один раз', async () => {
   const env = makeEnv({ snapshotLogs: [] });
-  delete env.ctx.__wtReportSnapshotStream;
-  assert.equal(env.ctx.__wtReportSnapshotStream, undefined, 'потока снимков нет');
+  env.ctx.renderReport();
+  const start = env.draws();
+  const opener = env.deleteButton('L1');
+  assert.ok(opener, 'кнопка удаления есть');
+  opener.focus();
+  const pending = env.ctx.deleteLog('L1');
+  await flush();
+  await env.answer({ ok: true, result: {} });
+  assert.equal(env.draws() - start, 1, 'ответ обновляет Сводку один раз (на f0f0105f было 0)');
+  assert.equal(env.ctx.__wtReportSnapshotStream, undefined, 'снимков не было — маркер потока не взведён');
+  assert.equal(env.counts.toast.length, 1, 'сообщение об успехе одно');
+  assert.equal(env.counts.line, 1, 'Линия перерисована ответом');
+  assert.equal(env.counts.header, 1, 'шапка перерисована ответом');
+  assert.equal(env.view().volume, '12 м³', 'данные стенда не изменились — показано прежнее');
+});
+
+test('B2, резервная реализация удаления (core/09-reports.js): тот же один проход', async () => {
+  const env = makeEnv({ snapshotLogs: [], coreDelete: true });
   env.ctx.renderReport();
   const start = env.draws();
   env.deleteButton('L1').focus();
   const pending = env.ctx.deleteLog('L1');
   await flush();
-  await env.answer(env.confirmation('L1', 'report.delete'));
-  assert.equal(env.draws() - start, 1, 'ответ обновляет Сводку один раз');
-  assert.equal(env.counts.toast.length, 1);
+  await env.answer({ ok: true, result: {} });
+  assert.equal(env.draws() - start, 1, 'резервное удаление обновляет Сводку один раз');
+  assert.equal(env.counts.line, 0, 'резервная реализация не зовёт forceRenderAll');
+  assert.equal(env.counts.header, 0, 'и шапку тоже не трогает');
+  assert.equal(env.view().volume, '12 м³');
 });
+
+test('B3: полная регистрация слушателя, неизменные данные, ответ {ok:true,result:{}} — правка обновляет Сводку один раз', async () => {
+  const env = makeEnv({ snapshotLogs: [] });
+  env.ctx.renderReport();
+  const start = env.draws();
+  env.openEdit('L1');
+  env.el('editLogVolume').value = '15';
+  env.el('editLogTime').value = '09:15';
+  const pending = env.ctx.saveLogEdit();
+  await flush();
+  await env.answer({ ok: true, result: {} });
+  assert.equal(env.draws() - start, 1, 'ответ обновляет Сводку один раз (на f0f0105f было 0)');
+  assert.equal(env.counts.toast.length, 1, 'сообщение об успехе одно');
+  assert.equal(env.counts.line, 0, 'правка не гоняет Линию');
+  assert.equal(env.el('editLogModal').classList.contains('open'), false, 'окно правки закрыто');
+  assert.equal(env.view().volume, '12 м³', 'данные стенда не изменились — показано прежнее');
+});
+
+test('контроль: маркер потока снимков взводит применённый снимок, а не регистрация слушателя', () => {
+  const env = makeEnv({ snapshotLogs: [trip()] });
+  assert.equal(env.ctx.__wtReportSnapshotStream, undefined,
+    'регистрация слушателя не означает доступность потока снимков');
+  env.snapshot({ applied: false, visible: false });
+  assert.equal(env.ctx.__wtReportSnapshotStream, undefined, 'неприменённый снимок маркер не взводит');
+  env.snapshot({ shiftId: 's2' });
+  assert.equal(env.ctx.__wtReportSnapshotStream, undefined, 'снимок чужой смены маркер не взводит');
+  env.ctx.renderReport();
+  env.snapshot();
+  assert.equal(env.ctx.__wtReportSnapshotStream, true,
+    'применённый снимок активной смены взводит маркер потока');
+});
+
+// ===== Защита №17/№35 =====
 
 test('сохранённые прежние гарантии: правка не рисует при отмене, удаление один раз', async () => {
   // №35/№17: путь ответа не должен рисовать при отмене и повторять отрисовку.
