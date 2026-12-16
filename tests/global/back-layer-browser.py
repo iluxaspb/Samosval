@@ -74,7 +74,9 @@ PAGE_PATH = "/index-working-test.html"
 FEATURE_MODULES = ("features/back-layer.js",)
 # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев, порядок
 # склейки тот же, что в modules.json. Остальные стили — как раньше.
-STYLE_FILES = style_module_sources.files(SOURCE) + (
+# Состав модуля считается по фактическому дереву (source_page(root)), а не
+# глобально: при --from старая монолитная база не смешивается с владельцами.
+OTHER_STYLE_FILES = (
     "styles/style-05.css", "styles/bug-report.css",
     "styles/chat.css", "styles/game-coins-style.css",
 )
@@ -195,9 +197,13 @@ def source_page(base_dir=None):
             html += tag
 
     css_blocks = []
-    for rel in STYLE_FILES:
+    module_files = set(style_module_sources.files(root))
+    for rel in list(module_files) + list(OTHER_STYLE_FILES):
         p = root / rel
         if not p.is_file():
+            if rel in module_files:
+                missing.append(rel)
+                continue
             p = SOURCE / rel
         if not p.is_file():
             missing.append(rel)

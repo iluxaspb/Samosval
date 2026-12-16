@@ -69,6 +69,10 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
@@ -81,7 +85,9 @@ FEATURE_MODULES = (
 )
 # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев, порядок
 # склейки тот же, что в modules.json. Остальные стили — как раньше.
-STYLE_FILES = style_module_sources.files(SOURCE) + (
+# Состав модуля считается по фактическому дереву (source_page(root)), а не
+# глобально: при --from старая монолитная база не смешивается с владельцами.
+OTHER_STYLE_FILES = (
     "styles/style-05.css", "styles/bug-report.css",
     "styles/chat.css", "styles/game-coins-style.css",
 )
@@ -249,11 +255,6 @@ API_LIST = {
 # одиночная правка помощника запускает те же девять сценариев. При запуске
 # скриптом каталог уже первый в sys.path, но importlib по пути его не
 # добавляет, поэтому каталог сценария добавляется явно.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import material_rules_page as rules_page  # noqa: E402
-import style_module_sources  # noqa: E402
-
-
 def read_spec(root):
     path = (Path(root) / "modules.json") if (Path(root) / "modules.json").is_file() else (APP / "modules.json")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -312,9 +313,13 @@ def source_page(base_dir=None):
             html += tag
 
     css_blocks = []
-    for rel in STYLE_FILES:
+    module_files = set(style_module_sources.files(root))
+    for rel in list(module_files) + list(OTHER_STYLE_FILES):
         p = root / rel
         if not p.is_file():
+            if rel in module_files:
+                missing.append(rel)
+                continue
             p = SOURCE / rel
         if not p.is_file():
             missing.append(rel)

@@ -641,7 +641,7 @@ def main():
         page_override, style_mode, digests = source_page(args.from_dir)
         print("РЕЖИМ: исходники %s (core, %s, модуль style-04: %s)" % (
             base, ", ".join(FEATURE_MODULES),
-            " + ".join(style_module_sources.files(SOURCE))))
+            " + ".join(style_module_sources.files(base))))
         print("СТИЛИ: %s" % style_mode)
         for d in digests:
             print("  ИСТОЧНИК: %-34s sha256=%s  %d байт" % (d["file"], d["sha256"], d["bytes"]))

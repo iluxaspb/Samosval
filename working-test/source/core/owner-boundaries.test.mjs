@@ -39,7 +39,10 @@ const styleModule = modules.find(m => m.name === STYLE_MODULE);
 // Карта владения — из рабочей модели, не из этого файла: иначе перенос
 // проверял бы сам себя и не заметил бы, что модель разошлась с диском.
 const OWNERS = ((styleModule || {}).owners || []).map(owner => ({...owner}));
-const joinSources = files => files.map(file => readFileSync(join(source, file))).toString('utf8');
+// Склейка — именно байты файлов подряд, без разделителей. Array#toString
+// подставлял бы запятые между файлами: тогда «склейка» не равна собранному
+// CSS и перестановка проверялась бы на другом содержимом.
+const joinSources = files => Buffer.concat(files.map(file => readFileSync(join(source, file)))).toString('utf8');
 
 // Селекторы правил: комментарии убрать, вложенность @media раскрыть, сами
 // служебные блоки @import/@font-face/@media головой селектора не считать.
@@ -107,6 +110,34 @@ test('модуль style-04 склеен из базового файла и ф�
   }
 });
 
+test('порядок владельцев закреплён отдельно: согласованная перестановка не проходит', () => {
+  // Канонический порядок — тот, что был в монолитном style-04.css до
+  // переноса: сначала блок сброса таймера, затем хаб настроек. Если
+  // переставить и `owners`, и `sources` согласованно, проверка «база +
+  // владельцы» выше этого не заметит: она берёт порядок из самой карты.
+  const CANON = [BASE_CSS, 'styles/owner-reset-hold.css', 'styles/owner-settings-hub.css'];
+  const problems = list => {
+    const out = [];
+    if (!Array.isArray(list)) return ['список источников отсутствует'];
+    if (list.length !== CANON.length) out.push(`источников ${list.length}, ожидалось ${CANON.length}`);
+    CANON.forEach((want, i) => { if (list[i] !== want) out.push(`место ${i}: ${list[i]}, ожидался ${want}`); });
+    if (new Set(list).size !== list.length) out.push('источник повторяется');
+    return out;
+  };
+  assert.deepEqual(problems(styleModule.sources), [], 'порядок источников совпадает с прежним монолитом');
+
+  // Отрицательные контроли: те же правила обязаны отвергать подмены.
+  const swappedModels = [
+    ['styles/style-04.css', 'styles/owner-settings-hub.css', 'styles/owner-reset-hold.css'],
+    ['styles/owner-reset-hold.css', 'styles/style-04.css', 'styles/owner-settings-hub.css'],
+    ['styles/style-04.css', 'styles/owner-reset-hold.css'],
+    ['styles/style-04.css', 'styles/owner-reset-hold.css', 'styles/owner-settings-hub.css', 'styles/style-05.css'],
+  ];
+  for (const list of swappedModels) {
+    assert.ok(problems(list).length > 0, `подмена отвергнута: ${list.join(', ')}`);
+  }
+});
+
 test('базовый файл не держит правила владельцев, владельцы держат их полностью', () => {
   const base = read(BASE_CSS);
   const baseSelectors = selectors(base);
@@ -158,12 +189,19 @@ test('каскад: @import остаётся первым, склейка рав
   const base = read(BASE_CSS);
   assert.ok(base.replace(/^\s+/, '').startsWith('@import url('), '@import caveat.css по-прежнему первым в базовом файле');
   const joined = joinSources(styleModule.sources);
-  // Порядок источников — это порядок правил. Перестановка меняет склейку,
-  // значит проверка чувствительна не только к наличию файлов.
-  const swapped = joinSources([...styleModule.sources].reverse());
-  assert.notEqual(joined, swapped, 'перестановка владельцев меняет склейку');
+  // Порядок источников — это порядок правил. Перестановка ТОЛЬКО владельцев
+  // (база остаётся первой) меняет склейку: значит проверка чувствительна к
+  // порядку, а не только к составу. Проверяем обе стороны, чтобы склейка не
+  // была строкой с разделителями между файлами.
+  const ownerFirst = joinSources([BASE_CSS, ...styleModule.sources.slice(1).reverse()]);
+  assert.notEqual(joined, ownerFirst, 'перестановка владельцев меняет склейку');
+  assert.equal(joined, read(BASE_CSS) + styleModule.sources.slice(1).map(file => read(file)).join(''),
+    'склейка — байты файлов подряд, без вставленных разделителей');
   const dropped = joinSources(styleModule.sources.slice(1));
   assert.ok(joined.length > dropped.length, 'склейка содержит и базовый файл, и блоки владельцев');
+  // Сумма длин файлов совпадает с длиной склейки: лишних байтов нет.
+  assert.equal(joined.length, styleModule.sources.reduce((sum, file) => sum + read(file).length, 0),
+    'длина склейки равна сумме длин источников');
   // Блок владельца обязан идти после базовых правил: иначе его правила
   // оказались бы в каскаде раньше общих и потеряли бы приоритет.
   for (const owner of OWNERS) {
