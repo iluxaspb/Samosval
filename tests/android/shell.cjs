@@ -304,6 +304,32 @@ check('служба уведомлений берёт паузу из чисто
   assert.ok(chat > 0 && bugs > chat, 'жалобы опрашиваются раньше чата');
   assert.ok(/ShellSession\.isAdmin\(this\)\) bugs = checkBugs\(token\)/.test(code),
     'жалобы опрашиваются не только у администратора');
+  // tick() обязан вернуть «нашлось ли событие» из чата и жалоб: этим
+  // результатом кормится политика. Если вернуть всегда false или заменить
+  // || на &&, пауза будет расти даже при живом чате, а CI молча позеленеет.
+  const tickAt = code.indexOf('private suspend fun tick()');
+  const tickEnd = code.indexOf('private suspend fun checkChat', tickAt);
+  assert.ok(tickAt > 0 && tickEnd > tickAt, 'не найден разбор tick() в службе');
+  const tickBody = code.slice(tickAt, tickEnd);
+  assert.ok(/val foundEvent = runCatching \{ tick\(\) \}\.getOrDefault\(false\)/.test(code),
+    'результат tick() не связан с foundEvent');
+  const ret = tickBody.match(/return\s+([^;\n]+)\s*\}\s*$/);
+  assert.ok(ret, 'tick() ничего не возвращает');
+  const operandsOf = expr => expr.split('||').map(s => s.trim()).sort();
+  const operands = operandsOf(ret[1]);
+  assert.deepStrictEqual(operands, ['bugs', 'chat'], 'tick() возвращает не chat || bugs');
+  // Отрицательные контроли в памяти: сломанные варианты не проходят контракт.
+  for (const broken of ['false', 'chat', 'chat && bugs']) {
+    assert.notDeepStrictEqual(operandsOf(broken), ['bugs', 'chat'],
+      `сломанный tick (${broken}) прошёл проверку`);
+  }
+  // Отрицательный контроль в памяти на той же связке из исходника:
+  // false только когда оба молчат, любое событие — true.
+  const combine = new Function('chat', 'bugs', 'return ' + ret[1] + ';');
+  assert.strictEqual(combine(false, false), false, 'молчание даёт событие');
+  assert.strictEqual(combine(true, false), true, 'событие чата потеряно');
+  assert.strictEqual(combine(false, true), true, 'событие жалоб потеряно');
+  assert.strictEqual(combine(true, true), true, 'оба события потеряны');
   // Политика обязана оставаться чистой: без android.* её можно гонять в JVM.
   const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifySchedule.kt');
   assert.ok(!/^import android\./m.test(policy) && !/^import androidx\./m.test(policy),
