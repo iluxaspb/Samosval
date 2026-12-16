@@ -313,8 +313,10 @@ def source_page(base_dir=None):
             html += tag
 
     css_blocks = []
-    module_files = set(style_module_sources.files(root))
-    for rel in list(module_files) + list(OTHER_STYLE_FILES):
+    # Порядок блоков — это каскад: берём упорядоченный кортеж помощника как
+    # есть и дописываем остальные стили после него (раунд 2/5, set() терял порядок).
+    module_files = style_module_sources.files(root)
+    for rel in module_files + OTHER_STYLE_FILES:
         p = root / rel
         if not p.is_file():
             if rel in module_files:

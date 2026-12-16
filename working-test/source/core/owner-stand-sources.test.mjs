@@ -187,6 +187,96 @@ test('14 стендов берут весь модуль style-04 через п�
   }
 });
 
+test('оба стенда вставляют CSS модуля в порядке склейки: без set и без сортировки', () => {
+  // Раунд 2/5: `set(style_module_sources.files(root))` и `list(...)` теряют
+  // порядок правил. Для CSS порядок блоков — это каскад, поэтому оба стенда
+  // обязаны брать упорядоченный кортеж помощника как есть и дописывать
+  // остальные стили после него.
+  const ORDER_PROBE = String.raw`
+import ast, json, sys
+items = json.load(sys.stdin)
+out = {}
+for name, text in items.items():
+    tree = ast.parse(text)
+    info = {"assignment": None, "set_calls": [], "loops": [], "other": None}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "module_files":
+                    info["assignment"] = ast.unparse(node.value).strip()
+                if isinstance(target, ast.Name) and target.id == "OTHER_STYLE_FILES":
+                    try:
+                        info["other"] = list(ast.literal_eval(node.value))
+                    except Exception:
+                        info["other"] = ast.unparse(node.value)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "set":
+            text_args = " ".join(ast.unparse(a) for a in node.args)
+            if "style_module_sources" in text_args:
+                info["set_calls"].append(text_args)
+        if isinstance(node, (ast.For, ast.comprehension)):
+            it = ast.unparse(node.iter).strip() if isinstance(node, ast.For) else ast.unparse(node.iter).strip()
+            if "module_files" in it:
+                info["loops"].append(it)
+    out[name] = info
+print(json.dumps(out, ensure_ascii=False))
+`;
+  const both = ['tests/global/back-layer-browser.py', 'tests/global/focus-return-browser.py'];
+  const probe = JSON.parse(execFileSync('python3', ['-I', '-B', '-c', ORDER_PROBE], {
+    input: JSON.stringify(Object.fromEntries(both.map(rel => [rel, readFileSync(join(repo, rel), 'utf8')]))),
+    encoding: 'utf8',
+  }));
+  const expectedOther = ['styles/style-05.css', 'styles/bug-report.css',
+    'styles/chat.css', 'styles/game-coins-style.css'];
+  for (const rel of both) {
+    const info = probe[rel];
+    assert.deepEqual(info.set_calls, [], `${rel} не заворачивает файлы модуля в set (порядок CSS теряется)`);
+    assert.equal(info.assignment, 'style_module_sources.files(root)',
+      `${rel}: состав модуля — упорядоченный кортеж помощника как есть`);
+    assert.deepEqual(info.other, expectedOther, `${rel}: остальные стили идут после модуля в прежнем порядке`);
+    const loop = info.loops.find(it => it.includes('OTHER_STYLE_FILES'));
+    assert.ok(loop, `${rel}: остальные стили добавляются к файлам модуля`);
+    assert.equal(loop, 'module_files + OTHER_STYLE_FILES',
+      `${rel}: порядок — сначала весь модуль, затем остальные стили, без сортировки`);
+    assert.ok(!/sorted\(/.test(loop), `${rel}: сортировка изменила бы порядок каскада`);
+  }
+
+  // Фактическая последовательность блоков: база, владельцы, затем остальные
+  // стили. Значения берутся из помощника, а не из ожиданий теста.
+  const SEQ_PROBE = String.raw`
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import style_module_sources as helper
+data = json.load(sys.stdin)
+print(json.dumps(list(helper.files(data["root"])) + list(data["other"]), ensure_ascii=False))
+`;
+  const seq = JSON.parse(execFileSync('python3', ['-I', '-B', '-c', SEQ_PROBE, join(repo, 'tests', 'global')], {
+    input: JSON.stringify({ root: source, other: expectedOther }), encoding: 'utf8',
+  }));
+  assert.deepEqual(seq, [
+    'styles/style-04.css', 'styles/owner-reset-hold.css', 'styles/owner-settings-hub.css',
+    ...expectedOther,
+  ], 'порядок блоков: база → владельцы → остальные стили');
+
+  // Контроль старой формы: `list(set(...))` зависит от PYTHONHASHSEED и уже
+  // на двух фиксированных seed даёт другой порядок, а не «иногда совпадает».
+  const SET_PROBE = String.raw`
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import style_module_sources as helper
+print(json.dumps(list(set(helper.files(json.load(sys.stdin)["root"]))), ensure_ascii=False))
+`;
+  for (const seed of ['0', '1']) {
+    // -I отключил бы PYTHONHASHSEED: seed задаётся явно, поэтому порядок
+    // набора воспроизводим, а не случайный.
+    const viaSet = JSON.parse(execFileSync('python3', ['-B', '-c', SET_PROBE, join(repo, 'tests', 'global')], {
+      input: JSON.stringify({ root: source }), encoding: 'utf8',
+      env: Object.assign({}, process.env, { PYTHONHASHSEED: seed }),
+    }));
+    assert.notDeepEqual(viaSet, seq.slice(0, 3),
+      `старый вариант set() при PYTHONHASHSEED=${seed} меняет порядок блоков — регрессия теста ловит это`);
+  }
+});
+
 test('в базовом файле не осталось владельцев, а помощник возвращает весь модуль', () => {
   const base = readFileSync(join(source, sources[0]), 'utf8');
   for (const owner of owners) {
