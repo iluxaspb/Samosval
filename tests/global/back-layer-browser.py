@@ -55,6 +55,7 @@ import http.server
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -63,13 +64,18 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import style_module_sources  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 FEATURE_MODULES = ("features/back-layer.js",)
-STYLE_FILES = (
-    "styles/style-04.css", "styles/style-05.css", "styles/bug-report.css",
+# Аудит 106, №43: style-04 — модуль из базы и файлов владельцев, порядок
+# склейки тот же, что в modules.json. Остальные стили — как раньше.
+STYLE_FILES = style_module_sources.files(SOURCE) + (
+    "styles/style-05.css", "styles/bug-report.css",
     "styles/chat.css", "styles/game-coins-style.css",
 )
 

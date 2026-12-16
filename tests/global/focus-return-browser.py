@@ -79,8 +79,10 @@ FEATURE_MODULES = (
     "features/direction-ui.js", "features/release-history.js", "features/anim-speeds.js",
     "features/fix-log-delete.js",
 )
-STYLE_FILES = (
-    "styles/style-04.css", "styles/style-05.css", "styles/bug-report.css",
+# Аудит 106, №43: style-04 — модуль из базы и файлов владельцев, порядок
+# склейки тот же, что в modules.json. Остальные стили — как раньше.
+STYLE_FILES = style_module_sources.files(SOURCE) + (
+    "styles/style-05.css", "styles/bug-report.css",
     "styles/chat.css", "styles/game-coins-style.css",
 )
 
@@ -249,6 +251,7 @@ API_LIST = {
 # добавляет, поэтому каталог сценария добавляется явно.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
 
 
 def read_spec(root):

@@ -75,7 +75,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
-STYLE_FILE = "styles/style-04.css"
+# Стили модуля style-04: база и файлы владельцев, порядок склейки как в
+# modules.json (аудит 106, №43). Читает style_module_sources.
 # Модули, которые меняют результат пункта и подставляются в --source на их
 # собственные теги сборки (порядок загрузки и каскад не меняются).
 FEATURE_MODULES = ("features/paper-viewer.js", "features/direction-ui.js")
@@ -432,6 +433,7 @@ EXPORT_INFO = r"""() => ({
 # добавляет, поэтому каталог сценария добавляется явно.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
 
 
 def build_core_body(base_dir=None):
@@ -471,9 +473,13 @@ def source_page(base_dir=None):
         digests.append({"file": module, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
         html = html.replace(tag.group(0), replace_script(tag.group(0), raw.decode("utf-8"), module))
 
-    raw_css = (root / STYLE_FILE).read_bytes()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев.
+    # Стенд берёт весь модуль, иначе правила владельцев не попадут на страницу.
+    css_parts = style_module_sources.parts(root)
+    raw_css = b"".join(raw for _, raw in css_parts)
     css = raw_css.decode("utf-8")
-    digests.append({"file": STYLE_FILE, "sha256": hashlib.sha256(raw_css).hexdigest(), "bytes": len(raw_css)})
+    for rel, raw in css_parts:
+        digests.append({"file": rel, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
     if "</style" in css.lower():
         raise SystemExit("в исходнике style-04.css есть </style — inline-подмена невозможна")
     first = html.find("<style")
@@ -835,8 +841,9 @@ def main():
     if use_source:
         base = Path(args.from_dir) if args.from_dir else SOURCE
         page_override, style_mode, digests = source_page(args.from_dir)
-        print("РЕЖИМ: исходники %s (core, %s, %s)" % (
-            base, ", ".join(FEATURE_MODULES), STYLE_FILE))
+        print("РЕЖИМ: исходники %s (core, %s, модуль style-04: %s)" % (
+            base, ", ".join(FEATURE_MODULES),
+            " + ".join(style_module_sources.files(SOURCE))))
         print("СТИЛИ: %s" % style_mode)
         for d in digests:
             print("  ИСТОЧНИК: %-34s sha256=%s  %d байт" % (d["file"], d["sha256"], d["bytes"]))

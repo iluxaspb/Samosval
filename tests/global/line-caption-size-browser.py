@@ -109,7 +109,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
-STYLE_FILE = "styles/style-04.css"
+# Стили модуля style-04: база и файлы владельцев, порядок склейки как в
+# modules.json (аудит 106, №43). Читает style_module_sources.
 # Все источники, которые меняют результат пункта. direction-ui.js — размеры
 # №21 (трубка, шестерёнка, строка `.truck-mini-row`): без него карточка в
 # `--source` была бы смесью старой сборки и нового anim-speeds.
@@ -509,6 +510,7 @@ VISIBLE = r"""(sel) => {
 # добавляет, поэтому каталог сценария добавляется явно.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
 
 
 def build_id():
@@ -658,10 +660,13 @@ def source_page():
                         "bytes": len(raw)})
         html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
-    raw_css = (SOURCE / STYLE_FILE).read_bytes()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев.
+    css_parts = style_module_sources.parts(SOURCE)
+    raw_css = b"".join(raw for _, raw in css_parts)
     css = raw_css.decode("utf-8")
-    digests.append({"file": STYLE_FILE, "sha256": hashlib.sha256(raw_css).hexdigest(),
-                    "bytes": len(raw_css)})
+    for rel, raw in css_parts:
+        digests.append({"file": rel, "sha256": hashlib.sha256(raw).hexdigest(),
+                        "bytes": len(raw)})
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")

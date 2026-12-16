@@ -60,6 +60,7 @@ PAGE_PATH = "/index-working-test.html"
 # запуск из любого cwd и через importlib по пути от этого не зависит.
 sys.path.insert(0, str(ROOT / "tests" / "global"))
 import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
 
 
 def source_page():
@@ -82,7 +83,8 @@ def source_page():
         raise SystemExit("в исходнике direction-ui есть '</script' — inline-подмена невозможна")
     html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
-    css = (SOURCE / "styles/style-04.css").read_text()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев.
+    css = style_module_sources.read_text(SOURCE)
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")

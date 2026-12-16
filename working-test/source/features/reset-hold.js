@@ -48,8 +48,9 @@
   }
 
   // ===== CSS =====
-  // Стили кнопки сброса (admin-can-hold) вынесены в styles/style-04.css
-  // (блок «Сброс таймера ходки»); старые инъекции чистим на случай обновления.
+  // Стили кнопки сброса (admin-can-hold) — в styles/owner-reset-hold.css
+  // (блок «Сброс таймера ходки», владелец этого файла, аудит №43); старые
+  // инъекции чистим на случай обновления канала.
   ['reset-via-cooldown-css', 'reset-hold-css', 'reset-hold-v4-css', 'reset-hold-v5-css'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.remove();

@@ -12,8 +12,9 @@ const sections=[
 const main=document.getElementById('settingsModal');
 const original=main?.querySelector('.modal-content > .modal-body');
 if(!main||!original||document.getElementById('settingsCategoryModal'))return;
-// Стили хаба настроек вынесены в styles/style-04.css (блок «Хаб настроек»);
-// старые инъекции чистим на случай обновления канала.
+// Стили хаба настроек — в styles/owner-settings-hub.css (блок «Хаб настроек»,
+// владелец этого файла, аудит №43); старые инъекции чистим на случай
+// обновления канала.
 (document.getElementById('test-settings-hub-css')||{remove(){}}).remove?.();
 
 const intro=document.createElement('p');intro.className='settings-hub-intro';

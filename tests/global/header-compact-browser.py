@@ -31,6 +31,9 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import style_module_sources  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SHOTS = Path("/tmp/opencode/shots")
 MAX_HEIGHT = 74
@@ -177,8 +180,12 @@ def main():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.set_content(page_html(), wait_until="domcontentloaded")
-            for css in ("working-test/source/styles/style-04.css",
-                        "working-test/source/styles/style-05.css",
+            # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев,
+            # порядок склейки тот же, что в modules.json.
+            source_dir = ROOT / "working-test" / "source"
+            for css in style_module_sources.files(source_dir):
+                page.add_style_tag(path=str(source_dir / css))
+            for css in ("working-test/source/styles/style-05.css",
                         "working-test/source/styles/game-coins-style.css",
                         "working-test/source/styles/road-arcade-style.css"):
                 page.add_style_tag(path=str(ROOT / css))

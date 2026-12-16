@@ -91,7 +91,8 @@ APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
 DIRECTION_MODULE = "features/direction-ui.js"
-STYLE_FILE = "styles/style-04.css"
+# Стили модуля style-04: база и файлы владельцев, порядок склейки как в
+# modules.json (аудит 106, №43). Читает style_module_sources.
 
 TRUCKS = 30
 TRIPS = 20
@@ -431,6 +432,7 @@ RESET_EDIT = """() => {
 # добавляет, поэтому каталог сценария добавляется явно.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import material_rules_page as rules_page  # noqa: E402
+import style_module_sources  # noqa: E402
 
 
 def build_id():
@@ -462,7 +464,9 @@ def source_page():
         raise SystemExit("в исходнике direction-ui есть '</script' — inline-подмена невозможна")
     html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
-    css = (SOURCE / STYLE_FILE).read_text()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев; стенд
+    # берёт весь модуль, иначе правила владельцев не попадут на страницу.
+    css = style_module_sources.read_text(SOURCE)
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")

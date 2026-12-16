@@ -5,9 +5,23 @@
       "name": "style-04",
       "kind": "style",
       "attributes": "",
-      "sha256": "32fabcd6a425910649cd7c69dae8eec7d1edffc79e68eb3c862a93da59defde0",
+      "sha256": "88046dda2d9a2635027ee8d7a773784f5de8623a04ee770610993d2654086c77",
       "sources": [
-        "styles/style-04.css"
+        "styles/style-04.css",
+        "styles/owner-reset-hold.css",
+        "styles/owner-settings-hub.css"
+      ],
+      "owners": [
+        {
+          "file": "styles/owner-reset-hold.css",
+          "script": "features/reset-hold.js",
+          "section": "Сброс таймера ходки"
+        },
+        {
+          "file": "styles/owner-settings-hub.css",
+          "script": "features/settings-hub.js",
+          "section": "Хаб настроек"
+        }
       ]
     },
     {

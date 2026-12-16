@@ -78,12 +78,16 @@ import http.server
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import threading
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import style_module_sources  # noqa: E402
 
 try:
     from PIL import Image, ImageChops
@@ -95,7 +99,8 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
-STYLE_FILE = "styles/style-04.css"
+# Стили модуля style-04: база и файлы владельцев, порядок склейки как в
+# modules.json (аудит 106, №43). Читает style_module_sources.
 SOURCE_FEATURES = (
     "features/anim-speeds.js",
     "features/pretty-confirm.js",
@@ -170,7 +175,9 @@ def source_page():
                if rel.endswith("anim-speeds.js")):
         raise SystemExit("текущий anim-speeds.js не содержит LIVE_LOAD_TS")
 
-    css = (SOURCE / STYLE_FILE).read_text()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев; стенд
+    # берёт весь модуль, иначе правила владельцев не попадут на страницу.
+    css = style_module_sources.read_text(SOURCE)
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")

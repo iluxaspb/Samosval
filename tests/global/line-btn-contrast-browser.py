@@ -101,6 +101,7 @@ import io
 import json
 import os
 import re
+import sys
 import threading
 from collections import Counter
 from pathlib import Path
@@ -108,11 +109,15 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import style_module_sources  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
-STYLE_FILE = "styles/style-04.css"
+# Стили модуля style-04: база и файлы владельцев, порядок склейки как в
+# modules.json (аудит 106, №43). Читает style_module_sources.
 SPEED_MODULE = "features/anim-speeds.js"
 
 TRUCKS = 30
@@ -351,7 +356,9 @@ def source_page():
         raise SystemExit("в исходнике anim-speeds есть '</script' — inline-подмена невозможна")
     html = html.replace(tag.group(0), "<script>\n" + body + "\n</script>")
 
-    css = (SOURCE / STYLE_FILE).read_text()
+    # Аудит 106, №43: style-04 — модуль из базы и файлов владельцев; стенд
+    # берёт весь модуль, иначе правила владельцев не попадут на страницу.
+    css = style_module_sources.read_text(SOURCE)
     if "</style" in css:
         raise SystemExit("в исходнике style-04.css есть '</style' — inline-подмена невозможна")
     first = html.find("<style")
