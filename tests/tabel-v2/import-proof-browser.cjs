@@ -14,6 +14,11 @@
 //   CODEX_PRIMARY_RUNTIME_NODE_MODULES=<node_modules с playwright> \
 //   CHROMIUM_PATH=<chromium> node tests/tabel-v2/import-proof-browser.cjs
 //
+// Видеокарта: локально обязательна положительная проверка Radeon RADV GFX1150
+// (программный рендерер, отсутствие WebGL и неизвестная строка — отказ). Только
+// на hosted Actions (GITHUB_ACTIONS=true и RUNNER_ENVIRONMENT=github-hosted)
+// конкретный GPU не требуется, но программную графику стенд сам не включает.
+//
 // Чистые функции разбора вынесены в module.exports и проверяются синтетическими
 // отрицательными пробами в tests/tabel-v2/import-proof.test.mjs. Браузер
 // запускается только при прямом запуске файла (require.main === module).
@@ -36,6 +41,72 @@ const MODULE_EXT = /\.(mjs|js)$/;
 const LIMITS = { trucks: 30, logs: 20 };
 
 const isModulePath = (p) => MODULE_EXT.test(p);
+const isMjsPath = (p) => /\.mjs$/.test(p);
+
+// Hosted Actions определяется ровно двумя признаками: обычный CI или
+// self-hosted раннер не должны ослаблять локальную проверку видеокарты.
+function isHostedActions(env = {}) {
+  return env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted";
+}
+
+// Программная графика: её нельзя выбирать самим, но раннер может выбрать её
+// без нас — тогда на hosted это видно в журнале, локально — отказ.
+const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|swrast|lavapipe|no-webgl/i;
+
+// Решение о видеокарте — чистая функция, проверяется пробами в памяти.
+// Локально требуется положительный Radeon RADV GFX1150; программный рендерер,
+// отсутствие WebGL и любая неизвестная строка — отказ, не пропуск.
+// На hosted Actions конкретный GPU не требуется: проверка импорта не должна
+// превращаться в тест наличия железа; выбор раннера печатается, но не прячется.
+function graphicsGate(renderer, hosted) {
+  const text = typeof renderer === "string" ? renderer.trim() : "";
+  if (!text) {
+    return hosted
+      ? { ok: true, mode: "hosted", software: true, reason: "строка рендерера пуста" }
+      : { ok: false, mode: "local", software: true, reason: "нет строки рендерера" };
+  }
+  if (/^no-webgl$|^no-extension$/i.test(text) || SOFTWARE_RENDERER.test(text))
+    return hosted
+      ? {
+          ok: true,
+          mode: "hosted",
+          software: true,
+          reason: "программная графика раннера (не требуется hosted): " + text,
+        }
+      : {
+          ok: false,
+          mode: "local",
+          software: true,
+          reason: "WebGL рисуется программно или недоступен: " + text,
+        };
+  if (hosted) return { ok: true, mode: "hosted", software: false, reason: text };
+  const missing = [];
+  if (!/radeon/i.test(text)) missing.push("Radeon");
+  if (!/radv/i.test(text)) missing.push("RADV");
+  if (!/gfx1150/i.test(text)) missing.push("GFX1150");
+  if (missing.length)
+    return {
+      ok: false,
+      mode: "local",
+      software: false,
+      reason: "рендерер не Radeon RADV GFX1150 (нет " + missing.join(", ") + "): " + text,
+    };
+  return { ok: true, mode: "local", software: false, reason: text };
+}
+
+// Фактические числа стенда для журнала (не подменяются константами предела).
+function formatCounts(counts, limits = LIMITS) {
+  return (
+    "Данные стенда: машин " +
+    counts.trucks +
+    " из " +
+    limits.trucks +
+    ", рейсов " +
+    counts.logs +
+    " из " +
+    limits.logs
+  );
+}
 
 // Разбор записанных запросов. Ждёт элементы {url, status, failure}.
 // Возвращает сводку и список нарушений; решения принимает вызывающий.
@@ -81,6 +152,9 @@ function classifyRequests(
     (p) => !p.startsWith(LIVE) && !p.startsWith(DEAD),
   );
   const liveModules = modules.filter((p) => p.startsWith(LIVE));
+  // Обязательный порог ≥20 считается только по .mjs: общий классический
+  // material-rules.js проверяется отдельно и порог не набирает.
+  const liveMjsModules = unique(liveModules.filter(isMjsPath));
   // Кратность входа считается по сырым успешным запросам, ДО свёртки в Set:
   // повторная загрузка того же пути иначе выглядела бы как одна загрузка.
   const entryLoads = successful.filter((x) => x.path === ENTRY).length;
@@ -98,12 +172,15 @@ function classifyRequests(
     violations.push("entry.mjs должен загрузиться ровно один раз, загружен " + entryLoads);
   if (!liveModules.includes(SHARED_RULES))
     violations.push("общий файл правил материала material-rules.js не загружен");
-  if (liveModules.length < minLiveModules)
+  if (liveMjsModules.length < minLiveModules)
     violations.push(
       "ожидалось ≥" +
         minLiveModules +
-        " модулей из working-test/tabel-v2, загружено " +
-        liveModules.length,
+        " .mjs-модулей из working-test/tabel-v2, загружено " +
+        liveMjsModules.length +
+        " (всего с .js: " +
+        liveModules.length +
+        ")",
     );
   return {
     origin,
@@ -115,6 +192,7 @@ function classifyRequests(
     deadLine,
     outside,
     liveModules,
+    liveMjsModules,
     entryLoads,
     sharedRules: liveModules.includes(SHARED_RULES),
     violations,
@@ -200,6 +278,7 @@ async function run() {
       process.env.CODEX_PRIMARY_RUNTIME_NODE_MODULES + "/playwright",
   );
   const executablePath = process.env.CHROMIUM_PATH || undefined;
+  const hosted = isHostedActions(process.env);
 
   const { server, port } = await startServer(ROOT);
   const origin = `http://127.0.0.1:${port}`;
@@ -221,8 +300,10 @@ async function run() {
       ],
     });
 
-    // До тяжёлого запуска: песочница реально включена и рисует видеокарта,
-    // а не программный SwiftShader. Обе проверки — на локальных страницах.
+    // До тяжёлого запуска: песочница реально включена, а видеокарту решает
+    // graphicsGate. Локально нужен положительный Radeon RADV GFX1150; на
+    // hosted Actions конкретный GPU не требуется, но программную графику мы
+    // сами не включаем — если её выбрал раннер, это печатается.
     const preflight = await browser.newPage();
     try {
       await preflight.goto("chrome://sandbox");
@@ -231,13 +312,17 @@ async function run() {
       if (!/adequately sandboxed|sandbox is enabled/i.test(sandboxText))
         throw Error("Chromium запущен без песочницы: " + sandboxText.slice(0, 200));
       await preflight.goto(
-        "data:text/html,<canvas id=c></canvas><script>const gl=document.getElementById('c').getContext('webgl2');document.title=gl?gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL):'NO-WEBGL';</script>",
+        "data:text/html,<canvas id=c></canvas><script>let t='NO-WEBGL';try{const gl=document.getElementById('c').getContext('webgl2');if(gl){const e=gl.getExtension('WEBGL_debug_renderer_info');t=e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):'NO-EXTENSION';}}catch(e){t='NO-WEBGL';}document.title=t;</script>",
       );
       await preflight.waitForTimeout(800);
       const renderer = await preflight.title();
-      if (/swiftshader|llvmpipe|softpipe|swrast|lavapipe/i.test(renderer) || renderer === "NO-WEBGL")
-        throw Error("WebGL рисуется программно: " + renderer);
-      console.log("Chromium: " + browser.version() + ", WebGL: " + renderer);
+      const gate = graphicsGate(renderer, hosted);
+      console.log(
+        "Хост: " + (hosted ? "hosted Actions" : "локальный") + ", WebGL: " + renderer,
+      );
+      if (!gate.ok) throw Error("видеокарта: " + gate.reason);
+      if (gate.software) console.log("Внимание: " + gate.reason);
+      console.log("Chromium: " + browser.version() + ", графика: " + gate.reason);
     } finally {
       await preflight.close();
     }
@@ -315,7 +400,11 @@ async function run() {
         audit.successful +
         " из " +
         audit.total +
-        ", entry.mjs загрузок " +
+        ", .mjs " +
+        audit.liveMjsModules.length +
+        " (порог " +
+        MIN_LIVE_MODULES +
+        "), entry.mjs загрузок " +
         audit.entryLoads +
         ", material-rules.js " +
         (audit.sharedRules ? "загружен" : "НЕТ") +
@@ -324,6 +413,7 @@ async function run() {
         ", внешних origin " +
         audit.external.length,
     );
+    console.log(formatCounts(counts));
 
     assert.deepEqual(errors, [], "ошибки страницы при загрузке действующего табеля");
     assert.deepEqual(consoleErrors, [], "ошибки консоли при загрузке действующего табеля");
@@ -331,8 +421,10 @@ async function run() {
     assert.deepEqual(audit.violations, [], "нарушения импорта:\n  " + audit.violations.join("\n  "));
     console.log(
       "PASS фактический импорт: " +
+        audit.liveMjsModules.length +
+        " .mjs и " +
         audit.liveModules.length +
-        " модулей из working-test/tabel-v2, ноль из test-app, внешних запросов нет",
+        " модулей всего из working-test/tabel-v2, ноль из test-app, внешних запросов нет",
     );
   } finally {
     await browser?.close();
@@ -354,6 +446,9 @@ module.exports = {
   SHARED_RULES,
   MIN_LIVE_MODULES,
   LIMITS,
+  isHostedActions,
+  graphicsGate,
+  formatCounts,
   classifyRequests,
   checkDataLimits,
   startServer,
