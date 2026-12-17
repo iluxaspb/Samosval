@@ -16,9 +16,12 @@
     дочерних `<failure>`, `<error>`, `<skipped>`;
   * ровно один раз пройден сценарий обрыва загрузки `BundlePlanTest`
     «обрыв загрузки не переключает комплект» по точному имени и классу
-    и именно в своём наборе (тест с этим classname в чужом наборе — отказ).
+    и именно в своём наборе (тест с этим classname в чужом наборе — отказ);
+  * в наборе `BundlePlanTest` не меньше 45 разных непустых имён тестов
+    этого класса: один тест обрыва вместо всего набора — не доказательство.
 
-Число тестов намеренно не фиксируется: набор растёт от задачи к задаче.
+Общее число тестов намеренно не фиксируется: 45 — минимум, набор растёт
+от задачи к задаче.
 """
 import sys
 import xml.etree.ElementTree as ET
@@ -26,6 +29,7 @@ from pathlib import Path
 
 BUNDLE_SUITE = "pro.iluxa.samosvaltest.BundlePlanTest"
 ABORT_TEST = "обрыв загрузки не переключает комплект"
+MIN_BUNDLE_TESTS = 45
 
 
 def _as_int(value, where, problems):
@@ -114,6 +118,27 @@ def validate(sources):
             is_bundle = suite.get("name") == BUNDLE_SUITE
             if is_bundle:
                 bundle_suite_seen = True
+                own = [case for case in cases if case.get("classname") == BUNDLE_SUITE]
+                foreign = [case for case in cases if case.get("classname") != BUNDLE_SUITE]
+                for case in foreign:
+                    problems.append(
+                        f"{where}: тест «{case.get('name')}» с чужим классом "
+                        f"{case.get('classname')!r} внутри набора {BUNDLE_SUITE}"
+                    )
+                names = [(case.get("name") or "").strip() for case in own]
+                if "" in names:
+                    problems.append(f"{where}: у теста этого класса пустое имя")
+                if len(names) != len(set(names)):
+                    problems.append(
+                        f"{where}: повторяющиеся имена тестов — "
+                        f"{len(names) - len(set(names))} повторов"
+                    )
+                distinct = {name for name in names if name}
+                if len(distinct) < MIN_BUNDLE_TESTS:
+                    problems.append(
+                        f"{where}: разных непустых имён тестов {len(distinct)}, "
+                        f"нужно не меньше {MIN_BUNDLE_TESTS} — набор проверки неполный"
+                    )
             for case in cases:
                 classname = case.get("classname")
                 if classname == BUNDLE_SUITE and not is_bundle:
@@ -181,7 +206,12 @@ def _self_test():
     def case(name=ABORT_TEST, cls=BUNDLE_SUITE, inner=""):
         return f'<testcase name="{name}" classname="{cls}" time="0.01">{inner}</testcase>'
 
-    good = {"ok.xml": suite(2, [case(), case("другой сценарий")])}
+    def bundle_cases(count, extra=()):
+        # count разных непустых имён; первое — точный тест обрыва.
+        names = [ABORT_TEST] + [f"сценарий №{i}" for i in range(2, count + 1)]
+        return [case(name) for name in names] + list(extra)
+
+    good = {"ok.xml": suite(45, bundle_cases(45))}
     cases = {
         "good": (good, 0),
         "failures": ({"a.xml": suite(2, [case(), case("x")], failures="1")}, 1),
@@ -212,6 +242,22 @@ def _self_test():
                 suite(1, [case()]),
                 suite(1, [case("другой сценарий")], name="pro.iluxa.samosvaltest.OtherTest"),
             )},
+            1,
+        ),
+        # Ложный успех R2: в наборе один тест обрыва вместо полного набора.
+        "single-test": ({"a.xml": suite(1, bundle_cases(1))}, 1),
+        "44-tests": ({"a.xml": suite(44, bundle_cases(44))}, 1),
+        # 45 и 46 — годные: общее число тестов не фиксируется.
+        "45-tests": ({"a.xml": suite(45, bundle_cases(45))}, 0),
+        "46-tests": ({"a.xml": suite(46, bundle_cases(46))}, 0),
+        # Повтор имени уменьшает число разных тестов — отказ.
+        "duplicate-name": (
+            {"a.xml": suite(46, bundle_cases(45, extra=[case("сценарий №2")]))},
+            1,
+        ),
+        # Тест чужого класса внутри набора BundlePlanTest не считается его тестом.
+        "foreign-class-in-suite": (
+            {"a.xml": suite(45, bundle_cases(44, extra=[case("чужой", cls="pro.iluxa.OtherTest")]))},
             1,
         ),
     }

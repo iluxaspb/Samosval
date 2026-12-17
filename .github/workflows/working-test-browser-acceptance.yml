@@ -417,6 +417,10 @@ jobs:
       - name: Android JVM unit tests (direct flavor, no APK, no signing)
         working-directory: android
         run: ./gradlew --no-daemon --stacktrace :app:testDirectDebugUnitTest
+      - name: Self-test of the JUnit XML checker (in memory)
+        # Проверка защиты от ложного успеха должна сама выполняться в CI:
+        # иначе сломанная проверка молча пропускала бы отчёт без тестов.
+        run: python3 -B tests/android/junit-report.py --self-test
       - name: Verify real JUnit XML (no skips, errors, incomplete report, abort scenario)
         if: always()
         run: |
