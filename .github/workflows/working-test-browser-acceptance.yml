@@ -424,18 +424,24 @@ jobs:
             android/app/build/test-results/testDirectDebugUnitTest
   # Аудит 106, пункт 49 (группа «отказ сохранения»). Отдельная обязательная
   # задача: видимый отказ PNG при отказе оболочки телефона и успешный повтор
-  # настоящим нажатием кнопки на собранной странице.
+  # настоящим нажатием кнопки на готовой странице.
   #
-  # Свежий корень сборки берётся здесь же, в CI: штатный сборщик собирает
-  # страницу из исходников этого SHA, отдельный шаг проверяет, что поставка
-  # целая (index, манифест, version.json и модуль core указывают на одну
-  # сборку). Без этого шага тест не должен «проходить» на старой сборке,
-  # вкоммиченной в репозиторий: c3bb9118f4f6e033 содержит прежний дефект
-  # (ложный успех при отказе записи) и как GREEN не используется. Если
-  # сборка или поставка отсутствует, задача падает, а не пропускается.
+  # Проверяется именно та поставка, которая лежит в checkout, без сборки:
+  # сборка здесь меняла бы предмет проверки и обходила требование «старый
+  # checkout обязан отказать до прогона». Поэтому до браузера стоят fail-closed
+  # шлюзы на существующих проверках кандидата:
+  #   * опознание кандидата — версия, сборка, канал и первая запись истории
+  #     согласованы между собой;
+  #   * старая сборка c3bb9118f4f6e033 запрещена явно: в ней прежний дефект
+  #     (ложный успех при отказе записи), как GREEN она не используется;
+  #   * tools/verify-working-test.py — существующая проверка поставки:
+  #     совпадение сборки с исходниками, SHA-256 всех ресурсов, канал, версия,
+  #     порядок модулей. Рассогласование любого из них останавливает задачу до
+  #     браузера. Скрипт только читает checkout, сам он ничего не собирает.
   #
-  # Права, фильтры путей и таймаут существующей браузерной задачи не меняются.
-  # Внутри самого теста сборки нет: тест только читает готовый корень.
+  # Если поставки нет, она старая или рассогласована, задача падает, а не
+  # пропускается. Внутри самого теста сборки нет: он только читает готовый
+  # корень. Права, фильтры путей, таймаут, песочница и артефакты не меняются.
   save-failure-png:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -443,36 +449,47 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Playwright (Chromium with sandbox support)
-        run: |
-          python3 -m pip install playwright==1.56.0
-          python3 -m playwright install --with-deps chromium
-      - name: Build fresh candidate page (own CI build root)
-        run: |
-          set -eu
-          python3 tools/build-working-test.py
-      - name: Delivery presence gate (same build everywhere)
+      - name: Candidate identity and old build refusal (no build)
         run: |
           python3 - <<'PY'
           import json
           import re
           from pathlib import Path
+          OLD_BUILD = 'c3bb9118f4f6e033'
           root = Path('.')
-          index = (root / 'index-working-test.html').read_text(encoding='utf-8')
-          match = re.search(r'working-test/build/([0-9a-f]{16})/core\.js', index)
+          index_text = (root / 'index-working-test.html').read_text(encoding='utf-8')
+          version = json.loads((root / 'version.json').read_text(encoding='utf-8'))
+          manifest = json.loads((root / 'working-test' / 'build-manifest.json').read_text(encoding='utf-8'))
+          build = str(version.get('build'))
+          match = re.search(r'working-test/build/([0-9a-f]{16})/core\.js', index_text)
           assert match, 'index-working-test.html не ссылается на модуль сборки'
-          build = match.group(1)
-          core = root / 'working-test' / 'build' / build / 'core.js'
-          assert core.is_file(), 'нет собранного модуля core: %s' % core
-          manifest = json.loads((root / 'working-test' / 'build-manifest.json').read_text())
-          assert manifest['version'] == build, ('манифест', manifest['version'], build)
-          version = json.loads((root / 'version.json').read_text())
-          assert version['build'] == build, ('version.json', version['build'], build)
-          print('Свежая сборка CI:', build)
+          assert match.group(1) == build, ('страница и version.json', match.group(1), build)
+          assert manifest['version'] == build, ('манифест и version.json', manifest['version'], build)
+          assert manifest['channel'] == f"working-{version['version']}", ('канал', manifest['channel'])
+          meta = re.search(r'<meta\s+name="working-test-build"\s+content="([^"]*)"', index_text)
+          assert meta and meta.group(1) == build, ('meta working-test-build', meta.group(1) if meta else None, build)
+          release = (root / 'working-test' / 'source' / 'features' / 'working-test-release.js').read_text(encoding='utf-8')
+          history = (root / 'working-test' / 'source' / 'features' / 'release-history.js').read_text(encoding='utf-8')
+          assert f"version:'{version['version']}'" in release, 'модуль релиза не совпадает с version.json'
+          first = history.split('const releases=[', 1)[1]
+          first_match = re.match(r"\s*\{version:'([^']+)'", first)
+          assert first_match and first_match.group(1) == version['version'], 'первая запись истории не совпадает'
+          assert build != OLD_BUILD, ('готовая поставка checkout — старая сборка %s с прежним дефектом; '
+                                       'нужна поставка кандидата' % OLD_BUILD)
+          print(f"Кандидат из checkout: {version['version']} / {build} / {manifest['channel']}")
           PY
+      - name: Existing candidate verification (exact build, resources, channel)
+        run: python3 -B tools/verify-working-test.py
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
       - name: Static self-check of the save-failure test
         run: python3 -B tests/global/save-failure-selftest.py
       - name: Save failure and real retry (headless, sandbox, no server, no network)
