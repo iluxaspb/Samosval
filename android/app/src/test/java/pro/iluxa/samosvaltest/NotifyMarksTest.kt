@@ -27,14 +27,24 @@ import org.junit.Test
  *
  * Правка R1: модель ленты жалоб должна повторять сервер (`server/src/bug-events.mjs`:
  * `ORDER BY created_at DESC, id DESC LIMIT min(limit,200)`, служба просит
- * `limit=20`, фильтр `created_at > since`). Прежняя [bugTail] подавала ленту по
- * возрастанию и без окна 20 — это была ошибочная модель. В RED-прогоне
- * [bugFeed] нарочно остаётся такой, тесты падают по поведению
- * (`task47-r1-red.log`), а после исправления модели проходят
- * (`task47-r1-green.log`). Пара (время, номер) различает только уже доставленное
- * приложению: событие той же миллисекунды, что и отметка, сервер не пришлёт
- * (`created_at > since`), поэтому полноту выдачи одной миллисекунды тесты не
- * обещают.
+ * `limit=20`, фильтр `created_at > since`). Прежняя модель подавала ленту по
+ * возрастанию и без окна 20; RED — `task47-r1-red.log`, GREEN — `task47-r1-green.log`.
+ *
+ * Правка R2: `created_at` в `bug_events` — `timestamptz` с долями микросекунд
+ * (`server/sql/042_bug_events.sql:45`), а служба шлёт `since` в целых мс
+ * (`NotifyService.kt:206`, `isoFromMs`). Поэтому `created_at > since` строгое:
+ * событие, пришедшее на доли мс позже, но с той же `at` в мс, сервер отдаёт;
+ * событие ровно на `since` — нет. Утверждение «сервер не отдаёт ту же мс» было
+ * ложным, и сравнение пары `(at, id)` на клиенте обязательно: без него
+ * доставленное событие повторялось бы на следующем опросе. Полнота по-прежнему
+ * не гарантирована, но по другой причине: строгая граница `>` (события ровно на
+ * `since` не приходят) и окно `LIMIT 20` (если между опросами накопилось больше
+ * 20 новых, самые старые за окном теряются). Пара различает только уже
+ * доставленное приложению. Модель сервера в тестах держит исходное время с
+ * долями ([Src]), сортирует по нему DESC, `id` DESC, берёт 20 и лишь затем
+ * отдаёт `at` в мс ([srcFeed]); RED R2 — прежняя модель усекала время до
+ * фильтра и теряла событие «чуть позже с той же at», `task47-r2-red.log`;
+ * GREEN — `task47-r2-green.log`.
  */
 
 /** Сообщение ленты чата: номер и автор (свои сообщения не уведомляют). */
@@ -148,16 +158,39 @@ private fun chatTail(all: List<Msg>, after: String): List<Msg> {
 }
 
 /**
- * Лента жалоб, как её отдаёт сервер (`server/src/bug-events.mjs`): фильтр
- * `created_at > since`, затем `ORDER BY created_at DESC, id DESC LIMIT
- * min(limit,200)`, а служба просит `limit=20`. Значит, окно — 20 самых новых,
- * и полноту одной миллисекунды модель не обещает: события ровно на `since`
- * сервер не пришлёт (`created_at > since`).
+ * Лента жалоб для событий, заданных уже в целых мс (старые тесты на ровные
+ * времена): фильтр `at > since`, `at DESC, id DESC`, окно 20. Для событий с
+ * долями мс (реальный `timestamptz`) нужна [serverFeed]: она фильтрует
+ * исходное `created_at`, а не усечённое `at`.
  */
 private fun bugFeed(all: List<Ev>, sinceMs: Long): List<Ev> =
     all.filter { it.at > sinceMs }
         .sortedWith(compareByDescending<Ev> { it.at }.thenByDescending { it.id })
         .take(20)
+
+/**
+ * Исходное событие жалоб: время `created_at` с долями миллисекунды (как хранит
+ * `timestamptz`), номер и важность для телефона. В ответ сервер отдаёт `at` в
+ * целых мс (`created_at.toLong()`).
+ */
+private data class Src(val createdAt: Double, val id: Long, val notify: Boolean = true)
+
+/**
+ * Лента жалоб по контракту сервера (`server/src/bug-events.mjs:74–82`,
+ * `server/sql/042_bug_events.sql:45`): строгий `created_at > since` по исходному
+ * времени с долями (без `since` — без фильтра), затем `created_at DESC, id DESC`,
+ * `LIMIT 20`, и только потом выдача `at` в целых мс. Событие чуть позже с той же
+ * `at` проходит, событие ровно на `since` — нет. По `id` сервер НЕ фильтрует:
+ * `since` у него только время, номер сравнивает клиент (`NotifyMarks.bugsPlan`).
+ *
+ * RED R2 (ошибочная модель R1) усекала время до мс ДО фильтра и теряла событие
+ * «чуть позже с той же at»; доказательство — `task47-r2-red.log`.
+ */
+private fun srcFeed(all: List<Src>, sinceMs: Long): List<Ev> =
+    all.filter { sinceMs <= 0L || it.createdAt > sinceMs.toDouble() }
+        .sortedWith(compareByDescending<Src> { it.createdAt }.thenByDescending { it.id })
+        .take(20)
+        .map { Ev(it.createdAt.toLong(), it.id, it.notify) }
 
 /**
  * Хранилище телефона в памяти: ключ → значение. Переживает «перезапуск» —
@@ -434,9 +467,10 @@ class NotifyMarksTest {
             store.long(NotifyMarks.bugSinceMsKey("u-admin")))
         assertEquals("отметка на большем номере", 6L,
             store.long(NotifyMarks.bugSinceIdKey("u-admin")))
-        // Ту же миллисекунду сервер уже не отдаёт (`created_at > since`), поэтому
-        // повтора нет — но и полноту этой миллисекунды пара не обещает.
-        assertFalse("повтор той же миллисекунды сервер не отдаёт",
+        // События ровно на отметке 1000.0 сервер не отдаёт (строгое `>`), поэтому
+        // повтора нет. Событие чуть позже с той же at сервер отдаёт — это
+        // отдельный тест с долями ([Src]).
+        assertFalse("события ровно на отметке сервер не отдаёт",
             d.bugs { bugFeed(batch, it) })
         assertEquals("повторов нет", 0, d.notifications)
         // Следующая миллисекунда видна и показывает самое новое событие.
@@ -641,5 +675,84 @@ class NotifyMarksTest {
         assertTrue("А видит событие, пришедшее без него", d.bugs { bugFeed(feed, it) })
         assertEquals("ровно одно уведомление", 1, d.notifications)
         assertEquals(Ev(2_000L, 20L), d.shownBug)
+    }
+
+
+    @Test
+    fun `событие чуть позже с той же миллисекундой доставлено один раз и не повторяется`() {
+        val d = newDriver()
+        d.login("u-admin")
+        // Точная граница: событие ровно на 1000.0 мс.
+        val boundary = Src(1_000.0, 5L)
+        d.bugs { srcFeed(listOf(boundary), it) } // первая выдача, отметка (1000,5)
+        assertEquals(0, d.notifications)
+
+        // Между опросами для известной пары (1000,5) сервер присылает её повтор
+        // (1000.0001 > since 1000) и меньший id 4 (1000.2), плюс новое (1000.4) id 6.
+        // Клиент обязан: повтор и меньший id не показывать, (1000,6) учесть ровно раз.
+        val feed = listOf(boundary, Src(1_000.0001, 5L), Src(1_000.2, 4L), Src(1_000.4, 6L))
+        assertTrue("чуть позже с той же at — находка", d.bugs { srcFeed(feed, it) })
+        assertEquals("ровно одно уведомление", 1, d.notifications)
+        assertEquals("показано (1000,6), меньший id скрыт", Ev(1_000L, 6L), d.shownBug)
+        assertEquals("в уведомление попало одно", 1, d.lastBugCount)
+        assertEquals("отметка на большем времени", 1_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("отметка на большем номере", 6L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        // Следующая выдача: сервер снова отдаёт (1000,6) (1000.4 > since 1000),
+        // но клиент помнит пару и не повторяет.
+        assertFalse("(1000,6) не повторяется в следующей выдаче",
+            d.bugs { srcFeed(feed, it) })
+        assertEquals(1, d.notifications)
+        // Перезапуск: та же пара на диске — повтора нет.
+        val restart = newDriver()
+        restart.login("u-admin")
+        assertFalse("после перезапуска (1000,6) не повторяется",
+            restart.bugs { srcFeed(feed, it) })
+        assertEquals(0, restart.notifications)
+    }
+
+    @Test
+    fun `окно 20 из 21 с долями мс — самое старое за окном, новое не повторяется`() {
+        val d = newDriver()
+        d.login("u-admin")
+        val base = Src(1_000.0, 1L)
+        d.bugs { srcFeed(listOf(base), it) } // отметка (1000,1)
+        assertEquals(0, d.notifications)
+
+        // 21 событие строго позже 1000, у каждого своё исходное время с долями.
+        val fresh = (1..21).map { Src(1_000.0 + it * 1_000.0 + 0.5, (100 + it).toLong()) }
+        val feed = fresh + base
+        assertTrue(d.bugs { srcFeed(feed, it) })
+        // LIMIT 20 отбрасывает самое старое (2000.5); в окно попадает 20, не 21.
+        assertEquals("в окно попало 20 из 21", 20, d.lastBugCount)
+        assertEquals("самое новое по исходному времени", Ev(22_000L, 121L), d.shownBug)
+        assertEquals("отметка на самом новом времени", 22_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("отметка на самом новом номере", 121L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        // Полнота не гарантирована: самое старое (2000.5) за окном и не появится.
+        // Следующая выдача отдаёт лишь самое новое (22000.5 > since 22000), и
+        // клиент его не повторяет.
+        assertFalse("новое не повторяется в следующей выдаче",
+            d.bugs { srcFeed(feed, it) })
+        assertEquals(1, d.notifications)
+    }
+
+    @Test
+    fun `отрицательный контроль в памяти — без сравнения id клиент повторяет ту же пару`() {
+        // Настоящий bugsPlan помнит пару: (1000,6) и (1000,4) при отметке (1000,6)
+        // уже не новости.
+        val known = NotifyMarks.Bugs(ms = 1_000L, id = 6L, ready = true)
+        val wire = listOf(
+            NotifyMarks.BugEvent(1_000L, 6L, true),
+            NotifyMarks.BugEvent(1_000L, 4L, true),
+        )
+        assertEquals("настоящий клиент не повторяет", 0, NotifyMarks.bugsPlan(known, wire).count)
+        // Ошибочный клиент без сравнения id: всё с at >= known.ms считает новым.
+        val buggy = wire.count { it.notify && it.at >= known.ms }
+        assertEquals("без сравнения id повторились бы оба", 2, buggy)
+        // Значит, удаление строки `e.id <= known.id` из bugsPlan уронит тест выше
+        // и тест «событие чуть позже с той же миллисекундой...».
     }
 }
