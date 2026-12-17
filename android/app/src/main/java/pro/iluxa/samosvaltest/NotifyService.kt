@@ -40,11 +40,14 @@ class NotifyService : Service() {
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private var loop: Job? = null
 
-    // Сколько запросов сделал текущий тик и сколько из них осталось без
-    // ответа. По этим двум числам тик понимает, был ли это сетевой сбой или
-    // тишина (п.46). Пишутся только из тика этого же цикла.
+    // Сколько запросов сделал текущий тик, сколько из них осталось без
+    // ответа и сколько из них были опросом самих каналов (чат, жалобы), а не
+    // подготовкой (продление токена). По этим числам тик понимает, был ли это
+    // сетевой сбой или тишина (п.46). Пишутся только из тика этого же цикла.
     private var tickRequests = 0
     private var tickFailures = 0
+    private var tickChannelRequests = 0
+    private var tickChannelFailures = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,14 +59,24 @@ class NotifyService : Service() {
             var failures = 0
             while (isActive) {
                 // Отмена службы — не сетевой сбой: раньше runCatching ловил
-                // и её. Любая другая ошибка тика считается сбоем запроса.
+                // и её. Любая другая ошибка тика классифицируется по
+                // фактически сделанным запросам: без запросов это пропуск,
+                // ответил хотя бы один канал — успех, и только если все
+                // сделанные запросы остались без ответа — сбой. Успех
+                // подготовки (продление токена) не маскирует отказ каналов.
                 val tick = try {
                     tick()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.d(TAG, "tick failed: ${e.message}")
-                    NotifySchedule.Tick(false, NotifySchedule.Outcome.FAIL)
+                    NotifySchedule.Tick(
+                        false,
+                        NotifySchedule.outcome(
+                            tickChannelRequests, tickChannelFailures,
+                            tickRequests, tickFailures
+                        )
+                    )
                 }
                 val plan = NotifySchedule.afterTick(tick, silentTicks, failures)
                 silentTicks = plan.silentTicks
@@ -103,18 +116,22 @@ class NotifyService : Service() {
     private suspend fun tick(): NotifySchedule.Tick {
         tickRequests = 0
         tickFailures = 0
+        tickChannelRequests = 0
+        tickChannelFailures = 0
         if (!Prefs.notificationsEnabled(this)) return skipTick()
         if (!ShellSession.hasSession(this)) return skipTick()
         val token = validToken()
         if (token == null) {
-            val outcome = NotifySchedule.outcome(tickRequests, tickFailures)
+            val outcome = NotifySchedule.outcome(
+                tickChannelRequests, tickChannelFailures, tickRequests, tickFailures)
             return NotifySchedule.Tick(false, outcome)
         }
 
         val chat = checkChat(token)
         var bugs = false
         if (ShellSession.isAdmin(this)) bugs = checkBugs(token)
-        val outcome = NotifySchedule.outcome(tickRequests, tickFailures)
+        val outcome = NotifySchedule.outcome(
+            tickChannelRequests, tickChannelFailures, tickRequests, tickFailures)
         return NotifySchedule.Tick(chat || bugs, outcome)
     }
 
@@ -126,7 +143,7 @@ class NotifyService : Service() {
         val after = ShellSession.chatAfter(this)
         val url = Config.BASE + "api/v1/chat?limit=20" +
             (if (after.isNotEmpty()) "&after=" + enc(after) else "")
-        val body = getJson(url, token) ?: return false
+        val body = getJson(url, token, channel = true) ?: return false
         val messages = body.optJSONArray("messages") ?: body.optJSONArray("rows") ?: return false
         val me = ShellSession.uid(this)
         var lastId = after
@@ -169,7 +186,7 @@ class NotifyService : Service() {
         val sinceId = ShellSession.bugSinceId(this)
         val url = Config.BASE + "api/v1/bugs/events?limit=20" +
             (if (sinceMs > 0L) "&since=" + enc(isoFromMs(sinceMs)) else "")
-        val body = getJson(url, token) ?: return false
+        val body = getJson(url, token, channel = true) ?: return false
         val events = body.optJSONArray("events") ?: body.optJSONArray("rows") ?: return false
         var newestMs = sinceMs
         var newestId = sinceId
@@ -276,15 +293,24 @@ class NotifyService : Service() {
         return token
     }
 
-    private fun getJson(url: String, token: String): JSONObject? = request("GET", url, null, token)
+    private fun getJson(url: String, token: String, channel: Boolean = false): JSONObject? =
+        request("GET", url, null, token, channel)
     private fun postJson(url: String, body: String, token: String?): JSONObject? =
         request("POST", url, body, token)
 
-    private fun request(method: String, url: String, body: String?, token: String?): JSONObject? {
+    private fun request(
+        method: String,
+        url: String,
+        body: String?,
+        token: String?,
+        channel: Boolean = false,
+    ): JSONObject? {
         // П.46: любой запрос тика считается; без ответа (код не 2xx или
         // исключение) — это сбой. Так сеть отличается от тишины: раньше null
-        // молча означал «событий нет».
+        // молча означал «событий нет». Отдельно считаются запросы самих
+        // каналов: успешное продление токена не должно прятать их отказ.
         tickRequests++
+        if (channel) tickChannelRequests++
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 12_000
@@ -301,6 +327,7 @@ class NotifyService : Service() {
                 if (body != null) conn.outputStream.use { it.write(body.toByteArray()) }
                 if (conn.responseCode !in 200..299) {
                     tickFailures++
+                    if (channel) tickChannelFailures++
                     Log.d(TAG, "$method $url -> ${conn.responseCode}")
                     return null
                 }
@@ -308,8 +335,13 @@ class NotifyService : Service() {
             } finally {
                 conn.disconnect()
             }
+        } catch (e: CancellationException) {
+            // Отмена корутины не сбой сети: пробрасываем до цикла, иначе
+            // остановка службы попадёт в счётчик неудач и в backoff.
+            throw e
         } catch (e: Exception) {
             tickFailures++
+            if (channel) tickChannelFailures++
             Log.d(TAG, "$method $url failed: ${e.message}")
             null
         }

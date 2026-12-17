@@ -354,8 +354,14 @@ check('служба уведомлений берёт паузу из чисто
   // снова стал бы тишиной.
   assert.ok(/tickRequests = 0/.test(tickBody) && /tickFailures = 0/.test(tickBody),
     'счётчики запросов тика не обнуляются');
-  assert.ok(/NotifySchedule\.outcome\(tickRequests, tickFailures\)/.test(tickBody),
-    'исход тика не считается по счётчикам запросов');
+  // П.46 R1: каналы считаются отдельно от подготовки (продление токена).
+  // Если продление ответило, а канал упал, «все запросы вместе» дают успех и
+  // расписание не замечает полный отказ каналов.
+  assert.ok(/tickChannelRequests = 0/.test(tickBody) && /tickChannelFailures = 0/.test(tickBody),
+    'счётчики запросов каналов тика не обнуляются');
+  const outcomeCall = /NotifySchedule\.outcome\(\s*tickChannelRequests,\s*tickChannelFailures,\s*tickRequests,\s*tickFailures\s*\)/;
+  assert.ok(outcomeCall.test(tickBody),
+    'исход тика не отделяет запросы каналов от подготовки');
   const skipAt = code.indexOf('private fun skipTick');
   const skipBody = code.slice(skipAt, code.indexOf('private suspend fun checkChat', skipAt));
   assert.ok(/if \(!Prefs\.notificationsEnabled\(this\)\) return skipTick\(\)/.test(tickBody),
@@ -371,6 +377,46 @@ check('служба уведомлений берёт паузу из чисто
   assert.ok(/tickRequests\+\+/.test(reqBody), 'запрос тика не учитывается как попытка');
   assert.strictEqual((reqBody.match(/tickFailures\+\+/g) || []).length, 2,
     'сбой запроса не учитывается на обоих путях (код не 2xx и исключение)');
+  // Канальный запрос обязан попасть и в общий счётчик, и в отдельный: иначе
+  // его отказ спрячется за успешной подготовкой.
+  assert.ok(/if \(channel\) tickChannelRequests\+\+/.test(reqBody),
+    'запрос канала не учитывается отдельно от подготовки');
+  assert.strictEqual((reqBody.match(/if \(channel\) tickChannelFailures\+\+/g) || []).length, 2,
+    'сбой канала не учитывается отдельно на обоих путях');
+  assert.strictEqual((code.match(/getJson\(url, token, channel = true\)/g) || []).length, 2,
+    'опрос каналов не помечен как канальный (нужны чат и жалобы)');
+  // Отмена корутины не должна перехватываться внутри самого запроса: иначе
+  // её проглотит ближайший catch (e: Exception) и остановка службы попадёт в
+  // сбой сети, до внешней проверки дело не дойдёт.
+  const cancelInReq = reqBody.indexOf('catch (e: CancellationException)');
+  const anyInReq = reqBody.indexOf('catch (e: Exception)');
+  assert.ok(cancelInReq > 0 && anyInReq > cancelInReq,
+    'отмена внутри запроса перехватывается раньше проверки и считается сбоем сети');
+  // Исход сбоя — только по фактически сделанным запросам. «Всегда FAIL» в
+  // перехвате цикла объявляет сетевым сбоем и локальную ошибку без запросов,
+  // и ошибку после успешного ответа: счётчик растёт, рабочий канал тормозит.
+  const loopAt = code.indexOf('loop = scope.launch {');
+  const loopEnd = code.indexOf('override fun onStartCommand', loopAt);
+  assert.ok(loopAt > 0 && loopEnd > loopAt, 'не найден цикл службы');
+  const loopBody = code.slice(loopAt, loopEnd);
+  assert.ok(!/Outcome\.FAIL/.test(code), 'служба сама объявляет сбой, а не считает по запросам');
+  assert.ok(outcomeCall.test(loopBody),
+    'ошибка тика не классифицируется по фактически сделанным запросам каналов');
+  // Отрицательные контроли в памяти: те же условия на подставных строках,
+  // без правки настоящих файлов.
+  const badLoop = 'catch (e: Exception) { NotifySchedule.Tick(false, NotifySchedule.Outcome.FAIL) }';
+  assert.ok(/Outcome\.FAIL/.test(badLoop), 'отрицательный контроль цикла не сработал');
+  const badReq = 'try { } catch (e: Exception) { null }';
+  const badCancel = badReq.indexOf('catch (e: CancellationException)');
+  assert.ok(!(badCancel > 0 && badReq.indexOf('catch (e: Exception)') > badCancel),
+    'отрицательный контроль запроса не сработал');
+  // Сломанная классификация «по всем запросам» не проходит контракт: при
+  // успешной подготовке и упавшем канале она даёт OK (проверено в памяти).
+  const oldCall = 'NotifySchedule.outcome(tickRequests, tickFailures)';
+  assert.ok(!outcomeCall.test(oldCall), 'отрицательный контроль каналов не сработал');
+  const oldReq = 'getJson(url, token)';
+  assert.ok(!/getJson\(url, token, channel = true\)/.test(oldReq),
+    'отрицательный контроль канального запроса не сработал');
   // Политика обязана оставаться чистой: без android.* её можно гонять в JVM.
   const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifySchedule.kt');
   assert.ok(!/^import android\./m.test(policy) && !/^import androidx\./m.test(policy),
@@ -382,6 +428,13 @@ check('служба уведомлений берёт паузу из чисто
     'все упавшие запросы не считаются сбоем');
   assert.ok(/requests <= 0 -> Outcome\.SKIP/.test(policy),
     'тик без запросов не считается пропуском');
+  // R1: при опросе каналов решает их исход, а не сумма с подготовкой.
+  const channelRule = /channelRequests > 0 ->\s*if \(channelFailures >= channelRequests\) Outcome\.FAIL else Outcome\.OK/;
+  assert.ok(channelRule.test(policy),
+    'политика не решает исход по каналам отдельно от подготовки');
+  assert.ok(!channelRule.test(
+    'channelRequests > 0 ->\n            if (channelFailures >= requests) Outcome.FAIL else Outcome.OK'),
+    'отрицательный контроль классификации каналов не сработал');
 });
 
 check('нажатие на уведомление ведёт туда, о чём оно (чат и жалоба)', () => {
