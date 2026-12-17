@@ -440,22 +440,30 @@ jobs:
   #     (шаг Release source and asset hashes). Она читает checkout и запускает
   #     полный набор working-test/source (включая session-cache-budget.test.mjs),
   #     поэтому здесь повторно не вызывается. Задача зависит от browser-acceptance
-  #     через needs и стартует только после её успешного завершения.
+  #     через needs: при её успехе идут прежние шлюзы и проверки, при неуспехе или
+  #     пропуске задача явно падает до checkout и браузера, а при отмене не
+  #     запускается. Фиктивных снимков при отказе не создаётся.
   #
   # Если поставки нет, она старая или рассогласована, задача падает, а не
   # пропускается. Внутри самого теста сборки нет: он только читает готовый
   # корень. Права, фильтры путей, таймаут, песочница и артефакты не меняются.
+  # Node здесь не нужен: PNG-проверка и её самопроверка работают на Python 3.12.
   save-failure-png:
     needs: browser-acceptance
+    # При падении/пропуске зависимости задача не исчезает из отчёта: она
+    # запускается (кроме отмены) и падает на первом шаге с объяснением.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
+      - name: Refuse when browser-acceptance did not succeed
+        if: ${{ needs.browser-acceptance.result != 'success' }}
+        run: |
+          echo "::error::save-failure-png не запускается: browser-acceptance завершилась с результатом '${{ needs.browser-acceptance.result }}'. Проверка поставки и браузерный сценарий PNG не выполнялись, снимки не создавались."
+          exit 1
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
