@@ -57,9 +57,12 @@
   * ранний отказ (окружение, поставка, видеокарта, песочница) всегда пишет
     НОВЫЙ `result.json` с причиной и кодом 2, а не молчит. Явный `--out`
     создаётся только заново: если такой каталог уже существует (в том числе
-    файл или ссылка), проверка отказывает с кодом 2 до браузера, в занятый
-    каталог ничего не пишет, а отчёт об отказе кладёт в свежий уникальный
-    каталог. Так прежние артефакты никогда не перезаписываются.
+    файл), либо в самом пути вывода или любом его компоненте есть ссылка
+    (включая битую), проверка отказывает с кодом 2 до браузера, в занятый
+    или указанный путь ничего не пишет, а отчёт об отказе кладёт в свежий
+    уникальный каталог. Путь вывода не раскрывается через `resolve()`:
+    проверяются компоненты через `lstat`, поэтому ссылка не обходится.
+    Так прежние артефакты никогда не перезаписываются.
 
 Данные стенда — только вымышленные и локальные: 2 машины и 2 рейса
 (предел сценария 30 машин × 20 рейсов на линию).
@@ -86,6 +89,7 @@ import http.server
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -172,6 +176,13 @@ FIX = """(() => {
   hasTabAccess = () => true;
   permissionsLoaded = true;
   document.body.setAttribute('data-perms-ready', '1');
+  // Классический полный отчёт вместо компактной сводки: так же поступают
+  // другие проверки проекта. Кнопки PNG находятся в настоящей вкладке
+  // «Отчёт» и в этом режиме видимы; сценарий их не подменяет.
+  document.body.classList.remove('summary-viewer-on');
+  // Штатно пересчитываем видимость кнопок меню после подмены прав: до этого
+  // updateNavUI успел скрыть вкладки по не загруженным правам.
+  if (typeof updateNavUI === 'function') updateNavUI();
   const overlay = document.getElementById('authOverlay');
   if (overlay) overlay.style.display = 'none';
   state.shift = {id: 's', objectId: 'o', objectName: 'Объект QA', startDate: '17.12.2026'};
@@ -189,15 +200,8 @@ FIX = """(() => {
     t2: {onLine: true, shiftId: 's', cycleRevision: 1, ttnRevision: 0}
   };
   document.querySelectorAll('.container').forEach(x => { x.style.display = 'block'; });
-  document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
-  const tab = document.getElementById('tab-line');
-  if (tab) {
-    tab.classList.add('active');
-    tab.style.display = 'block';
-    document.querySelectorAll('.tab-content').forEach(x => {
-      if (x !== tab) x.style.display = 'none';
-    });
-  }
+  const nav = document.getElementById('bottomNav');
+  if (nav) nav.style.display = 'flex';
   renderLine();
   return true;
 })()"""
@@ -240,6 +244,21 @@ RENDERER_PROBE = """() => {
 }"""
 
 PNG_BUTTON = "button[onclick=\"exportCurrentReportPNG('regular')\"]"
+# Реальная вкладка «Отчёт» открывается штатной кнопкой нижнего меню
+# («Сводка», onclick="switchTab('report', this)"), а не подменой стилей.
+REPORT_NAV = '#nav-report'
+TAB_REPORT = """() => {
+  const tab = document.getElementById('tab-report');
+  if (!tab) return {exists: false};
+  const cs = getComputedStyle(tab);
+  const r = tab.getBoundingClientRect();
+  return {
+    exists: true,
+    active: tab.classList.contains('active'),
+    display: cs.display,
+    visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.height > 0
+  };
+}"""
 PNG_WAIT_MS = 120000
 
 # Ждём вызов оболочки, но не «вслепую»: если приложение само сказало, что PNG
@@ -315,14 +334,70 @@ def denied_path(url):
     return None
 
 
-class OutputExists(Exception):
+class OutputRefused(Exception):
+    """Явный каталог вывода недопустим: писать в него нельзя."""
+
+    reason_code = 'out-refused'
+
+
+class OutputExists(OutputRefused):
     """Явный каталог вывода уже занят: писать в него нельзя."""
+
+    reason_code = 'out-exists'
+
+
+class OutputLink(OutputRefused):
+    """В пути вывода есть ссылка (в том числе битая) — путь не раскрываем."""
+
+    reason_code = 'out-link'
+
+
+class OutputInvalid(OutputRefused):
+    """Путь вывода недопустим или не проверяется: компонент не каталог, ошибка."""
+
+    reason_code = 'out-invalid'
+
+
+def out_path_problem(raw, lstat=os.lstat):
+    """Проверить явный путь вывода БЕЗ раскрытия ссылок и БЕЗ записи.
+
+    Возвращает (класс ошибки, текст) либо (None, ''). Компоненты пути идут
+    от корня к конечному имени и проверяются через lstat, который ссылку не
+    раскрывает: ссылка (включая битую) на любом компоненте — отказ; занятое
+    конечное имя (каталог, файл, ссылка) — отказ; не-каталог в родительском
+    компоненте — отказ. Отсутствующий хвост пути допустим: его создаст mkdir.
+    Файловая система только читается; ссылки для проверки не создаются.
+    """
+    target = Path(os.path.abspath(str(raw)))
+    parts = target.parts
+    current = Path(parts[0]) if parts else Path(os.sep)
+    for index, part in enumerate(parts[1:], start=1):
+        current = current / part
+        last = index == len(parts) - 1
+        try:
+            info = lstat(str(current))
+        except FileNotFoundError:
+            # Раньше этого компонента пути ничего нет: ни ссылок, ни файлов.
+            return None, ''
+        except OSError as error:
+            return OutputInvalid, 'путь вывода не проверить: %s (%s)' % (current, error)
+        mode = info.st_mode
+        if stat.S_ISLNK(mode):
+            return OutputLink, 'ссылка в пути вывода недопустима: %s' % current
+        if last:
+            return OutputExists, 'каталог вывода уже существует: %s' % current
+        if not stat.S_ISDIR(mode):
+            return OutputInvalid, 'компонент пути вывода не каталог: %s' % current
+    return None, ''
 
 
 def prepare_out(raw):
-    """Каталог вывода: явный — только новый; по умолчанию — уникальный новый."""
+    """Каталог вывода: явный — только новый и без ссылок в пути; иначе новый."""
     if raw:
-        out = Path(raw).resolve()
+        problem, message = out_path_problem(raw, lstat=os.lstat)
+        if problem is not None:
+            raise problem(message)
+        out = Path(os.path.abspath(str(raw)))
         try:
             # exist_ok=False: создаётся только новый каталог. Гонка и любой
             # существующий объект (каталог, файл, ссылка) дают FileExistsError,
@@ -330,18 +405,20 @@ def prepare_out(raw):
             out.mkdir(parents=True, exist_ok=False)
         except FileExistsError as error:
             raise OutputExists('каталог вывода уже существует: %s' % out) from error
+        except OSError as error:
+            raise OutputInvalid('каталог вывода не создан: %s (%s)' % (out, error)) from error
         return out
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix='save-failure-', dir=str(OUT_ROOT)))
 
 
 def open_out(raw):
-    """Открыть каталог вывода; занятый явный путь — отказ 2 в свежий каталог."""
+    """Открыть каталог вывода; занятый/ссылочный явный путь — отказ 2 в свежий."""
     try:
         return prepare_out(raw)
-    except OutputExists as error:
+    except OutputRefused as error:
         refuse('%s; нужен новый каталог, прежний не изменён' % error,
-               reasonCode='out-exists')
+               reasonCode=getattr(error, 'reason_code', 'out-refused'))
 
 
 def refuse(message, **extra):
@@ -627,7 +704,8 @@ def main():
     evidence = {'firstCalls': None, 'firstValidPng': False,
                 'refusalVisible': False, 'refusalFalseSuccess': False,
                 'retryCalls': None, 'retryValidPng': False,
-                'retrySuccessVisible': False, 'links': None}
+                'retrySuccessVisible': False, 'links': None,
+                'reportNavVisible': False, 'reportTab': None}
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -766,6 +844,21 @@ def main():
                 page.evaluate(FIX)
                 page.wait_for_timeout(400)
 
+                # Библиотека выгрузки — отложенная группа страницы. Заранее
+                # загружаем её штатным загрузчиком: прежняя реализация экспорта
+                # в отрицательном контроле не умеет грузить её сама, а проверка
+                # здесь не про ленивую загрузку библиотеки.
+                try:
+                    page.evaluate(
+                        "() => window.__wtLazy ? window.__wtLazy.load('export')"
+                        " : Promise.reject(new Error('нет __wtLazy'))")
+                except Exception as error:
+                    fail('EXPORT', 'библиотека выгрузки не загрузилась: %r' % (error,))
+                pdf_ready = page.evaluate("() => typeof window.html2pdf === 'function'")
+                print('Библиотека выгрузки html2pdf:', pdf_ready)
+                if not pdf_ready:
+                    fail('EXPORT', 'html2pdf не загрузился до сценария')
+
                 counts = page.evaluate(COUNTS)
                 print('Данные стенда: машин %r, рейсов %r (предел %d×%d), SW-контроллер: %r'
                       % (counts['trucks'], counts['logs'], LIMIT_TRUCKS, LIMIT_LOGS,
@@ -779,6 +872,28 @@ def main():
                 print('Тост до нажатий:', start)
                 if start.get('visible'):
                     fail('TOAST_TRAP', 'тост виден до действия: %r' % (start.get('text'),))
+
+                # Штатное открытие реальной вкладки «Отчёт»: нажимаем настоящую
+                # кнопку нижнего меню «Сводка» (onclick="switchTab('report', this)").
+                # Стили вкладок сценарием не подменяются: активной её делает
+                # штатный switchTab, иначе кнопка PNG осталась бы скрытой.
+                report_nav = page.locator(REPORT_NAV)
+                if report_nav.count() != 1:
+                    fail('UI', 'кнопка вкладки «Отчёт» не найдена однозначно: %d'
+                         % report_nav.count())
+                elif not report_nav.is_visible():
+                    fail('UI', 'кнопка вкладки «Отчёт» не видна на странице')
+                else:
+                    evidence['reportNavVisible'] = True
+                    report_nav.click(timeout=20000)
+                    page.wait_for_timeout(400)
+                report_tab = page.evaluate(TAB_REPORT)
+                evidence['reportTab'] = report_tab
+                print('Вкладка отчёта:', report_tab)
+                if not report_tab.get('exists'):
+                    fail('UI', 'вкладки «Отчёт» нет в разметке')
+                elif not report_tab.get('active') or not report_tab.get('visible'):
+                    fail('UI', 'вкладка «Отчёт» не открылась штатно: %r' % (report_tab,))
 
                 button = page.locator(PNG_BUTTON)
                 if button.count() != 1:
@@ -820,6 +935,24 @@ def main():
                     return (call['mime'] == 'image/png'
                             and call['head'].startswith('iVBORw0KGgo')
                             and call['length'] > 1000)
+
+                def same_png(first, second):
+                    """Тот же PNG по содержимому: тип, длина и сигнатура.
+
+                    Имя файла при каждом настоящем нажатии содержит новую метку
+                    времени (`report_regular_<мс>.png`), поэтому сравнивать имена
+                    буквально нельзя — это не разный файл, а тот же отчёт.
+                    """
+                    return ((first['mime'], first['length'], first['head'])
+                            == (second['mime'], second['length'], second['head']))
+
+                def same_report_template(first_name, second_name):
+                    """Одно имя-шаблон: отличается только метка времени."""
+                    def strip(name):
+                        return re.sub(r'\d+', 'N', str(name))
+                    return (strip(first_name) == strip(second_name)
+                            and str(first_name).endswith('.png')
+                            and str(second_name).endswith('.png'))
 
                 def click_png():
                     """Нажатие по настоящей кнопке страницы, как у человека."""
@@ -908,7 +1041,8 @@ def main():
                     first, second = calls[0], calls[1]
                     if not png_ok(second):
                         fail('NOT_PNG', 'при повторе в оболочку ушёл не PNG: %r' % (second,))
-                    elif (second['name'], second['mime']) != (first['name'], first['mime']):
+                    elif (not same_png(first, second)
+                          or not same_report_template(first['name'], second['name'])):
                         fail('RETRY_FILE', 'повтор сохранил другой файл: %r вместо %r'
                              % (second, first))
                 if not retry.get('visible'):
@@ -925,8 +1059,8 @@ def main():
                 evidence['retryCalls'] = len(calls)
                 evidence['retryValidPng'] = (
                     len(calls) == 2 and png_ok(calls[1])
-                    and (calls[1]['name'], calls[1]['mime'])
-                    == (calls[0]['name'], calls[0]['mime']))
+                    and same_png(calls[0], calls[1])
+                    and same_report_template(calls[0]['name'], calls[1]['name']))
                 evidence['retrySuccessVisible'] = (
                     bool(retry.get('visible'))
                     and 'error' not in retry.get('classes', '').split()

@@ -43,10 +43,13 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
+import stat
 import sys
 import tempfile
+import types
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / 'save-failure-browser.py'
@@ -59,7 +62,7 @@ CASES = []
 # Корень проб у каждого запуска свой. Создаётся в уже существующем каталоге для
 # вывода, но его содержимое не читается и не перечисляется: всё, что делает
 # тест, — это новый уникальный каталог, который не удаляется.
-BASE_DIR = pathlib.Path('/tmp/opencode/shots')
+BASE_DIR = pathlib.Path(os.environ.get('SAVE_FAILURE_SELFTEST_DIR') or '/tmp/opencode/shots')
 PROBE_PREFIX = 'save-failure-selftest-'
 
 
@@ -393,6 +396,91 @@ with_probe.update(refusal=refusal_out, apply=apply_out, equal=equal_out,
 if out_refusal is not None:
     with_probe['out_refusal'] = out_refusal
 
+# --- явный --out: ссылки (включая битую) и компоненты пути -------------------
+# Ссылки в пробах НЕ создаются: путь проверяется на модели файловой системы
+# в памяти. Модель отдаёт lstat-подобный ответ для каждого компонента;
+# «link» означает ссылку, цель которой может отсутствовать (битая ссылка).
+def modeled_problem(raw, entries):
+    fn = getattr(sfb, 'out_path_problem', None)
+    if fn is None:
+        return 'нет проверки пути без ссылок'
+    def fake_lstat(path):
+        kind = entries.get(path)
+        if kind is None:
+            raise FileNotFoundError(path)
+        if kind == 'error':
+            raise PermissionError('нет доступа')
+        modes = {'dir': stat.S_IFDIR | 0o755,
+                 'file': stat.S_IFREG | 0o644,
+                 'link': stat.S_IFLNK | 0o777}
+        return types.SimpleNamespace(st_mode=modes[kind])
+    try:
+        problem, _message = fn(raw, lstat=fake_lstat)
+    except Exception as error:
+        return 'исключение %s: %s' % (type(error).__name__, error)
+    return problem.__name__ if problem is not None else None
+
+
+case('ссылка в конечном компоненте отвергается',
+     modeled_problem('/qa-link', {'/qa-link': 'link'}), 'OutputLink')
+case('битая ссылка в конечном компоненте отвергается',
+     modeled_problem('/qa-broken-target', {'/qa-broken-target': 'link'}), 'OutputLink')
+case('ссылка в родительском компоненте отвергается',
+     modeled_problem('/qa-parent-link/new', {'/qa-parent-link': 'link'}), 'OutputLink')
+case('ссылка глубже в компонентах отвергается',
+     modeled_problem('/qa-deep/linkdir/new',
+                     {'/qa-deep': 'dir', '/qa-deep/linkdir': 'link'}), 'OutputLink')
+case('занятый каталог в модели отвергается',
+     modeled_problem('/qa-dir', {'/qa-dir': 'dir'}), 'OutputExists')
+case('занятый файл в модели отвергается',
+     modeled_problem('/qa-dir/file', {'/qa-dir': 'dir', '/qa-dir/file': 'file'}),
+     'OutputExists')
+case('компонент-файл в пути отвергается',
+     modeled_problem('/qa-dir/file/new',
+                     {'/qa-dir': 'dir', '/qa-dir/file': 'file'}), 'OutputInvalid')
+case('ошибка проверки компонента даёт отказ',
+     modeled_problem('/qa-denied', {'/qa-denied': 'error'}), 'OutputInvalid')
+case('новый путь в модели допускается',
+     modeled_problem('/qa-new', {}), None)
+case('новый путь под существующим каталогом допускается',
+     modeled_problem('/qa-dir/new', {'/qa-dir': 'dir'}), None)
+
+# Полный путь отказа на ссылке: без создания ссылок подменяем только функцию
+# проверки пути в памяти; open_out обязан дать код 2 и записать result.json
+# в свежий каталог внутри корня проб, а не в указанный путь.
+link_code, link_stderr, link_refusal = 'нет out_path_problem', '', None
+if getattr(sfb, 'out_path_problem', None) is not None and hasattr(sfb, 'OutputLink'):
+    old_problem_fn = sfb.out_path_problem
+    old_out_root, old_out = sfb.OUT_ROOT, sfb.OUT
+    sfb.OUT_ROOT = RUN_ROOT
+    sfb.OUT = None
+    sfb.out_path_problem = lambda raw, lstat=None: (
+        sfb.OutputLink, 'ссылка в пути вывода недопустима: /qa-broken/out')
+    try:
+        link_code, link_stderr = quiet_call(sfb.open_out, '/qa-broken/out')
+        link_refusal = sfb.OUT
+    finally:
+        sfb.out_path_problem = old_problem_fn
+        sfb.OUT = None
+        sfb.OUT_ROOT = old_out_root
+if link_refusal is not None:
+    with_probe['link_refusal'] = link_refusal
+saved_link = {}
+if link_refusal is not None and (link_refusal / 'result.json').is_file():
+    saved_link = json.loads((link_refusal / 'result.json').read_text(encoding='utf-8'))
+    print('Сохранён отказ ссылочного пути:', link_refusal / 'result.json')
+case('ссылочный явный путь даёт отказ 2', link_code, 2)
+case('причина отказа называет ссылку', 'ссылка' in link_stderr.lower(), True)
+case('отказ ссылки имеет код 2 в result.json', saved_link.get('code'), 2)
+case('отказ ссылки имеет reasonCode out-link',
+     saved_link.get('reasonCode'), 'out-link')
+case('свежий каталог отказа ссылки внутри корня проб',
+     link_refusal is not None and link_refusal.parent == RUN_ROOT, True)
+case('свежий каталог отказа ссылки новый',
+     link_refusal is not None and link_refusal.name not in BEFORE_DIRS, True)
+case('в указанный ссылочный путь ничего не записано',
+     link_refusal is not None and not pathlib.Path('/qa-broken/out').exists(), True)
+
 # --- отрицательный контроль: RED только при доказанном ложном успехе ---------
 def old_verdict(codes):
     """ПРЕЖНЕЕ правило до R2 (было в negative-ветке): FALSE_SUCCESS без
@@ -522,6 +610,19 @@ case('main открывает вывод через проверку занят�
      'OUT = open_out(args.out)' in SOURCE, True)
 case('занятый каталог не открывается на запись',
      'out.mkdir(parents=True, exist_ok=True)' in SOURCE, False)
+_prepare_out_src = SOURCE.split('def prepare_out', 1)[1].split('\ndef open_out', 1)[0]
+case('подготовка вывода не раскрывает ссылки через resolve',
+     '.resolve()' not in _prepare_out_src, True)
+case('подготовка вывода проверяет путь через lstat',
+     'out_path_problem' in _prepare_out_src
+     and 'lstat=os.lstat' in _prepare_out_src, True)
+case('open_out превращает любой отказ вывода в код 2',
+     'except OutputRefused' in SOURCE.split('def open_out', 1)[1][:600], True)
+case('сценарий открывает реальную вкладку отчёта штатной кнопкой',
+     "REPORT_NAV = '#nav-report'" in SOURCE and 'switchTab' in SOURCE
+     and 'report_nav.click' in SOURCE, True)
+case('сценарий не прячет чужие вкладки вручную',
+     "if (x !== tab) x.style.display = 'none';" in SOURCE, False)
 
 # --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
 AFTER_DIRS = evidence_snapshot(RUN_ROOT)
