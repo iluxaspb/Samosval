@@ -69,7 +69,16 @@ function load() {
 }
 
 function seed(storage) {
-  const logs = Array.from({ length: 400 }, (_, i) => ({ id: 'log_' + i, truckId: 'truck_1', volume: 20, shiftId: 'shift_old', comment: 'старый рейс '.repeat(6) }));
+  // Архивная линия на пределе: 30 машин × 20 рейсов = 600 записей, больше в
+  // одной линии быть не может ни в каком промежуточном состоянии. Длинный
+  // комментарий сохраняет нагрузку по байтам: кеш заведомо больше 4 КБ, иначе
+  // освобождение места по кешу просто не включится.
+  const logs = [];
+  for (let t = 1; t <= 30; t += 1) {
+    for (let n = 1; n <= 20; n += 1) {
+      logs.push({ id: 'log_' + t + '_' + n, truckId: 'truck_' + t, volume: 20, shiftId: 'shift_old', comment: 'старый рейс '.repeat(6) });
+    }
+  }
   storage.setItem(CACHE, JSON.stringify({
     trucks: [{ id: 'truck_1', brand: 'Вольво', number: 'у180хн198' }],
     objects: [], logs: [], truckStatus: {},
