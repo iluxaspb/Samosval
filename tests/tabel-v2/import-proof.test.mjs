@@ -83,6 +83,52 @@ test("стенд объявляет песочницу, headless и точный
   assert.equal(source.includes("(mjs|js)"), true, "фильтр модулей не учитывает классический .js");
 });
 
+test("подтверждение песочницы fail-closed: отрицание и пустой статус — не успех", () => {
+  // RED на 6f59811b: подстрочный regex принимал «You are not adequately sandboxed.»,
+  // потому что искал подстроку «adequately sandboxed» в отрицательной строке.
+  for (const [text, why] of [
+    ["You are not adequately sandboxed.", "отрицание с подстрокой"],
+    ["Sandbox Status\nYou are not adequately sandboxed.", "отрицание после заголовка"],
+    ["Sandbox is disabled.", "выключенная песочница"],
+    ["sandbox disabled", "выключенная песочница без is"],
+    ["Sandboxing is disabled.", "выключена через sandboxing"],
+    ["Sandbox is not enabled.", "явное is not enabled"],
+    ["", "пустой ответ"],
+    ["   \n\t", "только пробелы"],
+    [null, "нет текста"],
+    [undefined, "нет аргумента"],
+    ["Sandbox Status", "один заголовок"],
+  ]) {
+    const status = proof.sandboxStatus(text);
+    assert.equal(status.ok, false, "песочница принята как включённая: " + why);
+    assert.ok(status.reason.length > 0, "отказ без причины: " + why);
+  }
+});
+
+test("явная положительная строка песочницы проходит", () => {
+  for (const text of [
+    "You are adequately sandboxed.",
+    "Sandbox Status\nYou are adequately sandboxed.\nPID namespaces\tYes",
+    "Sandbox is enabled",
+    "Sandbox Status\r\nSandbox is enabled\r\n",
+  ]) {
+    const status = proof.sandboxStatus(text);
+    assert.equal(status.ok, true, "положительный статус отклонён: " + text);
+  }
+});
+
+test("стенд подтверждает песочницу явной строкой, а не подстрокой", () => {
+  assert.match(source, /sandboxStatus\(/, "стенд не использует разбор статуса песочницы");
+  assert.equal(
+    source.includes("adequately sandboxed|sandbox is enabled"),
+    false,
+    "остался подстрочный regex, принимающий отрицание",
+  );
+  const neg = source.indexOf("for (const hint of SANDBOX_NEGATIVE)");
+  const pos = source.indexOf("for (const explicit of SANDBOX_POSITIVE)");
+  assert.ok(neg > 0 && pos > neg, "отрицания проверяются не до положительной строки");
+});
+
 test("стенд не включает программную графику намеренно", () => {
   for (const flag of [
     "--enable-unsafe-swiftshader",

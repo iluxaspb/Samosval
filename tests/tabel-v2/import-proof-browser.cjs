@@ -109,6 +109,43 @@ function launchArgs(hosted) {
   return hosted ? ["--disable-dev-shm-usage"] : [...GPU_ARGS, "--disable-dev-shm-usage"];
 }
 
+// Проверка песочницы по тексту chrome://sandbox. Подтверждением считаются
+// ТОЛЬКО явные положительные строки целиком; страница статуса при любом
+// состоянии содержит заголовок «Sandbox Status», поэтому заголовок — не
+// признак. Сначала ищутся отрицания: без этого подстрочный поиск «adequately
+// sandboxed» принимал «You are not adequately sandboxed.» за успех.
+// Пустой или отсутствующий текст — тоже отказ (fail-closed).
+const SANDBOX_NEGATIVE = [
+  "not adequately sandboxed",
+  "sandboxing is disabled",
+  "sandbox is disabled",
+  "sandbox is not enabled",
+  "sandbox disabled",
+];
+const SANDBOX_POSITIVE = ["You are adequately sandboxed.", "Sandbox is enabled"];
+
+function sandboxStatus(text) {
+  if (typeof text !== "string") return { ok: false, reason: "нет текста статуса песочницы" };
+  const low = text.toLowerCase();
+  for (const hint of SANDBOX_NEGATIVE)
+    if (low.includes(hint)) return { ok: false, reason: "песочница отрицает защиту: " + hint };
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return { ok: false, reason: "пустой ответ chrome://sandbox" };
+  for (const explicit of SANDBOX_POSITIVE) {
+    const wanted = explicit.toLowerCase().replace(/\.$/, "");
+    if (lines.some((line) => line.toLowerCase().replace(/\.$/, "") === wanted))
+      return { ok: true, reason: explicit };
+  }
+  return {
+    ok: false,
+    reason:
+      "нет явной строки песочницы (" + SANDBOX_POSITIVE.join(" | ") + "): " + lines.join(" | ").slice(0, 200),
+  };
+}
+
 // Фактические числа стенда для журнала (не подменяются константами предела).
 function formatCounts(counts, limits = LIMITS) {
   return (
@@ -318,8 +355,12 @@ async function run() {
       await preflight.goto("chrome://sandbox");
       await preflight.waitForTimeout(300);
       const sandboxText = await preflight.evaluate(() => document.body?.innerText || "");
-      if (!/adequately sandboxed|sandbox is enabled/i.test(sandboxText))
-        throw Error("Chromium запущен без песочницы: " + sandboxText.slice(0, 200));
+      const sandbox = sandboxStatus(sandboxText);
+      if (!sandbox.ok)
+        throw Error(
+          "Chromium запущен без песочницы: " + sandbox.reason + " — " + sandboxText.slice(0, 200),
+        );
+      console.log("Песочница: " + sandbox.reason);
       await preflight.goto(
         "data:text/html,<canvas id=c></canvas><script>let t='NO-WEBGL';try{const gl=document.getElementById('c').getContext('webgl2');if(gl){const e=gl.getExtension('WEBGL_debug_renderer_info');t=e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):'NO-EXTENSION';}}catch(e){t='NO-WEBGL';}document.title=t;</script>",
       );
@@ -457,6 +498,7 @@ module.exports = {
   LIMITS,
   isHostedActions,
   graphicsGate,
+  sandboxStatus,
   launchArgs,
   formatCounts,
   classifyRequests,
