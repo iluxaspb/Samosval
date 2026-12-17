@@ -19,11 +19,22 @@ import org.junit.Test
  *
  * RED-версия этого файла гоняла те же сценарии через модель прежней службы
  * ([LegacyDriver]): общий слот на телефон, «первый опрос» по пустой отметке,
- * владелец ответа читается уже после него; 5 падений из 14 были по поведению
- * (`task47-red.log`). GREEN — те же тесты через настоящие [NotifyMarks] и
- * хранилище с ключами по uid ([TestStore]); модель прежней службы осталась в
- * памяти отрицательным контролем. Саму связку `ShellSession` ↔ `NotifyService`
- * (Android в JVM не запускается) проверяет статически `tests/android/shell.cjs`.
+ * владелец ответа читается уже после него. GREEN — те же тесты через настоящие
+ * [NotifyMarks] и хранилище с ключами по uid ([TestStore]); модель прежней
+ * службы осталась в памяти отрицательным контролем. Саму связку `ShellSession`
+ * ↔ `NotifyService` (Android в JVM не запускается) проверяет статически
+ * `tests/android/shell.cjs`.
+ *
+ * Правка R1: модель ленты жалоб должна повторять сервер (`server/src/bug-events.mjs`:
+ * `ORDER BY created_at DESC, id DESC LIMIT min(limit,200)`, служба просит
+ * `limit=20`, фильтр `created_at > since`). Прежняя [bugTail] подавала ленту по
+ * возрастанию и без окна 20 — это была ошибочная модель. В RED-прогоне
+ * [bugFeed] нарочно остаётся такой, тесты падают по поведению
+ * (`task47-r1-red.log`), а после исправления модели проходят
+ * (`task47-r1-green.log`). Пара (время, номер) различает только уже доставленное
+ * приложению: событие той же миллисекунды, что и отметка, сервер не пришлёт
+ * (`created_at > since`), поэтому полноту выдачи одной миллисекунды тесты не
+ * обещают.
  */
 
 /** Сообщение ленты чата: номер и автор (свои сообщения не уведомляют). */
@@ -40,13 +51,16 @@ private interface Driver {
     fun logout()
 
     /**
-     * Один опрос чата. [server] — сервер: получает отметку и отдаёт ленту
+     * Один опрос чата. Возврат — результат тика для расписания (нашлось ли
+     * событие, `count > 0`), а [notifications] — сколько уведомлений реально
+     * показано. Это разные вещи: первый опрос находит ленту и сбрасывает паузу
+     * №45, но ничего не показывает. [server] получает отметку и отдаёт ленту
      * (как `/api/v1/chat?after=`). [duringRequest] — то, что случилось, пока
      * запрос был в пути: например, человек вышел и вошёл другим.
      */
     fun chat(duringRequest: () -> Unit = {}, server: (String) -> List<Msg>): Boolean
 
-    /** Один опрос жалоб: сервер получает миллисекунды отметки. */
+    /** Один опрос жалоб: сервер получает миллисекунды отметки; возврат — тик. */
     fun bugs(duringRequest: () -> Unit = {}, server: (Long) -> List<Ev>): Boolean
 }
 
@@ -85,8 +99,10 @@ private class LegacyDriver : Driver {
             if (m.author != me) foreign++
         }
         if (lastId.isNotEmpty() && lastId != startedAfter) after = lastId
-        // «Первый опрос» определялся по пустой отметке, а не по успешному чтению.
-        if (startedAfter.isEmpty()) return false
+        // «Первый опрос» определялся по пустой отметке, а не по успешному
+        // чтению. Тик при этом сообщал находку (count > 0), но уведомление не
+        // показывал — прежняя служба возвращала найденное и в первом опросе.
+        if (startedAfter.isEmpty()) return foreign > 0
         if (foreign == 0) return false
         notifications++
         return true
@@ -116,8 +132,8 @@ private class LegacyDriver : Driver {
             sinceId = newestId
         }
         // Та же ошибка: пустая отметка = «первый опрос», даже если чтение
-        // уже было успешным и просто пустым.
-        if (startedMs <= 0L) return false
+        // уже было успешным и просто пустым. Тик сообщал находку и здесь.
+        if (startedMs <= 0L) return count > 0
         if (count == 0) return false
         notifications++
         return true
@@ -131,9 +147,17 @@ private fun chatTail(all: List<Msg>, after: String): List<Msg> {
     return if (at < 0) all.takeLast(20) else all.drop(at + 1)
 }
 
-/** События новее отметки, по возрастанию (bug-events.mjs). */
-private fun bugTail(all: List<Ev>, sinceMs: Long): List<Ev> =
-    all.filter { it.at > sinceMs }.sortedWith(compareBy({ it.at }, { it.id }))
+/**
+ * Лента жалоб, как её отдаёт сервер (`server/src/bug-events.mjs`): фильтр
+ * `created_at > since`, затем `ORDER BY created_at DESC, id DESC LIMIT
+ * min(limit,200)`, а служба просит `limit=20`. Значит, окно — 20 самых новых,
+ * и полноту одной миллисекунды модель не обещает: события ровно на `since`
+ * сервер не пришлёт (`created_at > since`).
+ */
+private fun bugFeed(all: List<Ev>, sinceMs: Long): List<Ev> =
+    all.filter { it.at > sinceMs }
+        .sortedWith(compareByDescending<Ev> { it.at }.thenByDescending { it.id })
+        .take(20)
 
 /**
  * Хранилище телефона в памяти: ключ → значение. Переживает «перезапуск» —
@@ -173,6 +197,14 @@ private class NewDriver(private val store: TestStore) : Driver {
     override var notifications = 0
         private set
 
+    /** Самое новое важное событие последнего показа — для проверок. */
+    var shownBug: Ev? = null
+        private set
+
+    /** Сколько важных событий покрыло последнее уведомление (окно сервера — 20). */
+    var lastBugCount = 0
+        private set
+
     override fun login(uid: String) {
         this.uid = uid
     }
@@ -198,7 +230,10 @@ private class NewDriver(private val store: TestStore) : Driver {
         val plan = NotifyMarks.chatPlan(known, ids, foreign)
         if (plan.after != known.after) store.put(NotifyMarks.chatAfterKey(starter), plan.after)
         if (!known.ready) store.putFlag(NotifyMarks.chatReadyKey(starter))
-        if (!plan.notify) return false
+        // Показ уведомления и результат тика — разные вещи: найденное
+        // (`count > 0`) сбрасывает паузу №45 и в первом опросе, хотя
+        // уведомление тогда не показывается.
+        if (!plan.notify) return plan.count > 0
         notifications++
         return true
     }
@@ -220,7 +255,12 @@ private class NewDriver(private val store: TestStore) : Driver {
             store.putLong(idKey, plan.id)
         }
         if (!known.ready) store.putFlag(readyKey)
-        if (!plan.notify) return false
+        // Показ уведомления и результат тика — разные вещи: найденное
+        // (`count > 0`) сбрасывает паузу №45 и в первом опросе, хотя
+        // уведомление тогда не показывается.
+        if (!plan.notify) return plan.count > 0
+        shownBug = events[plan.firstIndex]
+        lastBugCount = plan.count
         notifications++
         return true
     }
@@ -232,13 +272,15 @@ class NotifyMarksTest {
 
     private fun driver(): Driver = NewDriver(store)
 
+    private fun newDriver(): NewDriver = NewDriver(store)
+
     @Test
     fun `положительный контроль без смены пользователя — новое сообщение будит один раз`() {
         val d = driver()
         d.login("u-a")
         val feed = listOf(Msg("m1", "u-b"), Msg("m2", "u-b"))
 
-        assertFalse("первый опрос со старой лентой молчит", d.chat { chatTail(feed, it) })
+        assertTrue("первый опрос находит ленту для расписания, но молчит", d.chat { chatTail(feed, it) })
         assertEquals("первый опрос не уведомляет", 0, d.notifications)
 
         val withNew = feed + Msg("m3", "u-b")
@@ -265,9 +307,9 @@ class NotifyMarksTest {
         d.login("u-admin")
         assertFalse("пустая история жалоб молчит", d.bugs { emptyList() })
         val feed = listOf(Ev(1_000L, 7L))
-        assertTrue("первое новое событие жалоб видно", d.bugs { bugTail(feed, it) })
+        assertTrue("первое новое событие жалоб видно", d.bugs { bugFeed(feed, it) })
         assertEquals(1, d.notifications)
-        assertFalse("повтор того же события молчит", d.bugs { bugTail(feed, it) })
+        assertFalse("повтор того же события молчит", d.bugs { bugFeed(feed, it) })
         assertEquals(1, d.notifications)
     }
 
@@ -276,7 +318,7 @@ class NotifyMarksTest {
         val d = driver()
         val feed = mutableListOf(Msg("m1", "u-b"), Msg("m2", "u-b"))
         d.login("u-a")
-        assertFalse(d.chat { chatTail(feed, it) }) // А запомнил ленту молча
+        assertTrue(d.chat { chatTail(feed, it) }) // А запомнил ленту молча (тик нашёл, показа нет)
         feed += Msg("m3", "u-b")
         assertTrue("А видит новое сообщение", d.chat { chatTail(feed, it) })
         assertEquals(1, d.notifications)
@@ -310,7 +352,7 @@ class NotifyMarksTest {
         val d = driver()
         val feed = mutableListOf(Msg("m1", "u-b"))
         d.login("u-a")
-        assertFalse(d.chat { chatTail(feed, it) })
+        assertTrue("А находит ленту для расписания, но молчит", d.chat { chatTail(feed, it) })
         feed += Msg("m2", "u-a")
 
         // Пока ответ на опрос А летел, человек вышел и вошёл как Б.
@@ -318,7 +360,7 @@ class NotifyMarksTest {
             d.chat(duringRequest = { d.logout(); d.login("u-b") }) { chatTail(feed, it) })
         assertEquals("Б ничего не получил", 0, d.notifications)
 
-        assertFalse("первый опрос Б только ставит отметку", d.chat { chatTail(feed, it) })
+        assertTrue("первый опрос Б находит ленту, но не показывает", d.chat { chatTail(feed, it) })
         assertEquals("пачки у Б нет", 0, d.notifications)
         feed += Msg("m3", "u-a")
         assertTrue("новое сообщение Б после смены видно", d.chat { chatTail(feed, it) })
@@ -361,7 +403,7 @@ class NotifyMarksTest {
         // хвост ленты, включая m2, не звучит пачкой, даже если у А отметка
         // уже стояла на m1.
         d.login("u-b")
-        assertFalse("после выхода чужой курсор не работает",
+        assertTrue("после выхода Б находит ленту, но не показывает",
             d.chat { chatTail(feed, it) })
         assertEquals("Б ничего не получил", 0, d.notifications)
         feed += Msg("m3", "u-c")
@@ -376,24 +418,32 @@ class NotifyMarksTest {
         // Сеанса нет: опрос не начинается, сервер не зовут.
         assertFalse("без пользователя опроса нет", d.chat { error("сервер не должен вызываться") })
         d.login("u-a")
-        assertFalse("первый опрос после входа молчит", d.chat { chatTail(feed, it) })
+        assertTrue("первый опрос после входа находит ленту, но молчит", d.chat { chatTail(feed, it) })
         assertEquals(0, d.notifications)
     }
 
     @Test
-    fun `жалобы — пара время и номер различает события одной миллисекунды`() {
-        val d = driver()
+    fun `жалобы — пара время и номер двигает отметку на больший номер в одной выдаче`() {
+        val d = newDriver()
         d.login("u-admin")
-        // Сервер отдаёт пачку по убыванию; отметка — пара (миллисекунды, номер).
-        // Пара различает только уже доставленное приложению: если сервер снова
-        // пришлёт ту же миллисекунду, событие с меньшим номером не повторится.
-        assertFalse("первый опрос только ставит пару",
-            d.bugs { listOf(Ev(1_000L, 5L)) })
-        assertTrue("событие той же миллисекунды с большим номером видно",
-            d.bugs { listOf(Ev(1_000L, 6L), Ev(1_000L, 5L)) })
+        // Первая выдача: два события одной миллисекунды, сервер отдаёт DESC.
+        val batch = listOf(Ev(1_000L, 6L), Ev(1_000L, 5L))
+        assertTrue("тик видит два события", d.bugs { bugFeed(batch, it) })
+        assertEquals("первая выдача молчит", 0, d.notifications)
+        assertEquals("отметка на меньшей миллисекунде", 1_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("отметка на большем номере", 6L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        // Ту же миллисекунду сервер уже не отдаёт (`created_at > since`), поэтому
+        // повтора нет — но и полноту этой миллисекунды пара не обещает.
+        assertFalse("повтор той же миллисекунды сервер не отдаёт",
+            d.bugs { bugFeed(batch, it) })
+        assertEquals("повторов нет", 0, d.notifications)
+        // Следующая миллисекунда видна и показывает самое новое событие.
+        val later = listOf(Ev(2_000L, 20L)) + batch
+        assertTrue(d.bugs { bugFeed(later, it) })
         assertEquals(1, d.notifications)
-        assertFalse("повтор пары молчит", d.bugs { listOf(Ev(1_000L, 6L), Ev(1_000L, 5L)) })
-        assertEquals("повторов нет", 1, d.notifications)
+        assertEquals(Ev(2_000L, 20L), d.shownBug)
     }
 
     @Test
@@ -401,11 +451,11 @@ class NotifyMarksTest {
         val d = driver()
         d.login("u-admin")
         val feed = mutableListOf(Ev(1_000L, 5L, notify = false))
-        d.bugs { bugTail(feed, it) }
+        d.bugs { bugFeed(feed, it) }
         feed += Ev(2_000L, 6L)
-        assertTrue("важное событие после служебного видно", d.bugs { bugTail(feed, it) })
+        assertTrue("важное событие после служебного видно", d.bugs { bugFeed(feed, it) })
         assertEquals(1, d.notifications)
-        assertFalse("служебное не повторяется", d.bugs { bugTail(feed, it) })
+        assertFalse("служебное не повторяется", d.bugs { bugFeed(feed, it) })
     }
 
     @Test
@@ -445,7 +495,7 @@ class NotifyMarksTest {
         val d = NewDriver(upgraded)
         d.login("u-a")
         val feed = listOf(Msg("m1", "u-b"), Msg("m9", "u-b"))
-        assertFalse("первый опрос после обновления молчит", d.chat { chatTail(feed, it) })
+        assertTrue("первый опрос после обновления находит ленту", d.chat { chatTail(feed, it) })
         assertEquals("старая отметка не съедена", "m9", upgraded.data[NotifyMarks.CHAT_AFTER])
         assertEquals("старая общая отметка не переписана", "m9",
             upgraded.data[NotifyMarks.chatAfterKey("u-a")])
@@ -458,12 +508,138 @@ class NotifyMarksTest {
         legacy.login("u-a")
         assertFalse(legacy.chat { emptyList() })
         val feed = listOf(Msg("m1", "u-b"))
-        assertFalse("модель прежней службы: новое после пустого ответа потеряно",
-            legacy.chat { chatTail(feed, it) })
+        // Прежняя служба находит сообщение (тик true), но не показывает его:
+        // пустая отметка снова считается «первым опросом», и m1 съедается.
+        assertTrue("модель прежней службы: тик находит новое", legacy.chat { chatTail(feed, it) })
+        assertEquals("модель прежней службы: новое после пустого ответа не показано",
+            0, legacy.notifications)
 
         val fixed = NewDriver(TestStore())
         fixed.login("u-a")
         assertFalse(fixed.chat { emptyList() })
         assertTrue("исправленная служба показывает новое", fixed.chat { chatTail(feed, it) })
+        assertEquals("исправленная служба показала", 1, fixed.notifications)
+    }
+
+    @Test
+    fun `первая непустая лента — тик сообщает находку, но уведомления нет в обеих моделях`() {
+        // Результат тика (нашлось ли событие, `count > 0`) и показ уведомления —
+        // разные вещи: первая непустая лента сбрасывает паузу №45, но ничего не
+        // показывает. Проверяем обе модели службы.
+        for (d in listOf<Driver>(LegacyDriver(), NewDriver(TestStore()))) {
+            d.login("u-a")
+            assertTrue("чат: первая непустая лента — находка для расписания",
+                d.chat { chatTail(listOf(Msg("m1", "u-b")), it) })
+            assertEquals("чат: но показа нет", 0, d.notifications)
+
+            d.login("u-admin")
+            assertTrue("жалобы: первая непустая лента — находка для расписания",
+                d.bugs { bugFeed(listOf(Ev(1_000L, 5L)), it) })
+            assertEquals("жалобы: но показа нет", 0, d.notifications)
+        }
+    }
+
+    @Test
+    fun `жалобы приходят по убыванию — уведомление и отметка на самом новом`() {
+        val d = newDriver()
+        d.login("u-admin")
+        // Молча ставим отметку на 1000/10.
+        d.bugs { bugFeed(listOf(Ev(1_000L, 10L)), it) }
+        assertEquals(0, d.notifications)
+
+        // Сервер отдаёт DESC: сначала самое новое. Два новых события сразу.
+        val feed = listOf(Ev(3_000L, 30L), Ev(2_000L, 20L), Ev(1_000L, 10L))
+        assertTrue(d.bugs { bugFeed(feed, it) })
+        assertEquals("одно уведомление о пачке", 1, d.notifications)
+        assertEquals("показано про самое новое событие", Ev(3_000L, 30L), d.shownBug)
+        assertEquals("в уведомление попало два новых", 2, d.lastBugCount)
+        assertEquals("отметка на самом новом времени", 3_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("отметка на самом новом номере", 30L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        assertFalse("повтор той же выдачи молчит", d.bugs { bugFeed(feed, it) })
+        assertEquals(1, d.notifications)
+    }
+
+    @Test
+    fun `граница 20 из 21 — сервер отдаёт только 20 самых новых`() {
+        val d = newDriver()
+        d.login("u-admin")
+        d.bugs { bugFeed(listOf(Ev(1_000L, 1L)), it) } // база, молча
+        assertEquals(0, d.notifications)
+
+        // 21 новое событие: 2000..22000. LIMIT 20 отбрасывает самое старое
+        // (2000), поэтому в уведомление попадает 20, а не 21.
+        val fresh = (1..21).map { Ev(1_000L + it * 1_000L, (100 + it).toLong()) }
+        val feed = fresh.reversed() + Ev(1_000L, 1L) // DESC, как у сервера
+        assertTrue(d.bugs { bugFeed(feed, it) })
+        assertEquals("показано 20 из 21", 20, d.lastBugCount)
+        assertEquals("уведомление про самое новое", Ev(22_000L, 121L), d.shownBug)
+        assertEquals("отметка на самом новом времени", 22_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("отметка на самом новом номере", 121L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        assertFalse("следующая выдача пуста", d.bugs { bugFeed(feed, it) })
+    }
+
+    @Test
+    fun `firstIndex с отбором видов — уведомление о самом новом важном событии`() {
+        val d = newDriver()
+        d.login("u-admin")
+        d.bugs { bugFeed(listOf(Ev(1_000L, 10L)), it) } // база
+        assertEquals(0, d.notifications)
+
+        // DESC: самое новое (4000) — служебное, его не показываем; важное
+        // самое новое — 3000. Отметка всё равно двигается на 4000.
+        val feed = listOf(
+            Ev(4_000L, 40L, notify = false),
+            Ev(3_000L, 30L, notify = true),
+            Ev(2_000L, 20L, notify = true),
+            Ev(1_000L, 10L),
+        )
+        assertTrue(d.bugs { bugFeed(feed, it) })
+        assertEquals("важных новых два", 2, d.lastBugCount)
+        assertEquals("показано самое новое важное, а не служебное", Ev(3_000L, 30L), d.shownBug)
+        assertEquals("отметка на самом новом вообще", 4_000L,
+            store.long(NotifyMarks.bugSinceMsKey("u-admin")))
+        assertEquals("номер тоже на самом новом", 40L,
+            store.long(NotifyMarks.bugSinceIdKey("u-admin")))
+        assertFalse("повтор молчит", d.bugs { bugFeed(feed, it) })
+    }
+
+    @Test
+    fun `поздний ответ жалоб при смене А в Б не приписывается Б, обе отметки целы`() {
+        val d = newDriver()
+        d.login("u-a")
+        d.bugs { bugFeed(listOf(Ev(1_000L, 10L)), it) } // А запомнил ленту молча
+        assertEquals("А пока молчит", 0, d.notifications)
+        assertTrue("А готов", store.flag(NotifyMarks.bugsReadyKey("u-a")))
+
+        // Пришло новое событие. Пока ответ на опрос А летел, вышел А и вошёл Б.
+        val feed = listOf(Ev(2_000L, 20L), Ev(1_000L, 10L))
+        assertFalse("поздний ответ А не уведомляет Б",
+            d.bugs(duringRequest = { d.logout(); d.login("u-b") }) { bugFeed(feed, it) })
+        assertEquals("Б ничего не получил", 0, d.notifications)
+
+        // Отметки А остались на базе: пришедшее без него он не потерял.
+        assertEquals("отметка А на базе", 1_000L, store.long(NotifyMarks.bugSinceMsKey("u-a")))
+        assertEquals("номер А на базе", 10L, store.long(NotifyMarks.bugSinceIdKey("u-a")))
+        assertTrue("признак А цел", store.flag(NotifyMarks.bugsReadyKey("u-a")))
+        // Ответ А не выставил Б ни отметку, ни признак.
+        assertEquals("у Б отметки нет", 0L, store.long(NotifyMarks.bugSinceMsKey("u-b")))
+        assertEquals("у Б номера нет", 0L, store.long(NotifyMarks.bugSinceIdKey("u-b")))
+        assertFalse("ready Б не тронут", store.flag(NotifyMarks.bugsReadyKey("u-b")))
+
+        // Первый опрос Б — только своя отметка, без пачки.
+        assertTrue("Б: первая непустая лента — находка", d.bugs { bugFeed(feed, it) })
+        assertEquals("Б без пачки", 0, d.notifications)
+        assertTrue("Б стал готов", store.flag(NotifyMarks.bugsReadyKey("u-b")))
+
+        // Возврат А видит событие, пришедшее в его отсутствие.
+        d.logout()
+        d.login("u-a")
+        assertTrue("А видит событие, пришедшее без него", d.bugs { bugFeed(feed, it) })
+        assertEquals("ровно одно уведомление", 1, d.notifications)
+        assertEquals(Ev(2_000L, 20L), d.shownBug)
     }
 }
