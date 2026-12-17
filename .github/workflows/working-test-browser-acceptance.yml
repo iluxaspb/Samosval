@@ -58,6 +58,11 @@ jobs:
       # пустой журнал за доказанный обрыв.
       - name: Self-test of the update break journal analyzer (in memory)
         run: python3 -B tests/global/update_break_evidence.py --self-test
+      # Аудит 106, пункт 49: самопроверка приёмочного CLI журнала обрыва (только
+      # в памяти). Отдельный обязательный шаг: без него сломанная приёмка молча
+      # принимала бы пустой журнал за доказанный обрыв.
+      - name: Self-test of the update break journal acceptance CLI (in memory)
+        run: python3 -B tests/global/update-break-journal-acceptance.py --self-test
       - name: Candidate identity (version / build / channel / history)
         run: |
           python3 - <<'PY'
