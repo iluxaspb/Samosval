@@ -55,7 +55,11 @@
     отрезан, и он не должен влиять на сохранение;
   * service workers заблокированы, окна не открываются;
   * ранний отказ (окружение, поставка, видеокарта, песочница) всегда пишет
-    НОВЫЙ `result.json` с причиной и кодом 2, а не молчит.
+    НОВЫЙ `result.json` с причиной и кодом 2, а не молчит. Явный `--out`
+    создаётся только заново: если такой каталог уже существует (в том числе
+    файл или ссылка), проверка отказывает с кодом 2 до браузера, в занятый
+    каталог ничего не пишет, а отчёт об отказе кладёт в свежий уникальный
+    каталог. Так прежние артефакты никогда не перезаписываются.
 
 Данные стенда — только вымышленные и локальные: 2 машины и 2 рейса
 (предел сценария 30 машин × 20 рейсов на линию).
@@ -311,15 +315,33 @@ def denied_path(url):
     return None
 
 
+class OutputExists(Exception):
+    """Явный каталог вывода уже занят: писать в него нельзя."""
+
+
 def prepare_out(raw):
-    """Свой каталог вывода на запуск: прежние прогоны не перезаписываются."""
+    """Каталог вывода: явный — только новый; по умолчанию — уникальный новый."""
     if raw:
         out = Path(raw).resolve()
-    else:
-        OUT_ROOT.mkdir(parents=True, exist_ok=True)
-        out = Path(tempfile.mkdtemp(prefix='save-failure-', dir=str(OUT_ROOT)))
-    out.mkdir(parents=True, exist_ok=True)
-    return out
+        try:
+            # exist_ok=False: создаётся только новый каталог. Гонка и любой
+            # существующий объект (каталог, файл, ссылка) дают FileExistsError,
+            # поэтому прежние артефакты не открываются на запись.
+            out.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as error:
+            raise OutputExists('каталог вывода уже существует: %s' % out) from error
+        return out
+    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix='save-failure-', dir=str(OUT_ROOT)))
+
+
+def open_out(raw):
+    """Открыть каталог вывода; занятый явный путь — отказ 2 в свежий каталог."""
+    try:
+        return prepare_out(raw)
+    except OutputExists as error:
+        refuse('%s; нужен новый каталог, прежний не изменён' % error,
+               reasonCode='out-exists')
 
 
 def refuse(message, **extra):
@@ -508,11 +530,12 @@ def main():
     parser.add_argument('--negative', default=None,
                         help='локальная старая копия 08-png-export.js: ожидается RED')
     parser.add_argument('--out', default=None,
-                        help='свой каталог вывода (по умолчанию новый в /tmp/opencode/shots)')
+                        help='новый каталог вывода (должен ещё не существовать; '
+                             'по умолчанию новый в /tmp/opencode/shots)')
     args = parser.parse_args()
 
     global OUT
-    OUT = prepare_out(args.out)
+    OUT = open_out(args.out)
     started_at = time.monotonic()
     mode = 'negative' if args.negative else 'green'
     print('Режим:', 'ОТРИЦАТЕЛЬНЫЙ КОНТРОЛЬ (ожидается RED)' if args.negative

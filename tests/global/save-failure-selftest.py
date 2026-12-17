@@ -20,6 +20,11 @@
 пишет только в свой новый корень и ничего не перезаписывает: это проверяется
 слепком корня, отсутствием ссылок и хешем скрипта проверки до и после прогона.
 
+Явный `--out` проверяется безопасно: занятый каталог — собственный новый каталог
+пробы с файлом-маркером. До R3 `prepare_out` принимал его (`exist_ok=True`),
+теперь отказывает, а `open_out` превращает занятость в отказ с кодом 2 и пишет
+`result.json` только в свежий уникальный каталог; в занятый ничего не попадает.
+
 Отрицательный контроль засчитывается только при доказанном ложном успехе:
 ровно один валидный PNG на границе оболочки, видимый ложный успех при отказе,
 успешный повтор настоящей кнопкой и никаких посторонних проблем. Прежнее
@@ -225,6 +230,89 @@ case('причина напечатана', 'ОТКАЗ ДО СЦЕНАРИЯ' i
 case('result.json создан, а не перезаписан', (refusal_out / 'result.json').is_file(), True)
 sfb.OUT = None
 
+# --- явный --out: создаётся только новый каталог, занятый не трогаем ---------
+# Проба безопасная: занятый каталог — собственный новый каталог пробы с одним
+# файлом-маркером. Реальный prepare_out до исправления принимал его и возвращал
+# тот же путь; после исправления обязан отказать, ничего туда не записав.
+out_taken = new_probe_dir('out-taken')
+marker = out_taken / 'marker.txt'
+marker.write_text('чужой файл, не перезаписывать\n', encoding='utf-8')
+taken_before = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                      for p in out_taken.iterdir())
+
+try:
+    prepared = sfb.prepare_out(str(out_taken))
+    prepared_outcome = 'принял занятый каталог: %s' % prepared
+except SystemExit as error:
+    prepared_outcome = 'отказ %s' % error.code
+except Exception as error:
+    prepared_outcome = 'отказ %s' % type(error).__name__
+case('явный занятый каталог не принимается',
+     prepared_outcome.startswith('отказ'), True)
+case('занятый каталог после проверки prepare_out не изменился',
+     sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+            for p in out_taken.iterdir()), taken_before)
+case('в занятом каталоге нет result.json',
+     (out_taken / 'result.json').exists(), False)
+
+# Полный путь отказа: main вызывает open_out, тот превращает занятый каталог в
+# понятный отказ с кодом 2 и пишет результат ТОЛЬКО в свежий уникальный каталог.
+old_out_root, old_out = sfb.OUT_ROOT, sfb.OUT
+sfb.OUT_ROOT = RUN_ROOT
+sfb.OUT = None
+open_out = getattr(sfb, 'open_out', None)
+if open_out is None:
+    out_code, out_stderr, out_refusal = 'нет open_out', '', None
+else:
+    out_code, out_stderr = quiet_call(open_out, str(out_taken))
+    out_refusal = sfb.OUT
+sfb.OUT = None
+sfb.OUT_ROOT = old_out_root
+case('занятый явный каталог даёт отказ 2', out_code, 2)
+case('причина отказа называет существующий каталог',
+     'уже существует' in out_stderr, True)
+case('занятый каталог не получил новых файлов',
+     sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+            for p in out_taken.iterdir()), taken_before)
+case('отказ не записан в занятый каталог',
+     (out_taken / 'result.json').exists(), False)
+case('отказ записан только в свежий каталог',
+     out_refusal is not None and out_refusal != out_taken and out_refusal.is_dir(), True)
+case('свежий каталог отказа внутри корня проб',
+     out_refusal is not None and out_refusal.parent == RUN_ROOT, True)
+case('свежий каталог отказа новый',
+     out_refusal is None or out_refusal.name in BEFORE_DIRS, False)
+if out_refusal is not None and (out_refusal / 'result.json').is_file():
+    saved_out = json.loads((out_refusal / 'result.json').read_text(encoding='utf-8'))
+else:
+    saved_out = {}
+print('Сохранён отказ занятого каталога:', out_refusal)
+case('отказ занятого каталога имеет код 2', saved_out.get('code'), 2)
+case('отказ занятого каталога назван',
+     'уже существует' in saved_out.get('reason', ''), True)
+case('свежий каталог отказа не ссылка',
+     out_refusal is not None and not out_refusal.is_symlink(), True)
+
+# Явный --out, которого ещё нет: создаётся ровно один новый каталог; повторно
+# тот же путь уже не принимается и ничего в него не дописывает.
+explicit_parent = new_probe_dir('explicit')
+explicit_new = explicit_parent / 'out-new'
+prepared_new = sfb.prepare_out(str(explicit_new))
+case('новый явный каталог создан', explicit_new.is_dir(), True)
+case('prepare_out вернул именно новый каталог',
+     prepared_new, explicit_new.resolve())
+try:
+    sfb.prepare_out(str(explicit_new))
+    repeat_outcome = 'принял повторно'
+except SystemExit as error:
+    repeat_outcome = 'отказ %s' % error.code
+except Exception as error:
+    repeat_outcome = 'отказ %s' % type(error).__name__
+case('повторно занятый явный каталог не принимается',
+     repeat_outcome.startswith('отказ'), True)
+case('в новом явном каталоге после повтора пусто',
+     list(explicit_new.iterdir()), [])
+
 # --- подмена старого сохранения (чистая функция, синтетический источник) -----
 def synth(with_parse):
     save = (sfb.SAVE_START
@@ -300,7 +388,10 @@ case('отказ без чтения ответа записан в свой res
 sfb.OUT = None
 
 with_probe.update(refusal=refusal_out, apply=apply_out, equal=equal_out,
-                  noparse=noparse_out)
+                  noparse=noparse_out, out_taken=out_taken,
+                  explicit=explicit_parent)
+if out_refusal is not None:
+    with_probe['out_refusal'] = out_refusal
 
 # --- отрицательный контроль: RED только при доказанном ложном успехе ---------
 def old_verdict(codes):
@@ -422,6 +513,15 @@ case('сценарий сам заполняет доказательства о
      and "evidence['retrySuccessVisible']" in SOURCE, True)
 case('отрицательная ветка использует общий вердикт',
      'negative_verdict(' in SOURCE.split("if mode == 'negative':", 1)[1][:300], True)
+case('явный каталог вывода создаётся только новый',
+     'exist_ok=False' in SOURCE.split('def prepare_out', 1)[1][:700], True)
+case('занятый каталог вывода даёт отказ с кодом 2',
+     'def open_out(' in SOURCE and 'reasonCode=' in SOURCE.split('def open_out(', 1)[1][:500],
+     True)
+case('main открывает вывод через проверку занятости',
+     'OUT = open_out(args.out)' in SOURCE, True)
+case('занятый каталог не открывается на запись',
+     'out.mkdir(parents=True, exist_ok=True)' in SOURCE, False)
 
 # --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
 AFTER_DIRS = evidence_snapshot(RUN_ROOT)
