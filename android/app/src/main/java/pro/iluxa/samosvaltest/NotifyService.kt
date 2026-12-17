@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,11 +32,19 @@ import java.net.URL
  *
  * Android не даёт держать вечное соединение дёшево, поэтому базовый такт
  * 20 секунд, а в тишине пауза растёт до 30 секунд (NotifySchedule). После сна
- * системы пропущенное догоняется по номеру последнего сообщения.
+ * системы пропущенное догоняется по номеру последнего сообщения. Если сеть
+ * не отвечает, пауза растёт до потолка 120 секунд и сразу возвращается к
+ * базовой после первого ответа сервера (п.46).
  */
 class NotifyService : Service() {
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private var loop: Job? = null
+
+    // Сколько запросов сделал текущий тик и сколько из них осталось без
+    // ответа. По этим двум числам тик понимает, был ли это сетевой сбой или
+    // тишина (п.46). Пишутся только из тика этого же цикла.
+    private var tickRequests = 0
+    private var tickFailures = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,10 +53,21 @@ class NotifyService : Service() {
         startForeground(FOREGROUND_ID, serviceNotification())
         loop = scope.launch {
             var silentTicks = 0
+            var failures = 0
             while (isActive) {
-                val foundEvent = runCatching { tick() }.getOrDefault(false)
-                val plan = NotifySchedule.afterTick(foundEvent, silentTicks)
+                // Отмена службы — не сетевой сбой: раньше runCatching ловил
+                // и её. Любая другая ошибка тика считается сбоем запроса.
+                val tick = try {
+                    tick()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.d(TAG, "tick failed: ${e.message}")
+                    NotifySchedule.Tick(false, NotifySchedule.Outcome.FAIL)
+                }
+                val plan = NotifySchedule.afterTick(tick, silentTicks, failures)
                 silentTicks = plan.silentTicks
+                failures = plan.failures
                 delay(plan.pauseMs)
             }
         }
@@ -75,17 +95,32 @@ class NotifyService : Service() {
             .build()
     }
 
-    /** Один обход: true, если чат или жалобы принесли новое событие. */
-    private suspend fun tick(): Boolean {
-        if (!Prefs.notificationsEnabled(this)) return false
-        if (!ShellSession.hasSession(this)) return false
-        val token = validToken() ?: return false
+    /**
+     * Один обход: нашлось ли событие чата или жалоб и чем он кончился по
+     * сети. Пропуск (уведомления выключены, сеанса или токена нет) — не сбой;
+     * сбой — только когда все сделанные запросы остались без ответа.
+     */
+    private suspend fun tick(): NotifySchedule.Tick {
+        tickRequests = 0
+        tickFailures = 0
+        if (!Prefs.notificationsEnabled(this)) return skipTick()
+        if (!ShellSession.hasSession(this)) return skipTick()
+        val token = validToken()
+        if (token == null) {
+            val outcome = NotifySchedule.outcome(tickRequests, tickFailures)
+            return NotifySchedule.Tick(false, outcome)
+        }
 
         val chat = checkChat(token)
         var bugs = false
         if (ShellSession.isAdmin(this)) bugs = checkBugs(token)
-        return chat || bugs
+        val outcome = NotifySchedule.outcome(tickRequests, tickFailures)
+        return NotifySchedule.Tick(chat || bugs, outcome)
     }
+
+    /** Запросов не делали — считаем, что тик пропущен, а не что сеть упала. */
+    private fun skipTick(): NotifySchedule.Tick =
+        NotifySchedule.Tick(false, NotifySchedule.Outcome.SKIP)
 
     private suspend fun checkChat(token: String): Boolean {
         val after = ShellSession.chatAfter(this)
@@ -246,6 +281,10 @@ class NotifyService : Service() {
         request("POST", url, body, token)
 
     private fun request(method: String, url: String, body: String?, token: String?): JSONObject? {
+        // П.46: любой запрос тика считается; без ответа (код не 2xx или
+        // исключение) — это сбой. Так сеть отличается от тишины: раньше null
+        // молча означал «событий нет».
+        tickRequests++
         return try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 12_000
@@ -261,7 +300,8 @@ class NotifyService : Service() {
             try {
                 if (body != null) conn.outputStream.use { it.write(body.toByteArray()) }
                 if (conn.responseCode !in 200..299) {
-                    Log.d("NotifyService", "$method $url -> ${conn.responseCode}")
+                    tickFailures++
+                    Log.d(TAG, "$method $url -> ${conn.responseCode}")
                     return null
                 }
                 JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -269,7 +309,8 @@ class NotifyService : Service() {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.d("NotifyService", "$method $url failed: ${e.message}")
+            tickFailures++
+            Log.d(TAG, "$method $url failed: ${e.message}")
             null
         }
     }
@@ -277,6 +318,7 @@ class NotifyService : Service() {
     private fun enc(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
 
     companion object {
+        private const val TAG = "NotifyService"
         private const val FOREGROUND_ID = 4100
 
         // События жалоб, о которых стоит уведомлять телефон: нужен выпуск,

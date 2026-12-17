@@ -1,7 +1,7 @@
 package pro.iluxa.samosvaltest
 
 /**
- * Расписание фонового опроса NotifyService (план аудита 106, п.45).
+ * Расписание фонового опроса NotifyService (план аудита 106, пп.45–46).
  *
  * Раньше пауза после каждого тика была фиксированной — 20 000 мс
  * (NotifyService.kt, c2c3bd73). Теперь чистая политика: пока опрос не находит
@@ -10,9 +10,21 @@ package pro.iluxa.samosvaltest
  * Потолок 30 с держит обещание планировщика: между окончанием одного запроса
  * и началом следующего тика не больше 30 с (без сетевого времени и сна ОС).
  *
+ * П.46 добавляет второй режим — сетевой сбой. Раньше ошибка запроса
+ * проглатывалась (`runCatching { tick() }.getOrDefault(false)`), то есть
+ * «сервер не ответил» было неотличимо от «новых событий нет», и пауза шла по
+ * тишине, а не по сбою. Теперь тик сообщает исход: [Outcome.FAIL] — все
+ * сделанные запросы не получили ответа; тогда пауза растёт шагом 20 с от базы
+ * до потолка 120 с, а первый же успешный тик сразу возвращает расписание №45.
+ * [Outcome.SKIP] (уведомления выключены, сеанса нет, токена нет) — это не
+ * сбой: запросов не было, счётчик неудач не меняется. Частичный успех
+ * (ответил хотя бы один канал) считается успехом: работающий канал нельзя
+ * замедлять сбоем второго.
+ *
  * Сеть, адреса, тексты уведомлений и порядок запросов не меняются: служба
  * только берёт отсюда паузу. Батарею и реальную доставку на телефоне эта
- * политика не измеряет — это модель в JVM-тесте [NotifyScheduleTest].
+ * политика не измеряет — это модель в JVM-тестах [NotifyScheduleTest] и
+ * [NotifyScheduleBackoffTest].
  */
 object NotifySchedule {
     /** Базовая пауза между тиками — 20 с, как было. */
@@ -24,8 +36,45 @@ object NotifySchedule {
     /** Потолок паузы после тика — 30 с. */
     const val MAX_MS = 30_000L
 
+    /** Шаг роста паузы при сетевом сбое — 20 с. */
+    const val FAIL_STEP_MS = 20_000L
+
+    /** Потолок паузы при сетевом сбое — 120 с. */
+    const val FAIL_MAX_MS = 120_000L
+
+    /** Предел счётчика неудач: дальше пауза уже на потолке. */
+    const val FAIL_COUNT_CAP = 1_000
+
     /** Пауза после тика и накопленная тишина: служба переносит их в цикл. */
     data class Plan(val pauseMs: Long, val silentTicks: Int)
+
+    /** Состояние цикла после тика: пауза, тишина и неудачи подряд. */
+    data class State(val pauseMs: Long, val silentTicks: Int, val failures: Int)
+
+    /** Чем тик закончился для расписания. */
+    enum class Outcome {
+        /** Запросов не было: уведомления выключены, сеанса или токена нет. */
+        SKIP,
+
+        /** Хотя бы один нужный запрос получил ответ (частичный успех — тоже). */
+        OK,
+
+        /** Все сделанные запросы остались без ответа — сетевой сбой. */
+        FAIL,
+    }
+
+    /** Результат тика: нашлось ли событие и чем он кончился по сети. */
+    data class Tick(val foundEvent: Boolean, val outcome: Outcome)
+
+    /**
+     * Исход тика по счётчикам запросов. Ноль запросов — пропуск, все запросы
+     * без ответа — сбой, остальное (в том числе частичный успех) — успех.
+     */
+    fun outcome(requests: Int, failures: Int): Outcome = when {
+        requests <= 0 -> Outcome.SKIP
+        failures >= requests -> Outcome.FAIL
+        else -> Outcome.OK
+    }
 
     /**
      * Пауза после очередного тика. Тик, нашедший событие, сбрасывает
@@ -35,5 +84,23 @@ object NotifySchedule {
         val silent = if (foundEvent) 0 else silentTicks + 1
         val grown = BASE_MS + STEP_MS * maxOf(0, silent - 1)
         return Plan(minOf(grown, MAX_MS), silent)
+    }
+
+    /**
+     * Пауза с учётом сети (п.46). Сбой растит паузу 40 → 60 → 80 → 100 → 120 с
+     * и держит потолок; успех сразу возвращает расписание №45; пропуск тика
+     * не меняет счётчик неудач и идёт по расписанию тишины.
+     */
+    fun afterTick(tick: Tick, silentTicks: Int, failures: Int): State {
+        if (tick.outcome == Outcome.FAIL) {
+            // Счётчик ограничен: на длинной серии он не переполняется и не
+            // уходит в минус, а пауза уже стоит на потолке.
+            val fails = minOf(failures, FAIL_COUNT_CAP - 1) + 1
+            val pause = minOf(BASE_MS + FAIL_STEP_MS * fails, FAIL_MAX_MS)
+            return State(pause, silentTicks, fails)
+        }
+        val plan = afterTick(tick.foundEvent, silentTicks)
+        val fails = if (tick.outcome == Outcome.OK) 0 else failures
+        return State(plan.pauseMs, plan.silentTicks, fails)
     }
 }

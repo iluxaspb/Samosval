@@ -287,16 +287,21 @@ check('служба уведомлений APK читает фактически
 check('служба уведомлений берёт паузу из чистой политики, а не из фиксированного такта', () => {
   const src = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt');
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
-  // JVM-тест NotifyScheduleTest в CI не гоняется. Здесь проверяется только
-  // подключение: если служба снова начнёт спать фиксированные 20 секунд,
-  // телефон в тишине вернётся к 180 опросам в час, а в CI этого никто не
-  // увидит. Поведение самой политики (121 вместо 180, потолок 30 с, задержка
-  // доставки) проверяет android/app/src/test/.../NotifyScheduleTest.kt.
-  assert.ok(/NotifySchedule\.afterTick\(foundEvent, silentTicks\)/.test(code),
-    'служба не берёт паузу из NotifySchedule');
+  // JVM-тесты NotifyScheduleTest и NotifyScheduleBackoffTest в CI не гоняются.
+  // Здесь проверяется только подключение: если служба снова начнёт спать
+  // фиксированные 20 секунд, телефон в тишине вернётся к 180 опросам в час,
+  // а в CI этого никто не увидит. Поведение самой политики (121 вместо 180,
+  // потолок 30 с, задержка доставки; при сбое сети 40…120 с и возврат после
+  // первого успеха) проверяют JVM-тесты в android/app/src/test/.
+  assert.ok(/NotifySchedule\.afterTick\(tick, silentTicks, failures\)/.test(code),
+    'служба не берёт паузу из NotifySchedule с учётом сбоев сети');
   assert.ok(/delay\(plan\.pauseMs\)/.test(code), 'пауза в цикле не из политики');
   assert.ok(/var silentTicks = 0/.test(code) && /silentTicks = plan\.silentTicks/.test(code),
     'накопленная тишина не переносится между тиками');
+  // П.46: серия неудач обязана жить между тиками, иначе интервал при сбое
+  // сети никогда не вырастет и каждый тик снова начнёт с базы.
+  assert.ok(/var failures = 0/.test(code) && /failures = plan\.failures/.test(code),
+    'счётчик неудач не переносится между тиками');
   assert.ok(!/TICK_MS/.test(code), 'остался фиксированный такт TICK_MS');
   // Порядок прежний: сначала чат, затем жалобы только у администратора.
   const chat = code.indexOf('val chat = checkChat(token)');
@@ -304,20 +309,34 @@ check('служба уведомлений берёт паузу из чисто
   assert.ok(chat > 0 && bugs > chat, 'жалобы опрашиваются раньше чата');
   assert.ok(/ShellSession\.isAdmin\(this\)\) bugs = checkBugs\(token\)/.test(code),
     'жалобы опрашиваются не только у администратора');
-  // tick() обязан вернуть «нашлось ли событие» из чата и жалоб: этим
-  // результатом кормится политика. Если вернуть всегда false или заменить
-  // || на &&, пауза будет расти даже при живом чате, а CI молча позеленеет.
+  // П.46: отмена службы не должна становиться сетевым сбоем. Прежний
+  // runCatching ловил CancellationException и считал отмену ошибкой запроса.
+  assert.ok(!/runCatching/.test(code), 'отмена службы снова проглатывается через runCatching');
+  const catchCancel = code.indexOf('catch (e: CancellationException)');
+  const catchAny = code.indexOf('catch (e: Exception)', catchCancel);
+  assert.ok(catchCancel > 0 && catchAny > catchCancel,
+    'отмена службы не отличается от ошибки тика');
+  assert.ok(/throw e/.test(code.slice(catchCancel, catchAny)),
+    'отмена службы не пробрасывается дальше');
+  // tick() обязан вернуть «нашлось ли событие» из чата и жалоб и исход по
+  // сети: этим результатом кормится политика. Если вернуть always false или
+  // заменить || на &&, пауза будет расти даже при живом чате, а CI молча
+  // позеленеет.
   const tickAt = code.indexOf('private suspend fun tick()');
-  const tickEnd = code.indexOf('private suspend fun checkChat', tickAt);
+  const tickEnd = code.indexOf('private fun skipTick', tickAt);
   assert.ok(tickAt > 0 && tickEnd > tickAt, 'не найден разбор tick() в службе');
   const tickBody = code.slice(tickAt, tickEnd);
-  assert.ok(/val foundEvent = runCatching \{ tick\(\) \}\.getOrDefault\(false\)/.test(code),
-    'результат tick() не связан с foundEvent');
-  const ret = tickBody.match(/return\s+([^;\n]+)\s*\}\s*$/);
-  assert.ok(ret, 'tick() ничего не возвращает');
+  // Возвратов в tick() два: без токена — событий нет, в конце — chat || bugs.
+  // Берём последний из них по порядку исходника.
+  const returns = [...tickBody.matchAll(/return\s+NotifySchedule\.Tick\(([^()]*)\)/g)];
+  assert.ok(returns.length === 2, `в tick() ожидались два возврата Tick, найдено ${returns.length}`);
+  assert.ok(/if \(token == null\) \{[\s\S]*?NotifySchedule\.Tick\(false, outcome\)/.test(tickBody),
+    'ветка без токена сообщает событие');
+  const args = returns[1][1].split(',').map(s => s.trim());
   const operandsOf = expr => expr.split('||').map(s => s.trim()).sort();
-  const operands = operandsOf(ret[1]);
+  const operands = operandsOf(args[0]);
   assert.deepStrictEqual(operands, ['bugs', 'chat'], 'tick() возвращает не chat || bugs');
+  assert.strictEqual(args[1], 'outcome', 'второй аргумент тика — не исход по сети');
   // Отрицательные контроли в памяти: сломанные варианты не проходят контракт.
   for (const broken of ['false', 'chat', 'chat && bugs']) {
     assert.notDeepStrictEqual(operandsOf(broken), ['bugs', 'chat'],
@@ -325,15 +344,44 @@ check('служба уведомлений берёт паузу из чисто
   }
   // Отрицательный контроль в памяти на той же связке из исходника:
   // false только когда оба молчат, любое событие — true.
-  const combine = new Function('chat', 'bugs', 'return ' + ret[1] + ';');
+  const combine = new Function('chat', 'bugs', 'return ' + args[0] + ';');
   assert.strictEqual(combine(false, false), false, 'молчание даёт событие');
   assert.strictEqual(combine(true, false), true, 'событие чата потеряно');
   assert.strictEqual(combine(false, true), true, 'событие жалоб потеряно');
   assert.strictEqual(combine(true, true), true, 'оба события потеряны');
+  // Исход по сети считается по счётчикам запросов тика: ноль запросов —
+  // пропуск, все без ответа — сбой, остальное — успех. Без этого сбой сети
+  // снова стал бы тишиной.
+  assert.ok(/tickRequests = 0/.test(tickBody) && /tickFailures = 0/.test(tickBody),
+    'счётчики запросов тика не обнуляются');
+  assert.ok(/NotifySchedule\.outcome\(tickRequests, tickFailures\)/.test(tickBody),
+    'исход тика не считается по счётчикам запросов');
+  const skipAt = code.indexOf('private fun skipTick');
+  const skipBody = code.slice(skipAt, code.indexOf('private suspend fun checkChat', skipAt));
+  assert.ok(/if \(!Prefs\.notificationsEnabled\(this\)\) return skipTick\(\)/.test(tickBody),
+    'выключенные уведомления не считаются пропуском');
+  assert.ok(/if \(!ShellSession\.hasSession\(this\)\) return skipTick\(\)/.test(tickBody),
+    'отсутствие сеанса не считается пропуском');
+  assert.ok(/NotifySchedule\.Outcome\.SKIP/.test(skipBody),
+    'пропуск тика записывается как сетевой сбой');
+  // Запрос учитывается всегда, а «нет ответа» — на обоих путях: код не 2xx
+  // и исключение. Один забытый путь — и часть сбоев снова станет тишиной.
+  const reqAt = code.indexOf('private fun request(');
+  const reqBody = code.slice(reqAt, code.indexOf('private fun enc', reqAt));
+  assert.ok(/tickRequests\+\+/.test(reqBody), 'запрос тика не учитывается как попытка');
+  assert.strictEqual((reqBody.match(/tickFailures\+\+/g) || []).length, 2,
+    'сбой запроса не учитывается на обоих путях (код не 2xx и исключение)');
   // Политика обязана оставаться чистой: без android.* её можно гонять в JVM.
   const policy = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifySchedule.kt');
   assert.ok(!/^import android\./m.test(policy) && !/^import androidx\./m.test(policy),
     'политика расписания зависит от android.*');
+  // Числа сбоя названы в политике, а не подбираются в службе.
+  assert.ok(/FAIL_STEP_MS = 20_000L/.test(policy) && /FAIL_MAX_MS = 120_000L/.test(policy),
+    'шаг или потолок интервала при сбое сети не названы числом');
+  assert.ok(/failures >= requests -> Outcome\.FAIL/.test(policy),
+    'все упавшие запросы не считаются сбоем');
+  assert.ok(/requests <= 0 -> Outcome\.SKIP/.test(policy),
+    'тик без запросов не считается пропуском');
 });
 
 check('нажатие на уведомление ведёт туда, о чём оно (чат и жалоба)', () => {
