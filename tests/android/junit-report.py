@@ -206,69 +206,104 @@ def _self_test():
     def case(name=ABORT_TEST, cls=BUNDLE_SUITE, inner=""):
         return f'<testcase name="{name}" classname="{cls}" time="0.01">{inner}</testcase>'
 
-    def bundle_cases(count, extra=()):
-        # count разных непустых имён; первое — точный тест обрыва.
-        names = [ABORT_TEST] + [f"сценарий №{i}" for i in range(2, count + 1)]
-        return [case(name) for name in names] + list(extra)
+    def bundle_cases(count, extra=(), skip_abort=False, cls=BUNDLE_SUITE):
+        # count разных непустых имён; первое (кроме skip_abort) — точный тест обрыва.
+        if skip_abort:
+            names = [f"сценарий №{i}" for i in range(1, count + 1)]
+        else:
+            names = [ABORT_TEST] + [f"сценарий №{i}" for i in range(2, count + 1)]
+        return [case(name, cls=cls) for name in names] + list(extra)
 
-    good = {"ok.xml": suite(45, bundle_cases(45))}
+    # Полная основа: 45 разных имён, если случай её допускает. Тогда отказ
+    # приходит от проверяемого дефекта, а не от порога в 45 имён.
+    def full(extra=(), skip_abort=False, cls=BUNDLE_SUITE, **suite_kw):
+        return suite(
+            45,
+            bundle_cases(45, extra=extra, skip_abort=skip_abort, cls=cls),
+            **suite_kw,
+        )
+    one_failed = bundle_cases(43) + [
+        case("сценарий №44", inner="<failure/>"),
+        case("сценарий №45"),
+    ]
+    one_errored = bundle_cases(43) + [
+        case("сценарий №44", inner="<error/>"),
+        case("сценарий №45"),
+    ]
+    # (источник, ожидаемая причина отказа; None — проблем быть не должно)
     cases = {
-        "good": (good, 0),
-        "failures": ({"a.xml": suite(2, [case(), case("x")], failures="1")}, 1),
-        "errors": ({"a.xml": suite(2, [case(), case("x")], errors="1")}, 1),
-        "skipped": ({"a.xml": suite(2, [case(), case("x")], skipped="1")}, 1),
-        "empty": ({"a.xml": suite(0, [])}, 1),
-        "incomplete": ({"a.xml": suite(3, [case(), case("x")])}, 1),
-        "truncated": ({"a.xml": suite(2, [case(), case("x")], cut=120)}, 1),
-        "no-abort-test": ({"a.xml": suite(1, [case("другой сценарий")])}, 1),
-        "wrong-class": ({"a.xml": suite(1, [case(cls="pro.iluxa.OtherTest")])}, 1),
-        "duplicate": ({"a.xml": suite(2, [case(), case()])}, 1),
-        "no-reports": ({}, 1),
-        "child-failure": ({"a.xml": suite(1, [case(inner="<failure/>")])}, 1),
+        "good": ({"ok.xml": full()}, None),
+        "failures": ({"a.xml": suite(45, one_failed, failures="1")}, "failures=1"),
+        "errors": ({"a.xml": suite(45, one_errored, errors="1")}, "errors=1"),
+        "skipped": ({"a.xml": suite(45, bundle_cases(45), skipped="1")}, "skipped=1"),
+        "empty": ({"a.xml": suite(0, [])}, "пустой набор"),
+        "incomplete": ({"a.xml": suite(46, bundle_cases(45))}, "отчёт неполный"),
+        "truncated": ({"a.xml": suite(45, bundle_cases(45), cut=300)}, "XML не разобран"),
+        "no-abort-test": ({"a.xml": full(skip_abort=True)}, "не выполнялся ни разу"),
+        "wrong-class": (
+            {"a.xml": full(cls="pro.iluxa.OtherTest")},
+            "с чужим классом",
+        ),
+        "duplicate": ({"a.xml": full(extra=[case()])}, "повторяющиеся имена"),
+        "no-reports": ({}, "нет набора"),
+        "child-failure": ({"a.xml": suite(45, one_failed)}, "упал"),
         # Ложные успехи R1: считались пройденными, хотя доказательства нет.
         # 1) В правильном отчёте нет счётчика skipped — набор неполный.
-        "missing-skipped": ({"a.xml": suite(2, [case(), case("x")], skipped=None)}, 1),
+        "missing-skipped": ({"a.xml": full(skipped=None)}, "нет обязательного счётчика skipped"),
         # 2) Ожидаемый тест лежит в чужом наборе, а BundlePlanTest его не содержит.
         "split-suites": (
             {"a.xml": testsuites(
-                suite(1, [case("другой сценарий")]),
+                full(skip_abort=True),
                 suite(1, [case()], name="pro.iluxa.samosvaltest.OtherTest"),
             )},
-            1,
+            "лежит в чужом наборе",
         ),
         # 3) Тест с classname BundlePlanTest не может жить в другом наборе.
         "stray-classname": (
             {"a.xml": testsuites(
-                suite(1, [case()]),
-                suite(1, [case("другой сценарий")], name="pro.iluxa.samosvaltest.OtherTest"),
+                full(),
+                suite(1, [case("чужой")], name="pro.iluxa.samosvaltest.OtherTest"),
             )},
-            1,
+            "лежит в чужом наборе",
         ),
         # Ложный успех R2: в наборе один тест обрыва вместо полного набора.
-        "single-test": ({"a.xml": suite(1, bundle_cases(1))}, 1),
-        "44-tests": ({"a.xml": suite(44, bundle_cases(44))}, 1),
+        "single-test": ({"a.xml": suite(1, bundle_cases(1))}, "нужно не меньше 45"),
+        "44-tests": ({"a.xml": suite(44, bundle_cases(44))}, "нужно не меньше 45"),
         # 45 и 46 — годные: общее число тестов не фиксируется.
-        "45-tests": ({"a.xml": suite(45, bundle_cases(45))}, 0),
-        "46-tests": ({"a.xml": suite(46, bundle_cases(46))}, 0),
+        "45-tests": ({"a.xml": suite(45, bundle_cases(45))}, None),
+        "46-tests": ({"a.xml": suite(46, bundle_cases(46))}, None),
         # Повтор имени уменьшает число разных тестов — отказ.
         "duplicate-name": (
             {"a.xml": suite(46, bundle_cases(45, extra=[case("сценарий №2")]))},
-            1,
+            "повторяющиеся имена",
         ),
         # Тест чужого класса внутри набора BundlePlanTest не считается его тестом.
         "foreign-class-in-suite": (
             {"a.xml": suite(45, bundle_cases(44, extra=[case("чужой", cls="pro.iluxa.OtherTest")]))},
-            1,
+            "с чужим классом",
+        ),
+        # Пустое имя теста этого класса — тоже не доказательство.
+        "empty-name": (
+            {"a.xml": suite(45, bundle_cases(44, extra=[case("")]))},
+            "пустое имя",
         ),
     }
     failures = []
     for label, (sources, expected) in cases.items():
         problems, _ = validate(sources)
-        if bool(problems) != bool(expected):
-            failures.append(f"{label}: ожидалось проблем {expected}, получено {problems}")
+        if expected is None:
+            if problems:
+                failures.append(f"{label}: ожидалось без проблем, получено {problems}")
+        elif not any(expected in problem for problem in problems):
+            failures.append(f"{label}: нет причины «{expected}», получено {problems}")
     if failures:
         raise SystemExit("self-test провален: " + "; ".join(failures))
-    print(f"self-test ok: {len(cases)} случаев в памяти (1 зелёный, {len(cases) - 1} отказов)")
+    passed = sum(1 for _, expected in cases.values() if expected is None)
+    rejected = len(cases) - passed
+    print(
+        f"self-test ok: {len(cases)} случаев в памяти "
+        f"({passed} зелёных, {rejected} отказов, у каждого отказа проверена причина)"
+    )
 
 
 def main(argv):
