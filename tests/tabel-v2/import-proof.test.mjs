@@ -150,6 +150,49 @@ test("hosted Actions не требует конкретный GPU, но и не 
   assert.match(source, /graphicsGate\(/, "стенд не использует решение о видеокарте");
 });
 
+test("hosted Actions не навязывает Vulkan-флаги, локально путь Radeon/Vulkan сохранён", () => {
+  const hostedArgs = proof.launchArgs(true);
+  for (const flag of [
+    "--use-angle=vulkan",
+    "--use-vulkan=native",
+    "--ignore-gpu-blocklist",
+    "--enable-gpu",
+  ])
+    assert.equal(hostedArgs.includes(flag), false, "hosted получил навязанный флаг " + flag);
+  const localArgs = proof.launchArgs(false);
+  for (const flag of [
+    "--use-angle=vulkan",
+    "--use-vulkan=native",
+    "--ignore-gpu-blocklist",
+    "--enable-gpu",
+  ])
+    assert.equal(localArgs.includes(flag), true, "локальный путь потерял флаг " + flag);
+  assert.deepEqual(
+    hostedArgs.filter((a) => /angle|vulkan|gl=|gpu|swiftshader|llvmpipe|disable-gpu/i.test(a)),
+    [],
+    "hosted получил флаг графики или программной отрисовки: " + hostedArgs.join(" "),
+  );
+  assert.deepEqual(
+    localArgs.filter((a) => /swiftshader|llvmpipe|disable-gpu/i.test(a)),
+    [],
+    "локальный путь содержит программную графику: " + localArgs.join(" "),
+  );
+  // Статически: аргументы запуска идут через launchArgs(hosted), а hosted
+  // вычисляется до запуска браузера; сырого списка Vulkan в вызове launch нет.
+  assert.match(source, /args:\s*launchArgs\(hosted\)/, "launch не использует launchArgs(hosted)");
+  const hostedAt = source.indexOf("const hosted = isHostedActions(process.env)");
+  const launchAt = source.indexOf("chromium.launch(");
+  assert.ok(hostedAt > 0 && launchAt > 0 && hostedAt < launchAt, "hosted вычисляется не до launch");
+  const launchBlock = source.slice(launchAt, source.indexOf("});", launchAt));
+  assert.equal(
+    launchBlock.includes("--use-angle"),
+    false,
+    "Vulkan-флаги всё ещё переданы в launch безусловно",
+  );
+  assert.match(launchBlock, /chromiumSandbox:\s*true/, "hosted потерял песочницу");
+  assert.match(launchBlock, /headless:\s*true/, "hosted потерял headless");
+});
+
 test("чистый журнал проходит без нарушений", () => {
   const audit = proof.classifyRequests(base(), { origin: ORIGIN });
   assert.deepEqual(audit.violations, [], "ложные нарушения: " + audit.violations.join("; "));

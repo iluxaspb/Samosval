@@ -94,6 +94,21 @@ function graphicsGate(renderer, hosted) {
   return { ok: true, mode: "local", software: false, reason: text };
 }
 
+// Аргументы запуска. Локально нужен путь Radeon через Vulkan (RADV GFX1150);
+// на hosted Actions Vulkan не навязывается: GPU там не наш, а флаги ANGLE/Vulkan
+// на раннере без видеокарты могут уронить запуск. Программную графику не просим
+// ни в одном режиме. Песочница и headless задаются отдельно и всегда явно.
+const GPU_ARGS = [
+  "--use-angle=vulkan",
+  "--use-vulkan=native",
+  "--ignore-gpu-blocklist",
+  "--enable-gpu",
+];
+
+function launchArgs(hosted) {
+  return hosted ? ["--disable-dev-shm-usage"] : [...GPU_ARGS, "--disable-dev-shm-usage"];
+}
+
 // Фактические числа стенда для журнала (не подменяются константами предела).
 function formatCounts(counts, limits = LIMITS) {
   return (
@@ -291,13 +306,7 @@ async function run() {
       // этого аргумента в списке args недостаточно. Отключения здесь нет.
       chromiumSandbox: true,
       executablePath,
-      args: [
-        "--use-angle=vulkan",
-        "--use-vulkan=native",
-        "--ignore-gpu-blocklist",
-        "--enable-gpu",
-        "--disable-dev-shm-usage",
-      ],
+      args: launchArgs(hosted),
     });
 
     // До тяжёлого запуска: песочница реально включена, а видеокарту решает
@@ -448,6 +457,7 @@ module.exports = {
   LIMITS,
   isHostedActions,
   graphicsGate,
+  launchArgs,
   formatCounts,
   classifyRequests,
   checkDataLimits,
