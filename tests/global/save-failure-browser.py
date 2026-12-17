@@ -27,7 +27,12 @@
 на той же сборке, в которой в памяти подменён только модуль сохранения на
 ПРЕЖНЮЮ реализацию (локальная копия исходника до правки, git 3171abec). Тогда
 отказ оболочки обязан показаться как «✅ Сохранено» и «✅ PNG готов» — проверка
-обязана покраснеть. Если она не краснеет, значит она ничего не ловит.
+обязана покраснеть. Но RED засчитывается только тогда, когда прогон цел:
+ровно один валидный PNG ушёл в оболочку, при отказе человек увидел видимый
+ложный успех, повтор настоящей кнопкой прошёл и показал успех, а из проблем
+есть только сам ложный успех и прямо сопутствующие ему NOT_ERROR и NO_REASON.
+Ошибка страницы, чужой запрос, отсутствие вызова моста, невидимый тост,
+ссылка-скачивание или неизвестный код — это сломанный прогон, а не RED.
 
 Изоляция (qa-launch.md):
   * fail-closed ДО всего остального: если в окружении задана любая из переменных
@@ -96,6 +101,13 @@ FORBIDDEN_ENV = ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY')
 # Адреса, закрытые политикой даже на своём origin. Порядок и точные пути
 # печатаются в журнал и result.json.
 DENY_PATHS = ('/api', '/version.json')
+
+# В отрицательном контроле засчитывается только ложный успех и ровно две
+# проблемы, которые прямо его сопровождают: тост успеха не помечен ошибкой
+# (NOT_ERROR) и не содержит причины отказа (NO_REASON). Любая другая проблема —
+# ошибка страницы, чужой запрос, отсутствие вызова моста, невидимый тост,
+# ссылка-скачивание и т. п. — означает сломанный прогон, а не пойманный дефект.
+NEGATIVE_ALLOWED = ('FALSE_SUCCESS', 'NOT_ERROR', 'NO_REASON')
 
 # Синтетические данные стенда: предел 30 машин × 20 рейсов на линию.
 LIMIT_TRUCKS, LIMIT_LOGS = 30, 20
@@ -401,6 +413,51 @@ def check_limits(counts):
     return problems
 
 
+def negative_verdict(codes, evidence):
+    """Засчитать ли отрицательный контроль.
+
+    Возвращает (код, исход, причина). Код 0 — RED доказан: был ровно один
+    валидный PNG на границе оболочки, при отказе показан ВИДИМЫЙ ложный успех,
+    повтор настоящей кнопкой прошёл и показал успех, а из проблем есть только
+    сам ложный успех и прямо сопутствующие ему NOT_ERROR и NO_REASON. Любая
+    посторонняя проблема (ошибка страницы, чужой запрос, NO_BRIDGE,
+    NOT_VISIBLE, DOWNLOAD, неизвестный код и т. д.) или неполное доказательство
+    — RED не засчитывается, даже если FALSE_SUCCESS присутствует.
+    """
+    codes = list(codes)
+    unrelated = sorted(code for code in codes if code not in NEGATIVE_ALLOWED)
+    false_success = 'FALSE_SUCCESS' in codes
+    gaps = []
+    if evidence.get('firstCalls') != 1:
+        gaps.append('первый PNG: вызовов моста %r вместо 1' % (evidence.get('firstCalls'),))
+    if evidence.get('firstValidPng') is not True:
+        gaps.append('первый PNG не подтверждён на границе')
+    if evidence.get('refusalVisible') is not True:
+        gaps.append('ложный успех при отказе не виден человеку')
+    if evidence.get('refusalFalseSuccess') is not True:
+        gaps.append('при отказе нет текста успеха')
+    if evidence.get('retryCalls') != 2:
+        gaps.append('повтор: вызовов моста %r вместо 2' % (evidence.get('retryCalls'),))
+    if evidence.get('retryValidPng') is not True:
+        gaps.append('повтор не подтвердил тот же PNG')
+    if evidence.get('retrySuccessVisible') is not True:
+        gaps.append('успешный повтор не показан человеку')
+    if evidence.get('links') != 0:
+        gaps.append('появились ссылки-скачивания: %r' % (evidence.get('links'),))
+    if codes and false_success and not unrelated and not gaps:
+        return 0, 'red-caught', 'ложный успех доказан'
+    if not codes:
+        return 3, 'negative-not-caught', 'проверка ничего не заметила'
+    reasons = []
+    if unrelated:
+        reasons.append('посторонние проблемы: %s' % ', '.join(unrelated))
+    if not false_success:
+        reasons.append('ложного успеха нет')
+    if gaps:
+        reasons.append('неполное доказательство: %s' % '; '.join(gaps))
+    return 1, 'negative-failed', '; '.join(reasons) or 'RED не доказан'
+
+
 def negative_core_text(built, old_source):
     """Точечная подмена модуля сохранения на прежнюю реализацию.
 
@@ -542,6 +599,12 @@ def main():
     renderer = ''
     graphics = {'ok': False, 'reason': 'не проверялась'}
     sandbox = {'ok': False, 'reason': 'не проверялась'}
+    # Доказательства для отрицательного контроля: заполняются по ходу сценария,
+    # а не выводятся из простого отсутствия проблем.
+    evidence = {'firstCalls': None, 'firstValidPng': False,
+                'refusalVisible': False, 'refusalFalseSuccess': False,
+                'retryCalls': None, 'retryValidPng': False,
+                'retrySuccessVisible': False, 'links': None}
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
@@ -783,6 +846,14 @@ def main():
                 if refusal_state['links'] != 0:
                     fail('DOWNLOAD', 'в APK-режиме появилась ссылка-скачивание (%d)'
                          % refusal_state['links'])
+                # Доказательства для отрицательного контроля (не вывод из проблем).
+                first_calls = refusal_state['calls']
+                evidence['firstCalls'] = len(first_calls)
+                evidence['firstValidPng'] = len(first_calls) == 1 and png_ok(first_calls[0])
+                evidence['refusalVisible'] = bool(refusal.get('visible'))
+                evidence['refusalFalseSuccess'] = bool(
+                    re.search(r'PNG готов|Сохранено', refusal.get('text', '')))
+                evidence['links'] = refusal_state['links']
 
                 # 2. Повтор — настоящее нажатие той же кнопки PNG, как у человека.
                 # Внутренняя функция сохранения из теста НЕ вызывается: проверяется
@@ -828,6 +899,16 @@ def main():
                 if retry_state['links'] != 0:
                     fail('DOWNLOAD', 'в APK-режиме появилась ссылка-скачивание (%d)'
                          % retry_state['links'])
+                evidence['retryCalls'] = len(calls)
+                evidence['retryValidPng'] = (
+                    len(calls) == 2 and png_ok(calls[1])
+                    and (calls[1]['name'], calls[1]['mime'])
+                    == (calls[0]['name'], calls[0]['mime']))
+                evidence['retrySuccessVisible'] = (
+                    bool(retry.get('visible'))
+                    and 'error' not in retry.get('classes', '').split()
+                    and bool(re.search(r'PNG готов|Сохранено', retry.get('text', ''))))
+                evidence['links'] = retry_state['links']
             finally:
                 browser.close()
     except SystemExit:
@@ -867,18 +948,12 @@ def main():
         fail('CONSOLE', 'ошибки консоли: %s' % console_errors[:2])
 
     if mode == 'negative':
-        false_success = [text for code, text in problems if code == 'FALSE_SUCCESS']
-        broken_run = any(code == 'SCENARIO' for code, _ in problems)
-        if not problems:
-            code, outcome = 3, 'negative-not-caught'
-        elif false_success and not broken_run:
-            code, outcome = 0, 'red-caught'
-        else:
-            code, outcome = 1, 'negative-failed'
+        code, outcome, negative_reason = negative_verdict(
+            [problem_code for problem_code, _ in problems], evidence)
     else:
-        code = 0 if not problems else 1
-        outcome = 'green-pass' if code == 0 else 'green-fail'
-
+        code, outcome, negative_reason = (0 if not problems else 1,
+                                          'green-pass' if not problems else 'green-fail',
+                                          '')
     result = {
         'outcome': outcome,
         'code': code,
@@ -894,6 +969,8 @@ def main():
         'serverDenied': server_denied,
         'blocked': blocked,
         'journal': journal,
+        'evidence': evidence,
+        'negativeReason': negative_reason,
         'timings': dict(timings, totalSeconds=round(time.monotonic() - started_at, 1)),
         'problems': [{'code': c, 'text': t} for c, t in problems],
         'pageErrors': page_errors,
@@ -907,12 +984,11 @@ def main():
 
     if mode == 'negative':
         if code == 0:
-            print('ИТОГ RED: прежний дефект пойман —', false_success[0])
+            print('ИТОГ RED: прежний дефект пойман —', negative_reason)
         elif code == 3:
-            print('ИТОГ: отрицательный контроль НЕ покраснел — проверка не ловит '
-                  'прежний дефект')
+            print('ИТОГ: отрицательный контроль НЕ покраснел —', negative_reason)
         else:
-            print('ИТОГ: проверка покраснела не на ложном успехе — разобрать до зачёта RED')
+            print('ИТОГ: RED не засчитан —', negative_reason)
         print('Отчёт:', OUT / 'result.json')
         return code
 

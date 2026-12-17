@@ -12,16 +12,24 @@
 нужна: подмена проверяется на синтетическом источнике из собственных границ
 модуля, а сам RED выполняется на прежней сборке через `--root`.
 
-Каталоги проб создаются заново для каждого запуска и каждой пробы
-(`mkdtemp`) и НЕ удаляются: `result.json` и сохранённые куски остаются на
-диске, путь печатается. `TemporaryDirectory` не используется — он стирает
-каталог. Повторный запуск пишет в новые каталоги и ничего не перезаписывает:
-это проверяется слепком имён и времён прежних каталогов и хешем скрипта
-проверки до и после прогона.
+Каталоги проб создаются заново для каждого запуска: сначала уникальный корень
+прогона (`mkdtemp`), внутри него — отдельный каталог каждой пробы. Общие
+каталоги не перечисляются и не читаются. Ничего не удаляется: `result.json` и
+сохранённые куски остаются на диске, пути печатаются. `TemporaryDirectory` не
+используется — он стирает каталог. Ссылки не создаются. Повторный запуск
+пишет только в свой новый корень и ничего не перезаписывает: это проверяется
+слепком корня, отсутствием ссылок и хешем скрипта проверки до и после прогона.
+
+Отрицательный контроль засчитывается только при доказанном ложном успехе:
+ровно один валидный PNG на границе оболочки, видимый ложный успех при отказе,
+успешный повтор настоящей кнопкой и никаких посторонних проблем. Прежнее
+правило («FALSE_SUCCESS есть, SCENARIO нет — значит RED») воспроизведено здесь
+явной пробой `old_verdict`: оно ошибочно засчитывало RED вместе с PAGEERROR,
+EXTERNAL, NO_BRIDGE и NOT_VISIBLE. Новое правило `negative_verdict` такие
+смешанные наборы отвергает.
 
 Запуск:
-  env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY PYTHONDONTWRITEBYTECODE=1 \\
-    python3 -B tests/global/save-failure-selftest.py
+  PYTHONDONTWRITEBYTECODE=1 python3 -B tests/global/save-failure-selftest.py
 
 Код возврата: 0 — все ожидания совпали, 1 — есть расхождение.
 """
@@ -43,34 +51,41 @@ SPEC.loader.exec_module(sfb)
 
 CASES = []
 
-# Каталоги проб: всегда новые и уникальные, БЕЗ автоудаления. mkdtemp не чистит
-# каталог сам, поэтому result.json каждой пробы остаётся на диске и путь
-# печатается. TemporaryDirectory здесь не используется: он удаляет каталог.
-PROBE_ROOT = pathlib.Path('/tmp/opencode/shots')
+# Корень проб у каждого запуска свой. Создаётся в уже существующем каталоге для
+# вывода, но его содержимое не читается и не перечисляется: всё, что делает
+# тест, — это новый уникальный каталог, который не удаляется.
+BASE_DIR = pathlib.Path('/tmp/opencode/shots')
 PROBE_PREFIX = 'save-failure-selftest-'
-
-
-def new_probe_dir(label):
-    """Новый уникальный каталог пробы; существующий не переиспользуется."""
-    PROBE_ROOT.mkdir(parents=True, exist_ok=True)
-    return pathlib.Path(tempfile.mkdtemp(prefix='%s%s-' % (PROBE_PREFIX, label),
-                                         dir=str(PROBE_ROOT)))
-
-
-def evidence_snapshot(root):
-    """Слепок прежних каталогов ЭТОГО теста: имя и время изменения."""
-    if not root.is_dir():
-        return {}
-    return {p.name: p.stat().st_mtime_ns for p in root.iterdir()
-            if p.name.startswith(PROBE_PREFIX)}
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def case(name, actual, expected):
     CASES.append((name, actual == expected, actual, expected))
+
+
+BASE_DIR.mkdir(parents=True, exist_ok=True)
+RUN_ROOT = pathlib.Path(tempfile.mkdtemp(prefix=PROBE_PREFIX + 'run-',
+                                         dir=str(BASE_DIR)))
+print('Корень проб этого запуска (остаётся на диске):', RUN_ROOT)
+case('корень прогона — обычный каталог', RUN_ROOT.is_dir(), True)
+case('корень прогона не ссылка', RUN_ROOT.is_symlink(), False)
+case('корень прогона пуст до проб', list(RUN_ROOT.iterdir()), [])
+
+
+def new_probe_dir(label):
+    """Новый уникальный каталог пробы внутри своего корня; не переиспользуется."""
+    return pathlib.Path(tempfile.mkdtemp(prefix='%s%s-' % (PROBE_PREFIX, label),
+                                         dir=str(RUN_ROOT)))
+
+
+def evidence_snapshot(root):
+    """Слепок каталогов прогона: имя и время изменения; чужие пути не читаются."""
+    if not root.is_dir():
+        return {}
+    return {p.name: p.stat().st_mtime_ns for p in root.iterdir()}
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def quiet_call(fn, *args, **kwargs):
@@ -189,7 +204,7 @@ case('неизвестный счётчик провален', len(sfb.check_lim
 
 # --- ранний отказ обязан записать result.json с причиной и кодом -------------
 # Слепок ДО проб: доказательство, что прогон ничего не перезаписал.
-BEFORE_DIRS = evidence_snapshot(PROBE_ROOT)
+BEFORE_DIRS = evidence_snapshot(RUN_ROOT)
 BEFORE_SCRIPT = digest(SCRIPT)
 
 refusal_out = new_probe_dir('refuse')
@@ -287,6 +302,97 @@ sfb.OUT = None
 with_probe.update(refusal=refusal_out, apply=apply_out, equal=equal_out,
                   noparse=noparse_out)
 
+# --- отрицательный контроль: RED только при доказанном ложном успехе ---------
+def old_verdict(codes):
+    """ПРЕЖНЕЕ правило до R2 (было в negative-ветке): FALSE_SUCCESS без
+    SCENARIO — уже 0. Оставлено здесь как воспроизведение дефекта (RED)."""
+    if not codes:
+        return 3
+    if 'FALSE_SUCCESS' in codes and 'SCENARIO' not in codes:
+        return 0
+    return 1
+
+
+GOOD_EVIDENCE = {
+    'firstCalls': 1, 'firstValidPng': True,
+    'refusalVisible': True, 'refusalFalseSuccess': True,
+    'retryCalls': 2, 'retryValidPng': True,
+    'retrySuccessVisible': True, 'links': 0,
+}
+CLEAN_RED = ['FALSE_SUCCESS', 'NOT_ERROR', 'NO_REASON']
+
+
+def verdict(codes, **changes):
+    data = dict(GOOD_EVIDENCE)
+    data.update(changes)
+    return sfb.negative_verdict(codes, data)
+
+
+# RED до исправления: прежнее правило засчитывало сломанный прогон с
+# посторонними проблемами и с неизвестным кодом.
+MIXED = ['FALSE_SUCCESS', 'PAGEERROR', 'EXTERNAL', 'NO_BRIDGE', 'NOT_VISIBLE']
+case('RED до исправления: PAGEERROR+EXTERNAL+NO_BRIDGE+NOT_VISIBLE засчитаны',
+     old_verdict(MIXED), 0)
+case('RED до исправления: неизвестная проблема тоже засчитана',
+     old_verdict(['FALSE_SUCCESS', 'WEIRD_NEW_CODE']), 0)
+
+# GREEN: засчитывается только ложный успех и прямо сопутствующие ему проблемы.
+case('GREEN: ложный успех с NOT_ERROR и NO_REASON засчитан',
+     verdict(CLEAN_RED)[0], 0)
+case('GREEN: исход red-caught', verdict(CLEAN_RED)[1], 'red-caught')
+case('GREEN: ложный успех без сопутствующих проблем засчитан',
+     verdict(['FALSE_SUCCESS'])[0], 0)
+case('GREEN: смесь тех же четырёх проблем не засчитана', verdict(MIXED)[0], 1)
+case('GREEN: смесь с четырьмя проблемами — negative-failed',
+     verdict(MIXED)[1], 'negative-failed')
+case('GREEN: причина перечисляет посторонние проблемы',
+     all(code in verdict(MIXED)[2] for code in ('PAGEERROR', 'EXTERNAL',
+                                               'NO_BRIDGE', 'NOT_VISIBLE')), True)
+
+# Тесты смешанных ошибок: любая посторонняя проблема, включая неизвестную,
+# запрещает зачёт RED.
+for extra in ('PAGEERROR', 'EXTERNAL', 'CONSOLE', 'LOCAL', 'DENIED_API',
+              'DENIED_SERVER', 'NO_BRIDGE', 'NOT_VISIBLE', 'CALLS', 'NOT_PNG',
+              'RETRY_FILE', 'NO_BRIDGE_RETRY', 'DOWNLOAD', 'SCENARIO',
+              'NO_SUCCESS', 'RETRY_ERROR', 'TOAST_STUCK', 'TOAST_TRAP', 'UI',
+              'LIMITS', 'WEIRD_NEW_CODE', 'неизвестная'):
+    case('GREEN: FALSE_SUCCESS + %s не засчитана' % extra,
+         verdict(CLEAN_RED + [extra])[0], 1)
+    case('GREEN: FALSE_SUCCESS + %s даёт negative-failed' % extra,
+         verdict(CLEAN_RED + [extra])[1], 'negative-failed')
+
+# Неполное доказательство: нет одного валидного PNG, видимого ложного успеха
+# или успешного повтора — RED не засчитан.
+case('GREEN: вызовов моста на первом PNG не один',
+     verdict(CLEAN_RED, firstCalls=2)[0], 1)
+case('GREEN: первый PNG не подтверждён на границе',
+     verdict(CLEAN_RED, firstValidPng=False)[0], 1)
+case('GREEN: ложный успех не виден человеку',
+     verdict(CLEAN_RED, refusalVisible=False)[0], 1)
+case('GREEN: при отказе нет текста успеха',
+     verdict(CLEAN_RED, refusalFalseSuccess=False)[0], 1)
+case('GREEN: вызовов моста на повторе не два',
+     verdict(CLEAN_RED, retryCalls=1)[0], 1)
+case('GREEN: повтор не подтвердил тот же PNG',
+     verdict(CLEAN_RED, retryValidPng=False)[0], 1)
+case('GREEN: успешный повтор не показан человеку',
+     verdict(CLEAN_RED, retrySuccessVisible=False)[0], 1)
+case('GREEN: появились ссылки-скачивания',
+     verdict(CLEAN_RED, links=2)[0], 1)
+case('GREEN: пустые доказательства не засчитаны',
+     sfb.negative_verdict(CLEAN_RED, {})[0], 1)
+
+# Без проблем и без ложного успеха — не RED (код 3), посторонние без
+# FALSE_SUCCESS — не засчитаны (код 1).
+case('GREEN: проблем нет — negative-not-caught',
+     sfb.negative_verdict([], GOOD_EVIDENCE)[0], 3)
+case('GREEN: проблем нет, доказательств нет — тоже 3',
+     sfb.negative_verdict([], {})[0], 3)
+case('GREEN: только посторонняя проблема без FALSE_SUCCESS',
+     sfb.negative_verdict(['PAGEERROR'], GOOD_EVIDENCE)[0], 1)
+case('GREEN: NOT_ERROR и NO_REASON без FALSE_SUCCESS',
+     sfb.negative_verdict(['NOT_ERROR', 'NO_REASON'], GOOD_EVIDENCE)[0], 1)
+
 # --- статическая форма сценария ----------------------------------------------
 SOURCE = SCRIPT.read_text(encoding='utf-8')
 retry_block = SOURCE.split('# 2. Повтор', 1)[1]
@@ -305,9 +411,20 @@ case('сервер закрывает политику второй линией
      'denied_response' in SOURCE and 'send_response(403)' in SOURCE, True)
 case('тест не собирает страницу', 'build-working-test' not in SOURCE, True)
 case('тест не запускает сервер приложения', '/api/v1' not in SOURCE, True)
+case('вердикт отрицательного контроля вынесен в функцию',
+     'def negative_verdict(' in SOURCE, True)
+case('допустимы только ложный успех и две сопутствующие проблемы',
+     tuple(sfb.NEGATIVE_ALLOWED), ('FALSE_SUCCESS', 'NOT_ERROR', 'NO_REASON'))
+case('прежнего правила broken_run в скрипте нет', 'broken_run' in SOURCE, False)
+case('сценарий сам заполняет доказательства отрицательного контроля',
+     "evidence['firstValidPng']" in SOURCE
+     and "evidence['retryValidPng']" in SOURCE
+     and "evidence['retrySuccessVisible']" in SOURCE, True)
+case('отрицательная ветка использует общий вердикт',
+     'negative_verdict(' in SOURCE.split("if mode == 'negative':", 1)[1][:300], True)
 
-# --- перезаписей нет: новые каталоги только наши, прежние не тронуты ---------
-AFTER_DIRS = evidence_snapshot(PROBE_ROOT)
+# --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
+AFTER_DIRS = evidence_snapshot(RUN_ROOT)
 created = sorted(set(AFTER_DIRS) - set(BEFORE_DIRS))
 expected_created = sorted(p.name for p in with_probe.values())
 case('новые каталоги только этой пробы', created, expected_created)
@@ -315,6 +432,15 @@ case('прежние каталоги теста не изменены',
      {name: mtime for name, mtime in AFTER_DIRS.items() if name in BEFORE_DIRS},
      BEFORE_DIRS)
 case('проверяемый скрипт не перезаписан', digest(SCRIPT), BEFORE_SCRIPT)
+case('все пробы лежат прямо в корне запуска',
+     all(p.parent == RUN_ROOT for p in with_probe.values()), True)
+case('пробы не являются ссылками',
+     all(not p.is_symlink() for p in with_probe.values()), True)
+case('в корне проб нет ни одной ссылки',
+     [str(p) for p in RUN_ROOT.rglob('*') if p.is_symlink()], [])
+case('корень прогона остался на диске', RUN_ROOT.is_dir(), True)
+case('корень прогона не был создан раньше',
+     RUN_ROOT.name in BEFORE_DIRS, False)
 for label, path in sorted(with_probe.items()):
     print('Сохранено (%s): %s' % (label, path))
 
