@@ -120,6 +120,11 @@ class NotifyService : Service() {
         tickChannelFailures = 0
         if (!Prefs.notificationsEnabled(this)) return skipTick()
         if (!ShellSession.hasSession(this)) return skipTick()
+        // Отметки лент живут по uid (п.47). Без пользователя их не к чему
+        // привязать: опрос только тратил бы сеть, а ответ нельзя было бы ни
+        // сохранить, ни доставить.
+        val uid = ShellSession.uid(this)
+        if (uid.isEmpty()) return skipTick()
         val token = validToken()
         if (token == null) {
             val outcome = NotifySchedule.outcome(
@@ -127,9 +132,9 @@ class NotifyService : Service() {
             return NotifySchedule.Tick(false, outcome)
         }
 
-        val chat = checkChat(token)
+        val chat = checkChat(token, uid)
         var bugs = false
-        if (ShellSession.isAdmin(this)) bugs = checkBugs(token)
+        if (ShellSession.isAdmin(this)) bugs = checkBugs(token, uid)
         val outcome = NotifySchedule.outcome(
             tickChannelRequests, tickChannelFailures, tickRequests, tickFailures)
         return NotifySchedule.Tick(chat || bugs, outcome)
@@ -139,96 +144,101 @@ class NotifyService : Service() {
     private fun skipTick(): NotifySchedule.Tick =
         NotifySchedule.Tick(false, NotifySchedule.Outcome.SKIP)
 
-    private suspend fun checkChat(token: String): Boolean {
-        val after = ShellSession.chatAfter(this)
+    private suspend fun checkChat(token: String, uid: String): Boolean {
+        // Отметка и признак «уже было успешное чтение» — этого пользователя.
+        val known = NotifyMarks.Chat(
+            after = ShellSession.chatAfter(this, uid),
+            ready = ShellSession.chatReady(this, uid),
+        )
         val url = Config.BASE + "api/v1/chat?limit=20" +
-            (if (after.isNotEmpty()) "&after=" + enc(after) else "")
+            (if (known.after.isNotEmpty()) "&after=" + enc(known.after) else "")
         val body = getJson(url, token, channel = true) ?: return false
         val messages = body.optJSONArray("messages") ?: body.optJSONArray("rows") ?: return false
-        val me = ShellSession.uid(this)
-        var lastId = after
-        var count = 0
+        // Ответ на опрос А мог прийти, когда человек уже вышел или вошёл
+        // другим. Чужому пользователю его не приписываем: ни уведомление, ни
+        // отметку (п.47).
+        if (!NotifyMarks.owned(uid, ShellSession.uid(this))) return false
+        val ids = ArrayList<String>(messages.length())
+        var foreign = 0
         var author = ""
         var text = ""
         for (i in 0 until messages.length()) {
             val m = messages.getJSONObject(i)
             val id = m.optString("id", "")
-            if (id.isNotEmpty()) lastId = id
+            if (id.isNotEmpty()) ids += id
             // Ответ /api/v1/chat — camelCase (chat-store.mjs). Прежние
             // author_uid/author_name не существуют, поэтому свои сообщения
             // считались чужими, а имя автора приходило пустым (жалоба №81).
-            if (m.optString("authorUid", "") == me) continue
-            count++
+            if (m.optString("authorUid", "") == uid) continue
+            foreign++
             author = m.optString("authorName", author)
             text = m.optString("body", text)
         }
-        if (lastId.isNotEmpty() && lastId != after) ShellSession.setChatAfter(this, lastId)
-        // Самый первый опрос (курсора ещё нет) — это не «новые сообщения»:
-        // иначе после установки телефон получал бы пачку уведомлений обо всей
-        // ленте. Просто запоминаем, что уже показано.
-        if (after.isEmpty()) return count > 0
-        if (count == 0) return false
+        val plan = NotifyMarks.chatPlan(known, ids, foreign)
+        if (plan.after != known.after) ShellSession.setChatAfter(this, uid, plan.after)
+        if (!known.ready) ShellSession.markChatReady(this, uid)
+        // Самый первый успешный опрос — это не «новые сообщения»: иначе после
+        // установки телефон получал бы пачку уведомлений обо всей ленте. Но
+        // признак первого чтения ставится и на пустом ответе, поэтому следующее
+        // новое сообщение уже видно (п.47).
+        if (!plan.notify) return plan.count > 0
         notifyEvent(
             id = 4201,
-            title = if (count == 1) "Чат: $author" else "Чат: $count новых сообщений",
+            title = if (plan.count == 1) "Чат: $author" else "Чат: ${plan.count} новых сообщений",
             body = text.take(160),
             route = "chat"
         )
         return true
     }
 
-    private suspend fun checkBugs(token: String): Boolean {
+    private suspend fun checkBugs(token: String, uid: String): Boolean {
         // Курсор — пара «миллисекунды + номер». Раньше время читалось из поля
         // created_at, которого в ответе нет (там `at` числом), поэтому курсор
         // не сохранялся и каждые 20 секунд приходили все 20 событий с пометкой
-        // «null» (жалоба №82, 06.12.2026).
-        val sinceMs = ShellSession.bugSinceMs(this)
-        val sinceId = ShellSession.bugSinceId(this)
+        // «null» (жалоба №82, 06.12.2026). Пара и признак первого чтения — свои
+        // у каждого пользователя (п.47).
+        val known = NotifyMarks.Bugs(
+            ms = ShellSession.bugSinceMs(this, uid),
+            id = ShellSession.bugSinceId(this, uid),
+            ready = ShellSession.bugsReady(this, uid),
+        )
         val url = Config.BASE + "api/v1/bugs/events?limit=20" +
-            (if (sinceMs > 0L) "&since=" + enc(isoFromMs(sinceMs)) else "")
+            (if (known.ms > 0L) "&since=" + enc(isoFromMs(known.ms)) else "")
         val body = getJson(url, token, channel = true) ?: return false
         val events = body.optJSONArray("events") ?: body.optJSONArray("rows") ?: return false
-        var newestMs = sinceMs
-        var newestId = sinceId
-        var count = 0
-        var title = ""
-        var detail = ""
-        var hasText = false
-        var reportId = ""
+        // Как и в чате: ответ, начатый одним человеком, не принадлежит тому,
+        // кто вошёл следом.
+        if (!NotifyMarks.owned(uid, ShellSession.uid(this))) return false
+        val list = ArrayList<NotifyMarks.BugEvent>(events.length())
         for (i in 0 until events.length()) {
             val e = events.getJSONObject(i)
-            val at = e.optLong("at", 0L)
-            val eventId = e.optLong("id", 0L)
-            if (at <= 0L) continue
-            if (at > newestMs || (at == newestMs && eventId > newestId)) {
-                newestMs = at
-                newestId = eventId
-            }
-            // Курсор отсекает уже показанное, включая события той же
-            // миллисекунды (их разделяет номер события).
-            if (at < sinceMs || (at == sinceMs && eventId <= sinceId)) continue
-            // Служебный ход работы (анализ по шагам, этапы выпуска) виден в
-            // админке, но не будит телефон. Тот же отбор, что у серверной
-            // очереди push (bug-push.mjs).
-            if (e.optString("kind", "") !in BUG_NOTIFY_KINDS) continue
-            count++
-            if (!hasText) {
-                title = textOf(e, "title")
-                detail = textOf(e, "detail").ifEmpty { textOf(e, "reportTitle") }
-                // Карточка, к которой ведёт уведомление: нажатие должно открыть
-                // именно её, а не просто приложение (замечание владельца 06.12.2026).
-                reportId = textOf(e, "reportId")
-                hasText = true
-            }
+            list += NotifyMarks.BugEvent(
+                at = e.optLong("at", 0L),
+                id = e.optLong("id", 0L),
+                // Служебный ход работы (анализ по шагам, этапы выпуска) виден в
+                // админке, но не будит телефон. Тот же отбор, что у серверной
+                // очереди push (bug-push.mjs).
+                notify = e.optString("kind", "") in BUG_NOTIFY_KINDS,
+            )
         }
-        if (newestMs > sinceMs || newestId > sinceId) ShellSession.setBugCursor(this, newestMs, newestId)
-        // Первый опрос — только ставим курсор, без пачки старых уведомлений.
-        if (sinceMs <= 0L) return count > 0
-        if (count == 0) return false
+        val plan = NotifyMarks.bugsPlan(known, list)
+        if (plan.ms != known.ms || plan.id != known.id) {
+            ShellSession.setBugCursor(this, uid, plan.ms, plan.id)
+        }
+        if (!known.ready) ShellSession.markBugsReady(this, uid)
+        // Первый успешный опрос — только ставит отметку, без пачки старых
+        // уведомлений; признак ставится и на пустой истории.
+        if (!plan.notify) return plan.count > 0
+        val e = events.getJSONObject(plan.firstIndex)
+        val title = textOf(e, "title")
+        val detail = textOf(e, "detail").ifEmpty { textOf(e, "reportTitle") }
+        // Карточка, к которой ведёт уведомление: нажатие должно открыть
+        // именно её, а не просто приложение (замечание владельца 06.12.2026).
+        val reportId = textOf(e, "reportId")
         val head = title.ifEmpty { "новое событие" }
         notifyEvent(
             id = 4202,
-            title = if (count == 1) "Жалобы: $head" else "Жалобы: $count событий",
+            title = if (plan.count == 1) "Жалобы: $head" else "Жалобы: ${plan.count} событий",
             body = detail.take(160),
             route = "bugs",
             reportId = reportId

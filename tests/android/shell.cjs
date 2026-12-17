@@ -278,8 +278,11 @@ check('служба уведомлений APK читает фактически
   // Повторная публикация того же уведомления не звучит как новое.
   assert.ok(/setOnlyAlertOnce\(true\)/.test(code), 'нет setOnlyAlertOnce');
   // Курсор жалоб — «миллисекунды + номер»: строковый курсор оставлял повторы.
+  // Имена ключей живут в чистой NotifyMarks (п.47), хранилище — в ShellSession.
   const session = read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellSession.kt');
-  const sessionCode = session.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const markNames = read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyMarks.kt');
+  const sessionCode = (session + '\n' + markNames)
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   assert.ok(/bug_since_ms/.test(sessionCode) && /bug_since_id/.test(sessionCode), 'курсор жалоб не хранит время и номер');
   assert.ok(!/K_BUG_SINCE\b/.test(sessionCode), 'старый строковый курсор жалоб остался');
 });
@@ -304,10 +307,10 @@ check('служба уведомлений берёт паузу из чисто
     'счётчик неудач не переносится между тиками');
   assert.ok(!/TICK_MS/.test(code), 'остался фиксированный такт TICK_MS');
   // Порядок прежний: сначала чат, затем жалобы только у администратора.
-  const chat = code.indexOf('val chat = checkChat(token)');
-  const bugs = code.indexOf('checkBugs(token)');
+  const chat = code.indexOf('val chat = checkChat(token, uid)');
+  const bugs = code.indexOf('checkBugs(token, uid)', chat);
   assert.ok(chat > 0 && bugs > chat, 'жалобы опрашиваются раньше чата');
-  assert.ok(/ShellSession\.isAdmin\(this\)\) bugs = checkBugs\(token\)/.test(code),
+  assert.ok(/ShellSession\.isAdmin\(this\)\) bugs = checkBugs\(token, uid\)/.test(code),
     'жалобы опрашиваются не только у администратора');
   // П.46: отмена службы не должна становиться сетевым сбоем. Прежний
   // runCatching ловил CancellationException и считал отмену ошибкой запроса.
@@ -363,7 +366,7 @@ check('служба уведомлений берёт паузу из чисто
   assert.ok(outcomeCall.test(tickBody),
     'исход тика не отделяет запросы каналов от подготовки');
   const skipAt = code.indexOf('private fun skipTick');
-  const skipBody = code.slice(skipAt, code.indexOf('private suspend fun checkChat', skipAt));
+  const skipBody = code.slice(skipAt, code.indexOf('private suspend fun checkChat(', skipAt));
   assert.ok(/if \(!Prefs\.notificationsEnabled\(this\)\) return skipTick\(\)/.test(tickBody),
     'выключенные уведомления не считаются пропуском');
   assert.ok(/if \(!ShellSession\.hasSession\(this\)\) return skipTick\(\)/.test(tickBody),
@@ -435,6 +438,93 @@ check('служба уведомлений берёт паузу из чисто
   assert.ok(!channelRule.test(
     'channelRequests > 0 ->\n            if (channelFailures >= requests) Outcome.FAIL else Outcome.OK'),
     'отрицательный контроль классификации каналов не сработал');
+});
+
+check('отметки уведомлений у каждого пользователя свои, первый опрос — по успешному чтению', () => {
+  const strip = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  const session = strip(read('android/app/src/main/java/pro/iluxa/samosvaltest/ShellSession.kt'));
+  const marks = strip(read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyMarks.kt'));
+  const service = strip(read('android/app/src/main/java/pro/iluxa/samosvaltest/NotifyService.kt'));
+
+  // 1) Ключ отметки строится из uid. Пустой uid ключа не имеет: отметку не к
+  // кому привязать, и общий ключ снова смешал бы людей.
+  assert.ok(/fun key\(base: String, uid: String\): String = if \(uid\.isEmpty\(\)\) "" else "\$base:\$uid"/.test(marks),
+    'ключ отметки не привязан к uid');
+  for (const fn of ['chatAfterKey', 'bugSinceMsKey', 'bugSinceIdKey', 'chatReadyKey', 'bugsReadyKey']) {
+    assert.ok(new RegExp(`fun ${fn}\\(uid: String\\): String`).test(marks),
+      `нет ключа ${fn} по uid`);
+  }
+  assert.ok(/fun keys\(uid: String\): List<String>/.test(marks), 'нет списка ключей пользователя');
+
+  // 2) Хранилище принимает uid в каждом обращении к отметкам и не пишет
+  // прежние общие ключи.
+  for (const sig of [
+    'fun chatAfter(ctx: Context, uid: String): String',
+    'fun setChatAfter(ctx: Context, uid: String, id: String)',
+    'fun chatReady(ctx: Context, uid: String): Boolean',
+    'fun markChatReady(ctx: Context, uid: String)',
+    'fun bugSinceMs(ctx: Context, uid: String): Long',
+    'fun bugSinceId(ctx: Context, uid: String): Long',
+    'fun setBugCursor(ctx: Context, uid: String, atMs: Long, eventId: Long)',
+    'fun bugsReady(ctx: Context, uid: String): Boolean',
+    'fun markBugsReady(ctx: Context, uid: String)',
+  ]) assert.ok(session.includes(sig), `обращение к отметкам без uid: ${sig}`);
+  assert.ok(!/K_CHAT_AFTER|K_BUG_SINCE_MS|K_BUG_SINCE_ID/.test(session),
+    'в хранилище снова общие ключи отметок без uid');
+
+  // 3) Выход из сессии: токены и профиль убираются, отметки по uid не трогаются
+  // (без сеанса они не читаются, а удаление теряло бы доставку вернувшемуся).
+  const clearBody = session.slice(session.indexOf('fun clear('), session.indexOf('fun access('));
+  assert.ok(/remove\(K_ACCESS\)/.test(clearBody) && /remove\(K_UID\)/.test(clearBody),
+    'выход не убирает сеанс и профиль');
+  assert.ok(!/NotifyMarks\./.test(clearBody), 'выход лезет в отметки по uid');
+
+  // 4) Служба фиксирует пользователя ДО запроса и сверяет ответ с ним.
+  assert.ok(/val uid = ShellSession\.uid\(this\)/.test(service),
+    'служба не знает, от чьего имени опрашивает');
+  assert.ok(/if \(uid\.isEmpty\(\)\) return skipTick\(\)/.test(service),
+    'опрос без пользователя не пропускается');
+  assert.ok(/checkChat\(token, uid\)/.test(service) && /checkBugs\(token, uid\)/.test(service),
+    'опрос канала не передаёт uid');
+  assert.strictEqual((service.match(/NotifyMarks\.owned\(uid, ShellSession\.uid\(this\)\)/g) || []).length, 2,
+    'ответ не сверяется с тем, кто начал опрос, в обеих лентах');
+  assert.ok(/val known = NotifyMarks\.Chat\(/.test(service) && /val known = NotifyMarks\.Bugs\(/.test(service),
+    'служба не читает отметку и признак первого чтения');
+  assert.ok(/NotifyMarks\.chatPlan\(known, ids, foreign\)/.test(service)
+    && /NotifyMarks\.bugsPlan\(known, list\)/.test(service),
+    'план ответа считается не в чистой NotifyMarks');
+  assert.ok(/if \(!known\.ready\) ShellSession\.markChatReady\(this, uid\)/.test(service)
+    && /if \(!known\.ready\) ShellSession\.markBugsReady\(this, uid\)/.test(service),
+    'успешное чтение не ставит признак «уже было»');
+  assert.ok(/ShellSession\.setChatAfter\(this, uid, plan\.after\)/.test(service),
+    'отметка чата сохраняется без uid');
+  assert.ok(/ShellSession\.setBugCursor\(this, uid, plan\.ms, plan\.id\)/.test(service),
+    'отметка жалоб сохраняется без uid');
+
+  // 5) Первый опрос определяется признаком успешного чтения, а не пустой
+  // отметкой: пустой первый ответ иначе снова съедал бы следующее сообщение.
+  assert.ok(/notify = known\.ready && foreign > 0/.test(marks),
+    'чат: уведомление решается не по признаку успешного чтения');
+  assert.ok(/notify = known\.ready && count > 0/.test(marks),
+    'жалобы: уведомление решается не по признаку успешного чтения');
+  assert.ok(!/after\.isEmpty\(\)/.test(service),
+    'служба снова считает первый опрос по пустой отметке чата');
+  assert.ok(!/sinceMs <= 0L/.test(service),
+    'служба снова считает первый опрос по нулевой отметке жалоб');
+
+  // 6) Логика чистая: JVM-тест гоняет её без Android.
+  assert.ok(!/^import android\./m.test(marks) && !/^import androidx\./m.test(marks),
+    'NotifyMarks зависит от android.*');
+
+  // Отрицательные контроли в памяти: прежние условия не проходят проверки.
+  const oldChatFirst = 'if (after.isEmpty()) return count > 0';
+  assert.ok(/after\.isEmpty\(\)/.test(oldChatFirst), 'отрицательный контроль пустой отметки не сработал');
+  const oldNoOwner = 'val chat = checkChat(token); val me = ShellSession.uid(this)';
+  assert.ok(!/NotifyMarks\.owned\(uid, ShellSession\.uid\(this\)\)/.test(oldNoOwner),
+    'отрицательный контроль владельца ответа не сработал');
+  const oldKey = 'fun chatAfter(ctx: Context): String';
+  assert.ok(!/fun chatAfter\(ctx: Context, uid: String\): String/.test(oldKey),
+    'отрицательный контроль ключа без uid не сработал');
 });
 
 check('нажатие на уведомление ведёт туда, о чём оно (чат и жалоба)', () => {

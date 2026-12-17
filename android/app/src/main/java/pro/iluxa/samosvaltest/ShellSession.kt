@@ -7,6 +7,11 @@ import org.json.JSONObject
  * Сеанс пользователя для фоновых уведомлений. Страница отдаёт его оболочке
  * через мост, когда человек входит, обновляет токен или выходит. Токены
  * лежат только на этом телефоне, в приватном хранилище приложения.
+ *
+ * Отметки лент (что уже показано) хранятся по uid — см. [NotifyMarks]. Раньше
+ * они были общими на телефон, и смена пользователя переносила чужую отметку:
+ * новый человек получал пачку показанных другому сообщений, а вернувшийся терял
+ * пришедшее без него (п.47).
  */
 object ShellSession {
     private const val FILE = "session"
@@ -16,12 +21,6 @@ object ShellSession {
     private const val K_UID = "uid"
     private const val K_NAME = "name"
     private const val K_ADMIN = "admin"
-    private const val K_CHAT_AFTER = "chat_after"
-    // Курсор ленты жалоб — пара «миллисекунды события + его номер»: время
-    // сервер отдаёт числом `at`, а номер `id` разделяет события одной
-    // миллисекунды (жалоба №82, 06.12.2026).
-    private const val K_BUG_SINCE_MS = "bug_since_ms"
-    private const val K_BUG_SINCE_ID = "bug_since_id"
 
     private fun p(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -36,6 +35,14 @@ object ShellSession {
         e.apply()
     }
 
+    /**
+     * Выход: токены и профиль. Отметки лент стирать не нужно — они привязаны к
+     * uid ([NotifyMarks]), поэтому после выхода ни одна не читается: опрос без
+     * пользователя не идёт, а следующий вошедший увидит только свои ключи.
+     * Если удалять их при выходе, вернувшийся человек молча терял бы то, что
+     * пришло в его отсутствие. Прежние общие ключи на диске остаются
+     * нетронутыми: их владельца доказать нельзя, и они просто не читаются.
+     */
     fun clear(ctx: Context) {
         p(ctx).edit()
             .remove(K_ACCESS).remove(K_REFRESH).remove(K_EXPIRES)
@@ -49,12 +56,48 @@ object ShellSession {
     fun name(ctx: Context): String = p(ctx).getString(K_NAME, "").orEmpty()
     fun expiresAt(ctx: Context): Long = p(ctx).getLong(K_EXPIRES, 0)
 
-    fun chatAfter(ctx: Context): String = p(ctx).getString(K_CHAT_AFTER, "").orEmpty()
-    fun setChatAfter(ctx: Context, id: String) = p(ctx).edit().putString(K_CHAT_AFTER, id).apply()
-    fun bugSinceMs(ctx: Context): Long = p(ctx).getLong(K_BUG_SINCE_MS, 0L)
-    fun bugSinceId(ctx: Context): Long = p(ctx).getLong(K_BUG_SINCE_ID, 0L)
-    fun setBugCursor(ctx: Context, atMs: Long, eventId: Long) = p(ctx).edit()
-        .putLong(K_BUG_SINCE_MS, atMs).putLong(K_BUG_SINCE_ID, eventId).apply()
+    fun chatAfter(ctx: Context, uid: String): String =
+        str(ctx, NotifyMarks.chatAfterKey(uid))
+
+    fun setChatAfter(ctx: Context, uid: String, id: String) {
+        val key = NotifyMarks.chatAfterKey(uid)
+        if (key.isEmpty() || id.isEmpty()) return
+        p(ctx).edit().putString(key, id).apply()
+    }
+
+    fun chatReady(ctx: Context, uid: String): Boolean = flag(ctx, NotifyMarks.chatReadyKey(uid))
+
+    fun markChatReady(ctx: Context, uid: String) = setFlag(ctx, NotifyMarks.chatReadyKey(uid))
+
+    // Курсор ленты жалоб — пара «миллисекунды события + его номер»: время
+    // сервер отдаёт числом `at`, а номер `id` разделяет события одной
+    // миллисекунды (жалоба №82, 06.12.2026; п.47).
+    fun bugSinceMs(ctx: Context, uid: String): Long =
+        p(ctx).getLong(NotifyMarks.bugSinceMsKey(uid), 0L)
+
+    fun bugSinceId(ctx: Context, uid: String): Long =
+        p(ctx).getLong(NotifyMarks.bugSinceIdKey(uid), 0L)
+
+    fun setBugCursor(ctx: Context, uid: String, atMs: Long, eventId: Long) {
+        val msKey = NotifyMarks.bugSinceMsKey(uid)
+        val idKey = NotifyMarks.bugSinceIdKey(uid)
+        if (msKey.isEmpty() || idKey.isEmpty()) return
+        p(ctx).edit().putLong(msKey, atMs).putLong(idKey, eventId).apply()
+    }
+
+    fun bugsReady(ctx: Context, uid: String): Boolean = flag(ctx, NotifyMarks.bugsReadyKey(uid))
+
+    fun markBugsReady(ctx: Context, uid: String) = setFlag(ctx, NotifyMarks.bugsReadyKey(uid))
+
+    private fun str(ctx: Context, key: String): String =
+        if (key.isEmpty()) "" else p(ctx).getString(key, "").orEmpty()
+
+    private fun flag(ctx: Context, key: String): Boolean =
+        key.isNotEmpty() && p(ctx).getBoolean(key, false)
+
+    private fun setFlag(ctx: Context, key: String) {
+        if (key.isNotEmpty()) p(ctx).edit().putBoolean(key, true).apply()
+    }
 
     fun hasSession(ctx: Context): Boolean = access(ctx).isNotEmpty() || refresh(ctx).isNotEmpty()
 }
