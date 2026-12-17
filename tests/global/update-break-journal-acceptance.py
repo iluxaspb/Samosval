@@ -45,6 +45,7 @@ UNKNOWN_CATEGORY = 'unknown'
 REASON_CATEGORIES = (
     ('в фазе нет ни одной попытки', 'no_attempts'),
     ('нет разметки обрыва', 'missing_break'),
+    ('обрыв размечен на другой файл', 'break_fault'),
     ('обрыв размечен', 'multiple_breaks'),
     ('нет возврата сети', 'missing_recover'),
     ('некорректный порядок: recover', 'bad_order'),
@@ -52,7 +53,6 @@ REASON_CATEGORIES = (
     ('в разметке обрыва нет целого поколения', 'generation_missing'),
     ('в разметке обрыва нет вида отказа', 'break_fault'),
     ('вид отказа не http503', 'break_fault'),
-    ('обрыв размечен на другой файл', 'break_fault'),
     ('явное поколение', 'generation_mismatch'),
     ('неполная попытка в фазе', 'attempt_incomplete'),
     ('статус попытки', 'attempt_status'),
@@ -66,6 +66,7 @@ REASON_CATEGORIES = (
     ('host попытки', 'attempt_host'),
     ('успех файла в фазе', 'attempt_success'),
     ('неполная тройка', 'partial_triple'),
+    ('origin и port control start', 'control_start'),
     ('control start', 'control_start'),
     ('журнал вне порядка seq', 'journal_order'),
     ('запись ', 'journal_record'),
@@ -287,6 +288,21 @@ def _memory_loader(table):
     return load_from
 
 
+def _category_cases():
+    """(имя, текст причины анализатора, ожидаемый безопасный ярлык)."""
+    return (
+        ('обрыв на другой файл', 'обрыв размечен на другой файл: %r'
+         % 'qa/other-file.mjs', 'break_fault'),
+        ('несколько обрывов', 'обрыв размечен 2 раза, фаза неоднозначна',
+         'multiple_breaks'),
+        ('origin и port старта расходятся',
+         'origin и port control start расходятся: %r != %r'
+         % ('http://127.0.0.1:2', 1), 'control_start'),
+        ('неизвестная причина', 'такой причины анализатор не выдаёт',
+         'unknown'),
+    )
+
+
 def _cli_cases():
     """(имя, argv, журналы в памяти, ожидаемый код возврата)."""
     good = _journal()
@@ -371,6 +387,16 @@ def self_test():
                   % (name, expected, code))
             continue
         print('ок      %s: код %d' % (name, code))
+
+    for name, reason, expected in _category_cases():
+        total += 1
+        category = reason_category(reason)
+        if category != expected:
+            failures += 1
+            print('ПРОВАЛ  %s: ожидался ярлык «%s», получен «%s»'
+                  % (name, expected, category))
+            continue
+        print('ок      %s: ярлык «%s»' % (name, category))
 
     print('контролей %d, провалов %d' % (total, failures))
     return 0 if failures == 0 else 1
