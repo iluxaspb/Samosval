@@ -8,9 +8,16 @@
 
 Пути переносимые: рядом с этим файлом лежит `save-failure-browser.py`, корень
 репозитория берётся по расположению файла, абсолютных путей чужого worktree и
-каталогов прогонов здесь нет. Локальная старая копия исходника для реальной
-подмены (`fixtures/08-png-export@*.js`) не обязательна: без неё проба честно
-печатает ПРОПУСК, а сам RED выполняется на прежней сборке через `--root`.
+каталогов прогонов здесь нет. Реальная старая копия исходника для подмены не
+нужна: подмена проверяется на синтетическом источнике из собственных границ
+модуля, а сам RED выполняется на прежней сборке через `--root`.
+
+Каталоги проб создаются заново для каждого запуска и каждой пробы
+(`mkdtemp`) и НЕ удаляются: `result.json` и сохранённые куски остаются на
+диске, путь печатается. `TemporaryDirectory` не используется — он стирает
+каталог. Повторный запуск пишет в новые каталоги и ничего не перезаписывает:
+это проверяется слепком имён и времён прежних каталогов и хешем скрипта
+проверки до и после прогона.
 
 Запуск:
   env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY PYTHONDONTWRITEBYTECODE=1 \\
@@ -19,6 +26,7 @@
 Код возврата: 0 — все ожидания совпали, 1 — есть расхождение.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -34,6 +42,31 @@ sfb = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sfb)
 
 CASES = []
+
+# Каталоги проб: всегда новые и уникальные, БЕЗ автоудаления. mkdtemp не чистит
+# каталог сам, поэтому result.json каждой пробы остаётся на диске и путь
+# печатается. TemporaryDirectory здесь не используется: он удаляет каталог.
+PROBE_ROOT = pathlib.Path('/tmp/opencode/shots')
+PROBE_PREFIX = 'save-failure-selftest-'
+
+
+def new_probe_dir(label):
+    """Новый уникальный каталог пробы; существующий не переиспользуется."""
+    PROBE_ROOT.mkdir(parents=True, exist_ok=True)
+    return pathlib.Path(tempfile.mkdtemp(prefix='%s%s-' % (PROBE_PREFIX, label),
+                                         dir=str(PROBE_ROOT)))
+
+
+def evidence_snapshot(root):
+    """Слепок прежних каталогов ЭТОГО теста: имя и время изменения."""
+    if not root.is_dir():
+        return {}
+    return {p.name: p.stat().st_mtime_ns for p in root.iterdir()
+            if p.name.startswith(PROBE_PREFIX)}
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def case(name, actual, expected):
@@ -155,16 +188,26 @@ case('предел рейсов превышен', len(sfb.check_limits({'trucks
 case('неизвестный счётчик провален', len(sfb.check_limits({'trucks': -1, 'logs': 2})), 1)
 
 # --- ранний отказ обязан записать result.json с причиной и кодом -------------
-with tempfile.TemporaryDirectory() as tmp:
-    sfb.OUT = pathlib.Path(tmp)
-    code, stderr = quiet_call(sfb.refuse, 'проба отказа до сценария')
-    saved = json.loads((pathlib.Path(tmp) / 'result.json').read_text(encoding='utf-8'))
-    case('отказ даёт код 2', code, 2)
-    case('отказ записан в result.json', saved.get('code'), 2)
-    case('причина записана', saved.get('reason'), 'проба отказа до сценария')
-    case('исход записан', saved.get('outcome'), 'refused')
-    case('закрытые пути перечислены', saved.get('denyPaths'), list(sfb.DENY_PATHS))
-    case('причина напечатана', 'ОТКАЗ ДО СЦЕНАРИЯ' in stderr, True)
+# Слепок ДО проб: доказательство, что прогон ничего не перезаписал.
+BEFORE_DIRS = evidence_snapshot(PROBE_ROOT)
+BEFORE_SCRIPT = digest(SCRIPT)
+
+refusal_out = new_probe_dir('refuse')
+print('Проба отказа, каталог (остаётся на диске):', refusal_out)
+case('каталог пробы отказа новый', refusal_out.is_dir(), True)
+case('каталог пробы отказа не существовал раньше',
+     refusal_out.name in BEFORE_DIRS, False)
+case('result.json до пробы отсутствует', (refusal_out / 'result.json').exists(), False)
+sfb.OUT = refusal_out
+code, stderr = quiet_call(sfb.refuse, 'проба отказа до сценария')
+saved = json.loads((refusal_out / 'result.json').read_text(encoding='utf-8'))
+case('отказ даёт код 2', code, 2)
+case('отказ записан в result.json', saved.get('code'), 2)
+case('причина записана', saved.get('reason'), 'проба отказа до сценария')
+case('исход записан', saved.get('outcome'), 'refused')
+case('закрытые пути перечислены', saved.get('denyPaths'), list(sfb.DENY_PATHS))
+case('причина напечатана', 'ОТКАЗ ДО СЦЕНАРИЯ' in stderr, True)
+case('result.json создан, а не перезаписан', (refusal_out / 'result.json').is_file(), True)
 sfb.OUT = None
 
 # --- подмена старого сохранения (чистая функция, синтетический источник) -----
@@ -180,23 +223,69 @@ def synth(with_parse):
     return 'HEAD\n' + save + '\n' + export + '\nTAIL\n'
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    sfb.OUT = pathlib.Path(tmp)
-    text, info = sfb.negative_core_text(synth(True), synth(False))
-    case('старое сохранение вставлено', info['old_save'] in text, True)
-    case('новое сохранение удалено', info['new_save'] in text, False)
-    case('старая выгрузка вставлена', info['old_export'] in text, True)
-    case('текст изменился', text != synth(True), True)
+with_probe = {}
 
-    code, stderr = quiet_call(sfb.negative_core_text, synth(True), synth(True))
-    case('совпадение копии отвергнуто', code, 2)
-    case('причина «нечего подменять» названа', 'нечего подменять' in stderr, True)
-
-    # Сборка без чтения ответа оболочки: подменять нечего, проверка обязана отказать.
-    code, stderr = quiet_call(sfb.negative_core_text, synth(False), synth(True))
-    case('сборка без чтения ответа отвергнута', code, 2)
-    case('причина «нет чтения ответа» названа', 'нет чтения ответа' in stderr, True)
+apply_out = new_probe_dir('apply')
+print('Проба подмены, каталог (остаётся на диске):', apply_out)
+case('каталог подмены пуст до пробы', list(apply_out.iterdir()), [])
+case('каталог подмены не существовал раньше', apply_out.name in BEFORE_DIRS, False)
+sfb.OUT = apply_out
+text, info = sfb.negative_core_text(synth(True), synth(False))
+case('старое сохранение вставлено', info['old_save'] in text, True)
+case('новое сохранение удалено', info['new_save'] in text, False)
+case('старая выгрузка вставлена', info['old_export'] in text, True)
+case('текст изменился', text != synth(True), True)
+case('успешная подмена сама файлов не пишет', list(apply_out.iterdir()), [])
 sfb.OUT = None
+# Результат пробы сохраняется на диске: каталог новый, перезаписи нет.
+substituted_path = apply_out / 'substituted-core.js'
+pieces_path = apply_out / 'pieces.txt'
+substituted_path.write_text(text, encoding='utf-8')
+pieces_path.write_text('старое сохранение\n' + info['old_save']
+                       + '\nстарая выгрузка PNG\n' + info['old_export'],
+                       encoding='utf-8')
+print('Сохранён результат подмены:', substituted_path)
+print('Сохранены куски подмены:', pieces_path)
+case('результат подмены сохранён в новый файл',
+     substituted_path.read_text(encoding='utf-8'), text)
+case('в каталоге подмены только новые файлы',
+     sorted(p.name for p in apply_out.iterdir()),
+     ['pieces.txt', 'substituted-core.js'])
+
+equal_out = new_probe_dir('equal')
+print('Проба совпадения копии, каталог (остаётся на диске):', equal_out)
+case('каталог совпадения не существовал раньше', equal_out.name in BEFORE_DIRS, False)
+case('result.json до пробы совпадения отсутствует',
+     (equal_out / 'result.json').exists(), False)
+sfb.OUT = equal_out
+code, stderr = quiet_call(sfb.negative_core_text, synth(True), synth(True))
+saved_equal = json.loads((equal_out / 'result.json').read_text(encoding='utf-8'))
+print('Сохранён отказ пробы совпадения:', equal_out / 'result.json')
+case('совпадение копии отвергнуто', code, 2)
+case('причина «нечего подменять» названа', 'нечего подменять' in stderr, True)
+case('отказ совпадения записан в свой result.json',
+     'нечего подменять' in saved_equal.get('reason', ''), True)
+sfb.OUT = None
+
+noparse_out = new_probe_dir('noparse')
+print('Проба сборки без чтения ответа, каталог (остаётся на диске):', noparse_out)
+case('каталог без чтения ответа не существовал раньше',
+     noparse_out.name in BEFORE_DIRS, False)
+case('result.json до пробы без чтения ответа отсутствует',
+     (noparse_out / 'result.json').exists(), False)
+sfb.OUT = noparse_out
+# Сборка без чтения ответа оболочки: подменять нечего, проверка обязана отказать.
+code, stderr = quiet_call(sfb.negative_core_text, synth(False), synth(True))
+saved_noparse = json.loads((noparse_out / 'result.json').read_text(encoding='utf-8'))
+print('Сохранён отказ пробы без чтения ответа:', noparse_out / 'result.json')
+case('сборка без чтения ответа отвергнута', code, 2)
+case('причина «нет чтения ответа» названа', 'нет чтения ответа' in stderr, True)
+case('отказ без чтения ответа записан в свой result.json',
+     'нет чтения ответа' in saved_noparse.get('reason', ''), True)
+sfb.OUT = None
+
+with_probe.update(refusal=refusal_out, apply=apply_out, equal=equal_out,
+                  noparse=noparse_out)
 
 # --- статическая форма сценария ----------------------------------------------
 SOURCE = SCRIPT.read_text(encoding='utf-8')
@@ -216,6 +305,18 @@ case('сервер закрывает политику второй линией
      'denied_response' in SOURCE and 'send_response(403)' in SOURCE, True)
 case('тест не собирает страницу', 'build-working-test' not in SOURCE, True)
 case('тест не запускает сервер приложения', '/api/v1' not in SOURCE, True)
+
+# --- перезаписей нет: новые каталоги только наши, прежние не тронуты ---------
+AFTER_DIRS = evidence_snapshot(PROBE_ROOT)
+created = sorted(set(AFTER_DIRS) - set(BEFORE_DIRS))
+expected_created = sorted(p.name for p in with_probe.values())
+case('новые каталоги только этой пробы', created, expected_created)
+case('прежние каталоги теста не изменены',
+     {name: mtime for name, mtime in AFTER_DIRS.items() if name in BEFORE_DIRS},
+     BEFORE_DIRS)
+case('проверяемый скрипт не перезаписан', digest(SCRIPT), BEFORE_SCRIPT)
+for label, path in sorted(with_probe.items()):
+    print('Сохранено (%s): %s' % (label, path))
 
 failed = [c for c in CASES if not c[1]]
 for name, ok, actual, expected in CASES:
