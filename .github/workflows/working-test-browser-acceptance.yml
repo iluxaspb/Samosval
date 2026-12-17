@@ -387,3 +387,38 @@ jobs:
             /tmp/opencode/shots/lobby-settings-ci-*
           if-no-files-found: ignore
           retention-days: 7
+  # Аудит 106, пункт 49. JVM-проверки оболочки Android отдельной обязательной
+  # задачей. Раньше в этом workflow запускались только shell.cjs,
+  # save-file.cjs и apk-content-only.py, а поведенческий сценарий обрыва
+  # BundlePlanTest «обрыв загрузки не переключает комплект» не выполнялся
+  # вовсе. Тесты идут штатным android/gradlew на своём свежем checkout, без
+  # подписи и без APK; права, фильтры путей и таймаут браузерной задачи не
+  # меняются. Отчёт проверяется отдельным шагом: Gradle-успех сам по себе не
+  # доказывает, что нужный сценарий выполнился.
+  android-jvm:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure Android SDK platform for compileSdk 36
+        run: |
+          set -eu
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK/platforms/android-36" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" \
+              "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          fi
+      - name: Android JVM unit tests (direct flavor, no APK, no signing)
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace :app:testDirectDebugUnitTest
+      - name: Verify real JUnit XML (no skips, errors, incomplete report, abort scenario)
+        if: always()
+        run: |
+          python3 -B tests/android/junit-report.py \
+            android/app/build/test-results/testDirectDebugUnitTest
