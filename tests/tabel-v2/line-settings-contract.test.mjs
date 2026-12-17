@@ -29,6 +29,54 @@ test("стенд берёт корень текущего репозитория
     "корень задан абсолютным чужим путём");
 });
 
+test("песочница подтверждается явной строкой, а не заголовком", () => {
+  assert.match(source, /POSITIVE_SANDBOX_LINE = 'You are adequately sandboxed\.'/,
+    "нет явной положительной строки статуса песочницы");
+  assert.match(source, /def sandbox_status\(/, "разбор статуса песочницы не вынесен в функцию");
+  assert.match(source, /sandbox = sandbox_status\(sandbox_text\)/, "статус песочницы не разбирается");
+  assert.equal(source.includes("'Sandbox' not in"), false,
+    "успех песочницы выводится из подстроки заголовка");
+  assert.equal(source.includes("splitlines()[0]"), false,
+    "пустой ответ песочницы уронит IndexError вместо отказа");
+  assert.match(source, /NEGATIVE_SANDBOX_HINTS/, "нет отдельного признака отрицания песочницы");
+  assert.match(source, /REQUIRED_SANDBOX = \('PID namespaces', 'Seccomp-BPF sandbox'\)/,
+    "нет обязательных подтверждённых слоёв песочницы");
+});
+
+test("отказ до сценария без Radeon RADV GFX1150", () => {
+  assert.match(source, /REQUIRED_RENDERER = \('radv', 'gfx1150'\)/,
+    "видеокарта не сверяется с Radeon RADV GFX1150");
+  assert.match(source, /def renderer_status\(/, "проверка рендерера не вынесена в функцию");
+  const refuse = source.indexOf("ОТКАЗ ДО СЦЕНАРИЯ");
+  const context = source.indexOf("browser.new_context");
+  const page = source.indexOf("page.goto(origin + PAGE");
+  assert.ok(refuse > 0, "нет отказа до сценария");
+  assert.ok(context > 0 && page > 0, "не найден сценарий");
+  assert.ok(refuse < context && refuse < page,
+    "сценарий открывается до подтверждения видеокарты и песочницы");
+  assert.match(source, /raise SystemExit\(2\)/, "отказ не завершает прогон сразу");
+  assert.match(source, /if not gpu\['ok'\] or not sandbox\['ok'\]/, "отказ не учитывает обе проверки");
+});
+
+test("снимки пишутся в собственный уникальный каталог", () => {
+  assert.match(source, /tempfile\.mkdtemp\(prefix='line-settings-'/,
+    "каталог снимков не уникальный (прежние прогоны перезаписываются)");
+  assert.equal(source.includes("SHOTS / "), false, "снимки пишутся в общий каталог напрямую");
+  assert.equal(/SHOTS = Path\('\/tmp\/opencode\/shots'\)/.test(source), false,
+    "общий каталог снимков оставлен константой вывода");
+  assert.match(source, /shots \/ 'gear-settings\.png'/, "снимки не в своём каталоге");
+});
+
+test("предел данных проверяется только скалярами и без дубля", () => {
+  assert.match(source, /LIMIT_TRUCKS, LIMIT_LOGS = 30, 20/, "нет предела 30×20");
+  assert.match(source, /def check_limits\(/, "нет проверки предела данных");
+  assert.match(source, /check_limits\(state\)/, "предел не проверяется на фактических числах");
+  assert.equal(/state\['trucks'\] < 0/.test(source), false,
+    "оставлен отдельный дубль проверки отсутствия чисел");
+  assert.equal(/range\(31|trucks\.append/.test(source), false,
+    "стенд создаёт нагрузку сверх предела");
+});
+
 test("песочница, headless и видеокарта включены явно", () => {
   assert.match(source, /chromium_sandbox=True/, "нет явного chromium_sandbox=True");
   assert.equal(source.includes("chromium_sandbox=False"), false,
@@ -107,6 +155,17 @@ test("сценарий настроек сохранён без ослаблен
   assert.match(source, /повторно открылся табель/, "повтор не проверяет скрытый табель");
 });
 
+const GOOD_SANDBOX = [
+  "Sandbox Status",
+  "Layer 1 Sandbox\tNamespace",
+  "PID namespaces\tYes",
+  "Network namespaces\tYes",
+  "Seccomp-BPF sandbox\tYes",
+  "Seccomp-BPF sandbox supports TSYNC\tYes",
+  "",
+  "You are adequately sandboxed.",
+].join("\n");
+
 // Отрицательные пробы чистых функций стенда на синтетических данных в памяти.
 const PROBE = `
 import json, sys, types, importlib.util
@@ -138,15 +197,33 @@ broken = clean + [{"url": ORIGIN + "/working-test/tabel-v2/ui.mjs", "status": 40
 foreign = clean + [{"url": "http://127.0.0.1:45124/working-test/tabel-v2/entry.mjs",
                     "status": 200, "failure": None}]
 
+GOOD_SANDBOX = ${JSON.stringify(GOOD_SANDBOX)}
+
 print(json.dumps({
     "limits": [mod.check_limits({"trucks": 30, "logs": 20}),
                mod.check_limits({"trucks": 31, "logs": 4}),
                mod.check_limits({"trucks": 30, "logs": 21}),
-               mod.check_limits({"trucks": -1, "logs": -1})],
+               mod.check_limits({"trucks": -1, "logs": -1}),
+               mod.check_limits({"trucks": None, "logs": None}),
+               mod.check_limits({"trucks": True, "logs": 0})],
     "origin": [mod.same_origin("http://127.0.0.1:45123/a", ORIGIN),
                mod.same_origin("http://127.0.0.1:45124/a", ORIGIN),
                mod.same_origin("http://localhost:45123/a", ORIGIN),
                mod.same_origin("https://127.0.0.1:45123/a", ORIGIN)],
+    "sandbox": [mod.sandbox_status(""),
+                mod.sandbox_status(None),
+                mod.sandbox_status("Sandbox Status"),
+                mod.sandbox_status("Sandbox Status\\nYou are adequately sandboxed."),
+                mod.sandbox_status("Sandbox Status\\nNetwork namespaces\\tNo\\nYou are not adequately sandboxed."),
+                mod.sandbox_status("Sandbox Status\\nPID namespaces\\tYes"),
+                mod.sandbox_status(GOOD_SANDBOX),
+                mod.sandbox_status("Sandbox Status\\nPID namespaces\\tYes\\nSeccomp-BPF sandbox\\tNo\\nYou are adequately sandboxed.")],
+    "renderer": [mod.renderer_status("ANGLE (AMD, Vulkan 1.4.318 (AMD Radeon 890M Graphics (RADV GFX1150)), radv)"),
+                 mod.renderer_status("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device), SwiftShader)"),
+                 mod.renderer_status(""),
+                 mod.renderer_status(None),
+                 mod.renderer_status("ANGLE (Intel, Mesa Intel(R) UHD Graphics (RADV GFX1200), radv)"),
+                 mod.renderer_status("llvmpipe (LLVM 15.0.7, 256 bits)")],
     "clean": mod.classify_requests(clean, ORIGIN),
     "dead": mod.classify_requests(dead, ORIGIN),
     "twice": mod.classify_requests(twice, ORIGIN),
@@ -169,6 +246,37 @@ test("предел 30×20 проверяется на фактических ч�
   assert.equal(got[1].length, 1, "31 машина не поймана");
   assert.equal(got[2].length, 1, "21 рейс не пойман");
   assert.equal(got[3].length, 2, "отрицательные числа не пойманы");
+  assert.equal(got[4].length, 2, "отсутствие чисел (None) не поймано");
+  assert.equal(got[5].length, 1, "True вместо числа принят за машину");
+});
+
+test("песочница не подтверждается пустым ответом и заголовком", () => {
+  const got = probe().sandbox;
+  assert.equal(got[0].ok, false, "пустой ответ признан песочницей");
+  assert.match(got[0].reason, /пустой ответ/, "причина пустого ответа не названа");
+  assert.equal(got[1].ok, false, "None признан песочницей");
+  assert.equal(got[2].ok, false, "один заголовок «Sandbox Status» признан песочницей");
+  assert.equal(got[3].ok, false, "одна строка без слоёв признана песочницей");
+  assert.equal(got[4].ok, false, "отрицание признано песочницей");
+  assert.match(got[4].reason, /отрицает/, "отрицание не названо причиной");
+  assert.equal(got[5].ok, false, "частичное подтверждение без положительной строки");
+  assert.equal(got[7].ok, false, "слой с ответом No пропущен");
+});
+
+test("песочница подтверждается только полным положительным статусом", () => {
+  const got = probe().sandbox[6];
+  assert.equal(got.ok, true, "положительный статус не принят: " + got.reason);
+  assert.deepEqual(got.markers, ["PID namespaces", "Seccomp-BPF sandbox"]);
+});
+
+test("видеокарта принимается только Radeon RADV GFX1150", () => {
+  const got = probe().renderer;
+  assert.equal(got[0].ok, true, "Radeon RADV GFX1150 отклонён: " + got[0].reason);
+  assert.equal(got[1].ok, false, "SwiftShader принят за видеокарту");
+  assert.equal(got[2].ok, false, "пустой рендерер принят");
+  assert.equal(got[3].ok, false, "None принят");
+  assert.equal(got[4].ok, false, "другая видеокарта (GFX1200) принята");
+  assert.equal(got[5].ok, false, "llvmpipe принят за видеокарту");
 });
 
 test("origin сравнивается вместе с портом и схемой", () => {

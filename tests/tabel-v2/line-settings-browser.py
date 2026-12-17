@@ -24,6 +24,7 @@ Service workers блокируются. Ошибки страницы, конс�
 """
 import datetime
 import http.server
+import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -35,13 +36,26 @@ from gpu_browser import launch, renderer_of
 # Корень — текущий репозиторий по расположению теста (tests/tabel-v2/...):
 # проверяется испытуемая версия, чужое дерево не открывается.
 ROOT = Path(__file__).resolve().parents[2]
-SHOTS = Path('/tmp/opencode/shots')
+# Снимки — в собственный уникальный подкаталог: прежние прогоны не перезаписываются.
+SHOTS_ROOT = Path('/tmp/opencode/shots')
 TODAY = datetime.datetime.now(ZoneInfo('Europe/Moscow')).date().isoformat()
 
 PAGE = '/index-working-test.html'
 ENTRY = '/working-test/tabel-v2/entry.mjs'
 DEAD_LINE = '/test-app/'
 SOFTWARE_RENDERERS = ('swiftshader', 'llvmpipe', 'softpipe', 'swrast', 'lavapipe')
+
+# Видеокарта: Radeon 890M через RADV. Другая строка рендерера — отказ.
+REQUIRED_RENDERER = ('radv', 'gfx1150')
+
+# Песочница: chrome://sandbox печатает заголовок «Sandbox Status» при любом
+# состоянии, поэтому подтверждением считается только явная положительная
+# строка и реальные слои с «Yes». Отрицание — отдельный отказ.
+POSITIVE_SANDBOX_LINE = 'You are adequately sandboxed.'
+REQUIRED_SANDBOX = ('PID namespaces', 'Seccomp-BPF sandbox')
+NEGATIVE_SANDBOX_HINTS = ('not adequately sandboxed', 'sandbox is disabled',
+                          'sandboxing is disabled', 'sandbox is not enabled',
+                          'sandbox disabled')
 
 # Синтетические данные стенда: предел 30 машин × 20 рейсов на линию.
 LIMIT_TRUCKS, LIMIT_LOGS = 30, 20
@@ -87,14 +101,63 @@ def same_origin(url, origin):
 
 
 def check_limits(counts):
-    """Предел синтетических данных: 30 машин × 20 рейсов на линию."""
+    """Предел синтетических данных: 30 машин × 20 рейсов на линию.
+
+    Отсутствие числа (пустой стенд, -1) — тоже нарушение: без фактических
+    чисел предел проверить нельзя. Проверяются только скаляры, массивы не
+    создаются.
+    """
     problems = []
-    trucks, logs = counts.get('trucks'), counts.get('logs')
-    if not isinstance(trucks, int) or trucks < 0 or trucks > LIMIT_TRUCKS:
-        problems.append('машин %r, предел %d' % (trucks, LIMIT_TRUCKS))
-    if not isinstance(logs, int) or logs < 0 or logs > LIMIT_LOGS:
-        problems.append('рейсов %r, предел %d' % (logs, LIMIT_LOGS))
+    for key, limit, label in (('trucks', LIMIT_TRUCKS, 'машин'),
+                              ('logs', LIMIT_LOGS, 'рейсов')):
+        value = counts.get(key)
+        valid = isinstance(value, int) and not isinstance(value, bool)
+        if not valid or value < 0 or value > limit:
+            problems.append('%s %r, предел %d' % (label, value, limit))
     return problems
+
+
+def renderer_status(renderer):
+    """Подтверждение видеокарты: Radeon RADV GFX1150, не программный рендерер."""
+    low = (renderer or '').lower()
+    if not low or any(hint in low for hint in SOFTWARE_RENDERERS):
+        return {'ok': False, 'reason': 'отрисовка не на видеокарте: %r' % (renderer,)}
+    missing = [token for token in REQUIRED_RENDERER if token not in low]
+    if missing:
+        return {'ok': False,
+                'reason': 'не Radeon RADV GFX1150 (нет %s): %s'
+                          % (', '.join(missing), renderer)}
+    return {'ok': True, 'reason': renderer}
+
+
+def sandbox_status(text):
+    """Разбор chrome://sandbox: заголовок «Sandbox Status» есть всегда.
+
+    Подтверждением считается только строка «You are adequately sandboxed.»
+    и реальные слои с ответом «Yes». Пустой ответ, один заголовок или явное
+    отрицание — неподтверждённая песочница, а не успех.
+    """
+    if not isinstance(text, str):
+        return {'ok': False, 'reason': 'нет текста статуса песочницы', 'markers': []}
+    low = text.lower()
+    for hint in NEGATIVE_SANDBOX_HINTS:
+        if hint in low:
+            return {'ok': False, 'reason': 'песочница отрицает защиту: %s' % hint,
+                    'markers': []}
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return {'ok': False, 'reason': 'пустой ответ chrome://sandbox', 'markers': []}
+    markers = [marker for marker in REQUIRED_SANDBOX
+               if any(line == marker + '\tYes' for line in lines)]
+    problems = []
+    if POSITIVE_SANDBOX_LINE not in lines:
+        problems.append('нет строки «%s»' % POSITIVE_SANDBOX_LINE)
+    missing = [marker for marker in REQUIRED_SANDBOX if marker not in markers]
+    if missing:
+        problems.append('не подтверждены слои: %s' % ', '.join(missing))
+    if problems:
+        return {'ok': False, 'reason': '; '.join(problems), 'markers': markers}
+    return {'ok': True, 'reason': POSITIVE_SANDBOX_LINE, 'markers': markers}
 
 
 def classify_requests(journal, origin):
@@ -132,7 +195,9 @@ def main():
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = 'http://127.0.0.1:%d' % server.server_port
-    SHOTS.mkdir(parents=True, exist_ok=True)
+    SHOTS_ROOT.mkdir(parents=True, exist_ok=True)
+    shots = Path(tempfile.mkdtemp(prefix='line-settings-', dir=str(SHOTS_ROOT)))
+    print('Снимки:', shots)
 
     failures = []
     blocked = []
@@ -149,15 +214,19 @@ def main():
                 try:
                     renderer = renderer_of(probe)
                     print('Chromium:', browser.version, '| WebGL:', renderer)
-                    if any(hint in renderer.lower() for hint in SOFTWARE_RENDERERS):
-                        failures.append('отрисовка программная, не Radeon: %s' % renderer)
                     probe.goto('chrome://sandbox')
+                    probe.wait_for_timeout(400)
                     sandbox_text = probe.evaluate('() => document.body.innerText')
-                    if 'Sandbox' not in sandbox_text:
-                        failures.append('Chromium без песочницы: %s' % sandbox_text[:120])
-                    print('Песочница:', sandbox_text.splitlines()[0])
                 finally:
                     probe.close()
+                gpu = renderer_status(renderer)
+                sandbox = sandbox_status(sandbox_text)
+                print('Песочница:', sandbox['reason'])
+                if not gpu['ok'] or not sandbox['ok']:
+                    # Отказ до сценария: страницу не открываем, табель не трогаем.
+                    print('ОТКАЗ ДО СЦЕНАРИЯ: видеокарта — %s; песочница — %s'
+                          % (gpu['reason'], sandbox['reason']))
+                    raise SystemExit(2)
 
                 context = browser.new_context(viewport={'width': 393, 'height': 852},
                                               device_scale_factor=2,
@@ -207,7 +276,7 @@ def main():
                 page.evaluate("() => document.querySelector('.tabel-object-gear').click()")
                 page.wait_for_timeout(2500)
                 state = page.evaluate(READ)
-                page.screenshot(path=str(SHOTS / 'gear-settings.png'))
+                page.screenshot(path=str(shots / 'gear-settings.png'))
                 print('после нажатия ⚙:', state)
 
                 if state['dialog'] != 'Настройки объекта':
@@ -218,9 +287,9 @@ def main():
                     failures.append('подсветилась чужая вкладка: %s' % (state['navActive'],))
                 if not state['lineTabActive']:
                     failures.append('вкладка «Линия» погасла')
+                print('данные стенда: машин %r, рейсов %r (предел %d×%d)'
+                      % (state['trucks'], state['logs'], LIMIT_TRUCKS, LIMIT_LOGS))
                 failures.extend('данные стенда: %s' % p for p in check_limits(state))
-                if state['trucks'] < 0 or state['logs'] < 0:
-                    failures.append('синтетические данные стенда не созданы')
 
                 # Закрываем окно — человек остаётся на линии, табель не всплывает.
                 page.evaluate(
@@ -237,7 +306,7 @@ def main():
                 page.evaluate("() => document.getElementById('nav-tabel-v2').click()")
                 page.wait_for_timeout(2500)
                 opened = page.evaluate(READ)
-                page.screenshot(path=str(SHOTS / 'gear-settings-tabel.png'))
+                page.screenshot(path=str(shots / 'gear-settings-tabel.png'))
                 print('после кнопки «Табель»:', opened)
                 if not opened['tabelVisible']:
                     failures.append('табель не открылся по своей кнопке')
