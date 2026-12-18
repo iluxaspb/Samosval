@@ -46,8 +46,11 @@ SHA-256, ``version.json`` и ``sw-working-test.js`` — всего 163 файл�
 Режимы
 ------
 ``--self-test``       только подделки в памяти, git и диск не нужны;
+                      запускается только отдельно;
 ``--check-baseline``  явная локальная сверка базы: фиксированный коммит в
                       локальной базе объектов git, без checkout и записи.
+
+Несовместимые режимы, лишние и повторные флаги — код 2 без запуска проверок.
 
 Запуск:
   PYTHONDONTWRITEBYTECODE=1 python3 -B tests/global/update_break_baseline.py --self-test
@@ -894,28 +897,35 @@ def _cases():
 def main(argv):
     argv = list(argv)
     if '--self-test' in argv:
+        if len(argv) != 1:
+            print('--self-test запускается только отдельно, без других флагов')
+            return 2
         return _self_test()
-    if '--check-baseline' not in argv:
+    if argv.count('--check-baseline') != 1:
         print('нужно: --self-test | --check-baseline [--root DIR] '
               '[--resources]')
         return 2
     argv.remove('--check-baseline')
     root = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
-    if '--root' in argv:
-        index = argv.index('--root')
-        try:
-            root = argv[index + 1]
-        except IndexError:
-            print('--root без каталога')
+    root_given = False
+    show_resources = False
+    while argv:
+        argument = argv.pop(0)
+        if argument == '--root':
+            if root_given or not argv or not argv[0] or argv[0].startswith('--'):
+                print('--root указан повторно или без каталога')
+                return 2
+            root_given = True
+            root = argv.pop(0)
+        elif argument == '--resources':
+            if show_resources:
+                print('--resources указан повторно')
+                return 2
+            show_resources = True
+        else:
+            print('лишний аргумент: %s' % argument)
             return 2
-        del argv[index:index + 2]
-    show_resources = '--resources' in argv
-    if show_resources:
-        argv.remove('--resources')
-    if argv:
-        print('лишние аргументы: %s' % ' '.join(argv))
-        return 2
     reader = GitObjectReader(root)
     try:
         if not reader.has_commit():
