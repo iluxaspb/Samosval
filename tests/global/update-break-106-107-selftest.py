@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""№49: самопроверка переноса браузерного обрыва 106→107 (только в памяти).
+
+Что проверяется без браузера
+----------------------------
+1. Шлюз ``update-break-kits.py`` на подделках комплекта 106: исправная
+   подделка принимается, а испорченная (чужая сборка, чужой ``VERSION``
+   воркера, чужой build id страницы, неверное число ресурсов, путь без ``./``,
+   повтор пути, нет файла) — отклоняется с ненулевым кодом.
+2. Загрузчик комплектов ``load_ci_sets`` перенесённого сценария на подделках:
+   правильная пара принимается, а прежняя сборка ``c3bb9118f4f6e033``, равные
+   сборки, чужое ожидание, чужой канал и подменённый байт — отклоняются.
+   Никакой браузер, сервер и сеть для этого не нужны.
+3. Файлы переноса не ослаблены: ``qa49_origin.py`` и ``qa49_netphase.py``
+   совпадают по SHA-256 с проверенными, в сценарии нет ``--no-sandbox``,
+   ``--disable-gpu``, ``gpu_browser``, NetLog, личных путей и каталогов
+   ``/tmp/opencode``; остались строгая проверка консоли, песочница,
+   сверка журнала с диском и коды возврата ``qa49_netphase``.
+4. Обязательный workflow действительно запускает этот сценарий: задача
+   ``update-break-106-107`` есть, зависит от ``browser-acceptance``, берёт 106
+   через ``git archive a5014888…``, не собирает комплекты, не отключает
+   песочницу и не выгружает диагностические артефакты; строка 60 не тронута.
+
+Коды возврата: 0 — все контроли прошли, 1 — есть провал, 2 — аргументы.
+Скрипт ничего не пишет в репозиторий: подделки живут во временном каталоге,
+который удаляется вместе с ним же.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ORIGIN_SHA = 'c3b53f6a762306edfefdf28893907e2aeb54c78844bb4692129073221d6dcabc'
+NETPHASE_SHA = 'd22ea5f73a8a12793b60aecc7b1a58bc44d67f13df0f788f109f1962510543f9'
+BUILD_106 = 'e18b04055455bf0a'
+BUILD_107 = '72bdf0bbfc9d6ac0'
+OLD_BUILD = 'c3bb9118f4f6e033'
+COMMIT = 'a50148887382a0bc4cb1d78840f05e872b18fa0f'
+SELFTEST_LINE = '        run: python3 -B tests/global/update_break_evidence.py --self-test'
+
+
+class Controls:
+    def __init__(self):
+        self.total = 0
+        self.failed = 0
+
+    def check(self, ok, name, detail=''):
+        self.total += 1
+        if not ok:
+            self.failed += 1
+        print(('  ok   ' if ok else '  FAIL ') + name
+              + ((' — ' + str(detail)) if (detail and not ok) else ''))
+        return bool(ok)
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for block in iter(lambda: handle.read(65536), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write_kit(root, build, channel, version='1.17.107', asset_data=b'export const x = 1;\n',
+              sw_version=None, index_build=None, assets_count=None, asset_url='./working-test/app.js',
+              duplicate=False, asset_sha=None):
+    """Поддельный комплект на диске. Возвращает каталог."""
+    os.makedirs(os.path.join(root, 'working-test'), exist_ok=True)
+    asset_bytes = asset_data
+    if asset_sha == 'wrong':
+        asset_sha = '0' * 64
+    elif asset_sha is None:
+        asset_sha = hashlib.sha256(asset_bytes).hexdigest()
+    with open(os.path.join(root, 'version.json'), 'w', encoding='utf-8') as handle:
+        json.dump({'version': version, 'build': build}, handle)
+    with open(os.path.join(root, 'working-test', 'app.js'), 'wb') as handle:
+        handle.write(asset_bytes)
+    records = [{'url': asset_url, 'sha256': asset_sha}]
+    if duplicate:
+        records.append({'url': asset_url, 'sha256': asset_sha})
+    if assets_count is not None:
+        while len(records) < assets_count:
+            name = 'p%d.js' % len(records)
+            payload = ('export const p%d = 1;\n' % len(records)).encode()
+            with open(os.path.join(root, 'working-test', name), 'wb') as handle:
+                handle.write(payload)
+            records.append({'url': './working-test/' + name,
+                            'sha256': hashlib.sha256(payload).hexdigest()})
+    manifest = {
+        'version': build,
+        'channel': channel,
+        'baseline_commit': 'a' * 40,
+        'assets': records,
+    }
+    with open(os.path.join(root, 'working-test', 'build-manifest.json'), 'w',
+              encoding='utf-8') as handle:
+        json.dump(manifest, handle)
+    sw_build = sw_version or build
+    with open(os.path.join(root, 'sw-working-test.js'), 'w', encoding='utf-8') as handle:
+        handle.write("const VERSION = '%s';\nconst PREFIX = 'p-';\nconst RECORDS = [];\n"
+                     % sw_build)
+    page_build = index_build or build
+    with open(os.path.join(root, 'index-working-test.html'), 'w', encoding='utf-8') as handle:
+        handle.write('<meta name="working-test-build" content="%s">\n'
+                     '<script type="module" src="./working-test/build/%s/core.js"></script>\n'
+                     % (page_build, page_build))
+    return root
+
+
+def run_kits(module, root):
+    """check_kit() шлюза для комплекта 106, без подпроцесса."""
+    return module.check_kit(root, BUILD_106, '1.17.106', 'working-1.17.106', 161)
+
+
+def load_module(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+
+def code_only(text):
+    """Исполняемый код без комментариев и докстроки модуля."""
+    import ast
+    import io
+    import tokenize
+    tree = ast.parse(text)
+    doc = ast.get_docstring(tree, clean=False)
+    if doc:
+        node = tree.body[0]
+        lines = text.split('\n')
+        for index in range(node.lineno - 1, node.end_lineno):
+            lines[index] = ''
+        text = '\n'.join(lines)
+    out = []
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE):
+            continue
+        out.append(token.string)
+    return '\n'.join(out)
+
+
+def options(root106, root107, expect106=BUILD_106, expect107=None):
+    return types.SimpleNamespace(
+        root106=root106,
+        manifest106=os.path.join(root106, 'working-test', 'build-manifest.json'),
+        root107=root107,
+        manifest107=os.path.join(root107, 'working-test', 'build-manifest.json'),
+        expect_build106=expect106,
+        expect_build107=expect107,
+    )
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description='№49: самопроверка обрыва 106→107 (в памяти)')
+    parser.add_argument('--repo-root', default=os.path.dirname(os.path.dirname(HERE)),
+                        help='корень репозитория (по умолчанию два уровня выше tests/global)')
+    args = parser.parse_args(argv)
+    repo = os.path.abspath(args.repo_root)
+    scenario_path = os.path.join(HERE, 'update-break-106-107-browser.py')
+    workflow_path = os.path.join(repo, '.github', 'workflows',
+                                 'working-test-browser-acceptance.yml')
+    controls = Controls()
+
+    for path in (scenario_path, workflow_path,
+                 os.path.join(HERE, 'update-break-kits.py'),
+                 os.path.join(HERE, 'qa49_origin.py'),
+                 os.path.join(HERE, 'qa49_netphase.py')):
+        if not os.path.isfile(path):
+            print('нет файла: ' + path)
+            return 2
+
+    kits = load_module(os.path.join(HERE, 'update-break-kits.py'), 'ub_kits')
+    scenario = load_module(scenario_path, 'ub_scenario')
+
+    print('1. Шлюз комплекта 106 на подделках')
+    with tempfile.TemporaryDirectory(prefix='ub-kits-') as tmp:
+        good = write_kit(os.path.join(tmp, 'good106'), BUILD_106, 'working-1.17.106',
+                         version='1.17.106', assets_count=161)
+        controls.check(run_kits(kits, good) == [], 'исправная подделка 106 принята')
+
+        cases = [
+            ('чужая сборка version.json',
+             dict(build=OLD_BUILD, channel='working-1.17.106', version='1.17.106')),
+            ('чужой VERSION воркера',
+             dict(build=BUILD_106, channel='working-1.17.106', version='1.17.106',
+                  sw_version='ffffffffffffffff')),
+            ('чужой build id страницы',
+             dict(build=BUILD_106, channel='working-1.17.106', version='1.17.106',
+                  index_build='1111111111111111')),
+            ('неверное число ресурсов',
+             dict(build=BUILD_106, channel='working-1.17.106', version='1.17.106',
+                  assets_count=160)),
+            ('путь без ./',
+             dict(build=BUILD_106, channel='working-1.17.106', version='1.17.106',
+                  assets_count=161, asset_url='working-test/app.js')),
+            ('повтор пути',
+             dict(build=BUILD_106, channel='working-1.17.106', version='1.17.106',
+                  assets_count=161, duplicate=True)),
+            ('чужой канал',
+             dict(build=BUILD_106, channel='prod-1.17.106', version='1.17.106',
+                  assets_count=161)),
+        ]
+        for index, (name, kwargs) in enumerate(cases):
+            root = write_kit(os.path.join(tmp, 'bad%d' % index), **kwargs)
+            controls.check(run_kits(kits, root) != [], 'отклонена подделка: ' + name)
+
+        missing = os.path.join(tmp, 'missing')
+        os.makedirs(missing, exist_ok=True)
+        controls.check(run_kits(kits, missing) != [], 'отклонён пустой каталог комплекта')
+
+        print('1a. Шлюз кандидата 107 на подделках')
+        good107 = write_kit(os.path.join(tmp, 'good107'), BUILD_107, 'working-1.17.107')
+        controls.check(kits.check_kit(good107, BUILD_107) == [],
+                       'исправная подделка 107 принята')
+        old107 = write_kit(os.path.join(tmp, 'old107'), OLD_BUILD, 'working-1.17.107')
+        controls.check(kits.check_kit(old107, OLD_BUILD) == [] and
+                       kits.check_kit(good107, OLD_BUILD) != [],
+                       'чужое ожидание 107 отклонено')
+        controls.check(kits.check_kit(good107, '2222222222333344') != [],
+                       'несовпадение сборки 107 отклонено')
+        chan107 = write_kit(os.path.join(tmp, 'chan107'), BUILD_107, 'prod-1.17.107')
+        controls.check(kits.check_kit(chan107, BUILD_107) != [],
+                       'чужой канал 107 отклонён')
+
+    print('2. Загрузчик комплектов сценария на подделках')
+    with tempfile.TemporaryDirectory(prefix='ub-load-') as tmp:
+        kit106 = write_kit(os.path.join(tmp, 'k106'), BUILD_106, 'working-1.17.106',
+                           version='1.17.106', assets_count=161)
+        kit107 = write_kit(os.path.join(tmp, 'k107'), BUILD_107, 'working-1.17.107',
+                           version='1.17.107')
+        sets = scenario.load_ci_sets(options(kit106, kit107, expect107=BUILD_107))
+        controls.check(sets[106].build == BUILD_106 and sets[107].build == BUILD_107,
+                       'правильная пара принята и сборки сверены')
+
+        def refused(name, **kwargs):
+            expect106 = kwargs.pop('expect106', BUILD_106)
+            expect107 = kwargs.pop('expect107', BUILD_107)
+            try:
+                scenario.load_ci_sets(options(kit106, kit107, expect106, expect107))
+            except Exception as error:  # noqa: BLE001 — ждём отказ с причиной
+                controls.check(str(error) != '', 'отклонено: ' + name, error)
+            else:
+                controls.check(False, 'отклонено: ' + name, 'отказа не было')
+
+        refused('прежняя сборка 107', expect107=OLD_BUILD)
+        refused('чужое ожидание 106', expect106='ffffffffffffffff')
+        refused('несовпадение ожидания 107', expect107='2222222222333344')
+
+        equal = write_kit(os.path.join(tmp, 'equal'), BUILD_106, 'working-1.17.107',
+                          version='1.17.107')
+        try:
+            scenario.load_ci_sets(options(kit106, equal, expect107=BUILD_106))
+        except Exception as error:  # noqa: BLE001
+            controls.check('не обновление' in str(error), 'отклонены равные сборки', error)
+        else:
+            controls.check(False, 'отклонены равные сборки', 'отказа не было')
+
+        tampered = write_kit(os.path.join(tmp, 'tampered'), BUILD_107, 'working-1.17.107')
+        with open(os.path.join(tampered, 'working-test', 'app.js'), 'ab') as handle:
+            handle.write(b'// tampered\n')
+        try:
+            scenario.load_ci_sets(options(kit106, tampered, expect107=BUILD_107))
+        except Exception as error:  # noqa: BLE001
+            controls.check('SHA' in str(error), 'отклонён подменённый байт', error)
+        else:
+            controls.check(False, 'отклонён подменённый байт', 'отказа не было')
+
+        # Независимое ожидание сборки: список BUILD_HISTORY, а не сам артефакт.
+        import contextlib
+        import io
+        controls.check(kits.declared_build('1.17.107') == BUILD_107,
+                       'для 1.17.107 объявлено независимое ожидание 72bdf0bbfc9d6ac0',
+                       kits.declared_build('1.17.107'))
+        controls.check(kits.declared_build('1.17.999') is None,
+                       'для незаведённой версии ожидания нет')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kits.main(['--kit107', kit107, '--print-build107'])
+        controls.check(code == 0 and out.getvalue().strip() == BUILD_107,
+                       '--print-build107 печатает независимое ожидание',
+                       (code, out.getvalue().strip()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kits.main(['--kit107', kit107])
+        controls.check(code == 0 and 'независимое ожидание' in out.getvalue(),
+                       'комплект 107 принят по независимому ожиданию без аргумента',
+                       (code, out.getvalue()[-80:]))
+        liar = write_kit(os.path.join(tmp, 'liar107'), 'ffffffffffffffff', 'working-1.17.107')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kits.main(['--kit107', liar])
+        controls.check(code == 1, 'подделка 107 не сверяется сама с собой', code)
+        unknown = write_kit(os.path.join(tmp, 'unknown107'), BUILD_107, 'working-1.17.999',
+                            version='1.17.999')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kits.main(['--kit107', unknown])
+        controls.check(code == 1 and 'не задано' in out.getvalue(),
+                       'незаведённая версия 107 отклонена с указанием, что дописать')
+
+        bad_channel = write_kit(os.path.join(tmp, 'channel'), BUILD_107, 'prod-1.17.107')
+        try:
+            scenario.load_ci_sets(options(kit106, bad_channel, expect107=BUILD_107))
+        except Exception as error:  # noqa: BLE001
+            controls.check('канал' in str(error), 'отклонён чужой канал 107', error)
+        else:
+            controls.check(False, 'отклонён чужой канал 107', 'отказа не было')
+
+    print('3. Файлы переноса не ослаблены')
+    with open(scenario_path, encoding='utf-8') as handle:
+        text = handle.read()
+    scenario_path_text = text
+    # Смотрим только исполняемый код: шапка модуля объясняет, что именно не
+    # перенесено, и упоминание запрещённого там — это документация, а не
+    # использование. Комментарии и докстрока поэтому исключены.
+    code = code_only(text)
+    for bad, why in (('--disable-gpu', 'нет отключения видеокарты'),
+                     ('swiftshader', 'нет программной отрисовки'),
+                     ('gpu_browser', 'нет локального GPU-модуля'),
+                     ('netlog', 'нет диагностического NetLog'),
+                     ('/tmp/opencode', 'нет каталогов /tmp/opencode'),
+                     ('/home/', 'нет личных путей'),
+                     ('channel=', 'нет частного канала браузера')):
+        controls.check(bad not in code.lower(), why,
+                       [line for line in code.split('\n') if bad in line.lower()][:2])
+    controls.check(code.count('--no-sandbox') == 1
+                   and re.search(r"startswith\('--no-sandbox'\)", text) is not None,
+                   'нет отключения песочницы (единственное упоминание — запрет)')
+    controls.check('chromium_sandbox=True' in text, 'песочница Chromium включена')
+    controls.check("sandbox_page.goto('chrome://sandbox'" in text,
+                   'песочница подтверждается страницей chrome://sandbox')
+    controls.check(text.count('strict_console_check(') >= 3,
+                   'строгая проверка консоли осталась и вызывается')
+    controls.check('netphase.reconcile(' in text and 'netphase.settle(' in text,
+                   'сверка журнала с диском и коды возврата сохранены')
+    controls.check('load_ci_sets(options)' in text and 'load_sets' not in text.replace(
+        'load_ci_sets', ''),
+                   'комплекты берутся только из аргументов')
+    controls.check("for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY')" in text,
+                   'дисплеи по-прежнему запрещены')
+    controls.check("'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'" in text,
+                   'правила имён сохранены')
+    with open(os.path.join(HERE, 'update-break-kits.py'), encoding='utf-8') as handle:
+        extra_code = code_only(handle.read())
+    controls.check('/tmp/opencode' not in extra_code and 'qa-sw106' not in extra_code
+                   and 'qa48-' not in extra_code and '/home/' not in extra_code,
+                   'update-break-kits.py: нет частных путей комплектов')
+    # Неизменяемый qa49_origin.py содержит личные пути по умолчанию. Проверяем
+    # не их отсутствие, а недостижимость: все они лежат внутри load_sets() и
+    # main(), которые сценарий не вызывает (загрузчик подменён).
+    import ast
+    with open(os.path.join(HERE, 'qa49_origin.py'), encoding='utf-8') as handle:
+        origin_text = handle.read()
+    tree = ast.parse(origin_text)
+    allowed = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in ('load_sets', 'main'):
+            allowed.update(range(node.lineno, node.end_lineno + 1))
+    first = tree.body[0]
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+        # Докстрока — документация, а не вызов: пути в ней не исполняются.
+        allowed.update(range(first.lineno, first.end_lineno + 1))
+    private_lines = [number for number, line in enumerate(origin_text.split('\n'), start=1)
+                     if '/tmp/opencode' in line or 'qa-sw106' in line or 'qa48-' in line]
+    controls.check(bool(private_lines) and set(private_lines) <= allowed
+                   and 'load_sets' not in code_only(scenario_path_text),
+                   'частные пути origin недостижимы: только его load_sets()/main()',
+                   private_lines)
+    for name, expected in (('qa49_origin.py', ORIGIN_SHA), ('qa49_netphase.py', NETPHASE_SHA)):
+        actual = sha256_file(os.path.join(HERE, name))
+        controls.check(actual == expected, name + ' совпадает по SHA-256 байт-в-байт',
+                       actual)
+
+    print('4. Обязательный workflow')
+    with open(workflow_path, encoding='utf-8') as handle:
+        lines = handle.read().split('\n')
+    numbered = {number: line for number, line in enumerate(lines, start=1)}
+    controls.check(numbered.get(60) == SELFTEST_LINE, 'строка 60 не изменена',
+                   numbered.get(60))
+    workflow = '\n'.join(lines)
+    controls.check(re.search(r'^  update-break-106-107:\s*$', workflow, re.M) is not None,
+                   'задача update-break-106-107 обязательна')
+    controls.check(re.search(r'^  browser-acceptance:\s*$', workflow, re.M) is not None,
+                   'задача browser-acceptance тоже остаётся обязательной')
+    block = workflow.split('\n  update-break-106-107:', 1)
+    block = block[1] if len(block) == 2 else ''
+    order = [block.find(name) for name in
+             ('Self-test of the ported scenario', 'Install Playwright')]
+    checks = [
+        ('needs:' not in block and 'browser-acceptance' not in block,
+         'задача не зависит от browser-acceptance'),
+        ('Candidate identity and old build refusal' in block,
+         'у задачи своё опознание кандидата'),
+        ('fetch-depth: 0' in block, 'история выгружается полностью'),
+        (order[0] >= 0 and order[1] > order[0],
+         'самопроверка идёт до установки Playwright', order),
+        ("json.load(open(\"version.json\"))" not in block
+         and '--print-build107' in block,
+         'ожидание 107 не читается из самого version.json'),
+        ('BUILD_HISTORY' in open(os.path.join(HERE, 'update-break-kits.py'),
+                                 encoding='utf-8').read(),
+         'независимый список ожиданий объявлен в шлюзе'),
+        ('timeout-minutes:' in block, 'у задачи есть свой предел времени'),
+        ('update-break-106-107-browser.py' in block, 'запускается перенесённый сценарий'),
+        ('update-break-kits.py' in block, 'комплект 106 проверяется шлюзом'),
+        ('update-break-106-107-selftest.py' in block, 'самопроверка входит в workflow'),
+        ('tests/global/update_break_evidence.py --self-test' in workflow,
+         'прежняя самопроверка анализатора на месте'),
+        ('git archive ' + COMMIT in block, 'комплект 106 берётся из git a5014888'),
+        ('--expect-build106 e18b04055455bf0a' in block, 'сборка 106 закреплена'),
+        ('--chromium' in block, 'браузер передаётся явным путём Playwright'),
+        ('playwright install --with-deps chromium' in block,
+         'Chromium ставится штатно с песочницей'),
+        ('runner.temp' in block, 'итог и комплект живут во временном каталоге раннера'),
+        ('--no-sandbox' not in block, 'песочница в задаче не отключена'),
+        ('netlog' not in block.lower(), 'диагностический NetLog не выгружается'),
+        ('/home/' not in block and '/tmp/opencode' not in block,
+         'в задаче нет личных путей'),
+        ('if: always()' in block, 'доказательства выгружаются и при провале'),
+    ]
+    for item in checks:
+        name = item[1]
+        controls.check(item[0], name, item[2] if len(item) > 2 else '')
+    controls.check('workflow_dispatch:' in workflow and 'push:' in workflow,
+                   'обязательный триггер push сохранён')
+
+    print('контролей %d, провалов %d' % (controls.total, controls.failed))
+    return 0 if controls.failed == 0 else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -530,3 +530,118 @@ jobs:
           path: /tmp/opencode/shots/save-failure-ci-*
           if-no-files-found: ignore
           retention-days: 7
+  # Аудит 106, пункт 49 (группа «обрыв обновления»). Отдельная обязательная
+  # задача: настоящий браузерный обрыв обновления working-test 106→107.
+  #
+  # Что проверяется. Страница комплекта 106 (сборка e18b04055455bf0a из
+  # git-коммита a5014888) ставит воркер и полный кэш. Затем origin начинает
+  # отдавать сборку 107 из проверяемого checkout, но на один файл воркера
+  # отвечает 503. Настоящий autoUpdate сам вызывает registration.update(),
+  # воркер 107 трижды пробует файл, удаляет неполную копию и НЕ активируется:
+  # контроллер и кэш 106 целы, 107 в кэше нет, очередь и квитанции не
+  # подменяются. После снятия обрыва то же обновление проходит полностью —
+  # положительный контроль: 123 файла, SHA каждого сверен с манифестом,
+  # страница перезагружается на 107. Наружу не уходит ни один запрос, ошибок
+  # страницы нет, журнал origin сверяется с диском запись в запись.
+  #
+  # Ничего не собирается: 106 берётся `git archive` из git, 107 — из
+  # checkout. Ни один комплект не переписывается: SHA каждого файла сверяет
+  # ArtifactSet внутри сценария; шлюз до браузера проверяет только опознание
+  # (версия, сборка, канал, VERSION воркера, build id страницы), чтобы
+  # рассогласование падало раньше установки Chromium.
+  #
+  # Задача независима от browser-acceptance: своего `needs` нет, поэтому
+  # падение или пропуск другой задачи не отменяет проверку обрыва и не
+  # скрывает её из отчёта. Обе задачи остаются обязательными: один и тот же
+  # push-триггер по путям и `workflow_dispatch`; отдельного «ручного входа»
+  # ни у одной нет. Своя проверка опознания кандидата стоит здесь же, поэтому
+  # независимость не ослабляет шлюзы. Права, фильтры путей и таймаут
+  # browser-acceptance не меняются.
+  update-break-106-107:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Своё опознание поставки: задача не наследует проверки другой задачи.
+      - name: Candidate identity and old build refusal (no build)
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          OLD_BUILD = 'c3bb9118f4f6e033'
+          root = Path('.')
+          index_text = (root / 'index-working-test.html').read_text(encoding='utf-8')
+          version = json.loads((root / 'version.json').read_text(encoding='utf-8'))
+          manifest = json.loads((root / 'working-test' / 'build-manifest.json').read_text(encoding='utf-8'))
+          build = str(version.get('build'))
+          match = re.search(r'working-test/build/([0-9a-f]{16})/core\.js', index_text)
+          assert match, 'index-working-test.html не ссылается на модуль сборки'
+          assert match.group(1) == build, ('страница и version.json', match.group(1), build)
+          assert manifest['version'] == build, ('манифест и version.json', manifest['version'], build)
+          assert manifest['channel'] == f"working-{version['version']}", ('канал', manifest['channel'])
+          meta = re.search(r'<meta\s+name="working-test-build"\s+content="([^"]*)"', index_text)
+          assert meta and meta.group(1) == build, ('meta working-test-build', meta.group(1) if meta else None, build)
+          assert build != OLD_BUILD, ('готовая поставка checkout — старая сборка %s' % OLD_BUILD)
+          print(f"Кандидат из checkout: {version['version']} / {build} / {manifest['channel']}")
+          PY
+      # Комплект 106 здесь не собирается: он берётся из git как есть.
+      - name: Kit 106 from git a5014888 (no build, no network)
+        run: |
+          set -eu
+          KIT106="$RUNNER_TEMP/kit106"
+          test ! -e "$KIT106"
+          mkdir -p "$KIT106"
+          # Только файлы комплекта: сама сборка, воркер, версия, страница.
+          git archive a50148887382a0bc4cb1d78840f05e872b18fa0f \
+            index-working-test.html manifest-working-test.webmanifest \
+            sw-working-test.js version.json working-test \
+            | tar -x -C "$KIT106"
+          test -f "$KIT106/version.json"
+          test -f "$KIT106/working-test/build-manifest.json"
+      # Ожидание сборки 107 берётся из независимого списка BUILD_HISTORY в
+      # tests/global/update-break-kits.py, а не из самого version.json:
+      # иначе поставка сверялась бы сама с собой. Новая версия добавляет туда
+      # одну строку; без строки шлюз прямо говорит, что дописать.
+      - name: Kit gates (106 from git, 107 against independent expectation)
+        run: |
+          python3 -B tests/global/update-break-kits.py \
+            --kit106 "$RUNNER_TEMP/kit106" \
+            --expect-build106 e18b04055455bf0a \
+            --kit107 "$GITHUB_WORKSPACE"
+      - name: Self-test of the ported scenario and its gates (in memory)
+        run: python3 -B tests/global/update-break-106-107-selftest.py
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0
+          python3 -m playwright install --with-deps chromium
+      # Реальный обрыв: headless, песочница включена, только loopback-origin.
+      - name: Real update break 106 to 107 (headless, sandbox, loopback only)
+        run: |
+          set -eu
+          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$BROWSER_PATH"
+          python3 -u tests/global/update-break-106-107-browser.py \
+            --root106 "$RUNNER_TEMP/kit106" \
+            --manifest106 "$RUNNER_TEMP/kit106/working-test/build-manifest.json" \
+            --root107 "$GITHUB_WORKSPACE" \
+            --manifest107 "$GITHUB_WORKSPACE/working-test/build-manifest.json" \
+            --expect-build106 e18b04055455bf0a \
+            --expect-build107 "$(python3 -B tests/global/update-break-kits.py --print-build107 --kit107 "$GITHUB_WORKSPACE")" \
+            --chromium "$BROWSER_PATH" \
+            --out "$RUNNER_TEMP/update-break"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-break-106-107
+          path: |
+            ${{ runner.temp }}/update-break/update-break-result.json
+            ${{ runner.temp }}/update-break/update-break-requests.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
