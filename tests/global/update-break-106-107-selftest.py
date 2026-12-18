@@ -23,7 +23,10 @@
 5. Безопасная диагностика отказа: ``update-break-diagnostics.py`` на подделках
    итога различает запуск, песочницу, фазу сети, сверку журнала, провал
    проверок и ненулевой итог; печатает только закрытый словарь и счётчики,
-   никогда — сырые строки, и всегда возвращает 0.
+   никогда — сырые строки, и всегда возвращает 0. Порядковый номер первого
+   провала берётся из фактического списка проверок числом, без имён и данных;
+   при отсутствии списка, повреждённой структуре или расхождении с числом
+   провалов печатается 0 — «номер не установлен либо провалов нет».
 
 Коды возврата: 0 — все контроли прошли, 1 — есть провал, 2 — аргументы.
 Скрипт ничего не пишет в репозиторий: подделки живут во временном каталоге,
@@ -596,6 +599,77 @@ def main(argv=None) -> int:
                        and 'apiAttempts=0' in line and 'external=0' in line
                        and 'journal=different' in line,
                        'чужие типы не считаются и не роняют диагностику', line)
+
+        # Порядковый номер первого провала (отказ 155425794008): из
+        # фактического списка проверок берётся ровно число позиции, без имён,
+        # путей и содержимого строк. Список — недоверенный ввод.
+        print('5a. Порядковый номер первого провала')
+        ordered = json.loads(json.dumps(good_result))
+        ordered['checks'] = {'rows': [{'ok': True, 'name': '/home/iluxa/a'},
+                                      {'ok': True, 'name': '/home/iluxa/b'},
+                                      {'ok': False, 'name': '/home/iluxa/secret3'},
+                                      {'ok': True, 'name': '/home/iluxa/c'}],
+                             'failed': 1}
+        line = diag_line(ordered, 'failure')
+        controls.check('checks=4/1 first=3 ' in line,
+                       'первый провал назван порядковым номером', line)
+        for fragment in ('secret3', '/home', 'iluxa'):
+            controls.check(fragment not in line,
+                           'в номере провала нет данных %r' % fragment, line)
+
+        # Ноль означает «номер не установлен либо провалов нет». Выдумывать
+        # позицию нельзя: без списка, при повреждённой структуре и при
+        # несовпадении суммы явных ``ok is False`` со счётчиком провалов
+        # печатается только 0.
+        without_rows = json.loads(json.dumps(good_result))
+        without_rows['checks'] = {'failed': 2}
+        line = diag_line(without_rows, 'failure')
+        controls.check('checks=0/2 first=0 ' in line,
+                       'без списка проверок номер не устанавливается', line)
+
+        cleaned = json.loads(json.dumps(good_result))
+        cleaned['checks'] = {'rows': [{'ok': True}], 'failed': 0}
+        line = diag_line(cleaned, 'success')
+        controls.check('first=0' in line, 'без провалов номер равен нулю', line)
+
+        untrusted_rows = json.loads(json.dumps(good_result))
+        untrusted_rows['checks'] = {'rows': [{'ok': True}, 'строка', 17,
+                                             {'ok': 'да'}], 'failed': 1}
+        line = diag_line(untrusted_rows, 'failure')
+        controls.check('first=0 ' in line and 'строка' not in line,
+                       'повреждённая строка списка: номер не устанавливается, '
+                       'данные не печатаются', line)
+
+        wrong_shape = json.loads(json.dumps(good_result))
+        wrong_shape['checks'] = {'rows': {'ok': True}, 'failed': 3}
+        line = diag_line(wrong_shape, 'failure')
+        controls.check('first=0 ' in line and 'phase=checks' in line,
+                       'непригодная форма списка: номер не устанавливается', line)
+
+        lying_rows = json.loads(json.dumps(good_result))
+        lying_rows['checks'] = {'rows': [{'ok': True}, {'ok': True}], 'failed': 1}
+        line = diag_line(lying_rows, 'failure')
+        controls.check('first=0 ' in line,
+                       'явных провалов меньше счётчика: номер не устанавливается', line)
+
+        extra_rows = json.loads(json.dumps(good_result))
+        extra_rows['checks'] = {'rows': [{'ok': False}, {'ok': False}], 'failed': 1}
+        line = diag_line(extra_rows, 'failure')
+        controls.check('first=0 ' in line,
+                       'явных провалов больше счётчика: номер не устанавливается', line)
+
+        # Сверка с локальным отчётом прогона: 159 проверок, все пройдены.
+        # Строка 151 искусственно помечена провалом в памяти, файл не меняется.
+        report = json.loads(json.dumps(good_result))
+        report['checks'] = {'rows': [{'ok': True, 'name': 'n%d' % index}
+                                     for index in range(1, 160)], 'failed': 0}
+        report['checks']['rows'][150]['ok'] = False
+        report['checks']['failed'] = 1
+        line = diag_line(report, 'failure')
+        controls.check('checks=159/1 first=151 ' in line,
+                       'в отчёте на 159 проверок провал строки 151 даёт first=151', line)
+        controls.check('n151' not in line and 'ok' not in line,
+                       'позиция провала не раскрывает строку отчёта', line)
 
         # Код возврата диагностики всегда 0, даже при отсутствии каталога.
         import contextlib

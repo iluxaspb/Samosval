@@ -13,8 +13,14 @@
 --------------
 Ровно одна строка GitHub-аннотации из ЗАКРЫТОГО словаря:
 
-    ::error::update-break: phase=<...> outcome=<...> checks=<n>/<n>
+    ::error::update-break: phase=<...> outcome=<...> checks=<n>/<n> first=<n>
     attempts=<n> apiAttempts=<n> external=<n> journal=<...> net=<...> kind=<...>
+
+``first`` — порядковый номер первого провала в фактическом списке проверок
+(1 — первая). Имён и содержимого строк проверок в аннотации нет: только число.
+``0`` означает «номер не установлен либо провалов нет»: без списка, при
+повреждённой структуре строк и при несовпадении числа явных ``ok is False``
+со счётчиком провалов позиция не называется, а не угадывается.
 
 Допустимые значения ``phase``: ``launch``, ``sandbox``, ``network``,
 ``journal``, ``checks``, ``verdict``, ``ok``, ``no-evidence``.
@@ -62,11 +68,33 @@ def _token(value, allowed, default='unknown') -> str:
     return value if isinstance(value, str) and value in allowed else default
 
 
+def _first_failure(rows, failed: int) -> int:
+    """Порядковый номер первого провала. Только число, без имён и данных.
+
+    ``0`` означает «номер не установлен либо провалов нет». Список проверок —
+    недоверенный ввод, поэтому позиция выдаётся только тогда, когда структура
+    цела (список словарей с булевым ``ok``) и число явных ``ok is False``
+    совпадает со счётчиком провалов раннера. Иначе ``0``: лучше не назвать
+    позицию, чем назвать неверную.
+    """
+    if failed <= 0 or not isinstance(rows, list):
+        return 0
+    first = 0
+    explicit = 0
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict) or not isinstance(row.get('ok'), bool):
+            return 0
+        if row['ok'] is False:
+            explicit += 1
+            first = first or index
+    return first if explicit == failed else 0
+
+
 def diagnose(out_dir: str, outcome: str) -> dict:
     """Сводка только из закрытых значений и счётчиков."""
     report = {'outcome': _token(outcome, OUTCOMES),
               'phase': 'launch', 'kind': 'no-result',
-              'checks': 0, 'failed': 0, 'attempts': 0, 'api': 0, 'external': 0,
+              'checks': 0, 'failed': 0, 'first': 0, 'attempts': 0, 'api': 0, 'external': 0,
               'journal': 'absent', 'net': 'unknown'}
     path = os.path.join(out_dir, RESULT_NAME) if out_dir else ''
     if not path or not os.path.isfile(path):
@@ -89,6 +117,7 @@ def diagnose(out_dir: str, outcome: str) -> dict:
     rows = checks.get('rows')
     report['checks'] = _count(rows)
     report['failed'] = _int(checks.get('failed'))
+    report['first'] = _first_failure(rows, report['failed'])
     console = result.get('consoleControl')
     report['attempts'] = _count(console.get('attempts')) if isinstance(console, dict) else 0
     queue = result.get('queue')
@@ -125,10 +154,10 @@ def diagnose(out_dir: str, outcome: str) -> dict:
 
 def format_line(report: dict) -> str:
     level = 'notice' if report['phase'] == 'ok' else 'error'
-    return ('::%s::update-break: phase=%s outcome=%s checks=%d/%d attempts=%d '
-            'apiAttempts=%d external=%d journal=%s net=%s kind=%s'
+    return ('::%s::update-break: phase=%s outcome=%s checks=%d/%d first=%d '
+            'attempts=%d apiAttempts=%d external=%d journal=%s net=%s kind=%s'
             % (level, report['phase'], report['outcome'], report['checks'],
-               report['failed'], report['attempts'], report['api'],
+               report['failed'], report['first'], report['attempts'], report['api'],
                report['external'], report['journal'], report['net'], report['kind']))
 
 
@@ -142,8 +171,8 @@ def main(argv=None) -> int:
         line = format_line(diagnose(args.out, args.outcome))
     except Exception:  # noqa: BLE001 — диагностика не имеет права падать
         line = ('::error::update-break: phase=no-evidence outcome=%s checks=0/0 '
-                'attempts=0 apiAttempts=0 external=0 journal=absent net=unknown '
-                'kind=unreadable' % _token(args.outcome, OUTCOMES))
+                'first=0 attempts=0 apiAttempts=0 external=0 journal=absent '
+                'net=unknown kind=unreadable' % _token(args.outcome, OUTCOMES))
     print(line)
     return 0
 
