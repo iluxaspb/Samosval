@@ -51,13 +51,18 @@ async function withStore(run) {
   const authorUid = uid('bug_dedupe_author');
   const otherUid = uid('bug_dedupe_other');
   const created = [];
+  // Личное право на кнопку 🐞 (bug-rules.mjs, isBugReporterAllowed): админ
+  // может всё, обычному пользователю право выдаётся в profile.bugReport.
+  // Предмет этого файла — дедупликация и карантин, а не проверка права
+  // (она в bug-rules.test.mjs), поэтому фикстура сразу даёт авторам право.
+  const reporterProfile = JSON.stringify({bugReport: true});
   try {
     await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'admin','active')",
       [adminUid, adminUid + '@test.local', 'Админ Повтора']);
-    await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'worker','active')",
-      [authorUid, authorUid + '@test.local', 'Автор Повтора']);
-    await pool.query("INSERT INTO app_users(uid,email,display_name,role,status) VALUES ($1,$2,$3,'worker','active')",
-      [otherUid, otherUid + '@test.local', 'Второй Автор']);
+    await pool.query("INSERT INTO app_users(uid,email,display_name,role,status,profile) VALUES ($1,$2,$3,'worker','active',$4::jsonb)",
+      [authorUid, authorUid + '@test.local', 'Автор Повтора', reporterProfile]);
+    await pool.query("INSERT INTO app_users(uid,email,display_name,role,status,profile) VALUES ($1,$2,$3,'worker','active',$4::jsonb)",
+      [otherUid, otherUid + '@test.local', 'Второй Автор', reporterProfile]);
     return await run({pool, adminUid, authorUid, otherUid, created});
   } finally {
     await pool.query('DELETE FROM bug_events WHERE actor_uid=ANY($1::text[]) OR report_id=ANY($1::text[])',

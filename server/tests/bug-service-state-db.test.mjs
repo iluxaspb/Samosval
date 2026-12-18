@@ -12,12 +12,13 @@ import {readBugService, setBugServicePause, submitBugReport} from '../src/bug-st
 // здесь проверяется именно PostgreSQL: advisory-lock сериализует приём и
 // переключение паузы, квитанция и строка жалобы не появляются при отказе.
 //
-// Схему доводим до 054 привилегированным bootstrap-соединением: цель стенда
-// клонируется из шаблона S24, и таблицы bug_service_state в нём ещё нет.
+// Схему доводим до 055 привилегированным bootstrap-соединением: цель стенда
+// клонируется из шаблона S24. Сама пауза живёт в 054; 055 нужна принятой
+// жалобе — submitBugReport читает у неё repeat_count, quarantined_at и repeats.
 // Без TEST_DATABASE_URL файл не запускался — это отдельный DB-прогон на
 // изолированном стенде (см. отчёт задачи).
 let schemaReady = null;
-const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(54) : Promise.resolve([]));
+const ensureSchema = () => schemaReady ??= (hasPrivilegedSetup() ? applyMigrationsThrough(55) : Promise.resolve([]));
 
 const workspace = process.env.WORKSPACE_ID || 'main_workspace';
 const uid = prefix => `${prefix}_${randomUUID().replaceAll('-', '')}`;

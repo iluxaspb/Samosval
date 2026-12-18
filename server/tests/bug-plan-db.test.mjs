@@ -27,11 +27,13 @@ const insertItem=async(pool,ws,row)=>{
      new Date(BASE+(row.at||0)*1000)]);
 };
 
-// Схему доводим до 052 привилегированным соединением стенда: цель клонируется
-// из шаблона S24, и таблиц плана в нём ещё нет (локально шаг пропускается).
+// Схему доводим до 055 привилегированным соединением стенда: цель клонируется
+// из шаблона S24, а список и чтение жалоб (readBugReports, submitBugReport)
+// работают с колонками карантина из 055 (quarantined_at, repeat_count) поверх
+// таблиц плана из 052. Как у bug-store-events. Локально шаг пропускается.
 // Один раз на файл: повторный вызов — лишний проход по всем миграциям.
 let schemaReady=null;
-const ensurePlanSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(52):Promise.resolve([]));
+const ensurePlanSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(55):Promise.resolve([]));
 
 // Общая обвязка: администратор, второй (обычный) пользователь, уборка после.
 async function withPlan(run){

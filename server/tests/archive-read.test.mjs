@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import pg from 'pg';
 import {readArchiveSnapshot} from '../src/archive-read.mjs';
-import {withAdminClient} from './helpers/isolated-db.mjs';
+import {applyMigrationsThrough,hasPrivilegedSetup,withAdminClient} from './helpers/isolated-db.mjs';
+
+// Схему доводим до 025 привилегированным bootstrap-соединением стенда: цель
+// клонируется из шаблона S24, а чтение архива берёт владельца смены из
+// `shifts.opened_by_uid` и авторитетные серии из `shift_archive_series` (025).
+// Без bootstrap (локальный сокет-стенд) схема уже подготовлена снаружи.
+let schemaReady=null;
+const ensureSchema=()=>schemaReady??=(hasPrivilegedSetup()?applyMigrationsThrough(25):Promise.resolve([]));
 
 test('PostgreSQL archive retains imported sheet fields, isolates source and enforces access',{skip:!process.env.TEST_DATABASE_URL},async t=>{
   const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
   const sha=randomBytes(32).toString('hex'),suffix=sha.slice(0,20),ws='archive_'+suffix,uid=ws+'_user',role=ws+'_role',admin=ws+'_admin',disabled=ws+'_disabled';let originalState;
   const q=(sql,args)=>pool.query(sql,args);
   try{
+    await ensureSchema();
     originalState=(await q('SELECT initialized,owner_uid,import_sha256 FROM identity_state WHERE id=1')).rows[0];
     // import-таблицы создаёт привилегированное соединение: у app-роли нет
     // CREATE на schema public. `grant: true` выдаёт app-роли DML на созданное.

@@ -59,11 +59,14 @@ function legacyPayload({ id, objectId, startedAt, isActive, extra = {} }) {
   };
 }
 
+// Поля карточки лобби. `isMember` — участие самого зрителя (решение владельца
+// 01.12.2026): администратор видит любую смену, но правит только после входа,
+// поэтому поле обязательно в ответе, а не только в `joinState`.
 const LIST_ITEM_FIELDS = [
   'shiftId', 'objectId', 'objectName', 'workDate', 'shiftType', 'state',
   'ownerUid', 'ownerName',
   'openedAt', 'shiftRevision', 'memberRevisionSummary', 'pendingServerReceipts',
-  'joinState', 'closing', 'overdue',
+  'isMember', 'joinState', 'closing', 'overdue',
 ];
 
 test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !process.env.TEST_DATABASE_URL }, async t => {
@@ -319,6 +322,9 @@ test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !proces
           assert.equal(typeof item.shiftRevision, 'number');
           assert.deepEqual(Object.keys(item.memberRevisionSummary).sort(), ['activeMembers', 'revisionSum']);
           assert.equal(item.pendingServerReceipts, 0);
+          // Администратор в фикстуре не добавлен ни в одну смену: видит все,
+          // но участником не является.
+          assert.equal(item.isMember, false);
         }
         collected.push(...page.items.map(item => item.shiftId));
         cursor = page.nextCursor;
@@ -356,12 +362,19 @@ test('v2 shift read: visible list, scoped snapshots and trap B', { skip: !proces
         [shift.b, shift.d, shift.c, shift.a, shift.a2, shift.e].sort());
       assert.equal(foremanList.items.find(item => item.shiftId === shift.a).joinState, 'member');
       assert.equal(foremanList.items.find(item => item.shiftId === shift.b).joinState, 'can-request');
+      // `isMember` — факт участия, а не право: у мастера true в своих сменах,
+      // включая закрывающуюся, и false в чужой.
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.a).isMember, true);
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.c).isMember, true);
+      assert.equal(foremanList.items.find(item => item.shiftId === shift.b).isMember, false);
       // Участник закрывающейся смены остаётся `member`: он внутри и видит её.
       assert.equal(foremanList.items.find(item => item.shiftId === shift.c).joinState, 'member');
       const foremanBList = await listVisibleShifts(pool, foremanB, { workspaceId: WORKSPACE, limit: 100 });
       assert.equal(foremanBList.items.length, 6);
       const outsiderList = await listVisibleShifts(pool, outsider, { workspaceId: WORKSPACE, limit: 100 });
       assert.equal(outsiderList.items.length, 6);
+      assert.equal(outsiderList.items.every(item => item.isMember === false), true,
+        'посторонний мастер без участия не должен числиться участником');
       // В закрывающуюся смену войти нельзя никому: список отдаёт `blocked`, а не
       // `can-request` (иначе клиент предлагает «Присоединиться» впустую).
       assert.equal(outsiderList.items.find(item => item.shiftId === shift.c).joinState, 'blocked');

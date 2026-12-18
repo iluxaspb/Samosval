@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { appendFile, cp, mkdtemp, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,9 @@ import { applyMigrations } from '../scripts/apply-migrations.mjs';
 import { transformLegacyMigrationGuard } from '../scripts/isolated-db/legacy-guards.mjs';
 
 // Интеграционный тест утилиты apply-migrations на реальном PostgreSQL.
-// Тест идёт так, как утилиту использует production: на СВЕЖЕЙ ПУСТОЙ базе.
+// Тест вызывает applyMigrations сам, на СВЕЖЕЙ ПУСТОЙ временной базе, и
+// проверяет полноту каталога sql/ — это отдельный сценарий от запуска CLI.
+// Состояние и набор миграций боевых баз тест не проверяет и не подразумевает.
 // Схема-притворщик (SET search_path на отдельную схему) недопустима: 025/026
 // намеренно полностью квалифицированы (public.), и в чужой схеме CREATE INDEX
 // ON public.<table> падает 42P01. Квалификация — защита от подмены search_path,
@@ -22,8 +25,38 @@ import { transformLegacyMigrationGuard } from '../scripts/isolated-db/legacy-gua
 const bootstrapUrl = process.env.SAMOSVAL_TEST_BOOTSTRAP_URL || process.env.TEST_DATABASE_URL;
 const sqlDirectory = fileURLToPath(new URL('../sql', import.meta.url));
 
-// 025 применяется только с bootstrap-нутыми ролями (scripts/parallel-shifts-role-bootstrap.mjs
-// в production, шаг создания ролей в .github/workflows/synology-server-tests.yml в CI).
+// Каталог sql/ читается как есть: он задаёт, что именно применяется, и с ним же
+// сверяется реестр. Отдельный обязательный перечень ниже не выводится из каталога.
+const migrationFiles = readdirSync(sqlDirectory).filter(name => name.endsWith('.sql')).sort();
+
+// Обязательный независимый перечень: 62 файла, существовавшие на момент аудита
+// 106 (HEAD b7efb90b). Он записан руками именно поэтому: если файл исчезнет из
+// sql/ или не применится, проверка обязана покраснеть, а не подстроиться под
+// новое содержимое каталога. Компактно — имена без расширения через пробел,
+// `.sql` добавляется ниже.
+const REQUIRED_MIGRATIONS = `
+001_init 002_tabel 003_shift_close 004_objects 005_controls
+006_identity 007_line_history 008_workspace_services 009_auxiliary
+010_reports 011_backups 012_notifications 013_server_control
+014_authority 017_replica_stream 018_auth_credentials 019_line_timer_reset
+020_senior_foreman 021_migration_registry 022_truck_phones 023_truck_phone_delete
+024_truck_phone_driver 025_parallel_shifts_core 026_parallel_shift_dependencies
+027_parallel_shift_permissions 028_detached_open_trips 029_shift_close_v2
+030_line_status_payload_mirror 031_no_return_permission 032_master_shift_member
+033_change_feed 034_line_timer_reset_foreman_master 035_shift_join_requests
+036_user_presence 037_lobby_sections 038_shift_owner_rights 039_bug_reports
+040_bug_categories 041_bug_workflow 042_bug_events 043_bug_work_stage
+044_admin_shift_member 045_bug_groups 046_bug_understanding 047_bug_owner_notes
+048_bug_batches 049_chat 050_chat_push_dead 051_errors_and_push
+052_bug_plan 053_bug_task_lease 054_bug_service_state 055_bug_dedupe_quarantine
+056_bug_runs 057_bug_single_chat 058_bug_runs_queue 059_release_rollback
+060_bug_mode 061_bug_preanalysis 062_bug_chat_sessions 063_bug_auto_release
+064_session_refresh_grace
+`.trim().split(/\s+/).map(name => `${name}.sql`);
+
+// 025 применяется только с заранее созданными ролями: их подготавливает
+// scripts/parallel-shifts-role-bootstrap.mjs, в CI — отдельный шаг
+// .github/workflows/synology-server-tests.yml.
 const REQUIRED_ROLES = [
   'samosval_schema_owner',
   'samosval_migration_evidence_owner',
@@ -98,8 +131,17 @@ async function withScratchDatabase(run) {
   }
 }
 
+// 018 применяем, хотя CLI `scripts/apply-migrations.mjs:117` по умолчанию его
+// исключает: это разные сценарии и разные наборы файлов. CLI по умолчанию
+// пропускает 018 на любой базе, а тест сам вызывает applyMigrations на пустой
+// временной базе и переписывает guard имени базы в 018 на её имя
+// (transformSource; так же поступает tools/phone-qa.sh). Поэтому 018
+// применяется по своему номеру, а последняя 064_session_refresh_grace.sql
+// добавляет колонку в созданную им user_sessions; без 018 пустая временная
+// база получает «relation "user_sessions" does not exist» (42P01) на последнем
+// файле. Тест проверяет полноту каталога миграций, а не дефолт CLI, и ничего
+// не утверждает о состоянии боевых баз.
 const optionsFor = name => ({
-  exclude: ['018_auth_credentials.sql'],
   transformSource: (sql, filename) => transformLegacyMigrationGuard(sql, filename, name),
   requireRoleBoundary: true,
 });
@@ -108,57 +150,34 @@ const registry = pool => pool
   .query('SELECT filename, checksum FROM schema_migrations ORDER BY filename')
   .then(result => result.rows);
 
+// Реестр сверяется двумя независимыми способами:
+// 1) каждое имя из REQUIRED_MIGRATIONS обязано быть и в каталоге, и в реестре —
+//    пропажа уже существовавшей миграции ловится, даже если каталог изменился;
+// 2) точное равенство реестра каталогу — новая миграция, которую забыли
+//    применить, и лишняя запись в реестре сразу краснеют.
+// `files` — только для RED-проверки в памяти; по умолчанию каталог с диска.
+export function assertMigrationRegistryComplete(registryNames, files = migrationFiles) {
+  assert.equal(new Set(REQUIRED_MIGRATIONS).size, REQUIRED_MIGRATIONS.length, 'обязательный перечень без повторов');
+  for (const filename of REQUIRED_MIGRATIONS) {
+    assert.ok(files.includes(filename), `${filename} пропал из каталога sql/`);
+    assert.ok(registryNames.includes(filename), `реестр не содержит ${filename}`);
+  }
+  assert.deepEqual(registryNames, files, 'реестр содержит ровно все файлы sql/ в порядке имени');
+}
+
 test('apply-migrations: применяет все файлы sql/ на пустой базе, пишет sha256 и повторяется как no-op', { skip: bootstrapUrl ? false : 'SAMOSVAL_TEST_BOOTSTRAP_URL (или TEST_DATABASE_URL) не задан' }, async () => {
   await withScratchDatabase(async ({ name, pool }) => {
-    // 018 применим только в базе резерва samosval_working_test_reserve (guard имени БД).
-    // 61 файл в sql/ минус 018 = 60 применяемых миграций (последняя —
-    // 063_bug_auto_release, постоянная настройка выпуска тестовой версии).
+    // Применяются ВСЕ файлы каталога sql/, включая 018 (его guard имени базы
+    // переписан на временную базу) и последнюю 064_session_refresh_grace.sql.
     const options = optionsFor(name);
     const first = await applyMigrations(pool, options);
-    assert.equal(first.length, 60, `ожидали 60 миграций (61 файл минус 018), применено ${first.length}`);
+    assert.equal(first.length, migrationFiles.length, `ожидали ${migrationFiles.length} миграций (все файлы sql/), применено ${first.length}`);
     assert.ok(first.every(r => r.status === 'applied'));
 
     // Реестр заполнен целиком, чексуммы — sha256 реальных файлов.
     const afterFirst = await registry(pool);
-    assert.equal(afterFirst.length, first.length);
+    assertMigrationRegistryComplete(afterFirst.map(row => row.filename));
     for (const row of afterFirst) assert.match(row.checksum, /^[0-9a-f]{64}$/);
-    assert.ok(afterFirst.some(row => row.filename === '021_migration_registry.sql'), 'реестр содержит 021_migration_registry.sql');
-    assert.ok(afterFirst.some(row => row.filename === '025_parallel_shifts_core.sql'), 'реестр содержит 025_parallel_shifts_core.sql');
-    assert.ok(afterFirst.some(row => row.filename === '026_parallel_shift_dependencies.sql'), 'реестр содержит 026_parallel_shift_dependencies.sql');
-    assert.ok(afterFirst.some(row => row.filename === '029_shift_close_v2.sql'), 'реестр содержит 029_shift_close_v2.sql');
-    assert.ok(afterFirst.some(row => row.filename === '030_line_status_payload_mirror.sql'), 'реестр содержит 030_line_status_payload_mirror.sql');
-    assert.ok(afterFirst.some(row => row.filename === '031_no_return_permission.sql'), 'реестр содержит 031_no_return_permission.sql');
-    assert.ok(afterFirst.some(row => row.filename === '032_master_shift_member.sql'), 'реестр содержит 032_master_shift_member.sql');
-    assert.ok(afterFirst.some(row => row.filename === '033_change_feed.sql'), 'реестр содержит 033_change_feed.sql');
-    assert.ok(afterFirst.some(row => row.filename === '034_line_timer_reset_foreman_master.sql'), 'реестр содержит 034_line_timer_reset_foreman_master.sql');
-    assert.ok(afterFirst.some(row => row.filename === '035_shift_join_requests.sql'), 'реестр содержит 035_shift_join_requests.sql');
-    assert.ok(afterFirst.some(row => row.filename === '036_user_presence.sql'), 'реестр содержит 036_user_presence.sql');
-    assert.ok(afterFirst.some(row => row.filename === '037_lobby_sections.sql'), 'реестр содержит 037_lobby_sections.sql');
-    assert.ok(afterFirst.some(row => row.filename === '038_shift_owner_rights.sql'), 'реестр содержит 038_shift_owner_rights.sql');
-    assert.ok(afterFirst.some(row => row.filename === '039_bug_reports.sql'), 'реестр содержит 039_bug_reports.sql');
-    assert.ok(afterFirst.some(row => row.filename === '040_bug_categories.sql'), 'реестр содержит 040_bug_categories.sql');
-    assert.ok(afterFirst.some(row => row.filename === '041_bug_workflow.sql'), 'реестр содержит 041_bug_workflow.sql');
-    assert.ok(afterFirst.some(row => row.filename === '042_bug_events.sql'), 'реестр содержит 042_bug_events.sql');
-    assert.ok(afterFirst.some(row => row.filename === '043_bug_work_stage.sql'), 'реестр содержит 043_bug_work_stage.sql');
-    assert.ok(afterFirst.some(row => row.filename === '044_admin_shift_member.sql'), 'реестр содержит 044_admin_shift_member.sql');
-    assert.ok(afterFirst.some(row => row.filename === '046_bug_understanding.sql'), 'реестр содержит 046_bug_understanding.sql');
-    assert.ok(afterFirst.some(row => row.filename === '047_bug_owner_notes.sql'), 'реестр содержит 047_bug_owner_notes.sql');
-    assert.ok(afterFirst.some(row => row.filename === '048_bug_batches.sql'), 'реестр содержит 048_bug_batches.sql');
-    assert.ok(afterFirst.some(row => row.filename === '049_chat.sql'), 'реестр содержит 049_chat.sql');
-    assert.ok(afterFirst.some(row => row.filename === '050_chat_push_dead.sql'), 'реестр содержит 050_chat_push_dead.sql');
-    assert.ok(afterFirst.some(row => row.filename === '051_errors_and_push.sql'), 'реестр содержит 051_errors_and_push.sql');
-    assert.ok(afterFirst.some(row => row.filename === '052_bug_plan.sql'), 'реестр содержит 052_bug_plan.sql');
-    assert.ok(afterFirst.some(row => row.filename === '053_bug_task_lease.sql'), 'реестр содержит 053_bug_task_lease.sql');
-    assert.ok(afterFirst.some(row => row.filename === '054_bug_service_state.sql'), 'реестр содержит 054_bug_service_state.sql');
-    assert.ok(afterFirst.some(row => row.filename === '055_bug_dedupe_quarantine.sql'), 'реестр содержит 055_bug_dedupe_quarantine.sql');
-    assert.ok(afterFirst.some(row => row.filename === '056_bug_runs.sql'), 'реестр содержит 056_bug_runs.sql');
-    assert.ok(afterFirst.some(row => row.filename === '057_bug_single_chat.sql'), 'реестр содержит 057_bug_single_chat.sql');
-    assert.ok(afterFirst.some(row => row.filename === '058_bug_runs_queue.sql'), 'реестр содержит 058_bug_runs_queue.sql');
-    assert.ok(afterFirst.some(row => row.filename === '059_release_rollback.sql'), 'реестр содержит 059_release_rollback.sql');
-    assert.ok(afterFirst.some(row => row.filename === '060_bug_mode.sql'), 'реестр содержит 060_bug_mode.sql');
-    assert.ok(afterFirst.some(row => row.filename === '061_bug_preanalysis.sql'), 'реестр содержит 061_bug_preanalysis.sql');
-    assert.ok(afterFirst.some(row => row.filename === '062_bug_chat_sessions.sql'), 'реестр содержит 062_bug_chat_sessions.sql');
-    assert.ok(afterFirst.some(row => row.filename === '063_bug_auto_release.sql'), 'реестр содержит 063_bug_auto_release.sql');
 
     // 025 действительно создал в public то, что индексирует 026: прежний
     // search_path-притворщик ломался именно здесь (42P01).

@@ -57,7 +57,10 @@ test('bug.task.lease: конкурентный claim даёт ровно одн�
     assert.equal(results.filter(result => result.won).length, 1, 'должен победить ровно один claim');
     const lease = await readTaskLease(pool, workspace);
     assert.equal(lease.state, 'claimed');
-    assert.equal(lease.fencing_token, 1);
+    // fencing_token — bigint: драйвер pg отдаёт его строкой, поэтому значение
+    // сверяем числом. Number применяет claimTask в своём fencingToken, а
+    // readTaskLease возвращает сырую строку колонки — её и приводим здесь.
+    assert.equal(Number(lease.fencing_token), 1);
   });
 });
 
@@ -73,7 +76,7 @@ test('bug.task.lease: устаревший fencing token не освобожда
     const stale = await finishTask(pool, workspace, first.fencingToken, {state: 'closed', reason: 'старый владелец'});
     assert.equal(stale.updated, false, 'старый владелец не должен менять состояние');
     const lease = await readTaskLease(pool, workspace);
-    assert.equal(lease.fencing_token, 2);
+    assert.equal(Number(lease.fencing_token), 2);
     assert.equal(lease.state, 'claimed');
   });
 });
