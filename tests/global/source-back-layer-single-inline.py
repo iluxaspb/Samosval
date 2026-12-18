@@ -231,33 +231,40 @@ def main():
         if body != source_text:
             failures.append("%s: inline back-layer не совпал с исходником "
                             "(sha256 %s != %s)" % (label, sha[:16], source_sha[:16]))
-        # Штатное место: inline-блок стоит там, где был тег сборки, а не
-        # в конце страницы. Часть модулей тоже подставлена inline, поэтому
-        # сверяется относительный порядок оставшихся ссылок на сборку.
-        pattern = r'<script[^>]*\bsrc="\./working-test/build/[0-9a-f]+/([a-z0-9-]+)\.js"'
-        expected_all = re.findall(pattern, (ROOT / "index-working-test.html").read_text(encoding="utf-8"))
-        if "back-layer" not in expected_all:
+        # Штатное место: inline-блок стоит там, где был тег сборки, а не в
+        # конце страницы. При --source все ссылки на сборку уходят в inline,
+        # поэтому соседи берутся из настоящей страницы и находятся в
+        # собранной по устойчивым признакам (id, группа, </body>). Прежняя
+        # сверка по оставшимся src ничего не проверяла: remaining=[].
+        real_page = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
+        real = re.findall(r'<script\b([^>]*\bsrc="\./working-test/build/[0-9a-f]+/([a-z0-9-]+)\.js"[^>]*)>',
+                          real_page)
+        names = [name for _attrs, name in real]
+        if "back-layer" not in names:
             failures.append("%s: в index-working-test.html нет тега back-layer" % label)
             continue
-        before = expected_all[:expected_all.index("back-layer")]
-        after = expected_all[expected_all.index("back-layer") + 1:]
-        remaining = re.findall(pattern, page)
-        if [n for n in remaining if n not in before] != [n for n in after if n in remaining]:
-            failures.append("%s: порядок остальных модулей изменился" % label)
-        # Соседи inline-блока: ближайшая оставшаяся ссылка до и после него.
+        place = names.index("back-layer")
         pos = tags[0].start()
-        left = [m for m in re.finditer(pattern, page) if m.start() < pos]
-        right = [m for m in re.finditer(pattern, page) if m.start() > pos]
-        left_name = left[-1].group(1) if left else None
-        right_name = right[0].group(1) if right else None
-        want_left = [n for n in before if n in remaining]
-        want_right = [n for n in after if n in remaining]
-        if left_name != (want_left[-1] if want_left else None):
-            failures.append("%s: back-layer встал не после %r, а после %r"
-                            % (label, want_left[-1] if want_left else None, left_name))
-        if right_name != (want_right[0] if want_right else None):
-            failures.append("%s: back-layer встал не перед %r, а перед %r"
-                            % (label, want_right[0] if want_right else None, right_name))
+        # Ближайший настоящий сосед по разметке: его id переживает inline-
+        # подмену, у заглушки остаётся группа, у последнего соседа — </body>.
+        for step, side in ((-1, "после"), (1, "перед")):
+            at = place + step
+            mark = name = None
+            while 0 <= at < len(real):
+                attrs = real[at][0]
+                found = (re.search(r'\bid="([^"]+)"', attrs)
+                         or re.search(r'\bdata-wt-lazy="([^"]+)"', attrs))
+                if found:
+                    mark, name = found.group(0), names[at]
+                    break
+                at += step
+            if mark is None and step > 0:
+                mark, name = "</body>", "</body>"
+            if mark is None:
+                continue
+            seen = page.rfind(mark, 0, pos) if step < 0 else page.find(mark, tags[0].end())
+            if seen < 0:
+                failures.append("%s: back-layer встал не %s %r" % (label, side, name))
         if page.count('id="test-back-layer"') != 1:
             failures.append("%s: id test-back-layer встречается %d раз"
                             % (label, page.count('id="test-back-layer"')))
