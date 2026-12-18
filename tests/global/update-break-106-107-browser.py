@@ -828,17 +828,35 @@ JS_LIFECYCLE_WAIT_REDUNDANT = r"""async (arg) => {
 
 # №84: снимок ПОВТОРНОЙ установки в текущем документе (после перезагрузки во
 # время обрыва). Берутся только объекты ЭТОГО наблюдателя (snapshot.objects),
-# объекты из прежнего документа (carried) целью не считаются. Дополнительно
-# снимаются слоты регистрации, неполный кэш 107, активный воркер и очередь с
-# тем же id. Ничего не меняет: ни приложение, ни обрыв, ни origin, ни защиту.
-JS_REPEAT_INSTALL_STATE = r"""async (arg) => {
+# объекты из прежнего документа (carried) целью не считаются. Собираются ВСЕ
+# объекты попытки по порядку появления: новый объект не должен спрятаться за
+# прежним, уже дошедшим до redundant. Дополнительно снимаются слоты регистрации,
+# неполный кэш 107, активный воркер и очередь с тем же id. Ничего не меняет: ни
+# приложение, ни обрыв, ни origin, ни защиту.
+JS_REPEAT_COLLECT = r"""
   const registration = await navigator.serviceWorker.getRegistration(arg.scope);
   const snap = (globalThis.__qa49Lifecycle && __qa49Lifecycle.snapshot)
     ? __qa49Lifecycle.snapshot() : null;
   const objects = (snap && snap.objects) || [];
-  const attempt = objects.filter((o) => o.source === 'updatefound'
-    || o.source === 'installing-at-attach')[0] || null;
-  const states = attempt ? (attempt.states || []).map((s) => s.state) : [];
+  const attempts = objects.filter((o) => o.source === 'updatefound'
+    || o.source === 'installing-at-attach').map((o) => {
+      const seen = (o.states || []).map((s) => s.state);
+      return {objId: o.objId, source: o.source, states: seen,
+              lastState: seen.length ? seen[seen.length - 1] : null};
+    });
+  const newest = attempts.length ? attempts[attempts.length - 1] : null;
+  const keys = await caches.keys();
+  let pending = null;
+  try {
+    const journal = offlineJournalRead();
+    pending = {pending: journal.filter((item) => item.status === 'pending').length,
+               ids: journal.filter((item) => item.status === 'pending').map((item) => item.id)};
+  } catch (error) {
+    pending = {error: String((error && error.message) || error)};
+  }
+"""
+
+JS_REPEAT_INSTALL_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
   const status = async (worker) => {
     if (!worker) return null;
     return await new Promise((resolve) => {
@@ -850,21 +868,14 @@ JS_REPEAT_INSTALL_STATE = r"""async (arg) => {
     });
   };
   const reply = await status(registration && registration.active);
-  const keys = await caches.keys();
-  let pending = null;
-  try {
-    const journal = offlineJournalRead();
-    pending = {pending: journal.filter((item) => item.status === 'pending').length,
-               ids: journal.filter((item) => item.status === 'pending').map((item) => item.id)};
-  } catch (error) {
-    pending = {error: String((error && error.message) || error)};
-  }
   return {
     registration: !!registration,
     attached: !!(snap && snap.attached),
     sawUpdatefound: !!(snap && snap.sawUpdatefound),
-    attempt: attempt ? {objId: attempt.objId, source: attempt.source, states: states} : null,
-    lastState: states.length ? states[states.length - 1] : null,
+    attempt: newest ? {objId: newest.objId, source: newest.source,
+                       states: newest.states} : null,
+    attempts: attempts,
+    lastState: newest ? newest.lastState : null,
     installing: !!(registration && registration.installing),
     waiting: !!(registration && registration.waiting),
     cache107: keys.indexOf(arg.cache107) !== -1,
@@ -873,7 +884,27 @@ JS_REPEAT_INSTALL_STATE = r"""async (arg) => {
     activeComplete: !!reply && reply.complete === true,
     pending: pending
   };
-}"""
+}""")
+
+# Лёгкий снимок перед снятием обрыва: те же слоты, объекты и кэш, но БЕЗ
+# опроса воркера сообщением. Опрос ждёт ответа до трёх секунд, а снимок
+# берётся под conn_lock origin; держать этот lock три секунды нельзя.
+JS_REPEAT_QUICK_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
+  return {
+    registration: !!registration,
+    attached: !!(snap && snap.attached),
+    sawUpdatefound: !!(snap && snap.sawUpdatefound),
+    attempt: newest ? {objId: newest.objId, source: newest.source,
+                       states: newest.states} : null,
+    attempts: attempts,
+    lastState: newest ? newest.lastState : null,
+    installing: !!(registration && registration.installing),
+    waiting: !!(registration && registration.waiting),
+    cache107: keys.indexOf(arg.cache107) !== -1,
+    controller: !!navigator.serviceWorker.controller,
+    pending: pending
+  };
+}""")
 
 
 def js_lifecycle_attach(scope: str) -> str:
@@ -1044,6 +1075,25 @@ def wait_for(checks: Checks, page, expression, timeout, description, arg=None,
                           + (f' (последняя ошибка: {last_error})' if last_error else ''))
 
 
+def repeat_attempts(state) -> list:
+    """Все объекты установки ЭТОГО документа, от старых к новым.
+
+    Сценарий снимает их списком, а не первым: у перезагрузки во время обрыва
+    попыток может быть несколько (прежняя дошла до redundant, новая только
+    началась). Прежний снимок одного объекта ``attempt`` поддерживается, чтобы
+    решение можно было проверить на кадре старой формы.
+    """
+    rows = state.get('attempts')
+    if isinstance(rows, list):
+        return rows
+    single = state.get('attempt')
+    if single:
+        return [{'objId': single.get('objId'), 'source': single.get('source'),
+                 'states': single.get('states') or [],
+                 'lastState': state.get('lastState')}]
+    return []
+
+
 def repeat_install_decision(state, build, op_id):
     """Решение по одному снимку повторной установки после перезагрузки (№84).
 
@@ -1052,10 +1102,15 @@ def repeat_install_decision(state, build, op_id):
                   потеряно наблюдение, пропала очередь с тем же id, ушёл
                   контроллер или активным стал другой воркер, появился
                   ожидающий воркер;
-      'normal'  — попытки нет и неполного кэша 107 нет: штатный путь;
-      'settled' — текущий объект установки этого документа дошёл до redundant,
+      'normal'  — попытки нет, updatefound не было и неполного кэша 107 нет:
+                  штатный путь;
+      'settled' — ВСЕ объекты установки этого документа дошли до redundant,
                   слоты пусты, кэша 107 нет, активен прежний полный 106,
                   очередь с тем же id цела;
+      'settled-unobserved' — updatefound было, но объект не пойман (слот
+                  installing опустел до рассылки события). Утверждать «попытки
+                  не было» нельзя, поэтому это отдельное решение: видимые
+                  слоты пусты, кэша 107 нет, активен полный 106;
       'wait'    — установка или уборка ещё идёт: ждать до общего срока.
     Зависание в 'wait' до срока — отказ в вызывающем цикле, а не успех.
     """
@@ -1075,50 +1130,59 @@ def repeat_install_decision(state, build, op_id):
     active_ok = version == build and state.get('activeComplete') is True
     if state.get('waiting'):
         return {'action': 'fail', 'reasons': ['waiting-present']}
-    attempt = state.get('attempt')
+    attempts = repeat_attempts(state)
     cache = bool(state.get('cache107'))
     installing = bool(state.get('installing'))
-    if attempt:
-        redundant = state.get('lastState') == 'redundant'
-        if redundant and not installing and not cache and active_ok:
-            return {'action': 'settled', 'reasons': []}
-        reasons = []
-        if not redundant:
-            reasons.append('awaiting-redundant')
-        if installing:
-            reasons.append('installing')
-        if cache:
-            reasons.append('incomplete-cache-present')
-        if not active_ok:
-            reasons.append('active-not-confirmed')
+    reasons = []
+    if not active_ok:
+        reasons.append('active-not-confirmed')
+    if installing:
+        reasons.append('installing')
+    if cache:
+        reasons.append('incomplete-cache-present')
+    if not attempts:
+        if state.get('sawUpdatefound'):
+            if not reasons:
+                return {'action': 'settled-unobserved',
+                        'reasons': ['updatefound-unobserved']}
+            return {'action': 'wait',
+                    'reasons': ['updatefound-unobserved'] + reasons}
+        if reasons:
+            if installing:
+                reasons[reasons.index('installing')] = 'unobserved-install'
+            return {'action': 'wait', 'reasons': reasons}
+        return {'action': 'normal', 'reasons': []}
+    newest = attempts[-1]
+    if newest.get('lastState') != 'redundant':
+        reasons.insert(0, 'awaiting-redundant')
+    older_active = [row.get('objId') for row in attempts[:-1]
+                    if row.get('lastState') != 'redundant']
+    if older_active:
+        reasons.append('older-attempt-active')
+    if reasons:
         return {'action': 'wait', 'reasons': reasons}
-    if installing or cache or not active_ok:
-        reasons = []
-        if installing:
-            reasons.append('unobserved-install')
-        if cache:
-            reasons.append('incomplete-cache-present')
-        if not active_ok:
-            reasons.append('active-not-confirmed')
-        return {'action': 'wait', 'reasons': reasons}
-    return {'action': 'normal', 'reasons': []}
+    return {'action': 'settled', 'reasons': []}
+
+
+REPEAT_RESOLVED = ('normal', 'settled', 'settled-unobserved')
 
 
 def await_repeat_install(page, result, label, scope, cache107, build, op_id, deadline):
     """Разрешить повторную установку текущего документа до общего срока.
 
-    При наличии установки ждёт redundant именно текущего объекта (updatefound
-    или installing-at-attach, но не carried). Без попытки и кэша 107 — штатный
-    путь без ожидания. Отказ при зависании, потере наблюдения, остатке кэша,
-    waiting, смене контроллера или потере очереди. Дедлайн монотонный и общий
-    на все вызовы этой фазы: он не обновляется внутри функции.
+    При наличии установки ждёт redundant ВСЕХ объектов этого документа
+    (updatefound или installing-at-attach, но не carried), а не первого.
+    Без попытки и кэша 107 — штатный путь без ожидания. Отказ при зависании,
+    потере наблюдения, остатке кэша, waiting, смене контроллера или потере
+    очереди. Дедлайн монотонный и общий на все вызовы этой фазы: он не
+    обновляется внутри функции.
     """
     while True:
         state = page.evaluate(JS_REPEAT_INSTALL_STATE,
                               {'scope': scope, 'cache107': cache107})
         decision = repeat_install_decision(state, build, op_id)
         result.setdefault('repeatInstall', {})[label] = {'decision': decision, 'state': state}
-        if decision['action'] in ('normal', 'settled'):
+        if decision['action'] in REPEAT_RESOLVED:
             print(f'  ..   повторная установка [{label}]: {decision["action"]}')
             return decision['action'], state
         if decision['action'] == 'fail':
@@ -1129,6 +1193,84 @@ def await_repeat_install(page, result, label, scope, cache107, build, op_id, dea
                                   'разрешилась до срока: '
                                   + ', '.join(decision['reasons']))
         page.wait_for_timeout(100)
+
+
+def merge_active(quick: dict, full: dict) -> dict:
+    """Лёгкий снимок перед снятием + доказательство активного воркера.
+
+    В лёгком снимке нет версии и полноты активного воркера намеренно: их
+    добывает только опрос сообщением, который может ждать до трёх секунд.
+    Берутся они из полного снимка, снятого непосредственно перед этим, а все
+    изменчивые поля (слоты, объекты установки, кэш, очередь) — из свежего.
+    """
+    merged = dict(quick)
+    version = full.get('activeVersion')
+    complete = full.get('activeComplete')
+    merged['activeVersion'] = version
+    merged['activeComplete'] = complete
+    merged['active'] = {'version': version, 'complete': complete}
+    return merged
+
+
+BUSY_WAIT_SECONDS = 0.05
+
+
+def settle_before_recover(page, result, origin, label, scope, cache107, build,
+                          op_id, deadline):
+    """Довести повторную установку до конца и снять обрыв без busy-соединений.
+
+    Порядок:
+      1. Ждём разрешения установки на ОБЩЕМ монотонном сроке (том же, что у
+         проверок после перезагрузки): redundant всех текущих объектов, а без
+         попытки и без кэша 107 — штатный путь.
+      2. Под ``conn_lock`` origin проверяем, что занятых соединений нет, и
+         снимаем лёгкий снимок НЕПОСРЕДСТВЕННО перед снятием обрыва:
+         installing=False, кэша 107 нет, ожидающего нет, в очереди тот же id,
+         активен полный 106, все объекты установки сняты.
+      3. ``origin.end_break()`` вызывается в том же удержании ``conn_lock``.
+         Обработчик origin отмечает соединение busy под этим же lock ДО
+         чтения fault, поэтому новый запрос не проскочит между снимком и
+         снятием, а запрос, уже прочитавший fault, обязан дописать ответ до
+         записи recover. Иначе после recover оставался бы записанный 503.
+         Порядок блокировок здесь один: conn_lock -> lock (его берёт
+         end_break). Обратного порядка в qa49_origin нет: _conn_mark держит
+         conn_lock коротко и не берёт lock.
+    """
+    started = time.monotonic()
+    while True:
+        action, full_state = await_repeat_install(page, result, label, scope,
+                                                  cache107, build, op_id, deadline)
+        decision = None
+        with origin.conn_lock:
+            busy = [conn for conn in origin.active_conns
+                    if origin.conn_state.get(conn, 'idle') == 'busy']
+            if busy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ScenarioFailure('перед снятием обрыва занятых '
+                                          'соединений: %d' % len(busy))
+                origin.conn_cond.wait(min(remaining, BUSY_WAIT_SECONDS))
+                continue
+            quick = page.evaluate(JS_REPEAT_QUICK_STATE,
+                                  {'scope': scope, 'cache107': cache107})
+            merged = merge_active(quick, full_state)
+            decision = repeat_install_decision(merged, build, op_id)
+            result.setdefault('repeatInstall', {})[label + 'AtBreak'] = {
+                'decision': decision, 'state': merged}
+            if decision['action'] in REPEAT_RESOLVED:
+                result['stateBeforeRecover'] = merged
+                origin.end_break()
+                result['recoverBarrier'] = {
+                    'busy': 0, 'connections': len(origin.active_conns),
+                    'waitedMs': round((time.monotonic() - started) * 1000.0)}
+                print(f'  ..   установка перед снятием [{label}]: '
+                      f'{decision["action"]}')
+                return decision['action'], merged
+        if time.monotonic() >= deadline:
+            raise ScenarioFailure('перед снятием обрыва состояние не '
+                                  'подтвердилось: '
+                                  + ', '.join(decision['reasons']))
+        page.wait_for_timeout(50)
 
 
 def manifest_records(artifact, origin: str):
@@ -2268,19 +2410,36 @@ def run(options) -> int:
         # воркер — полный 106, ожидающего воркера нет, в очереди по-прежнему
         # тот же id pending. Иначе recover снял бы обрыв при уже изменившемся
         # состоянии, и поздние проверки мерили бы не то.
-        pre_recover_state = page.evaluate(JS_SW_STATE, {'scope': base + '/'})
         pre_recover_queue = page.evaluate(JS_JOURNAL_ONE, op_id)
-        result['stateBeforeRecover'] = pre_recover_state
         result['queue']['beforeRecover'] = pre_recover_queue
+        checks.fatal(pre_recover_queue.get('pending') == 1
+                     and [row.get('id') for row in pre_recover_queue.get('mine', [])] == [op_id],
+                     'перед снятием обрыва в очереди тот же id pending', pre_recover_queue)
+        # Ревью P2: раньше здесь проверялись только активный воркер и очередь,
+        # а идущая повторная установка с неполным кэшем 107 не проверялась —
+        # обрыв могли снять посреди неё. Ждём её завершения на ТОМ ЖЕ общем
+        # сроке, затем снимаем лёгкий снимок непосредственно перед снятием, а
+        # сам end_break() выполняем под conn_lock origin, чтобы ни один запрос
+        # не прочитал fault до снятия и не записал 503 после recover.
+        settle_action, pre_recover_state = settle_before_recover(
+            page, result, origin, 'beforeRecover', base + '/',
+            cache_name(delivery.build), site.build, op_id, repeat_deadline)
+        checks.fatal(settle_action in REPEAT_RESOLVED,
+                     'перед снятием обрыва установка разрешилась', settle_action)
         checks.fatal((pre_recover_state.get('active') or {}).get('version') == site.build
                      and (pre_recover_state.get('active') or {}).get('complete') is True
                      and pre_recover_state.get('waiting') is False,
                      'перед снятием обрыва активен полный 106 и нет ожидающего',
                      pre_recover_state.get('active'))
-        checks.fatal(pre_recover_queue.get('pending') == 1
-                     and [row.get('id') for row in pre_recover_queue.get('mine', [])] == [op_id],
-                     'перед снятием обрыва в очереди тот же id pending', pre_recover_queue)
-        origin.end_break()
+        checks.fatal(pre_recover_state.get('installing') is False,
+                     'перед снятием обрыва повторная установка не идёт',
+                     pre_recover_state.get('installing'))
+        checks.fatal(pre_recover_state.get('cache107') is False,
+                     'перед снятием обрыва неполного кэша 107 нет',
+                     pre_recover_state.get('cache107'))
+        checks.fatal((pre_recover_state.get('pending') or {}).get('ids') == [op_id],
+                     'перед снятием обрыва в очереди тот же id (свежий снимок)',
+                     pre_recover_state.get('pending'))
         # Граница снятия берётся из РЕАЛЬНОЙ записи recover под lock, а не из
         # заранее прочитанного origin.seq: между чтением и удалением обрыва
         # была щель, и поздняя попытка могла не попасть ни в один набор.

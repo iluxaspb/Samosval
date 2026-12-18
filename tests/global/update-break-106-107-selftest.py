@@ -42,6 +42,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import types
 
@@ -916,6 +917,236 @@ def main(argv=None) -> int:
         except Exception:
             hung = True
         controls.check(hung, 'зависшая установка — отказ по сроку, а не успех', hung)
+
+    print('8. Несколько объектов установки и updatefound без объекта')
+    # Ревью P2: наблюдатель ловит объект в обработчике updatefound, но если
+    # слот installing к моменту рассылки уже опустел, объект не наш. Раньше
+    # такой кадр давал «попытки нет» (normal) — то есть чистый путь без
+    # доказательства. И выбор [0] из нескольких объектов мог скрыть новый
+    # объект за прежним, уже дошедшим до redundant.
+    fresh = {'registration': True, 'attached': True, 'waiting': False,
+             'controller': True, 'installing': False, 'cache107': False,
+             'activeVersion': BUILD_106, 'activeComplete': True,
+             'pending': {'pending': 1, 'ids': ['op_1']}}
+
+    def frame(**change):
+        row = dict(fresh)
+        row.update(change)
+        return row
+
+    if callable(decide):
+        got = decide(frame(sawUpdatefound=True, attempt=None, lastState=None),
+                     BUILD_106, 'op_1')
+        controls.check(got['action'] != 'normal',
+                       'updatefound без объекта не выдан за чистый путь', got)
+        controls.check(got['action'] == 'settled-unobserved'
+                       and 'updatefound-unobserved' in got['reasons'],
+                       'непойманный объект назван отдельным решением', got)
+
+        newest = frame(sawUpdatefound=True, attempt={'objId': 'w1',
+                                                     'source': 'updatefound'},
+                       lastState='redundant',
+                       attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                  'lastState': 'redundant'},
+                                 {'objId': 'w2', 'source': 'updatefound',
+                                  'lastState': 'installing'}])
+        got = decide(newest, BUILD_106, 'op_1')
+        controls.check(got['action'] == 'wait'
+                       and 'awaiting-redundant' in got['reasons'],
+                       'новый объект установки не скрыт за первым', got)
+
+        both = frame(sawUpdatefound=True,
+                     attempt={'objId': 'w2', 'source': 'updatefound'},
+                     lastState='redundant',
+                     attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                'lastState': 'redundant'},
+                               {'objId': 'w2', 'source': 'updatefound',
+                                'lastState': 'redundant'}])
+        got = decide(both, BUILD_106, 'op_1')
+        controls.check(got['action'] == 'settled',
+                       'оба объекта установки дошли до redundant — установка снята',
+                       got)
+
+        older = frame(sawUpdatefound=True,
+                      attempt={'objId': 'w2', 'source': 'updatefound'},
+                      lastState='redundant',
+                      attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                 'lastState': 'installing'},
+                                {'objId': 'w2', 'source': 'updatefound',
+                                 'lastState': 'redundant'}])
+        got = decide(older, BUILD_106, 'op_1')
+        controls.check(got['action'] == 'wait'
+                       and 'older-attempt-active' in got['reasons'],
+                       'незавершённый прежний объект тоже держит ожидание', got)
+
+    print('9. Снятие обрыва не оставляет 503 после recover')
+    # Ревью P1: обработчик читает fault под lock, а пишет ответ позже. Между
+    # чтением и записью end_break() мог обнулить обрыв, и уже принятый запрос
+    # всё равно записал бы 503 после recover. Барьер — busy-соединения origin:
+    # end_break() выполняется под тем же conn_lock, которым обработчик
+    # отмечает соединение busy.
+    settle = getattr(scenario, 'settle_before_recover', None)
+    controls.check(callable(settle),
+                   'сценарий снимает обрыв только без busy-соединений', settle)
+    source_text = open(scenario_path, encoding='utf-8').read()
+    controls.check('origin.conn_lock' in source_text
+                   and 'origin.conn_cond.wait' in source_text,
+                   'барьер опирается на учёт соединений origin', None)
+
+    class FakeOrigin:
+        """Origin с теми же conn_lock/conn_cond, что в qa49_origin."""
+
+        def __init__(self):
+            self.conn_lock = threading.Condition()
+            self.conn_cond = self.conn_lock
+            self.active_conns = set()
+            self.conn_state = {}
+            self.order = []
+            self.busy_at_break = None
+            self.breaks = 0
+
+        def mark(self, conn, state):
+            with self.conn_lock:
+                self.conn_state[conn] = state
+                self.conn_cond.notify_all()
+
+        def end_break(self):
+            # qa49_origin держит conn_lock как Condition (внутри RLock),
+            # поэтому владение проверяется её же методом _is_owned.
+            held = bool(self.conn_lock._is_owned())
+            self.order.append('recover' if held else 'recover-without-lock')
+            self.busy_at_break = len([conn for conn in self.active_conns
+                                      if self.conn_state.get(conn) == 'busy'])
+            self.breaks += 1
+
+    def full_frame(**change):
+        row = {'registration': True, 'attached': True, 'sawUpdatefound': True,
+               'attempt': {'objId': 'w1', 'source': 'updatefound'},
+               'attempts': [{'objId': 'w1', 'source': 'updatefound',
+                             'lastState': 'redundant'}],
+               'lastState': 'redundant', 'installing': False, 'waiting': False,
+               'cache107': False, 'controller': True,
+               'activeVersion': BUILD_106, 'activeComplete': True,
+               'pending': {'pending': 1, 'ids': ['op_1']}}
+        row.update(change)
+        return row
+
+    def quick_of(row):
+        cut = dict(row)
+        cut.pop('activeVersion', None)
+        cut.pop('activeComplete', None)
+        return cut
+
+    class SettlePage:
+        """Кадры сценария: полный снимок (с опросом воркера) и лёгкий."""
+
+        def __init__(self, frames):
+            self.frames = list(frames)
+            self.index = 0
+
+        def _frame(self):
+            row = self.frames[min(self.index, len(self.frames) - 1)]
+            self.index += 1
+            return row
+
+        def evaluate(self, script, arg):
+            row = self._frame()
+            return row if 'WORKING_TEST_PWA_STATUS' in script else quick_of(row)
+
+        def wait_for_timeout(self, ms):
+            return None
+
+    if callable(settle):
+        origin = FakeOrigin()
+        origin.active_conns.add('c1')
+        origin.conn_state['c1'] = 'busy'
+
+        def request():
+            # Запрос уже прочитал fault: его ответ обязан быть записан
+            # раньше, чем обрыв снимается.
+            time.sleep(0.06)
+            origin.order.append('503')
+            origin.mark('c1', 'idle')
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        rows = {}
+        action, state = settle(SettlePage([full_frame()]), rows, origin,
+                               'unit', 'scope', cache107, BUILD_106, 'op_1',
+                               time.monotonic() + 5)
+        thread.join(5)
+        controls.check(origin.order == ['503', 'recover'],
+                       'запрос с уже прочитанным обрывом дописан до recover',
+                       origin.order)
+        controls.check(origin.busy_at_break == 0,
+                       'в миг recover ни одно соединение не занято',
+                       origin.busy_at_break)
+        controls.check(origin.breaks == 1,
+                       'обрыв снимается ровно один раз', origin.breaks)
+        controls.check(action == 'settled' and (rows.get('stateBeforeRecover')
+                                                or {}).get('installing') is False,
+                       'барьер не меняет решение об установке', action)
+
+        origin = FakeOrigin()
+        origin.active_conns.add('c2')
+        origin.conn_state['c2'] = 'busy'
+        try:
+            settle(SettlePage([full_frame()]), {}, origin, 'late', 'scope',
+                   cache107, BUILD_106, 'op_1', time.monotonic() - 1)
+            timed_out = False
+        except Exception:
+            timed_out = True
+        controls.check(timed_out and origin.breaks == 0,
+                       'занятое соединение по сроку — отказ без снятия обрыва',
+                       (timed_out, origin.breaks))
+
+    print('10. Перед снятием обрыва установка завершена и снимок свежий')
+    controls.check(callable(settle),
+                   'перед снятием обрыва сценарий ждёт завершения установки',
+                   settle)
+    controls.check('перед снятием обрыва повторная установка не идёт' in source_text,
+                   'перед снятием обрыва проверено installing=False')
+    controls.check('перед снятием обрыва неполного кэша 107 нет' in source_text,
+                   'перед снятием обрыва проверено отсутствие кэша 107')
+    if callable(settle):
+        not_ready = full_frame(installing=True, cache107=True,
+                               attempt={'objId': 'w1', 'source': 'updatefound'},
+                               lastState='installing',
+                               attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                          'lastState': 'installing'}])
+        origin = FakeOrigin()
+        rows = {}
+        action, state = settle(SettlePage([not_ready, not_ready, full_frame()]),
+                               rows, origin, 'pre', 'scope', cache107,
+                               BUILD_106, 'op_1', time.monotonic() + 5)
+        controls.check(origin.breaks == 1 and action == 'settled',
+                       'обрыв снят после завершения повторной установки',
+                       (action, origin.breaks))
+        controls.check(state.get('installing') is False
+                       and state.get('cache107') is False,
+                       'снимок перед снятием: установка не идёт и кэша 107 нет',
+                       state)
+        controls.check((rows.get('stateBeforeRecover') or {}).get('installing') is False
+                       and (rows.get('stateBeforeRecover') or {}).get('cache107') is False,
+                       'в итог записан снимок непосредственно перед снятием')
+
+        origin = FakeOrigin()
+        page = SettlePage([full_frame(),
+                           full_frame(installing=True, cache107=True,
+                                      attempt={'objId': 'w2', 'source': 'updatefound'},
+                                      lastState='installing',
+                                      attempts=[{'objId': 'w2',
+                                                 'source': 'updatefound',
+                                                 'lastState': 'installing'}]),
+                           full_frame()])
+        rows = {}
+        action, state = settle(page, rows, origin, 'fresh', 'scope', cache107,
+                               BUILD_106, 'op_1', time.monotonic() + 5)
+        controls.check(origin.breaks == 1 and page.index >= 4,
+                       'начавшаяся установка не пропущена свежим снимком',
+                       (origin.breaks, page.index))
+        controls.check((rows.get('stateBeforeRecover') or {}).get('installing') is False,
+                       'снятие ждёт, пока свежий снимок снова станет чистым')
 
     print('контролей %d, провалов %d' % (controls.total, controls.failed))
     return 0 if controls.failed == 0 else 1
