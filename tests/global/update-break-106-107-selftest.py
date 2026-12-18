@@ -17,9 +17,13 @@
    ``/tmp/opencode``; остались строгая проверка консоли, песочница,
    сверка журнала с диском и коды возврата ``qa49_netphase``.
 4. Обязательный workflow действительно запускает этот сценарий: задача
-   ``update-break-106-107`` есть, зависит от ``browser-acceptance``, берёт 106
-   через ``git archive a5014888…``, не собирает комплекты, не отключает
+   ``update-break-106-107`` есть и не зависит от ``browser-acceptance``, берёт
+   106 через ``git archive a5014888…``, не собирает комплекты, не отключает
    песочницу и не выгружает диагностические артефакты; строка 60 не тронута.
+5. Безопасная диагностика отказа: ``update-break-diagnostics.py`` на подделках
+   итога различает запуск, песочницу, фазу сети, сверку журнала, провал
+   проверок и ненулевой итог; печатает только закрытый словарь и счётчики,
+   никогда — сырые строки, и всегда возвращает 0.
 
 Коды возврата: 0 — все контроли прошли, 1 — есть провал, 2 — аргументы.
 Скрипт ничего не пишет в репозиторий: подделки живут во временном каталоге,
@@ -427,12 +431,175 @@ def main(argv=None) -> int:
         ('/home/' not in block and '/tmp/opencode' not in block,
          'в задаче нет личных путей'),
         ('if: always()' in block, 'доказательства выгружаются и при провале'),
+        ('id: update-break-run' in block, 'у шага обрыва есть id для исхода'),
+        ('update-break-diagnostics.py' in block,
+         'на отказ печатается безопасная диагностика'),
+        ('steps.update-break-run.outcome' in block,
+         'диагностика знает исход шага обрыва'),
+        ('continue-on-error' not in block,
+         'код возврата шага обрыва не подменён'),
     ]
     for item in checks:
         name = item[1]
         controls.check(item[0], name, item[2] if len(item) > 2 else '')
     controls.check('workflow_dispatch:' in workflow and 'push:' in workflow,
                    'обязательный триггер push сохранён')
+    # Диагностика стоит после шага обрыва, ничего не запускает и не меняет итог.
+    positions = [block.find(name) for name in
+                 ('Real update break 106 to 107', 'Update break diagnosis',
+                  'Upload evidence')]
+    controls.check(all(value >= 0 for value in positions)
+                   and positions[0] < positions[1] < positions[2],
+                   'диагностика идёт сразу после обрыва и до выгрузки', positions)
+    diag = block.split('Update break diagnosis', 1)
+    diag = diag[1] if len(diag) == 2 else ''
+    diag = diag.split('Upload evidence', 1)[0]
+    controls.check('--root106' not in diag and 'update-break-106-107-browser.py' not in diag,
+                   'диагностика не запускает сценарий заново')
+    controls.check('::' not in diag and 'echo' not in diag,
+                   'аннотацию печатает только скрипт, без самодельного echo')
+
+    print('5. Безопасная диагностика отказа на подделках')
+    diag_module = load_module(os.path.join(HERE, 'update-break-diagnostics.py'),
+                              'ub_diag')
+    good_result = {
+        'exitCode': 0,
+        'netVerdict': 'clean',
+        'sandbox': {'problem': '', 'text': 'sandboxed', 'url': ''},
+        'checks': {'rows': [{'name': 'a'}, {'name': 'b'}], 'failed': 0},
+        'consoleControl': {'attempts': [1, 2, 3]},
+        'queue': {'apiAttemptsDuringBreak': 5},
+        'journal': {'reconciled': True},
+        'net': {'external': []},
+    }
+
+    def diag_line(payload, outcome='failure'):
+        target = os.path.join(tmpdir, diag_module.RESULT_NAME)
+        diag_line.counter += 1
+        if os.path.isfile(target):
+            os.remove(target)
+        if payload is not None:
+            with open(target, 'w', encoding='utf-8') as handle:
+                if isinstance(payload, str):
+                    handle.write(payload)
+                else:
+                    json.dump(payload, handle)
+        return diag_module.format_line(diag_module.diagnose(tmpdir, outcome))
+
+    diag_line.counter = 0
+    tmpdir = tempfile.mkdtemp(prefix='ub-diag-')
+    try:
+        cases = [
+            ('успех опознан как ok', good_result, 'success', 'phase=ok', 'kind=none'),
+            ('каталог есть, итога нет — упал на старте', None, 'failure',
+             'phase=launch', 'kind=started-no-result'),
+            ('нечитаемый итог', '{не json', 'failure', 'phase=no-evidence',
+             'kind=unreadable'),
+            ('не объект', '[1,2,3]', 'failure', 'phase=no-evidence', 'kind=unreadable'),
+        ]
+        broken = []
+        for key, value in (('sandbox', None), ('sandbox', {'problem': 'нет'}),
+                           ('sandbox', {'problem': '', 'text': 'no'})):
+            copy = json.loads(json.dumps(good_result))
+            copy[key] = value
+            broken.append(copy)
+        for item in broken:
+            cases.append(('песочница не подтверждена', item, 'failure', 'phase=sandbox',
+                          'kind=sandbox-not-confirmed'))
+        netblock = json.loads(json.dumps(good_result))
+        netblock.update(netVerdict='dirty', net={'external': [], 'admitted': False})
+        cases.append(('сеть: вход не пропущен', netblock, 'failure', 'phase=network',
+                      'kind=startup-block'))
+        netout = json.loads(json.dumps(good_result))
+        netout.update(netVerdict='dirty', net={'external': ['x'], 'admitted': True})
+        cases.append(('сеть: внешние записи', netout, 'failure', 'phase=network',
+                      'kind=external'))
+        journal = json.loads(json.dumps(good_result))
+        journal['journal'] = {'reconciled': False}
+        cases.append(('журнал не сошёлся', journal, 'failure', 'phase=journal',
+                      'kind=journal-mismatch'))
+        failed = json.loads(json.dumps(good_result))
+        failed['checks']['failed'] = 2
+        cases.append(('провал проверок', failed, 'failure', 'phase=checks',
+                      'kind=check-failed'))
+        none = json.loads(json.dumps(good_result))
+        none['checks'] = {'rows': [], 'failed': 0}
+        cases.append(('проверок нет', none, 'failure', 'phase=checks', 'kind=no-checks'))
+        nonzero = json.loads(json.dumps(good_result))
+        nonzero['exitCode'] = 2
+        cases.append(('ненулевой код сценария', nonzero, 'failure', 'phase=verdict',
+                      'kind=nonzero-exit'))
+        for name, payload, outcome, phase, kind in cases:
+            line = diag_line(payload, outcome)
+            controls.check(phase in line and kind in line, name, line)
+
+        # Отказ запуска различается по каталогу: его нет — сценарий не
+        # стартовал (например, ошибка аргументов, код 2 до записи итога);
+        # каталог есть, итога нет — стартовал и умер на старте.
+        empty_dir = tempfile.mkdtemp(prefix='ub-diag-empty-')
+        try:
+            line = diag_module.format_line(diag_module.diagnose(empty_dir, 'failure'))
+            controls.check('phase=launch' in line and 'kind=started-no-result' in line,
+                           'каталог есть, итога нет — упал на старте', line)
+        finally:
+            os.rmdir(empty_dir)
+        line = diag_module.format_line(
+            diag_module.diagnose(os.path.join(tmpdir, 'nope'), 'failure'))
+        controls.check('phase=launch' in line and 'kind=no-result' in line,
+                       'каталога нет — сценарий не запускался', line)
+
+        line = diag_line(good_result, 'success')
+        controls.check(line.startswith('::notice::') and line.count('\n') == 0,
+                       'успех печатается notice одной строкой', line)
+        bad = diag_line(None, 'failure')
+        controls.check(bad.startswith('::error::'), 'отказ печатается error', bad)
+
+        # Сырые данные не выходят наружу: ни URL, ни путей, ни SHA, ни текстов,
+        # ни имён проверок, ни неизвестных значений.
+        leak = json.loads(json.dumps(good_result))
+        leak.update(netVerdict='evil https://secret.example/token',
+                    exitCode=0)
+        leak['sandbox'] = {'problem': '', 'text': 'sandboxed',
+                           'url': 'https://secret.example/?q=1'}
+        leak['checks'] = {'rows': [{'name': '/home/iluxa/secret'}], 'failed': 1}
+        line = diag_line(leak, 'failure')
+        for fragment in ('secret', 'http', '/home', 'evil', 'iluxa'):
+            controls.check(fragment not in line, 'нет утечки %r в аннотации' % fragment,
+                           line)
+        controls.check('net=unknown' in line, 'неизвестный вердикт стал unknown', line)
+        controls.check('checks=1/1 ' in line, 'счётчики печатаются целыми', line)
+
+        # Счётчики не доверяют чужим типам и не падают на них.
+        odd = json.loads(json.dumps(good_result))
+        odd['checks'] = {'rows': 'пять', 'failed': True}
+        odd['consoleControl'] = {'attempts': 7}
+        odd['queue'] = {'apiAttemptsDuringBreak': 'много'}
+        odd['journal'] = {'reconciled': 'да'}
+        odd['net'] = {'external': 'x'}
+        line = diag_line(odd, 'failure')
+        controls.check('checks=0/0' in line and 'attempts=0' in line
+                       and 'apiAttempts=0' in line and 'external=0' in line
+                       and 'journal=different' in line,
+                       'чужие типы не считаются и не роняют диагностику', line)
+
+        # Код возврата диагностики всегда 0, даже при отсутствии каталога.
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = diag_module.main(['--out', os.path.join(tmpdir, 'nope'),
+                                     '--outcome', 'failure'])
+        controls.check(code == 0 and out.getvalue().startswith('::error::'),
+                       'отсутствие каталога итога: код 0 и понятная аннотация',
+                       out.getvalue().strip())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = diag_module.main(['--out', tmpdir, '--outcome', 'чужое'])
+        controls.check(code == 0 and 'outcome=unknown' in out.getvalue(),
+                       'неизвестный исход стал unknown и код 0', out.getvalue().strip())
+    finally:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
     print('контролей %d, провалов %d' % (controls.total, controls.failed))
     return 0 if controls.failed == 0 else 1

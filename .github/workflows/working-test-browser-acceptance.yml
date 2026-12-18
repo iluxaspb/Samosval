@@ -621,7 +621,9 @@ jobs:
           python3 -m pip install playwright==1.56.0
           python3 -m playwright install --with-deps chromium
       # Реальный обрыв: headless, песочница включена, только loopback-origin.
+      # id нужен только чтобы следующий шаг узнал исход этого шага.
       - name: Real update break 106 to 107 (headless, sandbox, loopback only)
+        id: update-break-run
         run: |
           set -eu
           BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
@@ -635,6 +637,18 @@ jobs:
             --expect-build107 "$(python3 -B tests/global/update-break-kits.py --print-build107 --kit107 "$GITHUB_WORKSPACE")" \
             --chromium "$BROWSER_PATH" \
             --out "$RUNNER_TEMP/update-break"
+      # Безопасная диагностика отказа. Логи и артефакты упавшего шага GitHub
+      # не показывает, поэтому здесь печатается ровно одна аннотация из
+      # закрытого словаря: фаза, вид ошибки, счётчики проверок, попыток,
+      # API-попыток и внешних записей, состояние журнала и сети. Ни URL, ни
+      # текстов, ни SHA, ни путей, ни имён проверок. Шаг всегда возвращает 0 и
+      # не меняет итог прогона; при успехе печатает notice, а не error.
+      - name: Update break diagnosis (closed vocabulary, counters only)
+        if: always()
+        run: |
+          python3 -B tests/global/update-break-diagnostics.py \
+            --out "$RUNNER_TEMP/update-break" \
+            --outcome "${{ steps.update-break-run.outcome }}"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
