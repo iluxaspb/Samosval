@@ -83,6 +83,23 @@
 1 — проверка провалилась; 2 — отказ до сценария (окружение/видеокарта/
 песочница/поставка); 3 — `--negative` не покраснел, проверка не ловит прежний
 дефект.
+
+Безопасная диагностика отказа (как у шага обрыва обновления)
+------------------------------------------------------------
+Когда логи и артефакты упавшего шага недоступны, на hosted Actions печатается
+ровно одна аннотация GitHub — и только при ненулевом коде возврата:
+
+    ::error::save-failure: phase=<...> code=<n> stage=<...> reason=<...>
+    reasons=<n> problems=<n> pageErrors=<n> consoleErrors=<n> blocked=<n>
+    local=<n> exc=<...> line=<n>
+
+Все значения берутся только из закрытых списков и целых счётчиков. Ни строк
+страницы, ни адресов, ни путей, ни переменных окружения, ни текстов исключений,
+ни токенов, ни сырых данных в аннотации нет: незнакомое значение заменяется
+токеном `unknown`/`other`, счётчик — нулём. `exc` — тип исключения сценария по
+закрытому списку, `line` — номер строки этого файла, где исключение возникло
+(0 — не установлен). Диагностика не меняет код возврата, result.json и условия
+проверки: она только печатает строку. Локально аннотаций нет.
 """
 import argparse
 import http.server
@@ -94,6 +111,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -116,6 +134,45 @@ DENY_PATHS = ('/api', '/version.json')
 # ошибка страницы, чужой запрос, отсутствие вызова моста, невидимый тост,
 # ссылка-скачивание и т. п. — означает сломанный прогон, а не пойманный дефект.
 NEGATIVE_ALLOWED = ('FALSE_SUCCESS', 'NOT_ERROR', 'NO_REASON')
+
+# Закрытые словари безопасной диагностики отказа для hosted Actions. Значения
+# вне этих списков в аннотацию не попадают: неизвестное заменяется токеном.
+DIAG_PHASES = ('refused', 'scenario', 'checks', 'negative', 'ok', 'unknown')
+DIAG_STAGES = ('output', 'environment', 'delivery', 'runtime', 'graphics',
+               'sandbox', 'page', 'export', 'report-tab', 'png-button',
+               'refusal', 'retry', 'policy', 'verdict', 'unknown')
+DIAG_EXC = ('none', 'timeout', 'os', 'value', 'json', 'key', 'index', 'type',
+            'attribute', 'runtime', 'memory', 'unicode', 'error', 'other',
+            'unknown')
+DIAG_EXC_NAMES = {
+    'TimeoutError': 'timeout', 'PlaywrightTimeoutError': 'timeout',
+    'OSError': 'os', 'IOError': 'os', 'FileNotFoundError': 'os',
+    'FileExistsError': 'os', 'PermissionError': 'os', 'IsADirectoryError': 'os',
+    'NotADirectoryError': 'os', 'ConnectionError': 'os',
+    'ConnectionResetError': 'os', 'BrokenPipeError': 'os',
+    'BlockingIOError': 'os', 'InterruptedError': 'os',
+    'ChildProcessError': 'os', 'ProcessLookupError': 'os',
+    'ValueError': 'value', 'JSONDecodeError': 'json',
+    'UnicodeDecodeError': 'unicode', 'UnicodeEncodeError': 'unicode',
+    'UnicodeTranslateError': 'unicode', 'KeyError': 'key',
+    'IndexError': 'index', 'TypeError': 'type', 'AttributeError': 'attribute',
+    'RuntimeError': 'runtime', 'RecursionError': 'runtime',
+    'MemoryError': 'memory', 'Error': 'error',
+}
+# Разрешённые коды причин: все коды провалов сценария, все коды отказа до
+# сценария и служебные токены. Незнакомый код печатается как 'other'.
+DIAG_REASONS = (
+    'CALLS', 'CONSOLE', 'DENIED_API', 'DENIED_SERVER', 'DOWNLOAD', 'EXPORT',
+    'EXTERNAL', 'FALSE_SUCCESS', 'LIMITS', 'LOCAL', 'NO_BRIDGE',
+    'NO_BRIDGE_RETRY', 'NO_REASON', 'NO_SUCCESS', 'NOT_ERROR', 'NOT_PNG',
+    'NOT_VISIBLE', 'PAGEERROR', 'RETRY_ERROR', 'RETRY_FILE', 'SCENARIO',
+    'TOAST_STUCK', 'TOAST_TRAP', 'UI',
+    'out-exists', 'out-invalid', 'out-link', 'out-refused',
+    'refused', 'negative-failed', 'negative-not-caught', 'none', 'other',
+)
+# Текущий этап сценария и последнее исключение: только для аннотации, на
+# результат и код возврата не влияют.
+DIAG = {'stage': 'output', 'exc': 'none', 'line': 0}
 
 # Синтетические данные стенда: предел 30 машин × 20 рейсов на линию.
 LIMIT_TRUCKS, LIMIT_LOGS = 30, 20
@@ -435,7 +492,115 @@ def refuse(message, **extra):
                                      encoding='utf-8')
     print('ОТКАЗ ДО СЦЕНАРИЯ:', message, file=sys.stderr)
     print('Отчёт об отказе:', out / 'result.json', file=sys.stderr)
+    # Аннотация для hosted Actions: только закрытый код причины, этап и нулевые
+    # счётчики. Текст причины (путь, env, токен) не печатается.
+    annotate(hosted_actions(os.environ), 2, 'green', [],
+             reason=_token(extra.get('reasonCode'), DIAG_REASONS, 'refused'))
     raise SystemExit(2)
+
+
+def _token(value, allowed, default='unknown'):
+    """Закрытое значение: всё, чего нет в списке, заменяется токеном."""
+    return value if isinstance(value, str) and value in allowed else default
+
+
+def _count(value):
+    """Счётчик: только неотрицательное целое, без bool и строк."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def exception_token(error):
+    """Тип исключения по ЗАКРЫТОМУ списку. Текст исключения не используется."""
+    name = type(error).__name__ if error is not None else ''
+    return DIAG_EXC_NAMES.get(name, 'other')
+
+
+def exception_line(error, path=__file__):
+    """Номер строки файла теста, где возникло исключение; 0 — не установлен."""
+    try:
+        frames = traceback.extract_tb(getattr(error, '__traceback__', None))
+    except Exception:  # noqa: BLE001 — диагностика не имеет права падать
+        return 0
+    for frame in reversed(frames):
+        try:
+            same = os.path.samefile(frame.filename, path)
+        except OSError:
+            same = frame.filename == path
+        if same:
+            return _count(frame.lineno if isinstance(frame.lineno, int) else 0)
+    return 0
+
+
+def failure_report(codes, mode, code, stage, exc='none', line=0, problems=0,
+                   page_errors=0, console_errors=0, blocked=0, local=0,
+                   reason=None):
+    """Сводка отказа только из закрытых значений и счётчиков."""
+    allowed = [name if isinstance(name, str) and name in DIAG_REASONS else 'other'
+               for name in (codes or [])]
+    negative = mode == 'negative'
+    if code == 0:
+        phase, first = 'ok', 'none'
+    elif code == 2:
+        phase = 'refused'
+        if isinstance(reason, str) and reason in DIAG_REASONS:
+            first = reason
+        elif reason is not None:
+            # Код причины передан, но он не из закрытого списка.
+            first = 'other'
+        else:
+            first = allowed[0] if allowed else 'refused'
+    elif negative and code == 3:
+        phase, first = 'negative', 'negative-not-caught'
+    elif 'SCENARIO' in allowed:
+        phase, first = 'scenario', 'SCENARIO'
+    elif negative:
+        phase, first = 'negative', (allowed[0] if allowed else 'negative-failed')
+    else:
+        phase, first = 'checks', (allowed[0] if allowed else 'other')
+    return {'phase': phase, 'code': code, 'stage': stage, 'reason': first,
+            'reasons': len(allowed), 'problems': problems,
+            'pageErrors': page_errors, 'consoleErrors': console_errors,
+            'blocked': blocked, 'local': local, 'exc': exc, 'line': line}
+
+
+def format_line(report):
+    """Одна строка GitHub-аннотации: только токены и целые счётчики."""
+    return ('::error::save-failure: phase=%s code=%d stage=%s reason=%s '
+            'reasons=%d problems=%d pageErrors=%d consoleErrors=%d blocked=%d '
+            'local=%d exc=%s line=%d'
+            % (_token(report.get('phase'), DIAG_PHASES),
+               _count(report.get('code')),
+               _token(report.get('stage'), DIAG_STAGES),
+               _token(report.get('reason'), DIAG_REASONS),
+               _count(report.get('reasons')), _count(report.get('problems')),
+               _count(report.get('pageErrors')), _count(report.get('consoleErrors')),
+               _count(report.get('blocked')), _count(report.get('local')),
+               _token(report.get('exc'), DIAG_EXC), _count(report.get('line'))))
+
+
+def should_annotate(hosted, code):
+    """Аннотация — только при отказе и только на hosted Actions."""
+    return bool(hosted) and _count(code) != 0
+
+
+def annotate(hosted, code, mode, codes, counts=None, exc='none', line=0, reason=None):
+    """Напечатать одну безопасную аннотацию; исход проверки не меняется.
+
+    Ничего не печатает на успехе и локально. Не имеет права падать: при любом
+    сбое форматирования печатается закрытая строка без данных.
+    """
+    if not should_annotate(hosted, code):
+        return
+    data = dict(counts or {})
+    try:
+        print(format_line(failure_report(codes, mode, code, DIAG['stage'],
+                                         exc=exc, line=line, reason=reason, **data)))
+    except Exception:  # noqa: BLE001 — диагностика не имеет права падать
+        print('::error::save-failure: phase=checks code=%d stage=verdict '
+              'reason=other reasons=0 problems=0 pageErrors=0 consoleErrors=0 '
+              'blocked=0 local=0 exc=none line=0' % _count(code))
 
 
 def between(source, start, end, label):
@@ -620,6 +785,7 @@ def main():
     print('Вывод:', OUT)
 
     # Fail-closed ДО любой работы: окна и :99 запрещены, значения не печатаем.
+    DIAG['stage'] = 'environment'
     forbidden = forbidden_env(os.environ)
     if forbidden:
         refuse('в окружении заданы %s — окна и :99 запрещены; '
@@ -631,6 +797,7 @@ def main():
     def stop(message, **extra):
         refuse(message, mode=mode, root=str(root), **extra)
 
+    DIAG['stage'] = 'delivery'
     index_path = root / 'index-working-test.html'
     if not index_path.is_file():
         stop('нет собранной страницы: %s' % index_path)
@@ -685,6 +852,7 @@ def main():
             encoding='utf-8')
         print('Подмена в памяти: только модуль сохранения (core.js), сборка на диске не менялась')
 
+    DIAG['stage'] = 'runtime'
     hosted = hosted_actions(os.environ)
     sync_playwright, launch, NoGpuError = load_runtime(hosted)
 
@@ -771,7 +939,9 @@ def main():
                 # Доказательство ДО навигации: видеокарта и песочница.
                 probe = browser.new_page()
                 try:
+                    DIAG['stage'] = 'graphics'
                     renderer = probe.evaluate(RENDERER_PROBE) or ''
+                    DIAG['stage'] = 'sandbox'
                     probe.goto('chrome://sandbox')
                     probe.wait_for_timeout(400)
                     sandbox_text = probe.evaluate('() => document.body.innerText')
@@ -836,6 +1006,7 @@ def main():
 
                 context.route('**/*', guard)
 
+                DIAG['stage'] = 'page'
                 page.goto(origin + PAGE, wait_until='domcontentloaded')
                 page.wait_for_function(
                     "() => typeof state === 'object' && typeof renderLine === 'function'"
@@ -844,6 +1015,7 @@ def main():
                 page.evaluate(FIX)
                 page.wait_for_timeout(400)
 
+                DIAG['stage'] = 'export'
                 # Библиотека выгрузки — отложенная группа страницы. Заранее
                 # загружаем её штатным загрузчиком: прежняя реализация экспорта
                 # в отрицательном контроле не умеет грузить её сама, а проверка
@@ -877,6 +1049,7 @@ def main():
                 # кнопку нижнего меню «Сводка» (onclick="switchTab('report', this)").
                 # Стили вкладок сценарием не подменяются: активной её делает
                 # штатный switchTab, иначе кнопка PNG осталась бы скрытой.
+                DIAG['stage'] = 'report-tab'
                 report_nav = page.locator(REPORT_NAV)
                 if report_nav.count() != 1:
                     fail('UI', 'кнопка вкладки «Отчёт» не найдена однозначно: %d'
@@ -895,6 +1068,7 @@ def main():
                 elif not report_tab.get('active') or not report_tab.get('visible'):
                     fail('UI', 'вкладка «Отчёт» не открылась штатно: %r' % (report_tab,))
 
+                DIAG['stage'] = 'png-button'
                 button = page.locator(PNG_BUTTON)
                 if button.count() != 1:
                     fail('UI', 'кнопка PNG (обычные) не найдена однозначно: %d'
@@ -963,6 +1137,7 @@ def main():
                     button.click(timeout=20000)
 
                 # 1. Отказ оболочки: человек обязан увидеть причину, а не успех.
+                DIAG['stage'] = 'refusal'
                 page.evaluate("() => { window.__saveQA.mode = 'refuse'; }")
                 first_started = time.monotonic()
                 click_png()
@@ -1014,6 +1189,7 @@ def main():
                 # 2. Повтор — настоящее нажатие той же кнопки PNG, как у человека.
                 # Внутренняя функция сохранения из теста НЕ вызывается: проверяется
                 # тот же путь, что и в первый раз, только оболочка теперь пишет файл.
+                DIAG['stage'] = 'retry'
                 wait_hidden()
                 if page.evaluate(TOAST).get('visible'):
                     fail('TOAST_STUCK', 'сообщение об отказе не скрылось до повтора')
@@ -1072,12 +1248,16 @@ def main():
         raise
     except Exception as error:
         # Сценарий прерван не по нашей воле: это провал с причиной, а не тишина.
+        # Для аннотации сохраняются только тип по закрытому списку и номер
+        # строки этого файла: текст исключения не печатается.
+        DIAG['exc'], DIAG['line'] = exception_token(error), exception_line(error)
         fail('SCENARIO', 'сценарий прерван: %r' % (error,))
     finally:
         server.shutdown()
         server.server_close()
 
     # Политика закрытых адресов: каждая попытка уже в журнале запросов.
+    DIAG['stage'] = 'policy'
     api_denied = [item for item in denied if item['policy'] == '/api']
     version_denied = [item for item in denied if item['policy'] == '/version.json']
     print('Закрыто политикой: /api %d, /version.json %d, отказов сервера %d'
@@ -1104,6 +1284,7 @@ def main():
     if console_errors:
         fail('CONSOLE', 'ошибки консоли: %s' % console_errors[:2])
 
+    DIAG['stage'] = 'verdict'
     if mode == 'negative':
         code, outcome, negative_reason = negative_verdict(
             [problem_code for problem_code, _ in problems], evidence)
@@ -1136,6 +1317,14 @@ def main():
     (OUT / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2),
                                      encoding='utf-8')
 
+    # Одна безопасная аннотация GitHub — только при ненулевом коде возврата.
+    # Код возврата, result.json и условия проверки она не меняет.
+    annotate(hosted, code, mode, [problem_code for problem_code, _ in problems],
+             {'problems': len(problems), 'page_errors': len(page_errors),
+              'console_errors': len(console_errors), 'blocked': len(blocked),
+              'local': len(broken)},
+             exc=DIAG['exc'], line=DIAG['line'])
+
     for problem_code, text in problems:
         print('ПРОВАЛ [%s]: %s' % (problem_code, text))
 
@@ -1158,4 +1347,15 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as unexpected:
+        # Неожиданный сбой вне сценария: код возврата и трассировка прежние,
+        # добавляется только безопасная аннотация для hosted Actions.
+        DIAG['exc'], DIAG['line'] = (exception_token(unexpected),
+                                     exception_line(unexpected))
+        annotate(hosted_actions(os.environ), 1, 'green', ['SCENARIO'], {},
+                 exc=DIAG['exc'], line=DIAG['line'])
+        raise

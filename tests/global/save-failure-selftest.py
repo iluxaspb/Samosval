@@ -78,6 +78,13 @@ case('корень прогона — обычный каталог', RUN_ROOT.i
 case('корень прогона не ссылка', RUN_ROOT.is_symlink(), False)
 case('корень прогона пуст до проб', list(RUN_ROOT.iterdir()), [])
 
+# На hosted Actions сама самопроверка не печатает аннотации GitHub: на зелёном
+# прогоне их быть не должно. Признаки hosted снимаются на время проб и
+# восстанавливаются в конце; проба отказа задаёт их явно у себя.
+HOSTED_ENV = {name: os.environ.pop(name)
+              for name in ('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT')
+              if name in os.environ}
+
 
 def new_probe_dir(label):
     """Новый уникальный каталог пробы внутри своего корня; не переиспользуется."""
@@ -624,6 +631,198 @@ case('сценарий открывает реальную вкладку отч
 case('сценарий не прячет чужие вкладки вручную',
      "if (x !== tab) x.style.display = 'none';" in SOURCE, False)
 
+# --- безопасная диагностика отказа: закрытые значения, этап и счётчики -------
+# Аннотация нужна для hosted Actions, где логи и артефакты упавшего шага могут
+# быть недоступны. Проверяется главное: в строку не попадают ни строки
+# страницы, ни пути, ни env, ни тексты исключений, ни токены, ни сырые данные.
+DIAG_PHASES = getattr(sfb, 'DIAG_PHASES', ())
+DIAG_STAGES = getattr(sfb, 'DIAG_STAGES', ())
+DIAG_EXC = getattr(sfb, 'DIAG_EXC', ())
+DIAG_REASONS = getattr(sfb, 'DIAG_REASONS', ())
+report_fn = getattr(sfb, 'failure_report', None)
+formatter = getattr(sfb, 'format_line', None)
+annotate_fn = getattr(sfb, 'annotate', None)
+should = getattr(sfb, 'should_annotate', None)
+exc_token = getattr(sfb, 'exception_token', None)
+exc_line = getattr(sfb, 'exception_line', None)
+
+case('диагностика: закрытые исходы объявлены',
+     set(DIAG_PHASES) >= {'refused', 'scenario', 'checks', 'negative', 'ok'}, True)
+case('диагностика: закрытые этапы объявлены',
+     set(DIAG_STAGES) >= {'environment', 'delivery', 'graphics', 'sandbox', 'page',
+                          'refusal', 'retry', 'verdict', 'unknown'}, True)
+case('диагностика: закрытые типы исключений объявлены',
+     set(DIAG_EXC) >= {'none', 'timeout', 'os', 'value', 'runtime', 'other', 'unknown'}, True)
+case('диагностика: закрытые коды причин объявлены',
+     set(DIAG_REASONS) >= {'SCENARIO', 'NO_BRIDGE', 'out-link', 'refused',
+                           'negative-not-caught', 'other', 'none'}, True)
+case('диагностика: форма строки есть', callable(formatter) and callable(report_fn), True)
+case('диагностика: признак hosted решает печать',
+     None if should is None else (should(False, 1), should(True, 0), should(True, 1),
+                                  should(True, 2), should(True, 3)),
+     (False, False, True, True, True))
+case('диагностика: тип исключения по закрытому списку есть', callable(exc_token), True)
+case('диагностика: номер строки теста есть', callable(exc_line), True)
+
+if callable(report_fn) and callable(formatter):
+    def diag_line(codes=(), mode='green', code=1, stage='refusal', exc='none', line=0,
+                  reason=None, **counts):
+        report = report_fn(list(codes), mode, code, stage, exc=exc, line=line,
+                           reason=reason, **counts)
+        return formatter(report)
+
+    PLAIN = diag_line(['NO_BRIDGE'])
+    case('диагностика: провал печатается как ::error::',
+         PLAIN.startswith('::error::save-failure: '), True)
+    case('диагностика: причина из закрытого списка', 'reason=NO_BRIDGE' in PLAIN, True)
+    case('диагностика: этап назван', 'stage=refusal' in PLAIN, True)
+    case('диагностика: строка одна', '\n' not in PLAIN, True)
+    case('диагностика: счётчики в строке',
+         all(field in PLAIN for field in ('problems=', 'pageErrors=', 'consoleErrors=',
+                                          'blocked=', 'local=', 'reasons=')), True)
+    case('диагностика: успех не выдаётся за отказ',
+         report_fn([], 'green', 0, 'verdict')['phase'], 'ok')
+    case('диагностика: прерванный сценарий — phase=scenario',
+         'phase=scenario' in diag_line(['SCENARIO'], exc='timeout', line=137, problems=1), True)
+    case('диагностика: тип исключения и номер строки в строке',
+         all(part in diag_line(['SCENARIO'], exc='timeout', line=137)
+             for part in ('exc=timeout', 'line=137')), True)
+    case('диагностика: код возврата не подменяется',
+         'code=1' in diag_line(['SCENARIO']), True)
+    case('диагностика: отказ до сценария — phase=refused',
+         'phase=refused' in diag_line([], code=2, reason='out-link'), True)
+    case('диагностика: код причины отказа из закрытого списка',
+         'reason=out-link' in diag_line([], code=2, reason='out-link'), True)
+    case('диагностика: чужой код причины заменяется на other',
+         'reason=other' in diag_line([], code=2, reason='secret token=abc'), True)
+    case('диагностика: отрицательный контроль без RED — phase=negative',
+         all(part in diag_line([], mode='negative', code=3)
+             for part in ('phase=negative', 'reason=negative-not-caught', 'code=3')), True)
+    case('диагностика: отрицательный контроль с провалом',
+         'phase=negative' in diag_line(['FALSE_SUCCESS'], mode='negative', code=1), True)
+
+    # Подделки: недоверенный ввод во всех полях сразу. В аннотацию не должно
+    # попасть ничего, кроме закрытых значений и неотрицательных счётчиков.
+    FORGED = ['NO_BRIDGE', 'secret', 'token=abc', 'http://127.0.0.1:9/x',
+              'C:\\Users\\x', 'line\ninjection']
+    forged = diag_line(FORGED, stage='stage secret token=abc',
+                       exc='RuntimeError secret token=abc', line='137 token=abc',
+                       problems=True, page_errors='9', console_errors=-4,
+                       blocked='x', local=2)
+    case('подделка: сырые значения не попали в аннотацию',
+         all(raw not in forged for raw in ('secret', 'token=abc', '127.0.0.1', 'C:',
+                                           '/x', 'injection')), True)
+    case('подделка: первая разрешённая причина названа', 'reason=NO_BRIDGE' in forged, True)
+    case('подделка: число причин посчитано', 'reasons=6' in forged, True)
+    case('подделка: чужой этап — unknown', 'stage=unknown' in forged, True)
+    case('подделка: чужой тип исключения — unknown', 'exc=unknown' in forged, True)
+    case('подделка: чужой номер строки — 0', 'line=0' in forged, True)
+    case('подделка: счётчики — только неотрицательные целые',
+         all(part in forged for part in ('problems=0', 'pageErrors=0',
+                                         'consoleErrors=0', 'blocked=0', 'local=2')), True)
+    case('подделка: одна строка без переводов', forged.count('\n'), 0)
+    case('подделка: все теги ::error:: только save-failure',
+         set(re.findall(r'::error::([a-z-]+)', SOURCE)), {'save-failure'})
+    case('подделка: формат строки объявлен ровно в двух местах',
+         SOURCE.split('"""', 2)[2].count('::error::save-failure:'), 2)
+    case('диагностика: печать только при отказе', 'if not should_annotate(' in SOURCE, True)
+    case('диагностика: аннотация не попадает в result.json',
+         all(key not in SOURCE for key in ("'diagnostics'", "'annotation'")), True)
+
+    stage_literals = re.findall(r"DIAG\['stage'\] = '([^']*)'", SOURCE)
+    case('диагностика: этапы сценария расставлены', len(stage_literals) >= 8, True)
+    case('диагностика: все этапы из закрытого списка',
+         sorted(set(stage_literals) - set(DIAG_STAGES)), [])
+    case('диагностика: все коды провалов разрешены',
+         sorted(set(re.findall(r"fail\('([A-Z_]+)'", SOURCE)) - set(DIAG_REASONS)), [])
+    case('диагностика: все коды отказов разрешены',
+         sorted(set(re.findall(r"reason_code = '([a-z-]+)'", SOURCE)) - set(DIAG_REASONS)), [])
+    case('диагностика: исходный код возврата и условия сохранены',
+         "return code" in SOURCE and "fail('SCENARIO'" in SOURCE
+         and "'outcome': outcome," in SOURCE and "'code': code," in SOURCE, True)
+    case('диагностика: исключение сценария даёт тип и строку',
+         "DIAG['exc']" in SOURCE and "DIAG['line']" in SOURCE, True)
+
+if callable(annotate_fn):
+    silent = io.StringIO()
+    with contextlib.redirect_stdout(silent):
+        annotate_fn(True, 0, 'green', [], {})
+    case('успех: аннотации нет', silent.getvalue(), '')
+    silent = io.StringIO()
+    with contextlib.redirect_stdout(silent):
+        annotate_fn(False, 1, 'green', ['NO_BRIDGE'], {})
+    case('локально: аннотации нет', silent.getvalue(), '')
+    loud = io.StringIO()
+    with contextlib.redirect_stdout(loud):
+        annotate_fn(True, 1, 'green', ['NO_BRIDGE'], {'problems': 1})
+    case('hosted: отказ даёт одну аннотацию',
+         loud.getvalue().count('::error::save-failure:'), 1)
+
+if callable(exc_token):
+    case('типы исключений: TimeoutError — timeout', exc_token(TimeoutError('x')), 'timeout')
+    case('типы исключений: ValueError — value', exc_token(ValueError('x')), 'value')
+    case('типы исключений: JSONDecodeError — json',
+         exc_token(json.JSONDecodeError('x', 'y', 0)), 'json')
+    case('типы исключений: OSError — os', exc_token(OSError('x')), 'os')
+    case('типы исключений: RuntimeError — runtime', exc_token(RuntimeError('x')), 'runtime')
+    case('типы исключений: незнакомый — other',
+         exc_token(type('Evil', (Exception,), {})('x')), 'other')
+    case('типы исключений: текст не печатается',
+         'secret' not in exc_token(RuntimeError('secret token=abc')), True)
+
+if callable(exc_line):
+    captured_line_error = None
+    try:
+        raise RuntimeError('secret token=abc')
+    except RuntimeError as line_error:
+        captured_line_error = line_error
+        _tb = line_error.__traceback__
+        while _tb is not None and _tb.tb_next is not None:
+            _tb = _tb.tb_next
+        EXPECTED_LINE = _tb.tb_lineno if _tb is not None else 0
+    case('номер строки: положительный', EXPECTED_LINE > 0, True)
+    case('номер строки: найден в этом файле',
+         exc_line(captured_line_error, path=__file__), EXPECTED_LINE)
+    case('номер строки: без следа — 0', exc_line(ValueError('x')), 0)
+    case('номер строки: чужой файл — 0',
+         exc_line(captured_line_error, path='/qa/нет-такого-файла.py'), 0)
+
+# Аннотация самого отказа: причина отказа (с путём и токеном) не печатается.
+diag_out = new_probe_dir('diag-refuse')
+print('Проба аннотации отказа, каталог (остаётся на диске):', diag_out)
+case('каталог пробы аннотации пуст до пробы', list(diag_out.iterdir()), [])
+case('каталог пробы аннотации не существовал раньше', diag_out.name in BEFORE_DIRS, False)
+SAVED_HOSTED = {name: os.environ.get(name)
+                for name in ('GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT')}
+os.environ['GITHUB_ACTIONS'] = 'true'
+os.environ['RUNNER_ENVIRONMENT'] = 'github-hosted'
+sfb.OUT = diag_out
+annotated_out = io.StringIO()
+annotated_code = None
+try:
+    with contextlib.redirect_stdout(annotated_out), \
+            contextlib.redirect_stderr(io.StringIO()):
+        sfb.refuse('секрет /tmp/путь token=abc', reasonCode='out-link')
+except SystemExit as error:
+    annotated_code = error.code
+finally:
+    for name, value in SAVED_HOSTED.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    sfb.OUT = None
+ANNOTATED = annotated_out.getvalue()
+case('отказ hosted: код возврата 2 сохранён', annotated_code, 2)
+case('отказ hosted: ровно одна аннотация',
+     ANNOTATED.count('::error::save-failure:'), 1)
+case('отказ hosted: причина отказа не напечатана',
+     all(raw not in ANNOTATED for raw in ('секрет', 'token=abc', '/tmp')), True)
+case('отказ hosted: исход refused и этап из закрытого списка',
+     'phase=refused' in ANNOTATED and 'stage=output' in ANNOTATED, True)
+case('отказ hosted: код причины out-link', 'reason=out-link' in ANNOTATED, True)
+with_probe['diag_refuse'] = diag_out
+
 # --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
 AFTER_DIRS = evidence_snapshot(RUN_ROOT)
 created = sorted(set(AFTER_DIRS) - set(BEFORE_DIRS))
@@ -644,6 +843,8 @@ case('корень прогона не был создан раньше',
      RUN_ROOT.name in BEFORE_DIRS, False)
 for label, path in sorted(with_probe.items()):
     print('Сохранено (%s): %s' % (label, path))
+
+os.environ.update(HOSTED_ENV)
 
 failed = [c for c in CASES if not c[1]]
 for name, ok, actual, expected in CASES:
