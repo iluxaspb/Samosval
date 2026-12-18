@@ -96,6 +96,7 @@ jobs:
           $compose -f compose.test.yaml --profile test logs postgres
           exit 1
       - name: Run isolated database suite
+        id: isolated-db-suite
         # TEST_DATABASE_URL must stay unset: the harness generates the per-test
         # target URL itself and fails closed if a runner supplies one.
         run: |
@@ -105,6 +106,101 @@ jobs:
           export SAMOSVAL_TEST_BOOTSTRAP_URL="postgresql://samosval_test_bootstrap_admin:${POSTGRES_PASSWORD}@localhost:55432/postgres"
           export SAMOSVAL_ISOLATED_REPORT="$PWD/isolated-report.json"
           sh scripts/test-isolated-db.sh
+      - name: Summarize isolated database report
+        id: isolated-db-summary
+        # Diagnostic only, added to identify failing test files without reading
+        # the artifact (public downloads return 401/403). Bound to the outcome
+        # of the suite step above: it runs when, and only when, that step
+        # failed. A skipped suite (an earlier step failed) and a suite that
+        # succeeded next to another failing step produce no annotation. Only
+        # verified totals and test paths taken verbatim from the manifest are
+        # printed: no report content, test output, error text, paths or
+        # connection details. The step always exits 0, so the suite verdict
+        # stays the only verdict.
+        if: failure() && steps.isolated-db-suite.outcome == 'failure'
+        run: |
+          set -eu
+          node - <<'JS'
+          'use strict';
+          const { readFileSync, realpathSync } = require('node:fs');
+          const { resolve } = require('node:path');
+          const { pathToFileURL } = require('node:url');
+          const REPORT = 'isolated-report.json';
+          const FIXED = 'isolated database suite failed; report unavailable or unreadable';
+          const TEST_PATH = /^tests\/[a-z0-9][a-z0-9-]*\.test\.mjs$/;
+          const ENTRY = /^(0|[1-9]\d*):(\/.*)$/;
+          const MAX_FILES = 4096;
+          const MAX_NAMES = 8;
+
+          function count(value) {
+            return Number.isSafeInteger(value) && value >= 0 && value <= MAX_FILES ? value : null;
+          }
+
+          // The report keeps the runner's own key "<index>:<absolute test path>":
+          // test-isolated-db.mjs:308 builds `${index}:${realpath}` and the
+          // scheduler returns that string unchanged. A name is accepted only
+          // when the whole string equals "<index>:<resolve(entry.file)>" of a
+          // manifest entry, so a guessed or foreign prefix never matches.
+          async function manifestIndex() {
+            try {
+              const module = await import(pathToFileURL(resolve('tests/db-test-manifest.mjs')).href);
+              const declared = module.default && Array.isArray(module.default.entries) ? module.default.entries : [];
+              const index = new Map();
+              for (const item of declared) {
+                const file = item && typeof item.file === 'string' ? item.file : null;
+                if (file === null || !TEST_PATH.test(file)) continue;
+                const absolute = resolve(file);
+                index.set(absolute, file);
+                try { index.set(realpathSync(absolute), file); } catch {}
+              }
+              return index.size > 0 ? index : null;
+            } catch { return null; }
+          }
+
+          async function summarize() {
+            let report;
+            try { report = JSON.parse(readFileSync(REPORT, 'utf8')); } catch { return FIXED; }
+            if (!report || typeof report !== 'object' || Array.isArray(report) || !Array.isArray(report.files)) return FIXED;
+            const attempted = count(report.attempted);
+            const passed = count(report.passed);
+            const failed = count(report.failed);
+            if (attempted === null || passed === null || failed === null) return FIXED;
+            if (attempted !== report.files.length || attempted !== passed + failed) return FIXED;
+            const statuses = report.files.map(entry => (
+              entry && typeof entry === 'object' && !Array.isArray(entry) ? entry.status : null));
+            if (statuses.some(value => value !== 'passed' && value !== 'failed')) return FIXED;
+            if (statuses.filter(value => value === 'passed').length !== passed) return FIXED;
+            if (statuses.filter(value => value === 'failed').length !== failed) return FIXED;
+            const known = await manifestIndex();
+            const names = new Set();
+            if (known !== null) {
+              report.files.forEach((record, position) => {
+                if (statuses[position] !== 'failed') return;
+                const entry = ENTRY.exec(record.file);
+                // The union of the two counts is the selection size, so a
+                // position outside it cannot come from this run.
+                if (entry === null || Number(entry[1]) >= attempted) return;
+                const path = known.get(entry[2]);
+                if (path !== undefined) names.add(path.slice('tests/'.length));
+              });
+            }
+            const totals = 'isolated database suite failed: attempted=' + attempted
+              + ' passed=' + passed + ' failed=' + failed;
+            if (names.size === 0) {
+              // A run without failing files can still fail: setup, cleanup,
+              // leaks and unconfirmed file cleanup also decide the exit code.
+              return totals + '; ' + (failed === 0
+                ? 'no failing test files in report; run-level checks can still fail the suite'
+                : 'no verified failing test file names in report');
+            }
+            const listed = [...names].sort();
+            const shown = listed.slice(0, MAX_NAMES);
+            const rest = listed.length - shown.length;
+            return totals + '; failing test files: ' + shown.join(', ') + (rest > 0 ? ' (+' + rest + ' more)' : '');
+          }
+
+          summarize().catch(() => FIXED).then(message => console.log('::error::' + message));
+          JS
       - name: Upload isolated database report
         if: always()
         uses: actions/upload-artifact@v4
