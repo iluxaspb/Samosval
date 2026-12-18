@@ -184,16 +184,25 @@ def source_page():
     close = html.find("</style>", first)
     if first < 0 or close < 0:
         raise SystemExit("в index-working-test.html нет первого блока стилей")
-    inner = html[html.find(">", first) + 1:close]
+    tag_end = html.find(">", first) + 1
+    inner = html[tag_end:close]
     if inner.strip() == css.strip():
+        # Тот же блок: содержимое уже равно исходнику, поэтому ставим метку на
+        # него самого, а не заводим второй блок с тем же CSS.
         mode = "содержимое"
-        html = html[:html.find(">", first) + 1] + "\n" + css + "\n" + html[close:]
+        open_tag = html[first:tag_end]
+        if 'id="source-style-04"' not in open_tag:
+            open_tag = open_tag[:-1].rstrip() + ' id="source-style-04">'
+        html = html[:first] + open_tag + "\n" + css + "\n" + html[close:]
     else:
         mode = "после первого блока"
         html = (html[:close + len("</style>")] + '\n  <style id="source-style-04">\n'
                 + css + "\n  </style>" + html[close + len("</style>"):])
-    if css not in html:
-        raise SystemExit("style-04 из исходника не попал в ответ страницы")
+    if html.count(css) != 1:
+        raise SystemExit("style-04 из исходника попал в ответ страницы %d раз вместо одного"
+                         % html.count(css))
+    if html.count('id="source-style-04"') != 1:
+        raise SystemExit("метка source-style-04 в ответе страницы не одна")
     print("РЕЖИМ: --source, сборка %s (подмена в памяти, без сборки)" % bid)
     print("  core.js: пересобран из %d исходников, включая core/17-trip-actions.js и core/18-line-ui.js"
           % len(core_sources))
