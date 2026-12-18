@@ -7,6 +7,44 @@
  * мутации данных остаются в существующих очередях. */
 (function () {
   'use strict';
+  // Пуш-жалоба в APK: админка грузится отложенно, но имя должно быть готово на
+  // старте. id ждём до загрузки; повтор не запускает вторую загрузку и второе
+  // открытие. После загрузки модуль сам заменяет это имя настоящим.
+  let bugPending = '';
+  let bugLoading = false;
+  let bugTries = 0;
+  function openBugFromPush(id) {
+    bugPending = String(id || '').trim();
+    if (bugLoading) return;
+    if (typeof permissionsLoaded === 'undefined' || !permissionsLoaded) {
+      if (++bugTries > 60) return;
+      setTimeout(openBugFromPush, 250, bugPending);
+      return;
+    }
+    bugTries = 0;
+    if (typeof canAdmin !== 'function' || !canAdmin()) {
+      bugPending = '';
+      if (typeof showError === 'function') showError('Только админ');
+      return;
+    }
+    if (!window.__wtLazy || typeof window.__wtLazy.load !== 'function') {
+      if (typeof showError === 'function') showError('Жалобы не загрузились. Нажмите уведомление ещё раз');
+      return;
+    }
+    bugLoading = true;
+    window.__wtLazy.load('admin').then(function () {
+      bugLoading = false;
+      const real = window.openBugReport;
+      const card = bugPending;
+      bugPending = '';
+      if (typeof real === 'function' && real !== openBugFromPush) real(card);
+      else if (typeof showError === 'function') showError('Жалобы не загрузились. Нажмите уведомление ещё раз');
+    }, function () {
+      bugLoading = false;
+      if (typeof showError === 'function') showError('Жалобы не загрузились. Нажмите уведомление ещё раз');
+    });
+  }
+  window.openBugReport = openBugFromPush;
   const eligible = /^https?:$/.test(location.protocol) && location.pathname.endsWith('/index-working-test.html');
   // Read the script actually opened, not the latest manifest on the server. The meta fallback survives HTML export.
   const buildVersion = document.currentScript?.src?.match(/\/working-test\/build\/([a-f0-9]{16})\/pwa\.js(?:[?#]|$)/)?.[1]
