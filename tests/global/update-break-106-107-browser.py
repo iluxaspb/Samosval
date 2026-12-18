@@ -528,6 +528,26 @@ JS_LIFECYCLE_LIB = r"""/* Диагностический наблюдатель 
     var baseActive = null;
     var objSeq = 0;
     var sawUpdatefound = false;
+    // Счётчик updatefound, на которых слот installing был уже пуст: объект
+    // установки не пойман. Такое событие нельзя выдать за отсутствие повтора.
+    var unobservedUpdatefound = 0;
+    // Токены объектов воркера: один и тот же объект — один токен. По URL
+    // версию не различить (у 106 и 107 один адрес скрипта), а по токену
+    // видно смену контроллера между двумя снимками. Берётся синхронно.
+    var workerTokens = new WeakMap();
+    var tokenSeq = 0;
+    var controllerChanges = 0;
+
+    function identity(worker) {
+      if (!worker) return null;
+      var token = workerTokens.get(worker);
+      if (!token) {
+        tokenSeq += 1;
+        token = 'sw' + tokenSeq;
+        workerTokens.set(worker, token);
+      }
+      return token;
+    }
 
     function push(type, extra) {
       var event = { type: type, at: now() };
@@ -555,6 +575,7 @@ JS_LIFECYCLE_LIB = r"""/* Диагностический наблюдатель 
       var record = byWorker.get(worker);
       return {
         objId: record ? record.objId : null,
+        token: identity(worker),
         url: String(safe(function () { return worker.scriptURL; }, 'scriptURL') || '')
       };
     }
@@ -621,12 +642,26 @@ JS_LIFECYCLE_LIB = r"""/* Диагностический наблюдатель 
           // Захват синхронный: если слот очистится сразу после рассылки, объект уже наш.
           var worker = slot('installing');
           push('updatefound', { installing: !!worker });
-          if (!worker) return;
+          if (!worker) {
+            // Событие было, объекта нет: наблюдение потеряно. Считаем каждое
+            // такое событие, чтобы несколько потерь не слились в одну.
+            unobservedUpdatefound += 1;
+            return;
+          }
           var entry = adopt(worker, 'updatefound');
           if (entry) record(worker, 'updatefound');
         });
       } catch (error) {
         errors.push('updatefound-listener: ' + String((error && error.message) || error));
+      }
+      try {
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          controllerChanges += 1;
+          push('controllerchange', { controller: !!navigator.serviceWorker.controller,
+                                     token: identity(navigator.serviceWorker.controller) });
+        });
+      } catch (error) {
+        errors.push('controllerchange-listener: ' + String((error && error.message) || error));
       }
       var pending = slot('installing');
       if (pending) adopt(pending, 'installing-at-attach');
@@ -691,6 +726,8 @@ JS_LIFECYCLE_LIB = r"""/* Диагностический наблюдатель 
         attachedAt: attachedAt,
         scope: scope,
         sawUpdatefound: sawUpdatefound,
+        unobservedUpdatefound: unobservedUpdatefound,
+        controllerChanges: controllerChanges,
         active: describe(active),
         waiting: waiting ? describe(waiting) : null,
         installing: installing ? describe(installing) : null,
@@ -768,6 +805,7 @@ JS_LIFECYCLE_LIB = r"""/* Диагностический наблюдатель 
     var api = {
       attach: attach,
       mark: mark,
+      identity: identity,
       snapshot: snapshot,
       verdict: verdict,
       serialize: serialize,
@@ -835,8 +873,9 @@ JS_LIFECYCLE_WAIT_REDUNDANT = r"""async (arg) => {
 # приложение, ни обрыв, ни origin, ни защиту.
 JS_REPEAT_COLLECT = r"""
   const registration = await navigator.serviceWorker.getRegistration(arg.scope);
-  const snap = (globalThis.__qa49Lifecycle && __qa49Lifecycle.snapshot)
-    ? __qa49Lifecycle.snapshot() : null;
+  const lifecycle = (globalThis.__qa49Lifecycle && __qa49Lifecycle.snapshot)
+    ? globalThis.__qa49Lifecycle : null;
+  const snap = lifecycle ? lifecycle.snapshot() : null;
   const objects = (snap && snap.objects) || [];
   const attempts = objects.filter((o) => o.source === 'updatefound'
     || o.source === 'installing-at-attach').map((o) => {
@@ -845,6 +884,29 @@ JS_REPEAT_COLLECT = r"""
               lastState: seen.length ? seen[seen.length - 1] : null};
     });
   const newest = attempts.length ? attempts[attempts.length - 1] : null;
+  // Сколько updatefound пришло без пойманного объекта. null — наблюдатель
+  // старой формы: тогда потеря выводится из sawUpdatefound без объектов.
+  const unobserved = (snap && typeof snap.unobservedUpdatefound === 'number')
+    ? snap.unobservedUpdatefound : null;
+  // Идентичность контроллера и активного воркера — СИНХРОННО, без опроса
+  // сообщением: снимок перед снятием берётся под conn_lock origin. Токен
+  // объекта даёт наблюдатель, URL — только запасной признак: у 106 и 107
+  // адрес скрипта одинаков, и по нему смену версии не увидеть.
+  const controllerWorker = navigator.serviceWorker.controller;
+  const activeWorker = registration && registration.active;
+  const ident = (worker) => {
+    if (!worker) return null;
+    try {
+      if (lifecycle && typeof lifecycle.identity === 'function') {
+        return lifecycle.identity(worker);
+      }
+    } catch (error) { /* ниже — запасной признак по URL */ }
+    return String(worker.scriptURL || '');
+  };
+  const controllerIdentity = ident(controllerWorker);
+  const activeIdentity = ident(activeWorker);
+  const controllerChanges = (snap && typeof snap.controllerChanges === 'number')
+    ? snap.controllerChanges : null;
   const keys = await caches.keys();
   let pending = null;
   try {
@@ -872,6 +934,7 @@ JS_REPEAT_INSTALL_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
     registration: !!registration,
     attached: !!(snap && snap.attached),
     sawUpdatefound: !!(snap && snap.sawUpdatefound),
+    updatefoundUnobserved: unobserved,
     attempt: newest ? {objId: newest.objId, source: newest.source,
                        states: newest.states} : null,
     attempts: attempts,
@@ -880,6 +943,9 @@ JS_REPEAT_INSTALL_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
     waiting: !!(registration && registration.waiting),
     cache107: keys.indexOf(arg.cache107) !== -1,
     controller: !!navigator.serviceWorker.controller,
+    controllerIdentity: controllerIdentity,
+    activeIdentity: activeIdentity,
+    controllerChanges: controllerChanges,
     activeVersion: (reply && typeof reply.version === 'string') ? reply.version : null,
     activeComplete: !!reply && reply.complete === true,
     pending: pending
@@ -894,6 +960,7 @@ JS_REPEAT_QUICK_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
     registration: !!registration,
     attached: !!(snap && snap.attached),
     sawUpdatefound: !!(snap && snap.sawUpdatefound),
+    updatefoundUnobserved: unobserved,
     attempt: newest ? {objId: newest.objId, source: newest.source,
                        states: newest.states} : null,
     attempts: attempts,
@@ -902,6 +969,9 @@ JS_REPEAT_QUICK_STATE = ('async (arg) => {' + JS_REPEAT_COLLECT + r"""
     waiting: !!(registration && registration.waiting),
     cache107: keys.indexOf(arg.cache107) !== -1,
     controller: !!navigator.serviceWorker.controller,
+    controllerIdentity: controllerIdentity,
+    activeIdentity: activeIdentity,
+    controllerChanges: controllerChanges,
     pending: pending
   };
 }""")
@@ -1081,7 +1151,8 @@ def repeat_attempts(state) -> list:
     Сценарий снимает их списком, а не первым: у перезагрузки во время обрыва
     попыток может быть несколько (прежняя дошла до redundant, новая только
     началась). Прежний снимок одного объекта ``attempt`` поддерживается, чтобы
-    решение можно было проверить на кадре старой формы.
+    решение можно было проверить на кадре старой формы. Объекты прежнего
+    документа (carried) сюда не попадают: они лежат отдельно.
     """
     rows = state.get('attempts')
     if isinstance(rows, list):
@@ -1094,25 +1165,44 @@ def repeat_attempts(state) -> list:
     return []
 
 
-def repeat_install_decision(state, build, op_id):
+class RepeatWatch:
+    """Память наблюдения за объектами установки между снимками одной фазы.
+
+    Объекты текущего документа в наблюдателе только добавляются. Если прежде
+    виденный объект исчез из снимка, наблюдение потеряно: ждать redundant
+    больше не у чего, а «попытки не было» утверждать нельзя — это отказ.
+    """
+
+    def __init__(self):
+        self.seen = {}
+
+    def observe(self, state) -> list:
+        """Запоминает объекты снимка и возвращает исчезнувшие id."""
+        current = {row.get('objId'): row for row in repeat_attempts(state)}
+        vanished = sorted(str(obj) for obj in self.seen if obj not in current)
+        self.seen.update(current)
+        return vanished
+
+
+def repeat_install_decision(state, build, op_id, watch=None):
     """Решение по одному снимку повторной установки после перезагрузки (№84).
 
     Возвращает {'action': ..., 'reasons': [...]}:
       'fail'    — доказанный отказ, ожидание не поможет: нет регистрации,
-                  потеряно наблюдение, пропала очередь с тем же id, ушёл
-                  контроллер или активным стал другой воркер, появился
-                  ожидающий воркер;
+                  потеряно наблюдение (в том числе updatefound без пойманного
+                  объекта и исчезнувший из снимка объект), пропала очередь с
+                  тем же id, ушёл контроллер или активным стал другой воркер,
+                  появился ожидающий воркер;
       'normal'  — попытки нет, updatefound не было и неполного кэша 107 нет:
                   штатный путь;
       'settled' — ВСЕ объекты установки этого документа дошли до redundant,
                   слоты пусты, кэша 107 нет, активен прежний полный 106,
                   очередь с тем же id цела;
-      'settled-unobserved' — updatefound было, но объект не пойман (слот
-                  installing опустел до рассылки события). Утверждать «попытки
-                  не было» нельзя, поэтому это отдельное решение: видимые
-                  слоты пусты, кэша 107 нет, активен полный 106;
       'wait'    — установка или уборка ещё идёт: ждать до общего срока.
     Зависание в 'wait' до срока — отказ в вызывающем цикле, а не успех.
+
+    Потеря наблюдения — всегда отказ, даже при чистом кэше 107 и даже если
+    прежде виденный объект уже дошёл до redundant: ложный успех запрещён.
     """
     if not state.get('registration'):
         return {'action': 'fail', 'reasons': ['no-registration']}
@@ -1131,6 +1221,16 @@ def repeat_install_decision(state, build, op_id):
     if state.get('waiting'):
         return {'action': 'fail', 'reasons': ['waiting-present']}
     attempts = repeat_attempts(state)
+    vanished = watch.observe(state) if watch is not None else []
+    if vanished:
+        return {'action': 'fail', 'reasons': ['object-vanished'],
+                'vanished': vanished}
+    unobserved = state.get('updatefoundUnobserved')
+    if unobserved is None:
+        unobserved = 1 if (state.get('sawUpdatefound') and not attempts) else 0
+    if unobserved:
+        return {'action': 'fail', 'reasons': ['updatefound-unobserved'],
+                'unobserved': unobserved}
     cache = bool(state.get('cache107'))
     installing = bool(state.get('installing'))
     reasons = []
@@ -1141,12 +1241,6 @@ def repeat_install_decision(state, build, op_id):
     if cache:
         reasons.append('incomplete-cache-present')
     if not attempts:
-        if state.get('sawUpdatefound'):
-            if not reasons:
-                return {'action': 'settled-unobserved',
-                        'reasons': ['updatefound-unobserved']}
-            return {'action': 'wait',
-                    'reasons': ['updatefound-unobserved'] + reasons}
         if reasons:
             if installing:
                 reasons[reasons.index('installing')] = 'unobserved-install'
@@ -1164,23 +1258,28 @@ def repeat_install_decision(state, build, op_id):
     return {'action': 'settled', 'reasons': []}
 
 
-REPEAT_RESOLVED = ('normal', 'settled', 'settled-unobserved')
+REPEAT_RESOLVED = ('normal', 'settled')
 
 
-def await_repeat_install(page, result, label, scope, cache107, build, op_id, deadline):
+def await_repeat_install(page, result, label, scope, cache107, build, op_id, deadline,
+                         watch=None):
     """Разрешить повторную установку текущего документа до общего срока.
 
     При наличии установки ждёт redundant ВСЕХ объектов этого документа
     (updatefound или installing-at-attach, но не carried), а не первого.
     Без попытки и кэша 107 — штатный путь без ожидания. Отказ при зависании,
-    потере наблюдения, остатке кэша, waiting, смене контроллера или потере
-    очереди. Дедлайн монотонный и общий на все вызовы этой фазы: он не
-    обновляется внутри функции.
+    потере наблюдения (updatefound без объекта или исчезнувший объект),
+    остатке кэша, waiting, смене контроллера или потере очереди. Дедлайн
+    монотонный и общий на все вызовы этой фазы: он не обновляется внутри.
+    Память наблюдения ``watch`` можно передать снаружи, чтобы потеря объекта
+    между ожиданием и снятием обрыва тоже была видна.
     """
+    if watch is None:
+        watch = RepeatWatch()
     while True:
         state = page.evaluate(JS_REPEAT_INSTALL_STATE,
                               {'scope': scope, 'cache107': cache107})
-        decision = repeat_install_decision(state, build, op_id)
+        decision = repeat_install_decision(state, build, op_id, watch)
         result.setdefault('repeatInstall', {})[label] = {'decision': decision, 'state': state}
         if decision['action'] in REPEAT_RESOLVED:
             print(f'  ..   повторная установка [{label}]: {decision["action"]}')
@@ -1202,7 +1301,27 @@ def merge_active(quick: dict, full: dict) -> dict:
     добывает только опрос сообщением, который может ждать до трёх секунд.
     Берутся они из полного снимка, снятого непосредственно перед этим, а все
     изменчивые поля (слоты, объекты установки, кэш, очередь) — из свежего.
+
+    Но брать версию из прежнего снимка можно только если между снимками
+    контроллер и активный воркер остались ТЕМИ ЖЕ объектами. Иначе «активен
+    полный 106» опиралось бы на устаревшие данные: контроллер уже сменился на
+    другой воркер. Поэтому оба снимка несут токен объекта контроллера и
+    активного воркера (наблюдатель страницы, синхронно, без опроса
+    сообщением) и счётчик смены контроллера; любое расхождение — отказ.
     """
+    if bool(quick.get('controller')) != bool(full.get('controller')):
+        raise ScenarioFailure('контроллер есть только в одном из снимков: '
+                              'полный=%r, свежий=%r'
+                              % (bool(full.get('controller')),
+                                 bool(quick.get('controller'))))
+    for field, name in (('controllerIdentity', 'объект контроллера'),
+                        ('activeIdentity', 'объект активного воркера'),
+                        ('controllerChanges', 'счётчик смены контроллера')):
+        if quick.get(field) != full.get(field):
+            raise ScenarioFailure('между полным и быстрым снимком сменился %s '
+                                  '(%s: %r -> %r)'
+                                  % (name, field, full.get(field),
+                                     quick.get(field)))
     merged = dict(quick)
     version = full.get('activeVersion')
     complete = full.get('activeComplete')
@@ -1237,9 +1356,11 @@ def settle_before_recover(page, result, origin, label, scope, cache107, build,
          conn_lock коротко и не берёт lock.
     """
     started = time.monotonic()
+    watch = RepeatWatch()
     while True:
         action, full_state = await_repeat_install(page, result, label, scope,
-                                                  cache107, build, op_id, deadline)
+                                                  cache107, build, op_id, deadline,
+                                                  watch=watch)
         decision = None
         with origin.conn_lock:
             busy = [conn for conn in origin.active_conns
@@ -1254,7 +1375,7 @@ def settle_before_recover(page, result, origin, label, scope, cache107, build,
             quick = page.evaluate(JS_REPEAT_QUICK_STATE,
                                   {'scope': scope, 'cache107': cache107})
             merged = merge_active(quick, full_state)
-            decision = repeat_install_decision(merged, build, op_id)
+            decision = repeat_install_decision(merged, build, op_id, watch)
             result.setdefault('repeatInstall', {})[label + 'AtBreak'] = {
                 'decision': decision, 'state': merged}
             if decision['action'] in REPEAT_RESOLVED:
@@ -1262,6 +1383,9 @@ def settle_before_recover(page, result, origin, label, scope, cache107, build,
                 origin.end_break()
                 result['recoverBarrier'] = {
                     'busy': 0, 'connections': len(origin.active_conns),
+                    'controllerIdentity': merged.get('controllerIdentity'),
+                    'activeIdentity': merged.get('activeIdentity'),
+                    'controllerChanges': merged.get('controllerChanges'),
                     'waitedMs': round((time.monotonic() - started) * 1000.0)}
                 print(f'  ..   установка перед снятием [{label}]: '
                       f'{decision["action"]}')
@@ -1718,19 +1842,47 @@ def fault_hits_problem(hits, boundary: int) -> list:
 
 
 def recover_boundary_from(records) -> int:
-    """Граница снятия обрыва — seq РЕАЛЬНОЙ записи recover из журнала.
+    """Граница снятия РАБОЧЕГО обрыва — первая запись recover после break.
 
     Значение читается уже после ``origin.end_break()``: запись пишется под
     тем же lock, что убирает обрыв. Поэтому любая попытка обрыва до снятия
     имеет seq меньше этой границы, а после снятия обрыва новых попыток быть
     не может. Прочитанное заранее ``origin.seq`` такой гарантии не даёт:
     между чтением и удалением оставалась щель.
+
+    ``recover[-1]`` границей быть не может: на полном журнале последняя
+    запись — служебная. Стенд снимает обрыв ещё раз в уборке, уже после
+    ``control/stop-done`` (реальный журнал: рабочий recover 406, stop-done 550,
+    служебный recover 551). Служебная граница сдвинула бы окно «до снятия»
+    вправо и спрятала бы записанный после recover обрыв. Поэтому берётся
+    ПЕРВАЯ запись снятия после последней записи ``control/break`` и только до
+    начала остановки стенда; записей до остановки может быть несколько —
+    рабочая всё равно первая.
     """
-    recover = [row for row in records
-               if row.get('mode') == 'control' and row.get('action') == 'recover']
-    if not recover:
-        raise ScenarioFailure('в журнале нет записи снятия обрыва (control/recover)')
-    return recover[-1]['seq']
+    control = [row for row in records if row.get('mode') == 'control']
+    stop_seq = [row.get('seq') for row in control
+                if row.get('action') in ('stop-begin', 'stop-done')
+                and row.get('seq') is not None]
+    stop_at = min(stop_seq) if stop_seq else None
+
+    def before_stop(row):
+        return stop_at is None or (row.get('seq') or 0) < stop_at
+
+    recovers = [row for row in control
+                if row.get('action') == 'recover' and before_stop(row)
+                and row.get('seq') is not None]
+    if not recovers:
+        raise ScenarioFailure('в журнале нет записи снятия РАБОЧЕГО обрыва '
+                              '(control/recover до остановки стенда)')
+    breaks = [row.get('seq') for row in control
+              if row.get('action') == 'break' and before_stop(row)
+              and row.get('seq') is not None]
+    if breaks:
+        recovers = [row for row in recovers if row['seq'] > breaks[-1]]
+        if not recovers:
+            raise ScenarioFailure('обрыв не снят: после control/break нет '
+                                  'control/recover')
+    return recovers[0]['seq']
 
 
 def run(options) -> int:
@@ -2444,6 +2596,7 @@ def run(options) -> int:
         # заранее прочитанного origin.seq: между чтением и удалением обрыва
         # была щель, и поздняя попытка могла не попасть ни в один набор.
         recover_boundary = recover_boundary_from(origin.snapshot())
+        result['recoverBoundary'] = recover_boundary
         # Поздние попытки обрыва до настоящей границы снятия проверяются теми
         # же критериями, что и ранние; счёт кругов по 3 — ко всему набору.
         hits_until_break = [hit for hit in origin.fault_hits(FAULT_PATH)

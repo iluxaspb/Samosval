@@ -858,13 +858,17 @@ def main(argv=None) -> int:
             controls.check(got['action'] == 'fail' and expected in got['reasons'],
                            'отказ при состоянии «%s»' % name, got)
 
+        # Здесь updatefound НЕ было: идёт установка, которую наблюдатель ещё
+        # не связал с объектом. Это живой процесс, поэтому ожидание, а не
+        # отказ. Потерю наблюдения (updatefound без объекта) проверяет
+        # раздел 11: там решение обязано быть отказом.
         unobserved = attempt_state('installing', True, False, attempt=None,
-                                   lastState=None)
+                                   lastState=None, sawUpdatefound=False)
         controls.check(decide(unobserved, build, op)['action'] == 'wait',
                        'незамеченная установка без кэша — ожидание, а не чистый путь',
                        decide(unobserved, build, op))
         leftover = attempt_state('installing', False, True, attempt=None,
-                                 lastState=None)
+                                 lastState=None, sawUpdatefound=False)
         controls.check(decide(leftover, build, op)['action'] == 'wait',
                        'остаток кэша 107 без объекта установки не выдан за чистый путь',
                        decide(leftover, build, op))
@@ -937,11 +941,10 @@ def main(argv=None) -> int:
     if callable(decide):
         got = decide(frame(sawUpdatefound=True, attempt=None, lastState=None),
                      BUILD_106, 'op_1')
-        controls.check(got['action'] != 'normal',
+        controls.check(got['action'] == 'fail',
                        'updatefound без объекта не выдан за чистый путь', got)
-        controls.check(got['action'] == 'settled-unobserved'
-                       and 'updatefound-unobserved' in got['reasons'],
-                       'непойманный объект назван отдельным решением', got)
+        controls.check('updatefound-unobserved' in got['reasons'],
+                       'потеря наблюдения названа причиной отказа', got)
 
         newest = frame(sawUpdatefound=True, attempt={'objId': 'w1',
                                                      'source': 'updatefound'},
@@ -1026,6 +1029,8 @@ def main(argv=None) -> int:
                              'lastState': 'redundant'}],
                'lastState': 'redundant', 'installing': False, 'waiting': False,
                'cache107': False, 'controller': True,
+               'controllerIdentity': 'sw1', 'activeIdentity': 'sw1',
+               'controllerChanges': 0,
                'activeVersion': BUILD_106, 'activeComplete': True,
                'pending': {'pending': 1, 'ids': ['op_1']}}
         row.update(change)
@@ -1131,14 +1136,20 @@ def main(argv=None) -> int:
                        'в итог записан снимок непосредственно перед снятием')
 
         origin = FakeOrigin()
-        page = SettlePage([full_frame(),
-                           full_frame(installing=True, cache107=True,
-                                      attempt={'objId': 'w2', 'source': 'updatefound'},
-                                      lastState='installing',
-                                      attempts=[{'objId': 'w2',
-                                                 'source': 'updatefound',
-                                                 'lastState': 'installing'}]),
-                           full_frame()])
+        second = full_frame(installing=True, cache107=True,
+                            attempt={'objId': 'w2', 'source': 'updatefound'},
+                            lastState='installing',
+                            attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                       'lastState': 'redundant'},
+                                      {'objId': 'w2', 'source': 'updatefound',
+                                       'lastState': 'installing'}])
+        both_done = full_frame(attempt={'objId': 'w2', 'source': 'updatefound'},
+                               lastState='redundant',
+                               attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                          'lastState': 'redundant'},
+                                         {'objId': 'w2', 'source': 'updatefound',
+                                          'lastState': 'redundant'}])
+        page = SettlePage([full_frame(), second, both_done])
         rows = {}
         action, state = settle(page, rows, origin, 'fresh', 'scope', cache107,
                                BUILD_106, 'op_1', time.monotonic() + 5)
@@ -1147,6 +1158,308 @@ def main(argv=None) -> int:
                        (origin.breaks, page.index))
         controls.check((rows.get('stateBeforeRecover') or {}).get('installing') is False,
                        'снятие ждёт, пока свежий снимок снова станет чистым')
+
+    print('11. Потеря наблюдения — отказ, а не ложный успех')
+    # Ruling: settled-unobserved давал ложный успех. Если updatefound был, а
+    # объект не пойман (или прежде виденный объект исчез из снимка), ожидать
+    # redundant не у чего и утверждать «попытки не было» нельзя. Обязателен
+    # отказ — на обоих путях: в ожидании установки и перед снятием обрыва.
+    controls.check('settled-unobserved'
+                   not in (getattr(scenario, 'REPEAT_RESOLVED', ()) or ()),
+                   'ложный успех «установка не наблюдалась» убран из разрешённых')
+    controls.check('unobservedUpdatefound' in source_text,
+                   'наблюдатель считает updatefound без пойманного объекта')
+    controls.check('(snap && snap.objects) || []' in source_text,
+                   'снимок берёт только объекты текущего документа, не carried')
+    watch_cls = getattr(scenario, 'RepeatWatch', None)
+    controls.check(callable(watch_cls),
+                   'сценарий помнит наблюдённые объекты между снимками',
+                   watch_cls)
+
+    if callable(decide):
+        got = decide(frame(sawUpdatefound=True, attempt=None, lastState=None,
+                           updatefoundUnobserved=1), BUILD_106, 'op_1')
+        controls.check(got['action'] == 'fail'
+                       and 'updatefound-unobserved' in got['reasons'],
+                       'updatefound без объекта — отказ даже при чистом кэше', got)
+        got = decide(frame(sawUpdatefound=True,
+                           attempt={'objId': 'w1', 'source': 'updatefound'},
+                           lastState='redundant',
+                           attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                      'lastState': 'redundant'}],
+                           updatefoundUnobserved=2), BUILD_106, 'op_1')
+        controls.check(got['action'] == 'fail'
+                       and 'updatefound-unobserved' in got['reasons'],
+                       'несколько событий без объекта — отказ, старый redundant не спасает',
+                       got)
+        got = decide(frame(sawUpdatefound=False, attempt=None, lastState=None),
+                     BUILD_106, 'op_1')
+        controls.check(got['action'] == 'normal',
+                       'нормальное отсутствие повтора остаётся штатным путём', got)
+
+    if callable(watch_cls) and callable(decide):
+        watch = watch_cls()
+        first = frame(sawUpdatefound=True,
+                      attempt={'objId': 'w1', 'source': 'updatefound'},
+                      lastState='installing',
+                      attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                 'lastState': 'installing'}])
+        decide(first, BUILD_106, 'op_1', watch)
+        gone = frame(sawUpdatefound=True,
+                     attempt={'objId': 'w2', 'source': 'updatefound'},
+                     lastState='redundant',
+                     attempts=[{'objId': 'w2', 'source': 'updatefound',
+                                'lastState': 'redundant'}])
+        got = decide(gone, BUILD_106, 'op_1', watch)
+        controls.check(got['action'] == 'fail'
+                       and 'object-vanished' in got['reasons'],
+                       'исчезнувший незавершённый объект — отказ', got)
+
+    if callable(wait_fn):
+        lost = frame(sawUpdatefound=True, attempt=None, lastState=None,
+                     updatefoundUnobserved=1)
+        try:
+            wait_fn(SettlePage([lost]), {}, 'lost', 'scope', cache107,
+                    BUILD_106, 'op_1', time.monotonic() + 5)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised,
+                       'ожидание установки: updatefound без объекта — отказ', raised)
+
+        vanish = SettlePage([frame(sawUpdatefound=True,
+                                   attempt={'objId': 'w1', 'source': 'updatefound'},
+                                   lastState='installing',
+                                   attempts=[{'objId': 'w1', 'source': 'updatefound',
+                                              'lastState': 'installing'}]),
+                             frame(sawUpdatefound=True,
+                                   attempt={'objId': 'w2', 'source': 'updatefound'},
+                                   lastState='redundant',
+                                   attempts=[{'objId': 'w2', 'source': 'updatefound',
+                                              'lastState': 'redundant'}])])
+        try:
+            wait_fn(vanish, {}, 'vanish', 'scope', cache107, BUILD_106, 'op_1',
+                    time.monotonic() + 5)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised,
+                       'ожидание установки: объект исчез из снимка — отказ', raised)
+
+    if callable(settle):
+        origin = FakeOrigin()
+        page = SettlePage([full_frame(),
+                           full_frame(updatefoundUnobserved=1, attempt=None,
+                                      lastState=None, attempts=[])])
+        try:
+            settle(page, {}, origin, 'lost', 'scope', cache107, BUILD_106, 'op_1',
+                   time.monotonic() + 5)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised and origin.breaks == 0,
+                       'перед снятием: updatefound без объекта — отказ без снятия',
+                       (raised, origin.breaks))
+
+        origin = FakeOrigin()
+        page = SettlePage([full_frame(),
+                           full_frame(sawUpdatefound=True, attempt=None,
+                                      lastState=None, attempts=[])])
+        try:
+            settle(page, {}, origin, 'gone', 'scope', cache107, BUILD_106, 'op_1',
+                   time.monotonic() + 5)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised and origin.breaks == 0,
+                       'перед снятием: объект пропал из свежего снимка — отказ',
+                       (raised, origin.breaks))
+
+        origin = FakeOrigin()
+        page = SettlePage([full_frame(sawUpdatefound=False, attempt=None,
+                                      lastState=None, attempts=[])])
+        action, _ = settle(page, {}, origin, 'plain', 'scope', cache107,
+                           BUILD_106, 'op_1', time.monotonic() + 5)
+        controls.check(action == 'normal' and origin.breaks == 1,
+                       'без повтора обрыв снимается штатно', (action, origin.breaks))
+
+    print('12. Граница снятия обрыва — первая рабочая запись, а не служебная')
+    # Ревью P3: recover[-1] на полном журнале берёт служебную запись, которую
+    # стенд пишет уже после control/stop-done. Границей рабочего обрыва должна
+    # быть первая запись снятия ПОСЛЕ control/break и до остановки стенда.
+    boundary_of = getattr(scenario, 'recover_boundary_from', None)
+    controls.check(callable(boundary_of),
+                   'сценарий выводит границу снятия из журнала', boundary_of)
+
+    def control_rows(rows):
+        return [{'mode': 'control', 'action': action, 'seq': seq}
+                for seq, action in rows]
+
+    # Реальный журнал прогона 84-fix2/run1: рабочий обрыв снят записью 406, а
+    # после control/stop-done 550 стенд пишет ещё одну служебную recover 551.
+    run1_control = [(1, 'generation'), (2, 'api'), (3, 'start'),
+                    (239, 'nas-case'), (240, 'api'), (242, 'api'), (244, 'api'),
+                    (248, 'api'), (249, 'api'), (250, 'break'),
+                    (406, 'recover'), (407, 'api'), (538, 'api'),
+                    (549, 'stop-begin'), (550, 'stop-done'), (551, 'recover')]
+    # Реальный журнал прогона 2026-12-19-14c1aeeb: до остановки две записи
+    # снятия (498 сразу после обрыва и 551 поздняя) — границей считается первая.
+    late_control = [(1, 'generation'), (2, 'api'), (3, 'start'),
+                    (239, 'nas-case'), (240, 'api'), (242, 'api'), (244, 'api'),
+                    (248, 'api'), (249, 'api'), (250, 'break'),
+                    (498, 'recover'), (499, 'api'), (551, 'recover'),
+                    (552, 'stop-begin'), (553, 'stop-done')]
+
+    if callable(boundary_of):
+        got = boundary_of(control_rows(run1_control))
+        controls.check(got == 406,
+                       'служебная recover после stop-done не становится границей', got)
+        got = boundary_of(control_rows(late_control))
+        controls.check(got == 498,
+                       'из двух записей до остановки границей считается первая рабочая', got)
+        got = boundary_of(control_rows(run1_control[:11]))
+        controls.check(got == 406, 'журнал с одной записью снятия даёт её же', got)
+        got = boundary_of(control_rows([(1, 'start'), (250, 'break'),
+                                        (1810, 'recover')]))
+        controls.check(got == 1810, 'граница находится и без остановки стенда', got)
+
+        service_only = control_rows([(3, 'start'), (250, 'break'),
+                                     (549, 'stop-begin'), (550, 'stop-done'),
+                                     (551, 'recover')])
+        try:
+            got = boundary_of(service_only)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised,
+                       'без рабочей записи снятия — отказ, а не служебная граница', got)
+
+        try:
+            boundary_of(control_rows([(3, 'start'), (250, 'break')]))
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised, 'без записи снятия обрыва — отказ', raised)
+
+        try:
+            boundary_of(control_rows([(3, 'start'), (250, 'break'),
+                                      (549, 'stop-begin'), (550, 'stop-done')]))
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised,
+                       'после stop-done записей снятия нет — отказ, а не пустая граница',
+                       raised)
+
+    controls.check("result['recoverBoundary']" in source_text,
+                   'граница рабочего обрыва сохраняется в итог прогона')
+
+    print('13. Полный и быстрый снимок — один и тот же контроллер')
+    # Ревью P3: merge_active брал activeVersion/activeComplete из полного
+    # снимка и не проверял, что между снимками не сменился контроллер. Тогда
+    # решение «активен полный 106» опиралось бы на устаревшие данные.
+    merge = getattr(scenario, 'merge_active', None)
+    controls.check(callable(merge),
+                   'слияние снимков проверяет идентичность контроллера', merge)
+    quick_js = getattr(scenario, 'JS_REPEAT_QUICK_STATE', '')
+    full_js = getattr(scenario, 'JS_REPEAT_INSTALL_STATE', '')
+    controls.check('WORKING_TEST_PWA_STATUS' not in quick_js,
+                   'быстрый снимок не опрашивает воркер под блокировкой')
+    controls.check('controllerIdentity' in quick_js
+                   and 'activeIdentity' in quick_js
+                   and 'controllerIdentity' in full_js
+                   and 'activeIdentity' in full_js,
+                   'идентичность контроллера берётся синхронно в обоих снимках')
+    controls.check('controllerchange' in getattr(scenario, 'JS_LIFECYCLE_LIB', ''),
+                   'наблюдатель считает смену контроллера')
+    controls.check('identity' in getattr(scenario, 'JS_LIFECYCLE_LIB', ''),
+                   'наблюдатель даёт токен объекта воркера, а не только URL')
+
+    def full_snap(**change):
+        row = {'controller': True, 'controllerIdentity': 'sw1',
+               'activeIdentity': 'sw1', 'controllerChanges': 0,
+               'activeVersion': BUILD_106, 'activeComplete': True}
+        row.update(change)
+        return row
+
+    def quick_snap(**change):
+        row = {'controller': True, 'controllerIdentity': 'sw1',
+               'activeIdentity': 'sw1', 'controllerChanges': 0}
+        row.update(change)
+        return row
+
+    if callable(merge):
+        merged = merge(quick_snap(), full_snap())
+        controls.check(merged.get('activeVersion') == BUILD_106
+                       and merged.get('activeComplete') is True
+                       and merged.get('activeIdentity') == 'sw1',
+                       'снимки одного контроллера сливаются без потери доказательства',
+                       merged)
+
+        for name, change in (('смена контроллера между снимками — отказ',
+                              {'controllerIdentity': 'sw2'}),
+                             ('смена активного воркера между снимками — отказ',
+                              {'activeIdentity': 'sw2'}),
+                             ('счётчик смены контроллера расходится — отказ',
+                              {'controllerChanges': 1}),
+                             ('потеря контроллера между снимками — отказ',
+                              {'controller': False})):
+            try:
+                merge(quick_snap(**change), full_snap())
+                raised = False
+            except Exception:
+                raised = True
+            controls.check(raised, name, change)
+
+        # Прежние кадры без полей идентичности не должны ломать слияние: оба
+        # снимка не знают идентичности (None), проверять нечего.
+        old_quick = {'controller': True}
+        old_full = {'controller': True, 'activeVersion': BUILD_106,
+                    'activeComplete': True}
+        merged = merge(old_quick, old_full)
+        controls.check(merged.get('activeVersion') == BUILD_106,
+                       'кадр старой формы сливается по прежнему правилу', merged)
+
+    if callable(settle):
+        class RacePage:
+            """Полный и быстрый снимки расходятся: контроллер сменился."""
+
+            def __init__(self, full, quick):
+                self.full = full
+                self.quick = quick
+
+            def evaluate(self, script, arg):
+                row = self.full if 'WORKING_TEST_PWA_STATUS' in script else self.quick
+                return dict(row)
+
+            def wait_for_timeout(self, ms):
+                return None
+
+        changed = quick_of(full_frame())
+        changed['controllerIdentity'] = 'sw7'
+        origin = FakeOrigin()
+        try:
+            settle(RacePage(full_frame(), changed), {}, origin, 'race', 'scope',
+                   cache107, BUILD_106, 'op_1', time.monotonic() + 5)
+            raised = False
+        except Exception:
+            raised = True
+        controls.check(raised and origin.breaks == 0,
+                       'смена контроллера перед снятием — отказ без снятия обрыва',
+                       (raised, origin.breaks))
+
+        origin = FakeOrigin()
+        rows = {}
+        page = SettlePage([full_frame(), full_frame()])
+        action, _ = settle(page, rows, origin, 'proof', 'scope', cache107,
+                           BUILD_106, 'op_1', time.monotonic() + 5)
+        barrier = rows.get('recoverBarrier') or {}
+        controls.check(action in ('normal', 'settled')
+                       and barrier.get('controllerIdentity') == 'sw1'
+                       and barrier.get('activeIdentity') == 'sw1',
+                       'в итог записана идентичность контроллера на снятии',
+                       (action, barrier.get('controllerIdentity'),
+                        barrier.get('activeIdentity')))
 
     print('контролей %d, провалов %d' % (controls.total, controls.failed))
     return 0 if controls.failed == 0 else 1
