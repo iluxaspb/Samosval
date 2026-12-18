@@ -117,7 +117,61 @@ jobs:
         run: node --test tests/android/save-file.cjs
       - name: New APK only when shell changes
         run: python3 tests/android/apk-content-only.py
-      - name: Chromium acceptance (mobile 393x852, sandbox enabled)
+      # Аудит 106: разделение шага проверяет отдельный контракт — только чтение
+      # этого файла, без браузера и сети. Он падает, если из частей пропала или
+      # задвоилась хоть одна команда с аргументами, если часть исчезла, если
+      # итоговая задача перестала требовать успех каждой части или если PNG
+      # может появиться раньше полной зелёной приёмки.
+      - name: Split contract of the browser acceptance parts (in memory)
+        run: python3 -B tests/global/working-test-browser-split-contract.py
+      # Снимки и JSON частей рождаются на разных раннерах. Итоговая задача
+      # собирает их и выгружает прежним именем working-test-browser-acceptance:
+      # значит, общий артефакт появляется только после успеха всех частей.
+      - name: Collect evidence from browser acceptance parts
+        if: always()
+        uses: actions/download-artifact@v4
+        with:
+          pattern: working-test-browser-acceptance-part-*
+          path: /tmp/opencode/shots
+          merge-multiple: true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: working-test-browser-acceptance
+          path: |
+            /tmp/opencode/shots/push-badge-browser.png
+            /tmp/opencode/shots/lobby-settings-ci-*
+          if-no-files-found: ignore
+          retention-days: 7
+    # needs и if стоят после steps намеренно: строка 60 файла обязана остаться
+    # именем и командой самопроверки анализатора обрыва (контракт аудита 106,
+    # п.49, tests/global/update-break-106-107-selftest.py). Порядок ключей YAML
+    # свободный, поэтому задача ждёт все части, не сдвигая ни один шаг.
+    needs: [browser-acceptance-part-a, browser-acceptance-part-b, browser-acceptance-part-c, browser-acceptance-part-d, browser-acceptance-part-e]
+    if: ${{ !cancelled() && needs.browser-acceptance-part-a.result == 'success' && needs.browser-acceptance-part-b.result == 'success' && needs.browser-acceptance-part-c.result == 'success' && needs.browser-acceptance-part-d.result == 'success' && needs.browser-acceptance-part-e.result == 'success' }}
+  # Аудит 106, разделение приёмки. Подтверждённый отказ 155473638065:
+  # 46 браузерных запусков в одном шаге одного раннера не уложились в 25 минут.
+  # Часть A — свой раннер. Запускает значки push, адреса табеля, режим сервера и пути жалоб.
+  # Команды, аргументы, порядок, trap и песочница перенесены из прежнего шага
+  # дословно; предел времени и права те же.
+  browser-acceptance-part-a:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Playwright и Pillow ставятся в каждой части: раннеры разные, общего
+      # установленного окружения между задачами нет. Пин тот же.
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0 Pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Chromium acceptance part A (mobile 393x852, sandbox enabled)
         run: |
           # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
           # возврата; текст команд и аргументы не печатаются, исходный статус
@@ -143,6 +197,47 @@ jobs:
           # 06.12.2026: нажатие на пуш-уведомление обязано вести в чат или
           # карточку жалобы, а обновление APK — показываться само окном.
           python3 -u tests/global/push-route-browser.py
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: working-test-browser-acceptance-part-a
+          path: |
+            /tmp/opencode/shots/push-badge-browser.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Аудит 106, разделение приёмки. Подтверждённый отказ 155473638065:
+  # 46 браузерных запусков в одном шаге одного раннера не уложились в 25 минут.
+  # Часть B — свой раннер. Запускает APK, архив, линию двух операторов, подтверждения и удержание.
+  # Команды, аргументы, порядок, trap и песочница перенесены из прежнего шага
+  # дословно; предел времени и права те же.
+  browser-acceptance-part-b:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Playwright и Pillow ставятся в каждой части: раннеры разные, общего
+      # установленного окружения между задачами нет. Пин тот же.
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0 Pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Chromium acceptance part B (mobile 393x852, sandbox enabled)
+        run: |
+          # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
+          # возврата; текст команд и аргументы не печатаются, исходный статус
+          # сохраняется. Адрес берётся из BASH_LINENO[0] с откатом на LINENO,
+          # поэтому не указывает на саму строку trap. Строка 60 и порядок шагов
+          # не изменены; замена — одной вставкой в шаг Chromium acceptance.
+          trap '__rc=$?; __ln=${BASH_LINENO[0]:-0}; case "$__ln" in 0|"") __ln=$LINENO;; esac; echo "::error::Chromium acceptance: сбой на строке run-секции $__ln, код $__rc"; exit "$__rc"' ERR
+          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$BROWSER_PATH"
           # Регрессия №19: админка грузится отложенно, но пуш-жалоба обязана
           # открыть карточку с первого нажатия, пережить отказ и повтор.
           python3 -u tests/global/push-route-lazy-browser.py
@@ -176,6 +271,38 @@ jobs:
           # Повтор на исходниках core + anim-speeds, а не только на собранном
           # anim-speeds: регрессия M-3 должна оставаться закрытой.
           python3 -u tests/global/hold-cancel-browser.py --source
+
+  # Аудит 106, разделение приёмки. Подтверждённый отказ 155473638065:
+  # 46 браузерных запусков в одном шаге одного раннера не уложились в 25 минут.
+  # Часть C — свой раннер. Запускает отмену и удаление рейса, индекс карточек, статистику и счётчики.
+  # Команды, аргументы, порядок, trap и песочница перенесены из прежнего шага
+  # дословно; предел времени и права те же.
+  browser-acceptance-part-c:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Playwright и Pillow ставятся в каждой части: раннеры разные, общего
+      # установленного окружения между задачами нет. Пин тот же.
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0 Pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Chromium acceptance part C (mobile 393x852, sandbox enabled)
+        run: |
+          # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
+          # возврата; текст команд и аргументы не печатаются, исходный статус
+          # сохраняется. Адрес берётся из BASH_LINENO[0] с откатом на LINENO,
+          # поэтому не указывает на саму строку trap. Строка 60 и порядок шагов
+          # не изменены; замена — одной вставкой в шаг Chromium acceptance.
+          trap '__rc=$?; __ln=${BASH_LINENO[0]:-0}; case "$__ln" in 0|"") __ln=$LINENO;; esac; echo "::error::Chromium acceptance: сбой на строке run-секции $__ln, код $__rc"; exit "$__rc"' ERR
+          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$BROWSER_PATH"
           # Аудит 106, пункт 14: команда ставится в локальную очередь сразу по
           # окончании полного удержания; shake не задерживает и не дублирует её.
           python3 -u tests/global/hold-action-immediate-browser.py --source
@@ -222,6 +349,38 @@ jobs:
           # сборки кандидата — оба теста, с записью хеша сборки в отчёт.
           python3 -u tests/global/line-touch-targets-browser.py --source
           python3 -u tests/direction/material-modal-browser.py --source
+
+  # Аудит 106, разделение приёмки. Подтверждённый отказ 155473638065:
+  # 46 браузерных запусков в одном шаге одного раннера не уложились в 25 минут.
+  # Часть D — свой раннер. Запускает контраст, подписи, роли, клавиатуру, лист и журнал.
+  # Команды, аргументы, порядок, trap и песочница перенесены из прежнего шага
+  # дословно; предел времени и права те же.
+  browser-acceptance-part-d:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Playwright и Pillow ставятся в каждой части: раннеры разные, общего
+      # установленного окружения между задачами нет. Пин тот же.
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0 Pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Chromium acceptance part D (mobile 393x852, sandbox enabled)
+        run: |
+          # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
+          # возврата; текст команд и аргументы не печатаются, исходный статус
+          # сохраняется. Адрес берётся из BASH_LINENO[0] с откатом на LINENO,
+          # поэтому не указывает на саму строку trap. Строка 60 и порядок шагов
+          # не изменены; замена — одной вставкой в шаг Chromium acceptance.
+          trap '__rc=$?; __ln=${BASH_LINENO[0]:-0}; case "$__ln" in 0|"") __ln=$LINENO;; esac; echo "::error::Chromium acceptance: сбой на строке run-секции $__ln, код $__rc"; exit "$__rc"' ERR
+          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$BROWSER_PATH"
           # Аудит 106, пункт 22: контраст «Погрузки» и «Простоя» не ниже 4,5:1
           # в каждом включённом состоянии — обычное, :active, удержание и
           # :active+удержание вместе; каждая цифра считается по отрисованному
@@ -299,6 +458,38 @@ jobs:
           # пересобирается. Режим --built обязателен локально после штатной
           # сборки кандидата.
           python3 -u tests/global/log-buttons-browser.py --source --shots "/tmp/opencode/shots/log-buttons-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+  # Аудит 106, разделение приёмки. Подтверждённый отказ 155473638065:
+  # 46 браузерных запусков в одном шаге одного раннера не уложились в 25 минут.
+  # Часть E — свой раннер. Запускает просмотрщик листа, меню, «Назад», экспорт, вход, фокус и лобби.
+  # Команды, аргументы, порядок, trap и песочница перенесены из прежнего шага
+  # дословно; предел времени и права те же.
+  browser-acceptance-part-e:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Playwright и Pillow ставятся в каждой части: раннеры разные, общего
+      # установленного окружения между задачами нет. Пин тот же.
+      - name: Install Playwright (Chromium with sandbox support)
+        run: |
+          python3 -m pip install playwright==1.56.0 Pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Chromium acceptance part E (mobile 393x852, sandbox enabled)
+        run: |
+          # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
+          # возврата; текст команд и аргументы не печатаются, исходный статус
+          # сохраняется. Адрес берётся из BASH_LINENO[0] с откатом на LINENO,
+          # поэтому не указывает на саму строку trap. Строка 60 и порядок шагов
+          # не изменены; замена — одной вставкой в шаг Chromium acceptance.
+          trap '__rc=$?; __ln=${BASH_LINENO[0]:-0}; case "$__ln" in 0|"") __ln=$LINENO;; esac; echo "::error::Chromium acceptance: сбой на строке run-секции $__ln, код $__rc"; exit "$__rc"' ERR
+          BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+          test -x "$BROWSER_PATH"
           # Аудит 106, пункт 31: в просмотрщике листа сводки и архива есть одно
           # понятное действие возврата к последнему ручному масштабу после
           # «Лист целиком» (fit). Исходное открытие уже fit; без ручного
@@ -407,9 +598,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: working-test-browser-acceptance
+          name: working-test-browser-acceptance-part-e
           path: |
-            /tmp/opencode/shots/push-badge-browser.png
             /tmp/opencode/shots/lobby-settings-ci-*
           if-no-files-found: ignore
           retention-days: 7
