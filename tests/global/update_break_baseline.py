@@ -59,7 +59,9 @@ SHA-256, ``version.json`` и ``sw-working-test.js`` — всего 163 файл�
 Коды возврата: 0 — выпуск целый (для ``--self-test`` — все контроли совпали),
 1 — дефект, подмена или неполная история, 2 — аргументы или git недоступны.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -84,6 +86,7 @@ ASSET_FIELDS = ('url', 'sha256')
 VERSION_FIELDS = ('version', 'build')
 HEX40 = re.compile(r'^[0-9a-f]{40}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
+USAGE = 'нужно: --self-test | --check-baseline [--root DIR] [--resources]'
 BLOB_LIMIT = 64 * 1024 * 1024
 SW_ENV = {
     'GIT_NO_LAZY_FETCH': '1',
@@ -580,6 +583,7 @@ def _norm_tree(paths):
 
 
 def _self_test():
+    global GitObjectReader
     failures = 0
     total = 0
 
@@ -644,6 +648,67 @@ def _self_test():
                                             case_sw, case_version))
         check(name, verify_release(reader, tree_paths=case_tree),
               expected_ok, mention)
+
+    for argv, expected_ok, expected_mode, expected_root, \
+            expected_resources in _cli_cases():
+        parsed = parse_args(argv)
+        total += 1
+        good = parsed.get('ok') == expected_ok
+        if good and expected_ok:
+            good = (parsed.get('mode') == expected_mode
+                    and parsed.get('root') == expected_root
+                    and parsed.get('resources') == expected_resources)
+        if not good:
+            failures += 1
+            print('ПРОВАЛ  флаги %r: ожидалось ok=%s %r, получено %r'
+                  % (' '.join(argv), expected_ok, expected_mode, parsed))
+        else:
+            print('ок      флаги %r' % (' '.join(argv),))
+
+    original_reader = GitObjectReader
+
+    class _NoGit(object):
+        def __init__(self, root, commit=COMMIT):
+            pass
+
+        def has_commit(self):
+            raise FileNotFoundError(2, 'No such file or directory', 'git')
+
+    class _ForbiddenGit(object):
+        def __init__(self, root, commit=COMMIT):
+            raise AssertionError('проверка запущена до разбора флагов')
+
+    GitObjectReader = _NoGit
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer):
+            code = main(['--check-baseline', '--root', '.'])
+    finally:
+        GitObjectReader = original_reader
+    message = buffer.getvalue().strip()
+    total += 1
+    if code != 2 or 'git недоступен' not in message:
+        failures += 1
+        print('ПРОВАЛ  нет git в PATH: код %r, вывод %r'
+              % (code, message))
+    else:
+        print('ок      нет git в PATH: код 2 без traceback')
+
+    GitObjectReader = _ForbiddenGit
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer):
+            code = main(['--root', '--check-baseline', '.'])
+    finally:
+        GitObjectReader = original_reader
+    message = buffer.getvalue().strip()
+    total += 1
+    if code != 2 or message != '--root без каталога или со флагом':
+        failures += 1
+        print('ПРОВАЛ  --root со флагом: код %r, вывод %r'
+              % (code, message))
+    else:
+        print('ок      --root со флагом: код 2 без запуска проверки')
 
     print('контролей %d, провалов %d' % (total, failures))
     return 0 if failures == 0 else 1
@@ -894,38 +959,98 @@ def _cases():
     return cases
 
 
-def main(argv):
+def _cli_cases():
+    """Постоянные регрессии разбора флагов: смешанные, лишние и повторные."""
+    return [
+        (['--root', '--check-baseline', '.'], False, None, None, False),
+        (['--check-baseline', '--root'], False, None, None, False),
+        (['--check-baseline', '--root', '--resources'], False, None, None,
+         False),
+        (['--check-baseline', '--root', ''], False, None, None, False),
+        (['--check-baseline', '--root', '.', '--root', '/tmp'], False, None,
+         None, False),
+        (['--check-baseline', '--check-baseline'], False, None, None, False),
+        (['--check-baseline', '--resources', '--resources'], False, None,
+         None, False),
+        (['--check-baseline', '--bogus'], False, None, None, False),
+        (['--check-baseline', '.'], False, None, None, False),
+        (['--resources'], False, None, None, False),
+        ([], False, None, None, False),
+        (['--self-test', '--check-baseline'], False, None, None, False),
+        (['--check-baseline', '--self-test'], False, None, None, False),
+        (['--self-test', '--root', '.'], False, None, None, False),
+        (['--self-test', '--self-test'], False, None, None, False),
+        (['--self-test'], True, 'self-test', None, False),
+        (['--check-baseline'], True, 'check', None, False),
+        (['--check-baseline', '--resources'], True, 'check', None, True),
+        (['--root', '.', '--check-baseline'], True, 'check', '.', False),
+        (['--check-baseline', '--resources', '--root', '/tmp/x'], True,
+         'check', '/tmp/x', True),
+    ]
+
+
+def parse_args(argv):
+    """Строгий разбор аргументов без побочных действий.
+
+    Флаг не может быть значением ``--root``, режим ``--self-test`` не
+    смешивается с другими флагами, повторы запрещены. Ошибка разбора — это
+    отказ до любых проверок и до git.
+    """
     argv = list(argv)
     if '--self-test' in argv:
         if len(argv) != 1:
-            print('--self-test запускается только отдельно, без других флагов')
-            return 2
-        return _self_test()
-    if argv.count('--check-baseline') != 1:
-        print('нужно: --self-test | --check-baseline [--root DIR] '
-              '[--resources]')
-        return 2
-    argv.remove('--check-baseline')
-    root = os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-    root_given = False
-    show_resources = False
-    while argv:
-        argument = argv.pop(0)
-        if argument == '--root':
-            if root_given or not argv or not argv[0] or argv[0].startswith('--'):
-                print('--root указан повторно или без каталога')
-                return 2
-            root_given = True
-            root = argv.pop(0)
+            return {'ok': False,
+                    'message': '--self-test запускается только отдельно, '
+                               'без других флагов'}
+        return {'ok': True, 'mode': 'self-test', 'root': None,
+                'resources': False}
+    mode = 0
+    root = None
+    resources = False
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == '--check-baseline':
+            mode += 1
+            if mode > 1:
+                return {'ok': False,
+                        'message': '--check-baseline указан повторно'}
+        elif argument == '--root':
+            if root is not None:
+                return {'ok': False, 'message': '--root указан повторно'}
+            if index + 1 >= len(argv) or not argv[index + 1] \
+                    or argv[index + 1].startswith('--'):
+                return {'ok': False,
+                        'message': '--root без каталога или со флагом'}
+            index += 1
+            root = argv[index]
         elif argument == '--resources':
-            if show_resources:
-                print('--resources указан повторно')
-                return 2
-            show_resources = True
+            if resources:
+                return {'ok': False,
+                        'message': '--resources указан повторно'}
+            resources = True
         else:
-            print('лишний аргумент: %s' % argument)
-            return 2
+            return {'ok': False,
+                    'message': 'лишний аргумент: %s' % argument}
+        index += 1
+    if mode != 1:
+        return {'ok': False, 'message': USAGE}
+    return {'ok': True, 'mode': 'check', 'root': root,
+            'resources': resources}
+
+
+def main(argv):
+    parsed = parse_args(argv)
+    if not parsed['ok']:
+        print(parsed['message'])
+        return 2
+    if parsed['mode'] == 'self-test':
+        return _self_test()
+    root = parsed['root']
+    if root is None:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+    show_resources = parsed['resources']
     reader = GitObjectReader(root)
     try:
         if not reader.has_commit():
@@ -936,7 +1061,7 @@ def main(argv):
     except MissingObject as error:
         print('неполная локальная история: %s' % error)
         return 1
-    except RuntimeError as error:
+    except (OSError, RuntimeError) as error:
         print('git недоступен: %s' % error)
         return 2
     output = dict(verdict)
