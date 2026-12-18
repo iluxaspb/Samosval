@@ -167,12 +167,21 @@ def source_page(base_dir=None):
         if module.get("kind") != "script" or not name:
             continue
         if name == "back-layer":
-            # Новый модуль: в старой собранной странице тега ещё нет.
+            # Модуль подставляется inline. В собранной странице его тег уже
+            # есть — подменяем на месте, иначе на странице две копии: внешняя
+            # из сборки и inline из исходника (аудит 106). В старой собранной
+            # странице тега может не быть: тогда блок добавляется в конец.
             if all((root / p).is_file() for p in sources):
                 back_layer_body = "".join((root / p).read_text(encoding="utf-8") for p in sources)
                 raw = back_layer_body.encode("utf-8")
                 digests.append({"file": "back-layer (новый модуль)", "sha256": hashlib.sha256(raw).hexdigest(),
                                 "bytes": len(raw)})
+                built_tag = re.search(
+                    r'<script[^>]*src="\./working-test/build/[0-9a-f]+/back-layer\.js"[^>]*></script>', html)
+                if built_tag:
+                    html = html.replace(built_tag.group(0),
+                                        inline_script(built_tag.group(0), back_layer_body, name), 1)
+                    back_layer_body = None
             else:
                 missing.append("features/back-layer.js")
             continue
