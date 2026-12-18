@@ -9,6 +9,14 @@ on:
       # Проверка импорта читает рабочий Табель из working-test/tabel-v2:
       # без этого пути правка entry.mjs не запускала проверку вовсе.
       - 'working-test/tabel-v2/**'
+      - 'working-test/build/**'
+      - 'working-test/source/**'
+      - 'working-test/build-manifest.json'
+      - 'index-working-test.html'
+      - 'sw-working-test.js'
+      - 'manifest-working-test.webmanifest'
+      - 'tools/build-working-test.py'
+      - 'tools/verify-working-test.py'
       # Сквозная приёмка лежит в tests/full-audit/: без этого пути правка
       # browser-run.cjs не запускала проверку вовсе.
       - 'tests/full-audit/**'
