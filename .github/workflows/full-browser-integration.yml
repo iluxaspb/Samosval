@@ -6,6 +6,9 @@ on:
     paths:
       - 'tests/tabel-v2/**'
       - 'test-app/tabel-v2/**'
+      # Проверка импорта читает рабочий Табель из working-test/tabel-v2:
+      # без этого пути правка entry.mjs не запускала проверку вовсе.
+      - 'working-test/tabel-v2/**'
       # Сквозная приёмка лежит в tests/full-audit/: без этого пути правка
       # browser-run.cjs не запускала проверку вовсе.
       - 'tests/full-audit/**'
@@ -19,6 +22,7 @@ on:
       - 'tests/tabel-v2/**'
       - 'test-app/source/**'
       - 'test-app/tabel-v2/**'
+      - 'working-test/tabel-v2/**'
       - 'test-app/modules.json'
       - '.github/workflows/full-browser-integration.yml'
   workflow_dispatch:
