@@ -48,7 +48,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ORIGIN_SHA = 'c3b53f6a762306edfefdf28893907e2aeb54c78844bb4692129073221d6dcabc'
 NETPHASE_SHA = 'd22ea5f73a8a12793b60aecc7b1a58bc44d67f13df0f788f109f1962510543f9'
 BUILD_106 = 'e18b04055455bf0a'
-BUILD_107 = '72bdf0bbfc9d6ac0'
+BUILD_107 = 'a3c9d90fd513cbe9'
 OLD_BUILD = 'c3bb9118f4f6e033'
 COMMIT = 'a50148887382a0bc4cb1d78840f05e872b18fa0f'
 SELFTEST_LINE = '        run: python3 -B tests/global/update_break_evidence.py --self-test'
@@ -286,7 +286,7 @@ def main(argv=None) -> int:
         import contextlib
         import io
         controls.check(kits.declared_build('1.17.107') == BUILD_107,
-                       'для 1.17.107 объявлено независимое ожидание 72bdf0bbfc9d6ac0',
+                       'для 1.17.107 объявлено независимое ожидание a3c9d90fd513cbe9',
                        kits.declared_build('1.17.107'))
         controls.check(kits.declared_build('1.17.999') is None,
                        'для незаведённой версии ожидания нет')

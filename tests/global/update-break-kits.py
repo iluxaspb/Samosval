@@ -42,7 +42,7 @@ OLD_BUILD = 'c3bb9118f4f6e033'
 # принимает.
 BUILD_HISTORY = {
     '1.17.106': BUILD_106,
-    '1.17.107': '72bdf0bbfc9d6ac0',
+    '1.17.107': 'a3c9d90fd513cbe9',
 }
 HEX40 = re.compile(r'^[0-9a-f]{40}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
