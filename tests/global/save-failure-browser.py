@@ -98,8 +98,9 @@
 ни токенов, ни сырых данных в аннотации нет: незнакомое значение заменяется
 токеном `unknown`/`other`, счётчик — нулём. `exc` — тип исключения сценария по
 закрытому списку, `line` — номер строки этого файла, где исключение возникло
-(0 — не установлен). Диагностика не меняет код возврата, result.json и условия
-проверки: она только печатает строку. Локально аннотаций нет.
+(0 — не установлен). `stage` — этап ПЕРВОГО отказа: позднейшие сверка политики
+и подсчёт итога его не затирают. Диагностика не меняет код возврата, result.json
+и условия проверки: она только печатает строку. Локально аннотаций нет.
 """
 import argparse
 import http.server
@@ -170,9 +171,9 @@ DIAG_REASONS = (
     'out-exists', 'out-invalid', 'out-link', 'out-refused',
     'refused', 'negative-failed', 'negative-not-caught', 'none', 'other',
 )
-# Текущий этап сценария и последнее исключение: только для аннотации, на
-# результат и код возврата не влияют.
-DIAG = {'stage': 'output', 'exc': 'none', 'line': 0}
+# Текущий этап сценария, этап первого отказа и последнее исключение: только для
+# аннотации, на результат и код возврата не влияют.
+DIAG = {'stage': 'output', 'exc': 'none', 'line': 0, 'failed_stage': None}
 
 # Синтетические данные стенда: предел 30 машин × 20 рейсов на линию.
 LIMIT_TRUCKS, LIMIT_LOGS = 30, 20
@@ -585,17 +586,32 @@ def should_annotate(hosted, code):
     return bool(hosted) and _count(code) != 0
 
 
+def mark_failure():
+    """Запомнить этап ПЕРВОГО отказа: поздние переходы его не затирают."""
+    if DIAG.get('failed_stage') is None:
+        DIAG['failed_stage'] = DIAG['stage']
+
+
+def record_scenario_exception(error, path=__file__):
+    """Тип и фактическая строка исключения сценария; этап первого отказа цел."""
+    DIAG['exc'], DIAG['line'] = exception_token(error), exception_line(error, path)
+    mark_failure()
+
+
 def annotate(hosted, code, mode, codes, counts=None, exc='none', line=0, reason=None):
     """Напечатать одну безопасную аннотацию; исход проверки не меняется.
 
-    Ничего не печатает на успехе и локально. Не имеет права падать: при любом
-    сбое форматирования печатается закрытая строка без данных.
+    Ничего не печатает на успехе и локально. Этап — первого отказа, а не тот,
+    куда проверка дошла позже (сверка политики и итог его не подменяют).
+    Не имеет права падать: при любом сбое форматирования печатается закрытая
+    строка без данных.
     """
     if not should_annotate(hosted, code):
         return
     data = dict(counts or {})
+    stage = DIAG.get('failed_stage') or DIAG['stage']
     try:
-        print(format_line(failure_report(codes, mode, code, DIAG['stage'],
+        print(format_line(failure_report(codes, mode, code, stage,
                                          exc=exc, line=line, reason=reason, **data)))
     except Exception:  # noqa: BLE001 — диагностика не имеет права падать
         print('::error::save-failure: phase=checks code=%d stage=verdict '
@@ -914,6 +930,7 @@ def main():
     origin = 'http://127.0.0.1:%d' % server.server_port
 
     def fail(code, text):
+        mark_failure()
         problems.append((code, text))
 
     try:
@@ -1249,8 +1266,9 @@ def main():
     except Exception as error:
         # Сценарий прерван не по нашей воле: это провал с причиной, а не тишина.
         # Для аннотации сохраняются только тип по закрытому списку и номер
-        # строки этого файла: текст исключения не печатается.
-        DIAG['exc'], DIAG['line'] = exception_token(error), exception_line(error)
+        # строки этого файла: текст исключения не печатается. Этап первого
+        # отказа запоминается здесь и поздними переходами не затирается.
+        record_scenario_exception(error)
         fail('SCENARIO', 'сценарий прерван: %r' % (error,))
     finally:
         server.shutdown()
@@ -1354,8 +1372,7 @@ if __name__ == '__main__':
     except Exception as unexpected:
         # Неожиданный сбой вне сценария: код возврата и трассировка прежние,
         # добавляется только безопасная аннотация для hosted Actions.
-        DIAG['exc'], DIAG['line'] = (exception_token(unexpected),
-                                     exception_line(unexpected))
+        record_scenario_exception(unexpected)
         annotate(hosted_actions(os.environ), 1, 'green', ['SCENARIO'], {},
                  exc=DIAG['exc'], line=DIAG['line'])
         raise

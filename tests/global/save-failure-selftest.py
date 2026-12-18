@@ -823,6 +823,84 @@ case('отказ hosted: исход refused и этап из закрытого 
 case('отказ hosted: код причины out-link', 'reason=out-link' in ANNOTATED, True)
 with_probe['diag_refuse'] = diag_out
 
+# --- этап первого отказа не затирается переходом в policy/verdict ------------
+# Поведенческая проба без браузера: отказ отмечается на sandbox или раньше
+# повтора, затем идёт обычный ход проверки (policy, verdict). Аннотация обязана
+# сохранить этап ПЕРВОГО отказа и фактическую строку исключения.
+mark_fn = getattr(sfb, 'mark_failure', None)
+record_exc = getattr(sfb, 'record_scenario_exception', None)
+case('этап первого отказа: отметка отказа есть', callable(mark_fn), True)
+case('этап первого отказа: запись исключения сценария есть', callable(record_exc), True)
+case('этап первого отказа: annotate берёт сохранённый этап',
+     "DIAG.get('failed_stage')" in SOURCE, True)
+case('этап первого отказа: первый отказ отмечается',
+     'mark_failure()' in SOURCE and "DIAG['failed_stage']" in SOURCE, True)
+
+if callable(annotate_fn):
+    def first_failure_line(stage, later=('policy', 'verdict'), code=1,
+                           codes=('NO_BRIDGE',)):
+        sfb.DIAG.update(stage=stage, exc='none', line=0, failed_stage=None)
+        if callable(mark_fn):
+            mark_fn()
+        for name in later:
+            sfb.DIAG['stage'] = name
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            sfb.annotate(True, code, 'green', list(codes), {'problems': len(codes)})
+        return buf.getvalue()
+
+    SANDBOX_LINE = first_failure_line('sandbox')
+    case('этап первого отказа: sandbox не заменён итогом',
+         'stage=sandbox' in SANDBOX_LINE and 'stage=verdict' not in SANDBOX_LINE, True)
+    REFUSAL_LINE = first_failure_line('refusal', later=('retry', 'policy', 'verdict'))
+    case('этап первого отказа: ранний отказ до повтора сохранён',
+         'stage=refusal' in REFUSAL_LINE and 'stage=retry' not in REFUSAL_LINE, True)
+    case('этап первого отказа: строки по одной',
+         SANDBOX_LINE.strip().count('\n') + REFUSAL_LINE.strip().count('\n'), 0)
+
+    # Отказ, который появился только на сверке политики или в итоге, называет
+    # свой этап: сохранённая отметка не должна подменять его на чужой.
+    sfb.DIAG.update(stage='policy', exc='none', line=0, failed_stage=None)
+    policy_buf = io.StringIO()
+    with contextlib.redirect_stdout(policy_buf):
+        sfb.annotate(True, 1, 'green', ['DENIED_API'], {'problems': 1})
+    case('поздний отказ: этап policy сохранён',
+         'stage=policy' in policy_buf.getvalue(), True)
+    sfb.DIAG.update(stage='verdict', exc='none', line=0, failed_stage=None)
+    verdict_buf = io.StringIO()
+    with contextlib.redirect_stdout(verdict_buf):
+        sfb.annotate(True, 1, 'green', ['FALSE_SUCCESS'], {'problems': 1})
+    case('поздний отказ: этап verdict сохранён',
+         'stage=verdict' in verdict_buf.getvalue(), True)
+
+if callable(record_exc) and callable(annotate_fn):
+    sfb.DIAG.update(stage='graphics', exc='none', line=0, failed_stage=None)
+    try:
+        raise RuntimeError('secret token=abc')
+    except RuntimeError as scenario_error:
+        _tb2 = scenario_error.__traceback__
+        while _tb2 is not None and _tb2.tb_next is not None:
+            _tb2 = _tb2.tb_next
+        EXC_LINE = _tb2.tb_lineno if _tb2 is not None else 0
+        record_exc(scenario_error, path=__file__)
+    sfb.DIAG['stage'] = 'policy'
+    sfb.DIAG['stage'] = 'verdict'
+    exc_buf = io.StringIO()
+    with contextlib.redirect_stdout(exc_buf):
+        sfb.annotate(True, 1, 'green', ['SCENARIO'], {'problems': 1},
+                     exc=sfb.DIAG['exc'], line=sfb.DIAG['line'])
+    EXC_TEXT = exc_buf.getvalue()
+    case('исключение: строка найдена', EXC_LINE > 0, True)
+    case('исключение: этап первого отказа сохранён',
+         'stage=graphics' in EXC_TEXT, True)
+    case('исключение: фактическая строка сохранена',
+         'line=%d' % EXC_LINE in EXC_TEXT, True)
+    case('исключение: тип по закрытому списку', 'exc=runtime' in EXC_TEXT, True)
+    case('исключение: текст не напечатан', 'secret' not in EXC_TEXT, True)
+
+# Вернуть диагностику в исходное состояние: следующие проверки от неё не зависят.
+sfb.DIAG.update(stage='output', exc='none', line=0, failed_stage=None)
+
 # --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
 AFTER_DIRS = evidence_snapshot(RUN_ROOT)
 created = sorted(set(AFTER_DIRS) - set(BEFORE_DIRS))
