@@ -77,6 +77,9 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "working-test"
 SOURCE = APP / "source"
 PAGE_PATH = "/index-working-test.html"
+# Адрес, по которому стенд отдаёт исходники отложенной группы: тот же состав,
+# что и в modules.json, но без собранной страницы.
+LAZY_URL = "/__source/lazy/%s.js"
 FEATURE_MODULES = (
     "features/back-layer.js", "features/pretty-confirm.js", "features/chat-window.js",
     "features/settings-hub.js", "features/bug-report.js", "features/paper-viewer.js",
@@ -260,6 +263,20 @@ def read_spec(root):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def lazy_tag_with_src(tag_html, url):
+    """Оставить заглушку как есть (type, id, data-wt-lazy, место), дать рабочий src.
+
+    Раньше ленивый тег подменялся тем же text/plain с телом и без src: браузер
+    такое не исполняет, а загрузчик по нажатию создаёт скрипт с element.src,
+    которого уже нет, — группа не грузилась вовсе (аудит 106).
+    """
+    open_tag = tag_html[:tag_html.lower().rfind("</script")].rstrip()
+    if open_tag.endswith(">"):
+        open_tag = open_tag[:-1].rstrip()
+    open_tag = re.sub(r'\s+src="[^"]*"', "", open_tag).rstrip()
+    return open_tag + ' src="%s"></script>' % url
+
+
 def source_page(base_dir=None):
     root = Path(base_dir) if base_dir else SOURCE
     html = (ROOT / "index-working-test.html").read_text(encoding="utf-8")
@@ -267,6 +284,9 @@ def source_page(base_dir=None):
     spec = read_spec(root)
     digests = []
     missing = []
+    # Тела отложенных групп стенд отдаёт по своим адресам: страница остаётся
+    # размеченной заглушками, а грузятся они только по запросу из загрузчика.
+    lazy_assets = {}
 
     def inline_script(tag_html, body, label):
         if "</script" in body.lower():
@@ -311,6 +331,11 @@ def source_page(base_dir=None):
         body = "".join((root / p).read_text(encoding="utf-8") for p in sources)
         raw = body.encode("utf-8")
         digests.append({"file": name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
+        if "data-wt-lazy" in (module.get("attributes") or ""):
+            url = LAZY_URL % name
+            lazy_assets[url] = body
+            html = html.replace(tag.group(0), lazy_tag_with_src(tag.group(0), url), 1)
+            continue
         html = html.replace(tag.group(0), inline_script(tag.group(0), body, name), 1)
 
     if back_layer_body is not None:
@@ -349,10 +374,10 @@ def source_page(base_dir=None):
             html = "\n".join(css_blocks) + "\n" + html
     print("ПРАВИЛА МАТЕРИАЛА: %s, %s"
           % (rules_mode, rules_page.verify(html, "focus-return")))
-    return html, digests, missing
+    return html, digests, missing, lazy_assets
 
 
-def make_handler(page_override=None):
+def make_handler(page_override=None, lazy_assets=None):
     class Handler(http.server.SimpleHTTPRequestHandler):
         extensions_map = {
             **http.server.SimpleHTTPRequestHandler.extensions_map,
@@ -369,6 +394,15 @@ def make_handler(page_override=None):
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
+            if lazy_assets and path in lazy_assets:
+                body = lazy_assets[path].encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if page_override is not None and path == PAGE_PATH and "src=1" in query:
                 body = page_override.encode("utf-8")
                 self.send_response(200)
@@ -424,11 +458,11 @@ def main():
     if os.environ.get("DISPLAY") is not None or os.environ.get("WAYLAND_DISPLAY") is not None:
         raise SystemExit("запрещённые DISPLAY/WAYLAND_DISPLAY в окружении: окна и :99 запрещены")
 
-    page_override, digests, missing = (None, [], [])
+    page_override, digests, missing, lazy_assets = (None, [], [], {})
     source_root = Path(args.from_dir) if args.from_dir else SOURCE
     if use_source:
         base = source_root
-        page_override, digests, missing = source_page(args.from_dir)
+        page_override, digests, missing, lazy_assets = source_page(args.from_dir)
         print("РЕЖИМ: исходники %s (core, %s, CSS)" % (base, ", ".join(FEATURE_MODULES)))
         print("  ИСТОЧНИКОВ подставлено: %d" % len(digests))
         for d in digests:
@@ -446,7 +480,8 @@ def main():
         shots.mkdir(parents=True, exist_ok=True)
     export_dir = shots if shots else Path(tempfile.mkdtemp(prefix="p35-focus-", dir="/tmp/opencode"))
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(page_override))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                            make_handler(page_override, lazy_assets))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = "http://127.0.0.1:%d" % server.server_port
     page_url = base_url + PAGE_PATH + ("?src=1" if use_source else "")
@@ -1430,9 +1465,15 @@ def main():
                 has_version = exists(page, "#hdrVersionLabel")
                 check("история/кнопка-версии", has_version)
                 if has_version:
+                    lazy_before = page.evaluate(
+                        "() => (window.__wtLazy ? window.__wtLazy.state('history') : null)")
+                    check("история/до-нажатия-не-загружена", lazy_before == "idle", repr(lazy_before))
                     page.focus("#hdrVersionLabel")
                     click_ui(page, "#hdrVersionLabel")
-                    page.wait_for_selector("#releaseHistoryDialog[open]", timeout=3000)
+                    page.wait_for_selector("#releaseHistoryDialog[open]", timeout=5000)
+                    lazy_after = page.evaluate(
+                        "() => (window.__wtLazy ? window.__wtLazy.state('history') : null)")
+                    check("история/загружена-по-нажатию", lazy_after == "loaded", repr(lazy_after))
                     page.wait_for_timeout(120)
                     snap(page, "12-history.png")
                     click_ui(page, "#releaseHistoryDialog .release-heading button")
