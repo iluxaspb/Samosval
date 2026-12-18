@@ -13,15 +13,34 @@
   let bugPending = '';
   let bugLoading = false;
   let bugTries = 0;
+  let bugWait = null;
+  function scheduleBugWait() {
+    if (bugWait !== null) clearTimeout(bugWait);
+    bugWait = setTimeout(function () {
+      bugWait = null;
+      if (typeof permissionsLoaded !== 'undefined' && permissionsLoaded) {
+        openBugFromPush(bugPending);
+        return;
+      }
+      // Как focusFromHashId: ждём права до 60 секунд (120 × 500 мс).
+      if (++bugTries > 120) {
+        bugPending = '';
+        bugTries = 0;
+        if (typeof showError === 'function') showError('Права не загрузились. Откройте уведомление ещё раз');
+        return;
+      }
+      scheduleBugWait();
+    }, 500);
+  }
   function openBugFromPush(id) {
     bugPending = String(id || '').trim();
+    if (bugWait !== null) { clearTimeout(bugWait); bugWait = null; }
     if (bugLoading) return;
+    bugTries = 0;
     if (typeof permissionsLoaded === 'undefined' || !permissionsLoaded) {
-      if (++bugTries > 60) return;
-      setTimeout(openBugFromPush, 250, bugPending);
+      scheduleBugWait();
       return;
     }
-    bugTries = 0;
     if (typeof canAdmin !== 'function' || !canAdmin()) {
       bugPending = '';
       if (typeof showError === 'function') showError('Только админ');

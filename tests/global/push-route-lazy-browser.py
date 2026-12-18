@@ -71,6 +71,9 @@ def main():
         def log_message(self, *a):
             pass
 
+        def handle_error(self, *a):
+            pass
+
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f'http://127.0.0.1:{server.server_port}'
@@ -99,6 +102,10 @@ def main():
                                          'reportId': REPORT_ID, 'status': 'new',
                                          'message': 'Проверка перехода из уведомления',
                                          'created_at': '2026-12-18T20:00:00+03:00'
+                                     }, {
+                                         'reportId': 'bug_second', 'status': 'new',
+                                         'message': 'Вторая жалоба',
+                                         'created_at': '2026-12-18T20:01:00+03:00'
                                      }], 'counts': {}, 'categories': {}, 'stats': {}}))
             if '/api/' in url:
                 return route.fulfill(status=200, content_type='application/json', body='{}')
@@ -137,7 +144,75 @@ def main():
         assert switches == 1, f'раздел открылся {switches} раз вместо одного'
         print('OK   холодный старт: одно нажатие/повтор — одна загрузка и одна карточка')
 
-        # 4-5. Отказ загрузки: причина видна, повтор поднимает группу.
+        # 4. Виртуальное время: пока права не готовы, два нажатия с разными id
+        # и разнесёнными таймерами дают одно ожидание. Первый таймер запускает
+        # быструю загрузку, второй не должен вызвать lazy.load ещё раз.
+        # Новый контекст: без восстановления прежней вкладки из localStorage.
+        page = browser.new_context(viewport={'width': 393, 'height': 852},
+                                   is_mobile=True, has_touch=True).new_page()
+        page.on('pageerror', lambda e: logs['pageErrors'].append(str(e)))
+        page.on('request', lambda r: admin_requests.append(r.url)
+                if r.url.endswith('/bug-report-admin.js') else None)
+        page.route('**/*', handle)
+        page.goto(origin + '/', wait_until='load')
+        page.evaluate(SETUP)
+        page.clock.install()
+        page.evaluate("""() => {
+          permissionsLoaded = false;
+          window.__loads = 0;
+          window.__opened = [];
+          window.__wtLazy.load = function (group) {
+            if (group === 'admin') {
+              window.__loads++;
+              window.openBugReport = function (id) { window.__opened.push(String(id || '')); };
+            }
+            return Promise.resolve(true);
+          };
+        }""")
+        page.evaluate(f"() => window.openBugReport('{REPORT_ID}')")
+        page.clock.fast_forward(100)
+        page.evaluate("() => window.openBugReport('bug_second')")
+        page.clock.fast_forward(100)
+        page.evaluate("() => { permissionsLoaded = true; }")
+        page.clock.fast_forward(50)
+        page.wait_for_timeout(20)
+        page.clock.fast_forward(100)
+        page.wait_for_timeout(20)
+        page.clock.fast_forward(250)
+        page.wait_for_timeout(20)
+        loads = page.evaluate("() => window.__loads")
+        opened = page.evaluate("() => window.__opened")
+        assert loads == 1, f'два ожидания вызвали lazy.load {loads} раз вместо одного'
+        assert opened == ['bug_second'], f'открылась не последняя жалоба: {opened}'
+        print('OK   ожидание прав одно: старый id не вызывает lazy.load повторно')
+
+        # 5. Истечение ожидания: причина видна, загрузки нет.
+        page = browser.new_context(viewport={'width': 393, 'height': 852},
+                                   is_mobile=True, has_touch=True).new_page()
+        page.on('pageerror', lambda e: logs['pageErrors'].append(str(e)))
+        page.route('**/*', handle)
+        page.goto(origin + '/', wait_until='load')
+        page.evaluate(SETUP)
+        page.clock.install()
+        page.evaluate("""() => {
+          permissionsLoaded = false;
+          window.__loads = 0;
+          const original = window.__wtLazy.load;
+          window.__wtLazy.load = function (group) {
+            if (group === 'admin') window.__loads++;
+            return original.apply(this, arguments);
+          };
+          window.openBugReport('bug_timeout');
+        }""")
+        page.clock.run_for(61000)
+        text = page.evaluate("() => document.body.innerText")
+        assert 'Права не загрузились. Откройте уведомление ещё раз' in text, \
+            'истечение ожидания прав прошло молча'
+        assert page.evaluate("() => window.__loads") == 0, \
+            'без прав всё равно загрузилась админка'
+        print('OK   истечение ожидания прав говорит причину и не грузит админку')
+
+        # 5-6. Отказ загрузки: причина видна, повтор поднимает группу.
         fail_admin['value'] = True
         page.goto(origin + '/', wait_until='load')
         page.evaluate(SETUP)
