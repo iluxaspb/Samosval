@@ -652,8 +652,13 @@ jobs:
       # API-попыток и внешних записей, состояние журнала и сети. Ни URL, ни
       # текстов, ни SHA, ни путей, ни имён проверок. Шаг всегда возвращает 0 и
       # не меняет итог прогона; при успехе печатает notice, а не error.
+      #
+      # Условие — только фактический запуск шага обрыва (успех или провал).
+      # Прежнее `if: always()` запускало шаг и после skipped: при отказе
+      # checkout (прогон 155420115694) в рабочем каталоге нет самого файла
+      # диагностики, и шаг падал на отсутствующем файле, подменяя причину.
       - name: Update break diagnosis (closed vocabulary, counters only)
-        if: always()
+        if: ${{ !cancelled() && (steps.update-break-run.outcome == 'success' || steps.update-break-run.outcome == 'failure') }}
         run: |
           python3 -B tests/global/update-break-diagnostics.py \
             --out "$RUNNER_TEMP/update-break" \

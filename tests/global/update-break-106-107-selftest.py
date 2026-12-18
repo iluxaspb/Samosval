@@ -458,6 +458,21 @@ def main(argv=None) -> int:
                    'диагностика не запускает сценарий заново')
     controls.check('::' not in diag and 'echo' not in diag,
                    'аннотацию печатает только скрипт, без самодельного echo')
+    # Отказ 155420115694: после failed checkout шаг обрыва пропущен, файла
+    # tests/global/update-break-diagnostics.py в рабочем каталоге ещё нет,
+    # поэтому безусловная диагностика падала на отсутствующем файле. Шаг
+    # обязан запускаться при фактическом запуске шага обрыва (успех и провал)
+    # и не запускаться при skipped.
+    diag_if = ''
+    for line in diag.splitlines():
+        if line.strip().startswith('if:'):
+            diag_if = line.strip()
+            break
+    controls.check(bool(diag_if) and 'always()' not in diag_if,
+                   'диагностика не запускается безусловно', diag_if)
+    controls.check("steps.update-break-run.outcome == 'success'" in diag_if
+                   and "steps.update-break-run.outcome == 'failure'" in diag_if,
+                   'диагностика запускается при успехе и при провале шага', diag_if)
 
     print('5. Безопасная диагностика отказа на подделках')
     diag_module = load_module(os.path.join(HERE, 'update-break-diagnostics.py'),
