@@ -23,7 +23,12 @@
 
   <script src="./working-test/src/storage.js"></script>
   <!-- Firebase SDK удалён в 1.7.10: рабочая версия всегда работает через Ubuntu API -->
-  <script src="./working-test/vendor/html2pdf-0.10.1.bundle.min.js"></script>
+  <!-- Экспорт (пункт 19 плана): html2pdf — 906 КБ, нужен только при выгрузке
+       PNG. Тег остаётся в странице с тем же src (ресурс учтён в манифесте и в
+       RECORDS service worker), но type="text/plain" не даёт браузеру скачать и
+       исполнить его на старте. Настоящий <script> создаёт загрузчик
+       window.__wtLazy по первому требованию (см. ниже). -->
+  <script type="text/plain" data-wt-lazy="export" src="./working-test/vendor/html2pdf-0.10.1.bundle.min.js"></script>
 
   <style>
     @import url('./working-test/vendor/caveat.css');
@@ -310,7 +315,7 @@
     .ticker-left.active { transform: translateX(0); opacity: 1; }
     .ticker-left.leave { transform: translateX(100%); opacity: 0; }
 
-    .ticker-time { font-size: 9.5px; font-weight: 700; background: rgba(0, 0, 0, 0.22); padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+    .ticker-time { font-size: 10px; font-weight: 700; background: rgba(0, 0, 0, 0.22); padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
     .btn-undo { background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.4); color: #fff; font-size: 13px; font-weight: 900; width: 26px; height: 24px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 0.15s; }
     .btn-undo:active { background: rgba(0, 0, 0, 0.6); }
 
@@ -332,9 +337,15 @@
     .truck-card.faded > .last-load-info { opacity: 0.35; filter: grayscale(50%); }
     /* Кнопки «Приехал» и «Погрузка» гаснут как раньше, а служебные ТТН и
        «больше не приедет» остаются яркими: на них держится отметка
-       «действие выполнено», и зелёный не должен выглядеть серым. */
-    .truck-card.faded .action-row > .btn-arrive,
-    .truck-card.faded .action-row > .btn-quick { opacity: 0.35; filter: grayscale(50%); }
+       «действие выполнено», и зелёный не должен выглядеть серым.
+       Аудит 106, п.22 (раунд 1, F3): гасим только НЕДОСТУПНЫЕ действия.
+       У машины «приехал + больше не приедет» карточка `.arrived.faded`, но
+       «Погрузка» и «Простой» включены — гасить их нельзя: при opacity .35
+       контраст падал до 1,98 и 1,71. Погашенными остаются выключенные
+       «Погрузка»/«Простой» и обычный «Приехал». */
+    .truck-card.faded .action-row > .btn-arrive:not(.active-arrive),
+    .truck-card.faded .action-row > .btn-arrive.active-arrive:disabled,
+    .truck-card.faded .action-row > .btn-quick:disabled { opacity: 0.35; filter: grayscale(50%); }
     .absent-mark { color: #ef4444; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
     .truck-card.faded .absent-mark { color: #f87171; }
 
@@ -347,18 +358,44 @@
     .action-row { display: grid; grid-template-columns: auto 1fr 48px 48px; gap: 6px; }
     .btn { border: none; border-radius: 10px; padding: 10px 10px; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; color: #fff; min-height: 48px; text-align: center; position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.2s ease; }
     .btn:active { transform: scale(0.97); opacity: 0.92; }
+    /* Аудит 106, п.27: клавиатурный фокус основной кнопки линии должен быть
+       виден. Рамка рисуется снаружи и не сдвигает сетку action-row. */
+    .truck-card .action-row .btn:focus-visible { outline: 3px solid #38bdf8; outline-offset: 2px; }
     .btn-arrive, .btn-quick, .btn-ttn, .btn-no-return { position: relative; z-index: 1; }
     .btn-arrive::after, .btn-quick::after, .btn-ttn::after, .btn-no-return::after { content: ""; position: absolute; top: 0; left: 0; bottom: 0; right: 0; background: rgba(0, 0, 0, 0.28); width: 0%; z-index: -1; }
+    /* «Погрузка» и «Простой» — тёмный текст на светлом фоне (аудит 106, п.22),
+       поэтому отпечаток удержания у них светлеет: тёмный отпечаток под тёмным
+       текстом съедал контраст (замер на BASE: 4,21 и 5,65 вместо нормы).
+       Служебные ТТН и «не приедет» с белым значком сохраняют тёмный отпечаток.
+       Раунд 1, F4: только внутри карточки — общий `.btn-quick` используется и
+       вне линии (shell.html), у тех кнопок отпечаток остаётся прежним. */
+    .truck-card .btn-quick::after, .btn-arrive.active-arrive::after { background: rgba(255, 255, 255, 0.28); }
     .btn-arrive.holding::after, .btn-quick.holding::after, .btn-ttn.holding::after, .btn-no-return.holding::after { width: 100%; transition: width var(--hold-duration, 0.5s) linear; }
 
     .btn-arrive { background: var(--warning); color: #000; font-size: 12px; padding: 8px 10px; }
-    .btn-arrive.active-arrive { background: #d97706; color: #fff; border: 1px solid #fcd34d; padding: 4px 8px; }
+    /* Аудит 106, п.22: «Простой» — тёмный текст на янтарном фоне. Белый на
+       #d97706 давал 3,19 (таймер) и 2,71 (подпись), тёмный — 5,93 в обоих.
+       Приём уже действует у «Приехал» (#000 на --warning), палитра не меняется. */
+    .btn-arrive.active-arrive { background: #d97706; color: #111; border: 1px solid #fcd34d; padding: 4px 8px; }
+    /* Подпись «Простой» в этом состоянии без дополнительного .85: вместе с
+       .92 нажатия накопленная прозрачность .78 давала 4,04 — ниже нормы.
+       Иерархию держит размер (8 px против 14 px), а не прозрачность.
+       Раунд 1: только для включённой кнопки — у выключенной подпись остаётся
+       прежней (.85), стиль disabled пунктом не меняется. */
+    .btn-arrive.active-arrive:not(:disabled) .idle-label { opacity: 1; }
     .btn-arrive:disabled, .btn-quick:disabled, .btn-ttn:disabled, .btn-no-return:disabled { background: #475569; color: #cbd5e1; border-color: transparent; cursor: not-allowed; opacity: 0.6; pointer-events: none; }
 
-    .idle-label { font-size: 9px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
+    .idle-label { font-size: 10px; opacity: 0.85; font-weight: 600; letter-spacing: 0.2px; line-height: 1; }
     .idle-timer { font-size: 16px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: 0.5px; }
 
+    /* Аудит 106, п.22: «Погрузка» — тёмный текст на зелёном. Белый давал 2,28
+       (обычное) и 2,42 (:active); тёмный — 8,29 и 6,57. Цвет фона не меняется:
+       --success общий для всего приложения.
+       Раунд 1, F4: окраска только у кнопки на карточке линии. Общий
+       `.btn-quick` живёт и в shell.html (вход, смена, Excel, «Добавить»),
+       там текст остаётся белым как на BASE. */
     .btn-quick { background: var(--success); font-size: 14px; }
+    .truck-card .btn-quick { color: #111; }
     /* Обе служебные кнопки: серый фон в спокойном состоянии, зелёный — когда
        действие выполнено. Значок векторный и занимает всю площадь кнопки
        (сама кнопка 46×46 не расширяется), поэтому размер задан в процентах. */
@@ -392,6 +429,38 @@
     .paper-report-container { background: #fdfdfd; padding: 12px 10px; color: #1e40af; position: relative; transition: zoom 0.3s ease; }
     .paper-report-container.compact { zoom: 0.65; }
 
+    /* Аудит 106, п.29 (раунд 1): указатель дополнительных рейсов в
+       компактном зарезервированном жёлобе справа от листа. Жёлоб постоянный,
+       поэтому появление и исчезновение указателя не сдвигает содержимое;
+       обёртка прокрутки не растягивается, а сам указатель вне
+       .paper-report-container — не попадает в клон листа, просмотрщик и PNG
+       и не перекрывает текст ни при какой прокрутке. */
+    .paper-hint-host { position: relative; padding-right: 30px; }
+    .paper-more-hint {
+      position: absolute;
+      top: 8px;
+      right: 2px;
+      z-index: 30;
+      box-sizing: border-box;
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: rgba(30, 64, 175, 0.92);
+      color: #fff;
+      font: 700 20px/1 sans-serif;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
+      cursor: zoom-in;
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .paper-more-hint[hidden] { display: none !important; }
+
     .paper-header { display: flex; flex-direction: column; align-items: flex-start; border-bottom: 2px dashed #999; padding-bottom: 8px; margin-bottom: 8px; }
     .paper-object-name { font-family: sans-serif; font-size: 14px; font-weight: bold; color: #555; margin-bottom: 4px; }
     .paper-date-vol-row { display: flex; align-items: center; gap: 12px; width: 100%; }
@@ -406,6 +475,78 @@
     .paper-table th { font-size: 15px; background: #eee; font-weight: 700; font-family: sans-serif; color: #1a1a1a; }
     .paper-table td { font-size: 18px; height: 48px; }
     .paper-table td.truck-cell { text-align: left; padding-left: 6px; white-space: nowrap; }
+
+    /* Аудит 106, п.28: при прокрутке листа вбок столбцы «№» и «Самосвал»
+       остаются на месте, чтобы у последнего рейса была видна машина.
+       Правило действует только внутри прокручиваемой обёртки: просмотрщик
+       листа целиком и выгрузка PNG (без обёртки) остаются прежними. */
+    .paper-scroll-wrapper .paper-table {
+      --paper-sticky-no-width: 26px;
+      --paper-sticky-truck-width: 180px;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    /* Аудит 106, п.28 (раунд 1): при collapse рамки липких ячеек рисует слой
+       таблицы — при прокрутке вертикали пропадают, а соседний текст виден
+       под краем. В separate рамки и непрозрачный фон принадлежат самой
+       ячейке и остаются с ней. Сетка та же 1.5px: правая и нижняя линии у
+       клетки, левая — у первой колонки, верхняя — у шапки. Разделитель
+       направлений (colspan) сюда не входит и остаётся сплошной полосой. */
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > th,
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > td {
+      border: 0;
+      border-right: 1.5px solid #2d2d2d;
+      border-bottom: 1.5px solid #2d2d2d;
+    }
+    .paper-scroll-wrapper .paper-table thead tr:first-child > th {
+      border-top: 1.5px solid #2d2d2d;
+    }
+    .paper-scroll-wrapper .paper-table tr:not(.paper-dir-divider) > :first-child {
+      border-left: 1.5px solid #2d2d2d;
+    }
+    .paper-scroll-wrapper .paper-table thead th:first-child,
+    .paper-scroll-wrapper .paper-table tbody tr:not(.paper-dir-divider) > td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 20;
+      background: #fdfdfd;
+    }
+    .paper-scroll-wrapper .paper-table thead th:first-child {
+      z-index: 21;
+      background: #eee;
+    }
+    .paper-scroll-wrapper .paper-table tbody tr:not(.paper-dir-divider) > td:first-child:not(.truck-cell) {
+      box-sizing: border-box;
+      width: var(--paper-sticky-no-width);
+      min-width: var(--paper-sticky-no-width);
+      max-width: var(--paper-sticky-no-width);
+    }
+    .paper-scroll-wrapper .paper-table tbody td.truck-cell:not(:first-child) {
+      position: sticky;
+      left: var(--paper-sticky-no-width);
+      z-index: 20;
+      background: #fdfdfd;
+      /* Широкая марка (до 150 символов по правилам сервера) не должна
+         раздувать закреплённую клетку и закрывать 20-й рейс или знак:
+         клетка ограничена, длинный текст переносится, без обрезки. */
+      box-sizing: border-box;
+      width: var(--paper-sticky-truck-width);
+      min-width: var(--paper-sticky-truck-width);
+      max-width: var(--paper-sticky-truck-width);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    /* Современный лист (сводка, ГАИ, замороженный архив): вторая шапка —
+       «Самосвал», она липнет на той же границе, что и ячейки машин.
+       В старом архивном листе «Самосвал» — первая колонка (без «№»),
+       поэтому селектор с :has срабатывает только когда в теле есть
+       вторая колонка .truck-cell. */
+    .paper-scroll-wrapper .paper-table:has(tbody td.truck-cell:nth-child(2)) thead th:nth-child(2) {
+      position: sticky;
+      left: var(--paper-sticky-no-width);
+      z-index: 21;
+      background: #eee;
+    }
 
     .paper-trip-num { font-family: 'Caveat', cursive; font-weight: 900; font-size: 24px; line-height: 1; color: #1e40af; transform: scale(1.8); margin: 6px 0; }
 
@@ -433,7 +574,7 @@
 
     .log-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; transition: border-color 0.2s ease, background 0.2s ease; }
     .audit-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; }
-    .audit-time { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+    .audit-time { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
     .log-info { font-size: 14px; }
     .log-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
     .log-comment { font-size: 12px; color: var(--warning); margin-top: 4px; font-style: italic; }
@@ -441,6 +582,23 @@
     .btn-del:active { background: rgba(239, 68, 68, 0.15); }
     .btn-edit { background: transparent; border: 1px solid var(--primary); color: var(--primary); padding: 8px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; min-height: 36px; transition: background 0.15s ease; }
     .btn-edit:active { background: rgba(59, 130, 246, 0.15); }
+
+    /* Аудит 106, п.30: журнал рейсов. Длинные марка/комментарий/направление
+       переносятся внутри карточки, кнопки правки и удаления — отдельной
+       группой не меньше 44×44 с зазором 8px и видимым текстом действия.
+       Стили ограничены #logsContainer, чтобы не менять .log-item резервных
+       копий и кнопки-крестики в шапках окон. */
+    #logsContainer .log-item { flex-wrap: wrap; align-items: flex-start; }
+    #logsContainer .log-item > div:first-child { min-width: 0; flex: 1 1 120px; }
+    #logsContainer .log-info, #logsContainer .log-meta, #logsContainer .log-comment,
+    #logsContainer .log-direction { overflow-wrap: anywhere; word-break: break-word; }
+    #logsContainer .log-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+    #logsContainer .log-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 8px 10px; font-size: 12px; line-height: 1.2; white-space: nowrap; flex: 0 0 auto; touch-action: manipulation; }
+    /* Подписи читаются в любой палитре (в т.ч. granite и winter): текст --text
+       на карточке, различие действий — цветом рамки (--muted/--danger). */
+    #logsContainer .log-actions button { color: var(--text); font-weight: 600; }
+    #logsContainer .log-actions .btn-edit { color: var(--text); border-color: var(--muted); }
+    #logsContainer .log-actions .btn-del { color: var(--text); border-color: var(--danger); }
 
     .form-card { background: var(--card); padding: 14px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 16px; }
     .form-group { margin-bottom: 12px; }
@@ -587,8 +745,21 @@
     .trash-item .info { flex: 1; font-size: 12px; color: var(--muted); }
     .trash-item .info b { color: var(--text); }
 
-    nav { position: fixed; bottom: 0; left: 0; right: 0; height: 56px; background: var(--card); border-top: 1px solid var(--border); display: flex; overflow-x: auto; z-index: 10060; scrollbar-width: none; }
-    nav::-webkit-scrollbar { display: none; }
+    #bottomNav { position: fixed; bottom: 0; left: 0; right: 0; height: 56px; background: var(--card); border-top: 1px solid var(--border); display: flex; overflow-x: auto; z-index: 10060; scrollbar-width: none; }
+    #bottomNav[hidden] { display: none !important; }
+    /* Жёлоб 18 px под указатель прокрутки включается только при настоящем
+       переполнении: если кнопки помещаются в полную ширину, меню занимает всю
+       ширину без жёлоба и не создаёт лишней прокрутки. */
+    #bottomNav.nav-hint-on { right: 18px; }
+    #bottomNav::-webkit-scrollbar { display: none; }
+    /* Указатель прокрутки нижнего меню живёт в жёлобе вне полосы прокрутки:
+       не перекрывает кнопки и не растягивает scrollWidth. Пока указатель не
+       нужен (меню скрыто, нет переполнения или правый край достигнут), он
+       скрыт атрибутом hidden и не ловит фокус и нажатия. */
+    #navScrollHint { position: fixed; right: 0; bottom: 0; width: 18px; height: 56px; z-index: 10061; display: none; align-items: center; justify-content: center; padding: 0; margin: 0; border: none; border-top: 1px solid var(--border); border-left: 1px solid var(--border); background: var(--card); color: var(--primary); font-size: 20px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent; box-shadow: -6px 0 10px -6px rgba(0, 0, 0, 0.45); }
+    #navScrollHint.is-on { display: flex; }
+    #navScrollHint[hidden] { display: none !important; }
+    #navScrollHint:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
     .nav-btn { background: none; border: none; color: var(--muted); padding: 4px 10px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transition: color 0.2s ease, background 0.2s ease, transform 0.15s ease; flex: 1; min-width: 54px; position: relative; }
     .nav-btn:active { transform: scale(0.94); }
     .nav-btn.hidden { display: none; }
@@ -602,7 +773,8 @@
     /* Жалоба №89 (06.12.2026): в APK клавиатура уменьшает окно и поднимала
        нижнее меню вместе с собой — занята половина экрана. Пока клавиатура
        открыта, меню прячется, а полноэкранный табель занимает её место. */
-    body.kb-open nav { display: none !important; }
+    body.kb-open #bottomNav { display: none !important; }
+    body.kb-open #navScrollHint { display: none !important; }
     body.kb-open .tn-app { bottom: 0 !important; height: 100dvh !important; }
 
     .toast {
@@ -769,9 +941,11 @@
 #admin-backend-settings .admin-settings-note{line-height:1.5}
 
     /* ===== Телефон водителя: иконка на карточке Линии и окно ===== */
-    .truck-phone-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 28px; padding: 0; flex: 0 0 auto; border-radius: 999px; border: 1px solid var(--border); background: rgba(59,130,246,0.14); color: #93c5fd; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; -webkit-tap-highlight-color: transparent; }
+    /* Аудит 106, п.21: область касания трубки — не меньше 44×44 (было 28×28).
+       Значок внутри остаётся мелким: растёт кружок, а не рисунок. */
+    .truck-phone-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; flex: 0 0 auto; border-radius: 999px; border: 1px solid var(--border); background: rgba(59,130,246,0.14); color: #93c5fd; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; -webkit-tap-highlight-color: transparent; }
     .truck-phone-btn:active { background: rgba(59,130,246,0.28); transform: scale(0.94); }
-    .truck-phone-btn svg { width: 16px; height: 16px; display: block; }
+    .truck-phone-btn svg { width: 18px; height: 18px; display: block; }
     /* Есть номер в базе — иконка зелёная (успех из палитры приложения). */
     .truck-phone-btn.tp-has-phone { background: rgba(34,197,94,0.16); border-color: rgba(34,197,94,0.45); color: var(--success); }
     .truck-phone-btn.tp-has-phone:active { background: rgba(34,197,94,0.3); }
@@ -783,7 +957,9 @@
     .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
     .tp-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .tp-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
-    .tp-close { flex: 0 0 auto; width: 40px; height: 40px; min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    /* Аудит 106, п.21: крестик закрытия — общий для окна телефона и окна
+       настроек, область касания 44×44 (было 40×40). */
+    .tp-close { flex: 0 0 auto; width: 44px; height: 44px; min-width: 44px; min-height: 44px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     .tp-close:active { background: var(--card); }
     .tp-rows { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
     .tp-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 14px; }
@@ -3171,7 +3347,7 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 </style>
   <meta name="test-data-provider" content="firebase">
   <meta name="working-test-version" content="1.17.107">
-  <meta name="working-test-build" content="c3bb9118f4f6e033">
+  <meta name="working-test-build" content="72bdf0bbfc9d6ac0">
   <!-- Включение уже скачанной сборки (решение владельца 02.12.2026).
        Страница приходит по сети (network-first), поэтому этот кусок всегда
        свежий, а код приложения может быть ещё старым из кэша. Браузер не
@@ -3237,12 +3413,12 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
   <div class="auth-card">
     <div class="auth-title">🚛 Учет самосвалов</div>
     <div class="version-text auth-version" id="authVersionText">Версия: 1.17.107</div>
-    <div id="authError" class="auth-error"></div>
-    <div class="form-group"><label>Email</label><input type="email" id="authEmail" class="form-control" placeholder="you@example.com" autocomplete="username"></div>
-    <div class="form-group"><label>Пароль</label><input type="password" id="authPassword" class="form-control" placeholder="••••••••" autocomplete="current-password"></div>
+    <div id="authError" class="auth-error" role="alert" aria-live="assertive" aria-atomic="true"></div>
+    <div class="form-group"><label for="authEmail">Email</label><input type="email" id="authEmail" name="email" class="form-control" placeholder="you@example.com" autocomplete="username" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.repeat&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
+    <div class="form-group"><label for="authPassword">Пароль</label><input type="password" id="authPassword" name="password" class="form-control" placeholder="••••••••" autocomplete="current-password" aria-describedby="authError" onkeydown="if(event.key==='Enter'&&!event.repeat&&!event.isComposing&&event.keyCode!==229){event.preventDefault();handleLogin();}"></div>
     <div class="auth-actions">
-      <button class="btn btn-quick flex-1" onclick="handleLogin()">Войти</button>
-      <button id="registerBtn" class="btn btn-secondary flex-1" onclick="handleRegister()">Регистрация</button>
+      <button type="button" id="loginBtn" class="btn btn-quick flex-1" onclick="handleLogin()">Войти</button>
+      <button type="button" id="registerBtn" class="btn btn-secondary flex-1" onclick="handleRegister()">Регистрация</button>
     </div>
   </div>
 </div>
@@ -3341,10 +3517,15 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
 <div class="container">
   <div id="tab-line" class="tab-content active">
     <div id="viewOnlyBanner" class="view-only-banner" style="display:none;">👁 Режим просмотра — действия недоступны</div>
+    <!-- Аудит 106, п.26: экран без смены говорит, что происходит и кто может
+         открыть смену, и показывает только те действия, на которые есть право.
+         Текст и видимость кнопок ставит syncLineEmptyState (anim-speeds.js) по
+         тем же hasPermission/hasTabAccess — сами права не меняются. -->
     <div id="startShiftContainer" class="start-shift-intro" style="display: none;">
-      <div class="start-shift-title">Смена еще не начата</div>
-      <p class="start-shift-note">Нажмите кнопку ниже, чтобы выбрать или создать объект и начать новую смену.</p>
+      <div class="start-shift-title" id="startShiftTitle">Смена еще не начата</div>
+      <p class="start-shift-note" id="startShiftNote">Выберите объект и начните смену — машины появятся на линии.</p>
       <button class="btn btn-quick btn-start-shift" id="startShiftBtn" onclick="openStartShiftModal()">🚀 Начать смену</button>
+      <button class="btn btn-secondary btn-create-request" id="lineOpenTabelBtn" onclick="openTabelV2(false)">▦ Открыть табель</button>
       <button class="btn btn-secondary btn-create-request" id="tabelCreateRequestBtn" onclick="openTabelV2(false,true)">＋ Создать заявку</button>
     </div>
     <div id="activeShiftContainer" style="display: none;">
@@ -3831,33 +4012,365 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
   <button class="nav-btn" id="nav-admin" onclick="switchTab('admin', this)" style="display:none;"><span class="nav-icon">👑</span><span class="nav-text">Админ</span><span id="navAdminBadge" class="nav-badge-dot" style="display:none;"></span></button>
   <button class="nav-btn" id="nav-backup" onclick="switchTab('backup', this)"><span class="nav-icon">☁️</span><span class="nav-text">Резерв</span></button>
 </nav>
+<button id="navScrollHint" type="button" aria-label="Прокрутить меню вправо" aria-hidden="true" tabindex="-1" hidden>›</button>
 
-<script id="tabel-plugin" src="./working-test/tabel/plugin.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/core.js"></script>
-<script id="test-auto-backup" src="./working-test/build/c3bb9118f4f6e033/auto-backup.js"></script>
+<!-- Отложенная загрузка (пункт 19 плана). История, игры, админка и экспорт
+     нужны только при открытии раздела, а на старте стоили ≈1,7 МБ разбора JS.
+     Их теги стоят в странице как <script type="text/plain" data-wt-lazy="…">
+     с тем же src: браузер такие теги не скачивает и не исполняет, а загрузчик
+     по первому открытию создаёт настоящий <script>. Файлы остаются в RECORDS
+     service worker, поэтому офлайн они доступны из кэша. Порядок внутри группы
+     сохраняется: теги грузятся по очереди в порядке страницы, повторный вызов
+     второй загрузки не делает.
 
-<script src="./working-test/build/c3bb9118f4f6e033/history-recorder.js"></script>
+     Здесь же — маленькие заглушки входов, которые раньше создавали сами
+     отложенные модули: номер версии (история) и кнопка 🎮 (игры). Так человек
+     видит те же кнопки на старте, а тяжёлый код приходит по нажатию. -->
+<script>
+(function () {
+  'use strict';
+  var groups = {};
+
+  function state(group) { return (groups[group] || {}).state || 'idle'; }
+
+  function placeholders(group) {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('script[type="text/plain"][data-wt-lazy="' + group + '"]')
+    );
+  }
+
+  // Уже исполненные теги группы. Если файл 3 из 6 не загрузился, то после
+  // повтора файлы 1–2 не должны скачаться и выполниться второй раз: иначе
+  // модули создали бы вторые окна, слушатели и настройки. Пометка стоит на
+  // самом теге-заглушке и переживает сброс состояния группы.
+  function pendingElements(group) {
+    return placeholders(group).filter(function (element) {
+      return element.getAttribute('data-wt-lazy-done') !== '1';
+    });
+  }
+
+  function loadOne(element) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = element.getAttribute('src');
+      script.async = false;
+      // id переезжает с тега-заглушки на настоящий тег, поэтому двух
+      // элементов с одним id в документе не остаётся. При повторе id берётся
+      // из data-копии: у заглушки его уже нет.
+      var id = element.getAttribute('id') || element.getAttribute('data-wt-lazy-id') || '';
+      if (id) {
+        element.setAttribute('data-wt-lazy-id', id);
+        element.removeAttribute('id');
+        script.id = id;
+      }
+      script.onload = function () {
+        element.setAttribute('data-wt-lazy-done', '1');
+        resolve(script);
+      };
+      script.onerror = function () {
+        // Неудачный тег убираем: иначе он остался бы в документе и держал id.
+        script.remove();
+        reject(new Error('Не загрузился ' + script.src));
+      };
+      element.parentNode.insertBefore(script, element.nextSibling);
+    });
+  }
+
+  // load('игры') — идемпотентно: второй вызов возвращает тот же промис, а не
+  // создаёт второй набор тегов. После отказа состояние сбрасывается, чтобы
+  // повторное нажатие могло попробовать снова, но уже загруженные файлы
+  // группы повторно не скачиваются и не исполняются.
+  function load(group) {
+    var entry = groups[group];
+    if (entry && entry.state !== 'failed') return entry.promise;
+    entry = groups[group] = { state: 'loading', promise: null };
+    entry.promise = pendingElements(group).reduce(function (chain, element) {
+      return chain.then(function () { return loadOne(element); });
+    }, Promise.resolve()).then(function () {
+      entry.state = 'loaded';
+      document.dispatchEvent(new CustomEvent('wt-lazy-loaded', { detail: { group: group } }));
+      return true;
+    }, function (error) {
+      entry.state = 'failed';
+      console.warn('[lazy] группа ' + group + ' не загрузилась', error);
+      document.dispatchEvent(new CustomEvent('wt-lazy-failed', { detail: { group: group, error: error } }));
+      throw error;
+    });
+    return entry.promise;
+  }
+
+  window.__wtLazy = {
+    load: load,
+    state: state,
+    ready: function (group) { return state(group) === 'loaded'; }
+  };
+
+  function canSeeHistory() {
+    return typeof window.canViewReleaseHistory === 'function' && window.canViewReleaseHistory();
+  }
+
+  function metaVersion() {
+    var meta = document.querySelector('meta[name="working-test-version"]');
+    return (meta && meta.content) || '';
+  }
+
+  // ===== История: номер версии — кнопка без данных, данные по нажатию =====
+  var historyBusy = false;
+  function openHistory(button) {
+    if (!canSeeHistory()) return;
+    if (typeof window.__wtReleaseHistoryOpen === 'function') {
+      window.__wtReleaseHistoryOpen(button);
+      return;
+    }
+    if (historyBusy) return;            // быстрые двойные нажатия — одно действие
+    historyBusy = true;
+    load('history').then(function () {
+      historyBusy = false;
+      if (typeof window.__wtReleaseHistoryOpen === 'function') window.__wtReleaseHistoryOpen(button);
+    }, function () { historyBusy = false; });
+  }
+
+  function makeVersionButtons() {
+    var labels = Array.prototype.slice.call(document.querySelectorAll('.version-text'));
+    for (var i = 0; i < labels.length; i++) {
+      var label = labels[i];
+      if (label.tagName === 'BUTTON') continue;
+      var inHeader = !!(label.closest && label.closest('#mainHeader'));
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'version-text';
+      // id прежней подписи переезжает на кнопку: #hdrVersionLabel в шапке и
+      // #authVersionText на экране входа остаются теми же элементами.
+      if (label.id) button.id = label.id;
+      else if (inHeader) button.id = 'hdrVersionLabel';
+      button.setAttribute('data-wt-version-shim', '1');
+      button.textContent = (inHeader ? '' : 'Версия: ') + metaVersion();
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.title = canSeeHistory() ? 'История изменений' : 'Номер сборки';
+      button.disabled = !canSeeHistory();
+      (function (target) {
+        target.addEventListener('click', function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+          openHistory(target);
+        });
+      })(button);
+      label.replaceWith(button);
+    }
+  }
+
+  // ===== Игры: кнопка 🎮 есть на старте, экран приходит по нажатию =====
+  var arcadeBusy = false;
+  function openArcade() {
+    if (typeof window.__wtArcadeOpen === 'function') { window.__wtArcadeOpen(); return; }
+    if (arcadeBusy) return;             // одно действие на двойное нажатие
+    arcadeBusy = true;
+    load('games').then(function () {
+      arcadeBusy = false;
+      if (typeof window.__wtArcadeOpen === 'function') window.__wtArcadeOpen();
+    }, function () { arcadeBusy = false; });
+  }
+
+  // Кнопка 🎮 видна ровно там же, где её показывал модуль игр: активный
+  // пользователь, включённая экономика и не выключенные флаги игр. Условия
+  // взяты из существующих функций (permissionsLoaded, currentUserStatus,
+  // appConfig.testReviewFlags, __gameEconomy.snapshot) — новых правил нет.
+  function arcadeVisible() {
+    try {
+      if (typeof permissionsLoaded === 'undefined' || !permissionsLoaded) return false;
+      if (typeof currentUserStatus === 'undefined' || currentUserStatus !== 'active') return false;
+      if (typeof currentUid === 'undefined' || !currentUid) return false;
+      var config = (typeof appConfig !== 'undefined' && appConfig) || {};
+      var flags = config.testReviewFlags || {};
+      if (flags.game_mode === false || flags.arcade_enabled === false) return false;
+      var economy = window.__gameEconomy && window.__gameEconomy.snapshot
+        ? window.__gameEconomy.snapshot() : null;
+      if (economy && economy.enabled === false) return false;
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  var arcadeEntry = null;
+  function syncArcade() {
+    if (!arcadeEntry) return;
+    // После загрузки группы видимостью управляет сам модуль игр.
+    if (typeof window.__wtArcadeOpen === 'function') return;
+    arcadeEntry.hidden = !arcadeVisible();
+  }
+  window.__wtArcadeSync = syncArcade;
+
+  function makeArcadeEntry() {
+    var top = document.querySelector('#mainHeader .top-row');
+    if (!top) return;
+    arcadeEntry = document.getElementById('arcade-entry');
+    if (!arcadeEntry) {
+      arcadeEntry = document.createElement('button');
+      arcadeEntry.id = 'arcade-entry';
+      arcadeEntry.type = 'button';
+      arcadeEntry.title = 'Мини-игры и рейтинг выигрышей';
+      arcadeEntry.setAttribute('aria-label', 'Мини-игры и рейтинг выигрышей');
+      arcadeEntry.textContent = '🎮';
+      var gear = top.querySelector('.gear-btn');
+      if (gear) top.insertBefore(arcadeEntry, gear); else top.appendChild(arcadeEntry);
+    }
+    arcadeEntry.addEventListener('click', function () {
+      // Модуль игр после загрузки ставит свой обработчик — тогда не мешаем.
+      if (typeof window.__wtArcadeOpen === 'function') return;
+      if (!arcadeVisible()) return;     // игры выключены или нет доступа
+      openArcade();
+    });
+    syncArcade();
+  }
+
+  window.addEventListener('review-flags-changed', syncArcade);
+
+  makeVersionButtons();
+  makeArcadeEntry();
+})();
+</script>
+<script>
+// Значок «Админ» до открытия раздела (пункт 19 плана, уточнение контроллера
+// 14.12). Администратору до открытия вкладки нужен только счётчик новых
+// жалоб — а вся группа «админка» стоит 243 КБ. Поэтому страница сама
+// опрашивает узкий ответ GET /api/v1/bugs?status=all&limit=1 (тот же, что
+// берёт раздел для значка) и складывает его с заявками на вход, которые
+// считает 04-subscriptions.js. Опрос идёт только действующему админу и только
+// на видимой вкладке; ответ, пришедший после смены роли или выхода,
+// отбрасывается. Как только раздел открыли и его модуль загрузился, значок
+// ведёт сам модуль, а узкий опрос останавливается.
+(function () {
+  'use strict';
+  var BADGE_MS = 60000;
+  var timer = null, busy = false, fresh = 0, wasAdmin = false, handedOver = false;
+
+  function pending() {
+    try {
+      return typeof pendingRegistrationRequests === 'function' ? pendingRegistrationRequests().length : 0;
+    } catch (error) { return 0; }
+  }
+
+  function paint() {
+    if (handedOver) return;
+    var badge = document.getElementById('navAdminBadge');
+    if (!badge) return;
+    var total = fresh + pending();
+    badge.style.display = total ? 'block' : 'none';
+    badge.textContent = total ? String(total) : '';
+  }
+
+  function canPoll() {
+    try {
+      return typeof canAdmin === 'function' && canAdmin() === true
+        && typeof permissionsLoaded !== 'undefined' && permissionsLoaded === true
+        && !!currentUid;
+    } catch (error) { return false; }
+  }
+
+  // Один узкий запрос. Возвращает промис результата: true — счётчик принят,
+  // false — запрос не делался, отказал или ответ уже не про этого человека.
+  function request() {
+    if (busy || !canPoll()) return Promise.resolve(false);
+    var base = '';
+    try { base = typeof nasApiBase === 'function' ? String(nasApiBase() || '').replace(/\/+$/, '') : ''; } catch (error) { base = ''; }
+    var user = null;
+    try { user = typeof wtAuthUser === 'function' ? wtAuthUser() : null; } catch (error) { user = null; }
+    if (!base || !user || typeof user.getIdToken !== 'function') return Promise.resolve(false);
+    var uid = currentUid;
+    busy = true;
+    return Promise.resolve(user.getIdToken()).then(function (token) {
+      return fetch(base + '/api/v1/bugs?status=all&limit=1', {
+        headers: { Authorization: 'Bearer ' + token },
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer'
+      });
+    }).then(function (response) {
+      if (!response.ok) throw new Error('http-' + response.status);
+      return response.json();
+    }).then(function (payload) {
+      // Пока шёл ответ, человек мог выйти или потерять роль: чужой счётчик не
+      // показываем и в кэш не кладём.
+      if (uid !== currentUid || !canPoll()) return false;
+      fresh = Number(payload && payload.counts && payload.counts.new) || 0;
+      paint();
+      return true;
+    }, function () {
+      /* значок не критичен: молчим, иначе каждый опрос сыпал бы ошибку */
+      return false;
+    }).then(function (result) { busy = false; return result; },
+      function () { busy = false; return false; });
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    wasAdmin = false;
+  }
+
+  function start() {
+    if (timer || handedOver) return;
+    timer = setInterval(function () {
+      if (document.hidden || !canPoll()) { stop(); return; }
+      request();
+    }, BADGE_MS);
+  }
+
+  // sync() зовётся там, где меняются права (applyRoleUI). Админу — опрос и
+  // значок, остальным — пустой значок.
+  function sync() {
+    if (handedOver) return;
+    if (!canPoll()) { stop(); fresh = 0; paint(); return; }
+    paint();
+    if (!wasAdmin) { wasAdmin = true; request(); }
+    start();
+  }
+
+  document.addEventListener('wt-lazy-loaded', function (event) {
+    if (!event || !event.detail || event.detail.group !== 'admin') return;
+    handedOver = true;
+    stop();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (handedOver || !canPoll()) return;
+    if (document.hidden) { stop(); return; }
+    wasAdmin = true;
+    request();
+    start();
+  });
+
+  window.__wtAdminBadge = { sync: sync, paint: paint, refresh: request, stop: stop };
+})();
+</script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/core.js"></script>
+<script id="test-auto-backup" src="./working-test/build/72bdf0bbfc9d6ac0/auto-backup.js"></script>
+
+<script src="./working-test/build/72bdf0bbfc9d6ac0/history-recorder.js"></script>
 <!-- === BAKED PATCHES: слой патчей удалён в 1.7.10, живой функционал перенесён в features/ === -->
-<script src="./working-test/build/c3bb9118f4f6e033/undo-redo.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/analytics-v2.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/reset-hold.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/pretty-confirm.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/ticker-name.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/nav-sort.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/fix-log-delete.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/anim-speeds.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/direction-ui.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/admin-compact.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/undo-redo.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/analytics-v2.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/reset-hold.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/pretty-confirm.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/ticker-name.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/nav-sort.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/fix-log-delete.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/anim-speeds.js"></script>
+<!-- №41: общие правила материала и направления (Линия и Табель). Классический
+     скрипт до модуля Линии: SamosvalMaterialRules готов к первому вызову. -->
+<script src="./working-test/tabel-v2/material-rules.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/direction-ui.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/admin-compact.js"></script>
 
 <!-- Test-only reversible line card stacking fix -->
-<script src="./working-test/build/c3bb9118f4f6e033/line-card-layers.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/line-card-layers.js"></script>
 
 
 
-<script src="./working-test/build/c3bb9118f4f6e033/closed-shift-duplicates.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/paper-viewer.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/gai-report-toggle.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/trip-analytics.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/closed-shift-duplicates.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/paper-viewer.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/gai-report-toggle.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/trip-analytics.js"></script>
 
 
   <style id="offline-load-solo-style">
@@ -3870,13 +4383,13 @@ button.bug-dash-chip.is-plan { color: var(--violet); border-color: var(--violet)
       animation: offlineLoadSoloFly 1.05s cubic-bezier(.4,0,.2,1) both !important;
     }
   </style>
-<script src="./working-test/build/c3bb9118f4f6e033/offline-feedback.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/offline-feedback.js"></script>
 
-<script src="./working-test/build/c3bb9118f4f6e033/release-history.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/confirm-bridge.js"></script>
-<script src="./working-test/build/c3bb9118f4f6e033/debug-accounts.js"></script>
+<script type="text/plain" data-wt-lazy="history" src="./working-test/build/72bdf0bbfc9d6ac0/release-history.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/confirm-bridge.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/debug-accounts.js"></script>
 <!-- MAX PLATE PNG PATCH START -->
-<script src="./working-test/build/c3bb9118f4f6e033/reset-settings.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/reset-settings.js"></script>
 <!-- MAX PLATE PNG PATCH END -->
 <style id="game-coins-style">
 .game-preview-settings{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}.game-preview-settings>label{display:block;font-size:13px;font-weight:700;margin-bottom:8px}.game-preview-settings select{margin-bottom:8px;font-size:13px}.game-preview-settings>button{width:100%}
@@ -3942,19 +4455,19 @@ body.game-coin-feedback #toast{visibility:hidden}
 @media(prefers-reduced-motion:reduce){#game-wallet.game-wallet-hit{animation:none;background:#854d0e;box-shadow:0 0 8px #fbbf2466}#game-wallet.game-wallet-hit::after,.game-wallet-burst{display:none}}
 .game-ledger{border-top:1px solid var(--border);padding-top:12px;margin:14px 0}.game-ledger-scroll{max-height:48vh;overflow:auto;border:1px solid var(--border);border-radius:10px}.game-ledger-table{width:100%;border-collapse:collapse;font-size:12px;white-space:normal}.game-ledger-table th,.game-ledger-table td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}.game-ledger-table th{position:sticky;top:0;background:var(--card);z-index:1}.game-ledger-table td:first-child{white-space:nowrap}.game-ledger-table .positive,.game-ledger-table .negative{color:var(--text);font-weight:800;white-space:nowrap}.game-ledger-admin,.game-ledger-award{display:grid;gap:8px;margin:10px 0}.game-ledger-award{padding:12px;border:1px solid var(--border);border-radius:10px}.game-ledger select{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)}.game-ledger-award .form-control{min-height:40px}
 </style>
-<script id="game-coins-v2" src="./working-test/build/c3bb9118f4f6e033/game-coins-v2.js"></script>
+<script id="game-coins-v2" src="./working-test/build/72bdf0bbfc9d6ac0/game-coins-v2.js"></script>
 
 
 <style id="road-shop-style">
 #road-shop-dialog{margin:auto;width:min(820px,calc(100vw - 20px));max-height:90dvh;overflow:auto;border:1px solid var(--border);border-radius:18px;padding:20px;background:var(--card);color:var(--text)}#road-shop-dialog::backdrop{background:#020617b8}#road-shop-dialog .shop-head{display:flex;align-items:center;justify-content:space-between;gap:10px}#road-shop-dialog button{cursor:pointer;min-height:40px}#road-shop-dialog .btn-primary{background:var(--primary);color:#fff}#road-shop-dialog button:disabled{opacity:.5;cursor:not-allowed}#road-shop-dialog .shop-close{font-size:22px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;width:40px}#road-shop-dialog .shop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.shop-theme-card{border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0}.shop-theme-card h4{margin:10px 0 5px}.shop-theme-card p{font-size:12px;color:var(--muted);line-height:1.5;min-height:36px}.shop-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.shop-actions button{flex:1}.shop-theme-sample{padding:12px;border-radius:10px;background:var(--sample-bg);color:var(--sample-text);border:1px solid var(--sample-border)}.shop-theme-sample .sample-card{padding:9px;margin:8px 0;background:var(--sample-card);border:1px solid var(--sample-border);border-radius:var(--sample-radius)}.shop-theme-sample .sample-btn{display:inline-block;padding:7px 9px;border-radius:var(--sample-radius);background:var(--sample-primary);color:#fff;font-size:11px;border:var(--sample-edge) solid var(--sample-border);box-shadow:var(--sample-shadow)}.shop-theme-sample small{font-size:11px}.shop-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.shop-toolbar button[aria-pressed="true"]{outline:2px solid var(--warning)}.shop-preview-tools{border:1px dashed var(--warning);border-radius:12px;padding:12px;margin-top:12px}.shop-preview-tools select{max-width:100%;margin:8px 0}#road-shop-status{font-size:13px;line-height:1.5;margin:10px 0}#road-shop-entry{width:100%;margin-bottom:12px}.shop-balance{font-size:14px;line-height:1.7;margin:10px 0}.shop-hint{font-size:12px;line-height:1.5;color:var(--muted)}
 @media(max-width:520px){#road-shop-dialog{padding:14px}#road-shop-dialog .shop-grid{grid-template-columns:1fr}}
 </style>
-<script id="road-shop-v1" src="./working-test/build/c3bb9118f4f6e033/road-shop-v1.js"></script>
+<script id="road-shop-v1" src="./working-test/build/72bdf0bbfc9d6ac0/road-shop-v1.js"></script>
 
 <style id="road-jokes-style">
 #road-joke-toast{position:fixed;right:12px;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:80;width:min(380px,calc(100vw - 24px));max-height:55dvh;overflow:auto;padding:16px;background:var(--card);color:var(--text);border:1px solid var(--warning);border-radius:16px;box-shadow:0 8px 28px #0005}#road-joke-toast[hidden]{display:none}#road-joke-toast p{white-space:pre-line;line-height:1.5;margin:12px 0;font-size:14px}#road-joke-toast .road-joke-actions{display:flex;gap:8px;flex-wrap:wrap}#road-joke-toast button{min-height:40px;cursor:pointer}#road-joke-toast small,#road-joke-toast a{font-size:11px;color:var(--muted)}#road-joke-toast .road-joke-close{float:right;border:0;background:transparent;color:var(--text);font-size:20px;width:36px}#road-joke-settings select{max-width:100%;margin-top:8px}#road-joke-settings p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}
 </style>
-<script id="road-jokes-v1" src="./working-test/build/c3bb9118f4f6e033/road-jokes-v1.js"></script>
+<script id="road-jokes-v1" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-jokes-v1.js"></script>
 
 <style id="road-season-effects-style">
 #road-season-layer{position:fixed;inset:0;width:100vw;height:100dvh;z-index:70;overflow:hidden;pointer-events:none!important;user-select:none;contain:strict}
@@ -3966,7 +4479,7 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
 .road-season-setting{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}.road-season-setting .settings-row{gap:12px}.road-season-setting p{font-size:12px;color:var(--muted);line-height:1.5;margin-top:6px}.road-season-setting label[for]{font-weight:700;font-size:13px}
 @media print{#road-season-layer,.season-snow-cap{display:none!important}}
 </style>
-<script id="road-season-effects-v1" src="./working-test/build/c3bb9118f4f6e033/road-season-effects-v1.js"></script>
+<script id="road-season-effects-v1" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-season-effects-v1.js"></script>
 <style id="road-arcade-style">
 #arcade-entry{height:28px;min-height:28px;padding:0 6px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--text);font-size:16px;flex-shrink:0;cursor:pointer}
 #arcade-dialog{margin:auto;width:min(1000px,calc(100vw - 16px));max-height:94dvh;padding:18px;border:1px solid #536989;border-radius:20px;background:var(--bg);color:var(--text);overflow:auto}#arcade-dialog::backdrop{background:#030b18ba}#arcade-dialog button{cursor:pointer}#arcade-dialog button:disabled{cursor:not-allowed;opacity:.5}.arcade-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.arcade-head h2{font-size:20px}.arcade-close{border:0;border-radius:9px;background:var(--border);color:var(--text);width:40px;height:40px;font-size:24px}.arcade-tabs,.arcade-tools{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.arcade-tabs button,.arcade-tools button,.arcade-start{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:10px;padding:10px 13px;min-height:42px}.arcade-tabs button[aria-pressed=true]{border-color:#fbbf24;color:#fbbf24}.arcade-note{font-size:12px;line-height:1.55;color:var(--muted);margin:8px 0}.arcade-balance{font-size:13px;display:flex;gap:12px;flex-wrap:wrap}.arcade-balance b{color:#fcd34d}.arcade-audio{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:12px;color:var(--muted)}.arcade-audio label{display:flex;align-items:center;gap:8px}.arcade-audio input[type=range]{width:104px;accent-color:#fbbf24;cursor:pointer}.arcade-audio-btns{display:flex;gap:6px;margin-left:auto}.arcade-audio-btns button{border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--text);min-width:38px;min-height:34px;font-size:16px}.arcade-status{min-height:22px;font-size:13px;margin:10px 0;color:#fcd34d}.arcade-hub{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}.arcade-game-card{border:1px solid var(--border);border-radius:16px;padding:18px;background:var(--card)}.arcade-game-card h3{margin:10px 0}.arcade-game-card .game-emoji{font-size:45px}.arcade-start{background:#274e70;font-weight:700}.arcade-rules{border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12px;line-height:1.6;margin:12px 0}.arcade-rules summary{cursor:pointer;font-weight:700}
@@ -4183,15 +4696,15 @@ body[data-road-season="winter"] :is(.btn,.nav-btn,.sample-btn)>.season-snow-cap{
   .dino-field{min-height:0;max-height:none;flex:1 1 auto;height:calc(100dvh - 210px)}
 }
 </style>
-<script id="road-arcade-sound" src="./working-test/build/c3bb9118f4f6e033/road-arcade-sound.js"></script>
-<script id="road-arcade-core" src="./working-test/build/c3bb9118f4f6e033/road-arcade-core.js"></script>
-<script id="road-arcade-runtime" src="./working-test/build/c3bb9118f4f6e033/road-arcade-runtime.js"></script>
-<script id="road-arcade-ui" src="./working-test/build/c3bb9118f4f6e033/road-arcade-ui.js"></script>
+<script id="road-arcade-sound" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-arcade-sound.js"></script>
+<script id="road-arcade-core" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-arcade-core.js"></script>
+<script id="road-arcade-runtime" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-arcade-runtime.js"></script>
+<script id="road-arcade-ui" type="text/plain" data-wt-lazy="games" src="./working-test/build/72bdf0bbfc9d6ac0/road-arcade-ui.js"></script>
 
 <!-- Global interface haptics; legacy truck action haptics remain unchanged. -->
-<script id="global-interface-haptics" src="./working-test/build/c3bb9118f4f6e033/global-interface-haptics.js"></script>
+<script id="global-interface-haptics" src="./working-test/build/72bdf0bbfc9d6ac0/global-interface-haptics.js"></script>
 <!-- Test-only, stand-alone Timesheet module. The production HTML is not modified. -->
-<script src="./working-test/build/c3bb9118f4f6e033/working-test-release.js"></script>
+<script src="./working-test/build/72bdf0bbfc9d6ac0/working-test-release.js"></script>
 <!-- Общий чат: стили, вкладка и лента, подписка на уведомления. -->
 <style id="chat-style">/* Чат: окно поверх текущего экрана — лента, пузыри сообщений, вложения и
    поле ввода.
@@ -4676,21 +5189,23 @@ body.chat-window-open { overflow: hidden; }
   .chat-window, .chat-window-backdrop { animation: none !important; }
 }
 </style>
-<script id="test-chat" src="./working-test/build/c3bb9118f4f6e033/chat.js"></script>
-<script id="test-chat-push" src="./working-test/build/c3bb9118f4f6e033/chat-push.js"></script>
+<script id="test-chat" src="./working-test/build/72bdf0bbfc9d6ac0/chat.js"></script>
+<script id="test-chat-push" src="./working-test/build/72bdf0bbfc9d6ac0/chat-push.js"></script>
 <!-- Плавающая иконка чата: перетаскивание, позиция и счётчик непрочитанных
      (docs/superpowers/specs/2026-12-02-chat-bubble-design.md). -->
-<script id="test-chat-bubble" src="./working-test/build/c3bb9118f4f6e033/chat-bubble.js"></script>
-<script id="test-chat-window" src="./working-test/build/c3bb9118f4f6e033/chat-window.js"></script>
+<script id="test-chat-bubble" src="./working-test/build/72bdf0bbfc9d6ac0/chat-bubble.js"></script>
+<script id="test-chat-window" src="./working-test/build/72bdf0bbfc9d6ac0/chat-window.js"></script>
 <!-- Жалобы пользователей (договор docs/bug-report-20261201.md): кнопка 🐞 с
      окном жалобы и админский раздел «Жалобы». Очередь без сети и разбор
      жалоб включаются только в тестовом канале. -->
-<script id="test-bug-report" src="./working-test/build/c3bb9118f4f6e033/bug-report.js"></script>
-<script id="test-bug-report-admin" src="./working-test/build/c3bb9118f4f6e033/bug-report-admin.js"></script>
+<script id="test-bug-report" src="./working-test/build/72bdf0bbfc9d6ac0/bug-report.js"></script>
+<script id="test-bug-report-admin" type="text/plain" data-wt-lazy="admin" src="./working-test/build/72bdf0bbfc9d6ac0/bug-report-admin.js"></script>
 <!-- Лента «Ход работы» в админке жалоб: отдельный экран со всеми событиями. -->
-<script id="test-bug-events-view" src="./working-test/build/c3bb9118f4f6e033/bug-events-view.js"></script>
+<script id="test-bug-events-view" type="text/plain" data-wt-lazy="admin" src="./working-test/build/72bdf0bbfc9d6ac0/bug-events-view.js"></script>
 <script id="test-pwa" src="./working-test/src/pwa.js"></script>
-<script id="test-settings-hub" src="./working-test/build/c3bb9118f4f6e033/settings-hub.js"></script>
+<script id="test-settings-hub" src="./working-test/build/72bdf0bbfc9d6ac0/settings-hub.js"></script>
+<!-- Аудит 106, п.33: «Назад» закрывает ровно верхний видимый слой. -->
+<script id="test-back-layer" src="./working-test/build/72bdf0bbfc9d6ac0/back-layer.js"></script>
 <!-- Shared paper viewer is installed with Summary. -->
 </body>
 </html>
