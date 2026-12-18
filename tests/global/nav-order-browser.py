@@ -522,9 +522,15 @@ def assert_hint_hidden(failures, label, info, page, old_center=None):
     focus = page.evaluate("""() => {
       const h = document.getElementById('navScrollHint');
       if (!h) return {exists: false, focused: false};
-      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      // Не снимаем фокус с активного элемента: focusout запускает настоящий
+      // обработчик клавиатуры (core/29-keyboard-dock.js), тот видит, что
+      // клавиатуры нет, и снимает body.kb-open. Тогда проба сама открывала бы
+      // скрытую полосу и следующие проверки kb-open теряли бы смысл.
+      // Скрытая стрелка и так не фокусируется: h.focus() — честная попытка.
+      const before = document.activeElement;
       h.focus();
       return {exists: true, focused: document.activeElement === h,
+              keptFocus: document.activeElement === before,
               active: (document.activeElement || {}).id || ''};
     }""")
     check(failures, label + "/признак-не-фокусируется", focus.get("focused") is False, repr(focus))
