@@ -25,6 +25,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -64,6 +65,70 @@ INLINE_RULES = "<script>\n" + REAL_RULES + "\n</script>\n"
 def page(*parts):
     return ("<!doctype html><html><head>\n" + "\n".join(parts)
             + "\n</head><body></body></html>\n")
+
+
+class _NoComments(HTMLParser):
+    """Пересобрать страницу, выбросив только настоящие HTML-комментарии.
+
+    Разбор идёт по правилам HTML, а не по тексту: внутри `<script>`/`<style>`
+    браузер комментариев не ищет, поэтому `'<!--'` и `'-->'` там — обычные
+    строки скрипта, и код между ними исполняется. Голый regex `<!--.*?-->`
+    такие строки принимал за комментарий и вместе с ними скрывал настоящий
+    код (проверено RED-случаем: имя правил между литералами исчезало, и
+    проверка молча проходила). Теги и атрибуты возвращаются исходным текстом,
+    содержимое скриптов сохраняется целиком.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        self.parts.append(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        self.parts.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        self.parts.append("</%s>" % tag)
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+    def handle_entityref(self, name):
+        self.parts.append("&%s;" % name)
+
+    def handle_charref(self, name):
+        self.parts.append("&#%s;" % name)
+
+    def handle_decl(self, decl):
+        self.parts.append("<!%s>" % decl)
+
+    def handle_pi(self, data):
+        self.parts.append("<?%s>" % data)
+
+    def unknown_decl(self, data):
+        self.parts.append("<![%s]>" % data)
+
+    def handle_comment(self, data):
+        """Единственное, что выбрасываем: браузер комментарий не исполняет."""
+        self.parts.append("")
+
+
+def without_html_comments(html):
+    """Страница без HTML-комментариев — только то, что браузер исполняет.
+
+    В собранной странице (index-working-test.html с 1.17.107) над тегом правил
+    стоит пояснительный комментарий, и в нём по-человечески назван общий
+    объект `SamosvalMaterialRules`. Комментарий ничего не загружает, поэтому
+    проверка «правил на странице нет» не должна спотыкаться о его текст:
+    иначе она краснеет на каждом `--from` со старым самодостаточным исходником,
+    хотя тег снят и правил на странице действительно нет.
+    """
+    parser = _NoComments()
+    parser.feed(html)
+    parser.close()
+    return "".join(parser.parts)
 
 
 def load_scenario(name, rel):
@@ -255,6 +320,33 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.verify(page(OLD_INLINE), "t"),
                          "не требуются: исходник без общих правил")
 
+    def test_comment_text_is_not_rules(self):
+        """Позитивный контроль: пояснение в комментарии — не правила.
+
+        В сборке 1.17.107 над тегом стоит комментарий с именем общего объекта.
+        Комментарий не исполняется, поэтому страница без правил проходит, а
+        сам комментарий из вида проверки исчезает.
+        """
+        html = page("<!-- №41: общие правила, SamosvalMaterialRules готов -->", DIR_TAG)
+        view = without_html_comments(html)
+        self.assertNotIn("SamosvalMaterialRules", view)
+        self.assertNotIn("<!--", view)
+        self.assertIn(DIR_TAG, view)
+
+    def test_script_strings_do_not_hide_rules(self):
+        """Негативный контроль: '<!--' и '-->' в строках скрипта не комментарий.
+
+        Такой приём сокрытия JS от древних браузеров держит код обычными
+        литералами. Голый regex вырезал его вместе с «комментарием» и скрывал
+        утечку правил; разбор HTML обязан сохранить скрипт и показать имя.
+        """
+        html = page("<script>\nvar open='<!--';\nvar rules='SamosvalMaterialRules';\n"
+                    "var close='-->';\n</script>", DIR_TAG)
+        view = without_html_comments(html)
+        self.assertIn("var open='<!--';", view)
+        self.assertIn("var close='-->';", view)
+        self.assertIn("SamosvalMaterialRules", view)
+
 
 FROM_SCENARIOS = tuple(
     item for item in SCENARIOS
@@ -415,7 +507,7 @@ class RealScenariosTest(unittest.TestCase):
                     self.assertNotIn(RULES_TAG, html)
                     self.assertIsNone(helper.RULES_MARK.search(html))
                     self.assertNotIn("materialRulesAt", html)
-                    self.assertNotIn("SamosvalMaterialRules", html)
+                    self.assertNotIn("SamosvalMaterialRules", without_html_comments(html))
                     self.assertIn("function normalizeMaterialName", html)
                     self.assertIn("function directionKey", html)
                     self.assertEqual(helper.verify(html, name),
