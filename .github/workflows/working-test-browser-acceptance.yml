@@ -343,6 +343,12 @@ jobs:
           # меряются исходники (--source): правка живёт в
           # working-test/source/features/back-layer.js, shell.html и modules.json,
           # а собранная страница в этом workflow не пересобирается.
+          # Аудит 106, пункт 33: стенд --source подставляет features/back-layer.js
+          # inline, и в собранной странице остаётся внешний тег с тем же id.
+          # До браузера проверяется без браузера: копия ровно одна, внешних нет,
+          # заглушки отложенных групп грузятся по своему адресу и сохраняют тип,
+          # id, группу и место. Стенд ниже проверяет то же поведение в Chromium.
+          python3 -B tests/global/source-back-layer-single-inline.py
           python3 -u tests/global/back-layer-browser.py --source --headless --shots "/tmp/opencode/shots/back-layer-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           # Аудит 106, №37 FIX1: автономный офлайн-экспорт PNG/PDF. В клоне
           # html2canvas (about:blank iframe вне service worker) не должно быть
