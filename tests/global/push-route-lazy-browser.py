@@ -16,6 +16,7 @@ window.openBugReport появлялось только после открыти
 """
 import http.server
 import json
+import os
 import re
 import threading
 from pathlib import Path
@@ -79,13 +80,29 @@ def main():
     origin = f'http://127.0.0.1:{server.server_port}'
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        # channel='chromium' — полный Chromium в новом headless: только он
+        # отдаёт chrome://sandbox, по которому проверяем песочницу до приложения.
+        print('ЗАПУСК: headless=True chromium_sandbox=True channel=chromium '
+              'DISPLAY=%r WAYLAND_DISPLAY=%r'
+              % (os.environ.get('DISPLAY'), os.environ.get('WAYLAND_DISPLAY')))
+        browser = p.chromium.launch(headless=True, chromium_sandbox=True,
+                                    channel='chromium')
         context = browser.new_context(viewport={'width': 393, 'height': 852},
                                       is_mobile=True, has_touch=True)
         page = context.new_page()
         page.on('pageerror', lambda e: logs['pageErrors'].append(str(e)))
         page.on('request', lambda r: admin_requests.append(r.url)
                 if r.url.endswith('/bug-report-admin.js') else None)
+
+        # Песочница Chrome включена: проверяем chrome://sandbox до приложения.
+        # Маршруты ниже перехватывают всё, кроме страницы приложения, поэтому
+        # проверка идёт раньше page.route().
+        page.goto('chrome://sandbox', wait_until='load')
+        sandbox = page.evaluate("() => document.body.innerText")
+        assert 'You are adequately sandboxed' in sandbox \
+            and 'not adequately sandboxed' not in sandbox, \
+            'Chrome без песочницы: ' + ' '.join(sandbox.split())[:200]
+        print('OK   chrome://sandbox: песочница включена')
 
         def handle(route, request):
             url = request.url
