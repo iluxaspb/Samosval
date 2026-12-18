@@ -262,20 +262,27 @@ FROM_SCENARIOS = tuple(
                    "paper-scroll-hint", "paper-viewer-zoom-restore"})
 
 
+OLD_DIRECTION_UI_SHA = "95e8a62c71eaee06377a8d5d726adcb5722de0ca"
+
+
 def old_consumer_body():
     """Настоящий старый `direction-ui.js` до выноса правил в общий файл.
 
-    В `2275c68a` у него свои `normalizeMaterialName`, `normalizeDestination`
-    и `MATERIAL_MAX`, поэтому он самодостаточен: `material-rules.js` ему не
+    Старая версия самодостаточна: у неё свои `normalizeMaterialName`,
+    `normalizeDestination` и `MATERIAL_MAX`, поэтому `material-rules.js` ей не
     нужен. Переименование одной функции в текущем файле такой потребитель не
-    моделирует — зависимость остаётся.
+    моделирует — зависимость остаётся. Версия берётся по полному SHA из
+    константы, и этот SHA обязан быть достижим по истории HEAD: ссылка на
+    объект, который есть только в отдельной рабочей копии, проверку не
+    заменяет.
     """
     rel = "working-test/source/features/direction-ui.js"
-    run = subprocess.run(["git", "-C", str(ROOT), "show", "2275c68a:" + rel],
+    run = subprocess.run(["git", "-C", str(ROOT), "show",
+                          OLD_DIRECTION_UI_SHA + ":" + rel],
                          capture_output=True, text=True, timeout=60)
     if run.returncode != 0:
-        raise AssertionError("не удалось взять старый direction-ui.js из 2275c68a: %s"
-                             % run.stderr[-800:])
+        raise AssertionError("не удалось взять старый direction-ui.js из %s: %s"
+                             % (OLD_DIRECTION_UI_SHA, run.stderr[-800:]))
     return run.stdout
 
 
