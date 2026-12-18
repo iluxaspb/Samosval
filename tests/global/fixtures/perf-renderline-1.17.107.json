@@ -1,0 +1,6595 @@
+{
+ "schema": "perf-renderline/1",
+ "generated_at": "2026-12-18T23:30:52+00:00",
+ "tool_sha256": "5ac0550a15e077d0b98f4d29fc2a88801ed68a197d897a0a37fafb9cc0810f69",
+ "base": {
+  "commit": "a5014888",
+  "version": "1.17.106",
+  "build": "e18b04055455bf0a",
+  "channel": "working-1.17.106",
+  "source": "/tmp/opencode/modernization-30x20/result.json",
+  "syncd": {
+   "10x10": {
+    "median": 4.6,
+    "p90": 5.8
+   },
+   "30x20": {
+    "median": 11.5,
+    "p90": 12.5
+   }
+  },
+  "median_tolerance": "один наблюдённый разброс median→p90 (предел = базовый p90)",
+  "median_limit": {
+   "10x10": 5.8,
+   "30x20": 12.5
+  },
+  "p90_limit": {
+   "10x10": 5.8,
+   "30x20": 12.5
+  },
+  "visible_limit_ms": 300.0,
+  "note": "Пороги заданы по исходному замеру 106 и сохраняются независимо от контрольного повтора и результата кандидата."
+ },
+ "expected": {
+  "version": "1.17.107",
+  "build": "a3c9d90fd513cbe9",
+  "channel": "working-1.17.107"
+ },
+ "result_meta": {
+  "version": "1.17.107",
+  "build": "a3c9d90fd513cbe9",
+  "channel": "working-1.17.107",
+  "built_from_commit": "ff4e9a8c97526e557e6bb38607e606e88b4df2ee",
+  "page": {
+   "path": "index-working-test.html",
+   "sha256": "d67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a",
+   "meta_version": "1.17.107",
+   "meta_build": "a3c9d90fd513cbe9"
+  },
+  "manifest": {
+   "path": "working-test/build-manifest.json",
+   "sha256": "69ab90007bcc99213a8b3d3310497030a18d9de2a57fc074f93f5f18d35c79a7",
+   "version": "a3c9d90fd513cbe9",
+   "channel": "working-1.17.107",
+   "assets_total": 123,
+   "assets_verified": 123,
+   "missing": [],
+   "mismatches": []
+  },
+  "version_json": {
+   "version": "1.17.107",
+   "build": "a3c9d90fd513cbe9"
+  },
+  "sw": {
+   "path": "sw-working-test.js",
+   "sha256": "9de4fc3388c9a8f02ea730b06db52c82f9129bd08dff83d42936c3ec19ccebfb",
+   "version": "a3c9d90fd513cbe9"
+  },
+  "git": "92362999c8d7fdd9f4740f71acc8fe51212e904c"
+ },
+ "environment": {
+  "viewport": "393x852@3",
+  "headless": true,
+  "chromium_sandbox": true,
+  "display": null,
+  "renderer": "ANGLE (AMD, Vulkan 1.4.318 (AMD Radeon 890M Graphics (RADV GFX1150) (0x0000150E)), radv)",
+  "playwright": "1.65.2",
+  "browser": "159.0.8154.6",
+  "gotoStatus": 200,
+  "durationLimitS": 480,
+  "elapsedSec": 457.1372117996216
+ },
+ "repeats": 5,
+ "sizes": [
+  {
+   "label": "30x20",
+   "n": 30,
+   "m": 20
+  },
+  {
+   "label": "10x10",
+   "n": 10,
+   "m": 10
+  }
+ ],
+ "limitsProof": {
+  "rule": "<=30 машин на линию, <=20 рейсов у одной машины в любой момент",
+  "scenarioMatrix": [
+   {
+    "label": "30x20",
+    "machines": 30,
+    "tripsPerTruck": 20,
+    "totalTrips": 600,
+    "withinLimit": true
+   },
+   {
+    "label": "10x10",
+    "machines": 10,
+    "tripsPerTruck": 10,
+    "totalTrips": 100,
+    "withinLimit": true
+   }
+  ],
+  "observedMaxMachines": 30,
+  "observedMaxTripsAnyTruck": 20,
+  "allWithinLimit": true
+ },
+ "measurements": {
+  "sameData": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "same-data",
+      "syncMs": 0.6000000238418579,
+      "layoutMs": 0.10000002384185791,
+      "totalMs": 0.7000000476837158,
+      "cardsAfter": 30,
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.7000000476837158,
+      "layoutMs": 0.10000002384185791,
+      "totalMs": 0.8000000715255737,
+      "cardsAfter": 30,
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.7000000476837158,
+      "layoutMs": 0,
+      "totalMs": 0.7000000476837158,
+      "cardsAfter": 30,
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.7999999523162842,
+      "layoutMs": 0.10000002384185791,
+      "totalMs": 0.8999999761581421,
+      "cardsAfter": 30,
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.5,
+      "layoutMs": 0,
+      "totalMs": 0.5,
+      "cardsAfter": 30,
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 0.5,
+     "med": 0.7000000476837158,
+     "p90": 0.7000000476837158,
+     "max": 0.7999999523162842
+    },
+    "layout": {
+     "n": 5,
+     "min": 0,
+     "med": 0.10000002384185791,
+     "p90": 0.10000002384185791,
+     "max": 0.10000002384185791
+    },
+    "total": {
+     "n": 5,
+     "min": 0.5,
+     "med": 0.7000000476837158,
+     "p90": 0.8000000715255737,
+     "max": 0.8999999761581421
+    }
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "same-data",
+      "syncMs": 0.5,
+      "layoutMs": 0,
+      "totalMs": 0.5,
+      "cardsAfter": 10,
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.19999992847442627,
+      "layoutMs": 0,
+      "totalMs": 0.19999992847442627,
+      "cardsAfter": 10,
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.2999999523162842,
+      "layoutMs": 0,
+      "totalMs": 0.2999999523162842,
+      "cardsAfter": 10,
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.3999999761581421,
+      "layoutMs": 0,
+      "totalMs": 0.3999999761581421,
+      "cardsAfter": 10,
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.2999999523162842,
+      "layoutMs": 0.10000002384185791,
+      "totalMs": 0.3999999761581421,
+      "cardsAfter": 10,
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 0.19999992847442627,
+     "med": 0.2999999523162842,
+     "p90": 0.3999999761581421,
+     "max": 0.5
+    },
+    "layout": {
+     "n": 5,
+     "min": 0,
+     "med": 0,
+     "p90": 0,
+     "max": 0.10000002384185791
+    },
+    "total": {
+     "n": 5,
+     "min": 0.19999992847442627,
+     "med": 0.3999999761581421,
+     "p90": 0.3999999761581421,
+     "max": 0.5
+    }
+   }
+  },
+  "contentChange": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.7999999523162842,
+      "layoutMs": 0.8999999761581421,
+      "totalMs": 2.6999999284744263,
+      "cardsAfter": 30,
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.2999999523162842,
+      "layoutMs": 0.8999999761581421,
+      "totalMs": 2.1999999284744263,
+      "cardsAfter": 30,
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.0999999046325684,
+      "layoutMs": 1.100000023841858,
+      "totalMs": 2.1999999284744263,
+      "cardsAfter": 30,
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.100000023841858,
+      "layoutMs": 1.0999999046325684,
+      "totalMs": 2.1999999284744263,
+      "cardsAfter": 30,
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.7999999523162842,
+      "layoutMs": 0.5,
+      "totalMs": 1.2999999523162842,
+      "cardsAfter": 30,
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 0.7999999523162842,
+     "med": 1.100000023841858,
+     "p90": 1.2999999523162842,
+     "max": 1.7999999523162842
+    },
+    "layout": {
+     "n": 5,
+     "min": 0.5,
+     "med": 0.8999999761581421,
+     "p90": 1.0999999046325684,
+     "max": 1.100000023841858
+    },
+    "total": {
+     "n": 5,
+     "min": 1.2999999523162842,
+     "med": 2.1999999284744263,
+     "p90": 2.1999999284744263,
+     "max": 2.6999999284744263
+    }
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.9000000953674316,
+      "layoutMs": 1,
+      "totalMs": 1.9000000953674316,
+      "cardsAfter": 10,
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.7000000476837158,
+      "layoutMs": 0.7000000476837158,
+      "totalMs": 1.4000000953674316,
+      "cardsAfter": 10,
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.5,
+      "layoutMs": 0.7000000476837158,
+      "totalMs": 1.2000000476837158,
+      "cardsAfter": 10,
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.1999999284744263,
+      "layoutMs": 1.3000000715255737,
+      "totalMs": 2.5,
+      "cardsAfter": 10,
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.8999999761581421,
+      "layoutMs": 1.100000023841858,
+      "totalMs": 2,
+      "cardsAfter": 10,
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 0.5,
+     "med": 0.8999999761581421,
+     "p90": 0.9000000953674316,
+     "max": 1.1999999284744263
+    },
+    "layout": {
+     "n": 5,
+     "min": 0.7000000476837158,
+     "med": 1,
+     "p90": 1.100000023841858,
+     "max": 1.3000000715255737
+    },
+    "total": {
+     "n": 5,
+     "min": 1.2000000476837158,
+     "med": 1.9000000953674316,
+     "p90": 2,
+     "max": 2.5
+    }
+   }
+  },
+  "reorder": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 9.300000071525574,
+      "animatingNow": true,
+      "secondCallMs": 1.399999976158142,
+      "secondCallPending": true,
+      "lockHeldMs": 3832.2000000476837,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 144,
+      "removedNodes": 142,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 6.300000071525574,
+      "animatingNow": true,
+      "secondCallMs": 0.5,
+      "secondCallPending": true,
+      "lockHeldMs": 3832.399999976158,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 144,
+      "removedNodes": 142,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 7.100000023841858,
+      "animatingNow": true,
+      "secondCallMs": 0.3999999761581421,
+      "secondCallPending": true,
+      "lockHeldMs": 3815.7000000476837,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 145,
+      "removedNodes": 143,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 6.799999952316284,
+      "animatingNow": true,
+      "secondCallMs": 0.3999999761581421,
+      "secondCallPending": true,
+      "lockHeldMs": 3831.7999999523163,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 144,
+      "removedNodes": 142,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 4.5,
+      "animatingNow": true,
+      "secondCallMs": 0.2999999523162842,
+      "secondCallPending": true,
+      "lockHeldMs": 3821.2999999523163,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 144,
+      "removedNodes": 142,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 4.5,
+     "med": 6.799999952316284,
+     "p90": 7.100000023841858,
+     "max": 9.300000071525574
+    },
+    "lock": {
+     "n": 5,
+     "min": 3815.7000000476837,
+     "med": 3831.7999999523163,
+     "p90": 3832.2000000476837,
+     "max": 3832.399999976158
+    },
+    "second": {
+     "n": 5,
+     "min": 0.2999999523162842,
+     "med": 0.3999999761581421,
+     "p90": 0.5,
+     "max": 1.399999976158142
+    }
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 2.899999976158142,
+      "animatingNow": true,
+      "secondCallMs": 0.20000004768371582,
+      "secondCallPending": true,
+      "lockHeldMs": 3818.600000023842,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 3.899999976158142,
+      "animatingNow": true,
+      "secondCallMs": 0.09999990463256836,
+      "secondCallPending": true,
+      "lockHeldMs": 3827.1999999284744,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 2,
+      "animatingNow": true,
+      "secondCallMs": 0.6000000238418579,
+      "secondCallPending": true,
+      "lockHeldMs": 3816.399999976158,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 4,
+      "generations": 1,
+      "addedNodes": 43,
+      "removedNodes": 41,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 5.200000047683716,
+      "animatingNow": true,
+      "secondCallMs": 0.5999999046325684,
+      "secondCallPending": true,
+      "lockHeldMs": 3818.399999976158,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 4.100000023841858,
+      "animatingNow": true,
+      "secondCallMs": 0.10000002384185791,
+      "secondCallPending": true,
+      "lockHeldMs": 3829,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ],
+    "sync": {
+     "n": 5,
+     "min": 2,
+     "med": 3.899999976158142,
+     "p90": 4.100000023841858,
+     "max": 5.200000047683716
+    },
+    "lock": {
+     "n": 5,
+     "min": 3816.399999976158,
+     "med": 3818.600000023842,
+     "p90": 3827.1999999284744,
+     "max": 3829
+    },
+    "second": {
+     "n": 5,
+     "min": 0.09999990463256836,
+     "med": 0.20000004768371582,
+     "p90": 0.5999999046325684,
+     "max": 0.6000000238418579
+    }
+   }
+  },
+  "schedule": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 54.5,
+      "renderSyncMs": 2.1999999284744263,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 54.799999952316284,
+      "renderSyncMs": 1.899999976158142,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 53.09999990463257,
+      "renderSyncMs": 1.7999999523162842,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 68.19999992847443,
+      "renderSyncMs": 1.399999976158142,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 55.799999952316284,
+      "renderSyncMs": 1.899999976158142,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ],
+    "latency": {
+     "n": 5,
+     "min": 53.09999990463257,
+     "med": 54.799999952316284,
+     "p90": 55.799999952316284,
+     "max": 68.19999992847443
+    },
+    "sync": {
+     "n": 5,
+     "min": 1.399999976158142,
+     "med": 1.899999976158142,
+     "p90": 1.899999976158142,
+     "max": 2.1999999284744263
+    }
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 53.700000047683716,
+      "renderSyncMs": 1.7999999523162842,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 57.39999997615814,
+      "renderSyncMs": 1.399999976158142,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 73.30000007152557,
+      "renderSyncMs": 2.600000023841858,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 61.699999928474426,
+      "renderSyncMs": 1.5999999046325684,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 61.700000047683716,
+      "renderSyncMs": 1.2000000476837158,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ],
+    "latency": {
+     "n": 5,
+     "min": 53.700000047683716,
+     "med": 61.699999928474426,
+     "p90": 61.700000047683716,
+     "max": 73.30000007152557
+    },
+    "sync": {
+     "n": 5,
+     "min": 1.2000000476837158,
+     "med": 1.5999999046325684,
+     "p90": 1.7999999523162842,
+     "max": 2.600000023841858
+    }
+   }
+  },
+  "duringLock": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 62.799999952316284,
+      "lockAgeAtActionMs": 300.89999997615814,
+      "applied": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 60.299999952316284,
+      "lockAgeAtActionMs": 300.10000002384186,
+      "applied": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 64.09999990463257,
+      "lockAgeAtActionMs": 300.40000009536743,
+      "applied": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 81.10000002384186,
+      "lockAgeAtActionMs": 300.39999997615814,
+      "applied": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 81.59999990463257,
+      "lockAgeAtActionMs": 300.60000002384186,
+      "applied": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ],
+    "latency": {
+     "n": 5,
+     "min": 60.299999952316284,
+     "med": 64.09999990463257,
+     "p90": 81.10000002384186,
+     "max": 81.59999990463257
+    }
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 61.299999952316284,
+      "lockAgeAtActionMs": 300.39999997615814,
+      "applied": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 60.5,
+      "lockAgeAtActionMs": 300.6999999284744,
+      "applied": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 60.5,
+      "lockAgeAtActionMs": 300.39999997615814,
+      "applied": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 60.5,
+      "lockAgeAtActionMs": 300.60000002384186,
+      "applied": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "action-during-animation",
+      "animatingAtStart": true,
+      "scheduleLatencyMs": 81.79999995231628,
+      "lockAgeAtActionMs": 300.2999999523163,
+      "applied": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ],
+    "latency": {
+     "n": 5,
+     "min": 60.5,
+     "med": 60.5,
+     "p90": 61.299999952316284,
+     "max": 81.79999995231628
+    }
+   }
+  },
+  "burst": {
+   "30x20": {
+    "runs": [
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.39999997615814,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.7000000476837,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.39999997615814,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.2000000476837,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 401.10000002384186,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ]
+   },
+   "10x10": {
+    "runs": [
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.39999997615814,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.10000002384186,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.3000000715256,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.3000000715256,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.2999999523163,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ]
+   }
+  }
+ },
+ "visible": {
+  "30x20": {
+   "short": {
+    "runs": [
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 0,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 205.60000002384186,
+      "delta": 96.29999995231628,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": false,
+       "tripInView": false,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 1,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.29999995231628,
+      "delta": 91.30000007152557,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 2,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 203.10000002384186,
+      "delta": 93.29999995231628,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 3,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.69999992847443,
+      "delta": 91.70000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 4,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.29999995231628,
+      "delta": 92.20000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ]
+   },
+   "long": {
+    "runs": [
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 0,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.40000009536743,
+      "delta": 91.39999997615814,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 1,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.79999995231628,
+      "delta": 91.10000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 2,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.89999997615814,
+      "delta": 92.5,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 3,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.29999995231628,
+      "delta": 91.5,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 4,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 19,
+      "receiveAfterAnimStart": 204.30000007152557,
+      "delta": 98.39999997615814,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t20",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ]
+   }
+  },
+  "10x10": {
+   "short": {
+    "runs": [
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 0,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.39999997615814,
+      "delta": 92.20000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": false,
+       "tripInView": false,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 1,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.39999997615814,
+      "delta": 95.60000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 2,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203,
+      "delta": 95.5,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 3,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.19999992847443,
+      "delta": 96,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 4,
+      "arrivedId": "t2",
+      "otherId": "t3",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.29999995231628,
+      "delta": 96.30000007152557,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t3",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ]
+   },
+   "long": {
+    "runs": [
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 0,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 202,
+      "delta": 99.10000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 1,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203,
+      "delta": 96.60000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 2,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 202.5,
+      "delta": 97.20000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 3,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.29999995231628,
+      "delta": 96.70000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 4,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "animStarted": true,
+      "animRunning": true,
+      "tripsBefore": 9,
+      "receiveAfterAnimStart": 203.59999990463257,
+      "delta": 96.10000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t10",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ]
+   }
+  }
+ },
+ "visibleEdit": {
+  "30x20": {
+   "short": {
+    "runs": [
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 0,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 205.80000007152557,
+      "visibleAfterAnimStart": 305.40000009536743,
+      "delta": 99.60000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 1,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 205,
+      "visibleAfterAnimStart": 297.7999999523163,
+      "delta": 92.79999995231628,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 2,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.5,
+      "visibleAfterAnimStart": 297.1999999284744,
+      "delta": 93.69999992847443,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 3,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.69999992847443,
+      "visibleAfterAnimStart": 294.10000002384186,
+      "delta": 89.40000009536743,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 4,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 208,
+      "visibleAfterAnimStart": 299.1999999284744,
+      "delta": 91.19999992847443,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t29",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ]
+   },
+   "long": {
+    "runs": [
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 0,
+      "arrivedId": "t30",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.10000002384186,
+      "visibleAfterAnimStart": 289.2000000476837,
+      "delta": 85.10000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": false,
+       "tripInView": false,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 1,
+      "arrivedId": "t30",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.09999990463257,
+      "visibleAfterAnimStart": 297.7999999523163,
+      "delta": 93.70000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 2,
+      "arrivedId": "t30",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.70000004768372,
+      "visibleAfterAnimStart": 300.60000002384186,
+      "delta": 96.89999997615814,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 3,
+      "arrivedId": "t30",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.20000004768372,
+      "visibleAfterAnimStart": 291.60000002384186,
+      "delta": 87.39999997615814,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 4,
+      "arrivedId": "t30",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.80000007152557,
+      "visibleAfterAnimStart": 306,
+      "delta": 101.19999992847443,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "20-й рейс · 241 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     }
+    ]
+   }
+  },
+  "10x10": {
+   "short": {
+    "runs": [
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 0,
+      "arrivedId": "t10",
+      "editId": "t9",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.29999995231628,
+      "visibleAfterAnimStart": 304,
+      "delta": 100.70000004768372,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t9",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 1,
+      "arrivedId": "t10",
+      "editId": "t9",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.10000002384186,
+      "visibleAfterAnimStart": 297.89999997615814,
+      "delta": 94.79999995231628,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t9",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 2,
+      "arrivedId": "t10",
+      "editId": "t9",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.69999992847443,
+      "visibleAfterAnimStart": 299,
+      "delta": 94.30000007152557,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t9",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 3,
+      "arrivedId": "t10",
+      "editId": "t9",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.20000004768372,
+      "visibleAfterAnimStart": 299.89999997615814,
+      "delta": 96.69999992847443,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t9",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "short",
+      "n": 10,
+      "m": 10,
+      "repeat": 4,
+      "arrivedId": "t10",
+      "editId": "t9",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 202.39999997615814,
+      "visibleAfterAnimStart": 300.7999999523163,
+      "delta": 98.39999997615814,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": true,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t9",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t9",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ]
+   },
+   "long": {
+    "runs": [
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 0,
+      "arrivedId": "t10",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.5,
+      "visibleAfterAnimStart": 301,
+      "delta": 97.5,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": false,
+       "tripInView": false,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 1,
+      "arrivedId": "t10",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.19999992847443,
+      "visibleAfterAnimStart": 290.5,
+      "delta": 87.30000007152557,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 2,
+      "arrivedId": "t10",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 204.10000002384186,
+      "visibleAfterAnimStart": 303.2000000476837,
+      "delta": 99.10000002384186,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 3,
+      "arrivedId": "t10",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 202.20000004768372,
+      "visibleAfterAnimStart": 288.2999999523163,
+      "delta": 86.09999990463257,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 4,
+      "arrivedId": "t10",
+      "editId": "t2",
+      "volumeBefore": 12,
+      "volumeAfter": 13,
+      "textBefore": "10-й рейс · 120 м³",
+      "textAfter": "10-й рейс · 121 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.10000002384186,
+      "visibleAfterAnimStart": 294.1999999284744,
+      "delta": 91.09999990463257,
+      "how": "mutation",
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "onScreenAtVisible": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "connected": true,
+       "height": 173.125
+      },
+      "screenConfirmed": true,
+      "screenScrolled": false,
+      "screen": {
+       "cardInView": true,
+       "tripInView": true,
+       "id": "t2",
+       "trip": "10-й рейс · 121 м³",
+       "height": 173.125
+      },
+      "replacedIds": [
+       "t2",
+       "t10"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 8,
+      "expectedUnchanged": 8,
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     }
+    ]
+   }
+  }
+ },
+ "final": {
+  "cards": 10,
+  "domNodes": 1290,
+  "lineListNodes": 510,
+  "animating": false,
+  "limits": {
+   "machines": 10,
+   "totalLogs": 100,
+   "maxTripsAnyTruck": 10,
+   "withinLimit": true
+  }
+ },
+ "network": {
+  "external": [],
+  "externalCount": 0,
+  "pageerrors": [],
+  "consoleErrors": [],
+  "consoleAll": [
+   {
+    "ts": 1797636197.8623896,
+    "type": "log",
+    "text": "[backup-v1] ✅ Активен. Автобэкап + ручное + восстановление."
+   },
+   {
+    "ts": 1797636197.8628263,
+    "type": "log",
+    "text": "[undo-redo-v5] ✅ Активен. Только 📜, синхронизация + конфликты."
+   },
+   {
+    "ts": 1797636197.863108,
+    "type": "log",
+    "text": "[analytics-v2] ✅ Активен. ГАИ исключён из всех расчётов."
+   },
+   {
+    "ts": 1797636197.8636353,
+    "type": "log",
+    "text": "[reset-hold-v5] ✅ Активен. Настройка удержания — по праву line_timer_reset."
+   },
+   {
+    "ts": 1797636197.8638608,
+    "type": "log",
+    "text": "[pretty-confirm] ✅ Красивое окно подтверждения готово."
+   },
+   {
+    "ts": 1797636197.864171,
+    "type": "log",
+    "text": "[ticker-v9] ✅ Активен. Оригинальная анимация + имя."
+   },
+   {
+    "ts": 1797636197.8643594,
+    "type": "log",
+    "text": "[nav-sort-v2] ✅ Сортировка вкладок активна. Ключ: wt_nav_order_v2"
+   },
+   {
+    "ts": 1797636197.8645198,
+    "type": "log",
+    "text": "[fix-log-delete] ✅ Активен. Удаление рейсов синхронизировано с отчётом и overlay."
+   },
+   {
+    "ts": 1797636197.8796105,
+    "type": "log",
+    "text": "[chat] ✅ Общий чат готов"
+   },
+   {
+    "ts": 1797636197.8823056,
+    "type": "log",
+    "text": "[chat-push] ✅ Подписка на уведомления готова"
+   },
+   {
+    "ts": 1797636197.8841228,
+    "type": "warning",
+    "text": "Service Worker registration blocked by Playwright"
+   },
+   {
+    "ts": 1797636197.8962004,
+    "type": "verbose",
+    "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
+   },
+   {
+    "ts": 1797636197.896522,
+    "type": "verbose",
+    "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
+   },
+   {
+    "ts": 1797636197.896714,
+    "type": "verbose",
+    "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
+   },
+   {
+    "ts": 1797636197.8968647,
+    "type": "verbose",
+    "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
+   },
+   {
+    "ts": 1797636197.8973627,
+    "type": "warning",
+    "text": "Service Worker registration blocked by Playwright"
+   }
+  ],
+  "httpErrors": [],
+  "requestFailed": [],
+  "routeRequests": 65
+ },
+ "gate": {
+  "ok": true,
+  "implemented": true,
+  "checks": [
+   {
+    "id": "schema",
+    "ok": true,
+    "detail": "schema='perf-renderline/1'"
+   },
+   {
+    "id": "base_locked",
+    "ok": true,
+    "detail": "база отчёта отличается от закреплённой 1.17.106 (пороги нельзя менять)"
+   },
+   {
+    "id": "identity_expected",
+    "ok": true,
+    "detail": "не задано ожидание version/build/channel: {'version': '1.17.107', 'build': 'a3c9d90fd513cbe9', 'channel': 'working-1.17.107'}"
+   },
+   {
+    "id": "identity_version",
+    "ok": true,
+    "detail": "version='1.17.107', ожидалось '1.17.107'"
+   },
+   {
+    "id": "identity_build",
+    "ok": true,
+    "detail": "build='a3c9d90fd513cbe9', ожидалось 'a3c9d90fd513cbe9'"
+   },
+   {
+    "id": "identity_channel",
+    "ok": true,
+    "detail": "channel='working-1.17.107', ожидалось 'working-1.17.107'"
+   },
+   {
+    "id": "identity_page_meta",
+    "ok": true,
+    "detail": "meta страницы='1.17.107'/'a3c9d90fd513cbe9', отчёт='1.17.107'/'a3c9d90fd513cbe9'"
+   },
+   {
+    "id": "identity_page_sha",
+    "ok": true,
+    "detail": "SHA страницы='d67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a'"
+   },
+   {
+    "id": "identity_manifest",
+    "ok": true,
+    "detail": "манифест='a3c9d90fd513cbe9'/'working-1.17.107'"
+   },
+   {
+    "id": "identity_assets",
+    "ok": true,
+    "detail": "ресурсы: 123 из 123, missing=[], mismatches=[]"
+   },
+   {
+    "id": "identity_sw",
+    "ok": true,
+    "detail": "sw VERSION='a3c9d90fd513cbe9'"
+   },
+   {
+    "id": "env_viewport",
+    "ok": true,
+    "detail": "viewport='393x852@3'"
+   },
+   {
+    "id": "env_headless",
+    "ok": true,
+    "detail": "headless=True"
+   },
+   {
+    "id": "env_sandbox",
+    "ok": true,
+    "detail": "chromium_sandbox=True"
+   },
+   {
+    "id": "env_display",
+    "ok": true,
+    "detail": "display=None (окна запрещены)"
+   },
+   {
+    "id": "env_renderer",
+    "ok": true,
+    "detail": "renderer='ANGLE (AMD, Vulkan 1.4.318 (AMD Radeon 890M Graphics (RADV GFX1150) (0x0000150E)), radv)'"
+   },
+   {
+    "id": "repeats",
+    "ok": true,
+    "detail": "repeats=5, нужно не меньше 5"
+   },
+   {
+    "id": "limits_flag",
+    "ok": true,
+    "detail": "allWithinLimit=True"
+   },
+   {
+    "id": "limits_machines",
+    "ok": true,
+    "detail": "observedMaxMachines=30"
+   },
+   {
+    "id": "limits_trips",
+    "ok": true,
+    "detail": "observedMaxTripsAnyTruck=20"
+   },
+   {
+    "id": "limits_matrix_30x20",
+    "ok": true,
+    "detail": "строка матрицы 30x20: {'label': '30x20', 'machines': 30, 'tripsPerTruck': 20, 'totalTrips': 600, 'withinLimit': True}"
+   },
+   {
+    "id": "limits_matrix_10x10",
+    "ok": true,
+    "detail": "строка матрицы 10x10: {'label': '10x10', 'machines': 10, 'tripsPerTruck': 10, 'totalTrips': 100, 'withinLimit': True}"
+   },
+   {
+    "id": "limits_matrix_row_0",
+    "ok": true,
+    "detail": "строка матрицы {'label': '30x20', 'machines': 30, 'tripsPerTruck': 20, 'totalTrips': 600, 'withinLimit': True}"
+   },
+   {
+    "id": "limits_matrix_row_1",
+    "ok": true,
+    "detail": "строка матрицы {'label': '10x10', 'machines': 10, 'tripsPerTruck': 10, 'totalTrips': 100, 'withinLimit': True}"
+   },
+   {
+    "id": "runs_sameData_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_sameData_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне должно быть доказательство размера 30x20"
+   },
+   {
+    "id": "sameData_30x20_median",
+    "ok": true,
+    "detail": "медиана sync 0.700000 мс > предела 12.500000 мс (база 11.5, разброс 1.0)"
+   },
+   {
+    "id": "sameData_30x20_p90",
+    "ok": true,
+    "detail": "p90 sync 0.700000 мс > предела 12.500000 мс"
+   },
+   {
+    "id": "runs_contentChange_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_contentChange_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне contentChange/30x20 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_reorder_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_reorder_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне reorder/30x20 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_schedule_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_schedule_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне schedule/30x20 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_duringLock_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_duringLock_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне duringLock/30x20 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_burst_30x20",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_burst_30x20",
+    "ok": true,
+    "detail": "в каждом прогоне burst/30x20 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_sameData_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_sameData_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне должно быть доказательство размера 10x10"
+   },
+   {
+    "id": "sameData_10x10_median",
+    "ok": true,
+    "detail": "медиана sync 0.300000 мс > предела 5.800000 мс (база 4.6, разброс 1.2)"
+   },
+   {
+    "id": "sameData_10x10_p90",
+    "ok": true,
+    "detail": "p90 sync 0.400000 мс > предела 5.800000 мс"
+   },
+   {
+    "id": "runs_contentChange_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_contentChange_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне contentChange/10x10 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_reorder_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_reorder_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне reorder/10x10 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_schedule_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_schedule_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне schedule/10x10 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_duringLock_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_duringLock_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне duringLock/10x10 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_burst_10x10",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "size_evidence_burst_10x10",
+    "ok": true,
+    "detail": "в каждом прогоне burst/10x10 должно быть доказательство размера"
+   },
+   {
+    "id": "runs_visible_30x20_short",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "anim_started_visible_30x20_short_0",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_short_0",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_short_0",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_short_0",
+    "ok": true,
+    "detail": "событие Б пришло через 205.60000002384186 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_short_0",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_short_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_short_0",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_short_0",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_short_0",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_short_0",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_short_0",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_short_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_short_0",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_short_1",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_short_1",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_short_1",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_short_1",
+    "ok": true,
+    "detail": "событие Б пришло через 204.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_short_1",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_short_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_short_1",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_short_1",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_short_1",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_short_1",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_short_1",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_short_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_short_1",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_short_2",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_short_2",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_short_2",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_short_2",
+    "ok": true,
+    "detail": "событие Б пришло через 203.10000002384186 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_short_2",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_short_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_short_2",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_short_2",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_short_2",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_short_2",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_short_2",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_short_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_short_2",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_short_3",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_short_3",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_short_3",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_short_3",
+    "ok": true,
+    "detail": "событие Б пришло через 204.69999992847443 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_short_3",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_short_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_short_3",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_short_3",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_short_3",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_short_3",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_short_3",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_short_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_short_3",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_short_4",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_short_4",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_short_4",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_short_4",
+    "ok": true,
+    "detail": "событие Б пришло через 204.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_short_4",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_short_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_short_4",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_short_4",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_short_4",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_short_4",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_short_4",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_short_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_short_4",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "visible_visible_30x20_short_median",
+    "ok": true,
+    "detail": "медиана видимости 92.200000 мс > 300.0 мс"
+   },
+   {
+    "id": "visible_visible_30x20_short_p90",
+    "ok": true,
+    "detail": "p90 видимости 93.300000 мс > 300.0 мс (максимум 96.300000)"
+   },
+   {
+    "id": "runs_visible_30x20_long",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "anim_started_visible_30x20_long_0",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_long_0",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_long_0",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_long_0",
+    "ok": true,
+    "detail": "событие Б пришло через 204.40000009536743 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_long_0",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_long_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_long_0",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_long_0",
+    "ok": true,
+    "detail": "на экране машина 't20' вместо 't20'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_long_0",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_long_0",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't20', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_long_0",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_long_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_long_0",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_long_1",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_long_1",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_long_1",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_long_1",
+    "ok": true,
+    "detail": "событие Б пришло через 204.79999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_long_1",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_long_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_long_1",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_long_1",
+    "ok": true,
+    "detail": "на экране машина 't20' вместо 't20'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_long_1",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_long_1",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't20', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_long_1",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_long_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_long_1",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_long_2",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_long_2",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_long_2",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_long_2",
+    "ok": true,
+    "detail": "событие Б пришло через 204.89999997615814 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_long_2",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_long_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_long_2",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_long_2",
+    "ok": true,
+    "detail": "на экране машина 't20' вместо 't20'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_long_2",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_long_2",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't20', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_long_2",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_long_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_long_2",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_long_3",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_long_3",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_long_3",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_long_3",
+    "ok": true,
+    "detail": "событие Б пришло через 204.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_long_3",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_long_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_long_3",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_long_3",
+    "ok": true,
+    "detail": "на экране машина 't20' вместо 't20'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_long_3",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_long_3",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't20', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_long_3",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_long_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_long_3",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_30x20_long_4",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_30x20_long_4",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_30x20_long_4",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_30x20_long_4",
+    "ok": true,
+    "detail": "событие Б пришло через 204.30000007152557 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_30x20_long_4",
+    "ok": true,
+    "detail": "до события Б у машины 19 рейсов, ожидалось 19"
+   },
+   {
+    "id": "visible_how_visible_30x20_long_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_30x20_long_4",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_30x20_long_4",
+    "ok": true,
+    "detail": "на экране машина 't20' вместо 't20'"
+   },
+   {
+    "id": "screen_trip_visible_30x20_long_4",
+    "ok": true,
+    "detail": "на экране текст '20-й рейс · 241 м³' вместо «20-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_30x20_long_4",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't20', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_30x20_long_4",
+    "ok": true,
+    "detail": "после анимации: рейсов 20, максимум 20, карточек 30, unique=True"
+   },
+   {
+    "id": "render_error_visible_30x20_long_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_30x20_long_4",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "visible_visible_30x20_long_median",
+    "ok": true,
+    "detail": "медиана видимости 91.500000 мс > 300.0 мс"
+   },
+   {
+    "id": "visible_visible_30x20_long_p90",
+    "ok": true,
+    "detail": "p90 видимости 92.500000 мс > 300.0 мс (максимум 98.400000)"
+   },
+   {
+    "id": "runs_visible_10x10_short",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "anim_started_visible_10x10_short_0",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_short_0",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_short_0",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_short_0",
+    "ok": true,
+    "detail": "событие Б пришло через 203.39999997615814 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_short_0",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_short_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_short_0",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_short_0",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_short_0",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_short_0",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_short_0",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_short_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_short_0",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_short_1",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_short_1",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_short_1",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_short_1",
+    "ok": true,
+    "detail": "событие Б пришло через 203.39999997615814 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_short_1",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_short_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_short_1",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_short_1",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_short_1",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_short_1",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_short_1",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_short_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_short_1",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_short_2",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_short_2",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_short_2",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_short_2",
+    "ok": true,
+    "detail": "событие Б пришло через 203 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_short_2",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_short_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_short_2",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_short_2",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_short_2",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_short_2",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_short_2",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_short_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_short_2",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_short_3",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_short_3",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_short_3",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_short_3",
+    "ok": true,
+    "detail": "событие Б пришло через 203.19999992847443 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_short_3",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_short_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_short_3",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_short_3",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_short_3",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_short_3",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_short_3",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_short_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_short_3",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_short_4",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_short_4",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_short_4",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_short_4",
+    "ok": true,
+    "detail": "событие Б пришло через 203.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_short_4",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_short_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_short_4",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_short_4",
+    "ok": true,
+    "detail": "на экране машина 't3' вместо 't3'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_short_4",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_short_4",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't3', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_short_4",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_short_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_short_4",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "visible_visible_10x10_short_median",
+    "ok": true,
+    "detail": "медиана видимости 95.600000 мс > 300.0 мс"
+   },
+   {
+    "id": "visible_visible_10x10_short_p90",
+    "ok": true,
+    "detail": "p90 видимости 96.000000 мс > 300.0 мс (максимум 96.300000)"
+   },
+   {
+    "id": "runs_visible_10x10_long",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "anim_started_visible_10x10_long_0",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_long_0",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_long_0",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_long_0",
+    "ok": true,
+    "detail": "событие Б пришло через 202 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_long_0",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_long_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_long_0",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_long_0",
+    "ok": true,
+    "detail": "на экране машина 't10' вместо 't10'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_long_0",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_long_0",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't10', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_long_0",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_long_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_long_0",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_long_1",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_long_1",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_long_1",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_long_1",
+    "ok": true,
+    "detail": "событие Б пришло через 203 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_long_1",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_long_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_long_1",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_long_1",
+    "ok": true,
+    "detail": "на экране машина 't10' вместо 't10'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_long_1",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_long_1",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't10', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_long_1",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_long_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_long_1",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_long_2",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_long_2",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_long_2",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_long_2",
+    "ok": true,
+    "detail": "событие Б пришло через 202.5 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_long_2",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_long_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_long_2",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_long_2",
+    "ok": true,
+    "detail": "на экране машина 't10' вместо 't10'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_long_2",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_long_2",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't10', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_long_2",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_long_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_long_2",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_long_3",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_long_3",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_long_3",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_long_3",
+    "ok": true,
+    "detail": "событие Б пришло через 203.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_long_3",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_long_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_long_3",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_long_3",
+    "ok": true,
+    "detail": "на экране машина 't10' вместо 't10'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_long_3",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_long_3",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't10', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_long_3",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_long_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_long_3",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "anim_started_visible_10x10_long_4",
+    "ok": true,
+    "detail": "анимация события А не началась: animStarted=True"
+   },
+   {
+    "id": "anim_running_visible_10x10_long_4",
+    "ok": true,
+    "detail": "анимация не шла к приходу события Б: animRunning=True"
+   },
+   {
+    "id": "anim_visible_visible_10x10_long_4",
+    "ok": true,
+    "detail": "событие стало видно после конца анимации: animatingAtVisible=True"
+   },
+   {
+    "id": "receive_window_visible_10x10_long_4",
+    "ok": true,
+    "detail": "событие Б пришло через 203.59999990463257 мс после старта анимации"
+   },
+   {
+    "id": "trips_before_visible_10x10_long_4",
+    "ok": true,
+    "detail": "до события Б у машины 9 рейсов, ожидалось 9"
+   },
+   {
+    "id": "visible_how_visible_10x10_long_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "screen_confirmed_visible_10x10_long_4",
+    "ok": true,
+    "detail": "видимый текст не подтверждён на экране: screenConfirmed=True"
+   },
+   {
+    "id": "screen_machine_visible_10x10_long_4",
+    "ok": true,
+    "detail": "на экране машина 't10' вместо 't10'"
+   },
+   {
+    "id": "screen_trip_visible_10x10_long_4",
+    "ok": true,
+    "detail": "на экране текст '10-й рейс · 121 м³' вместо «10-й …»"
+   },
+   {
+    "id": "screen_in_view_visible_10x10_long_4",
+    "ok": true,
+    "detail": "карточка/текст не в окне: {'cardInView': True, 'tripInView': True, 'id': 't10', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "final_trips_visible_10x10_long_4",
+    "ok": true,
+    "detail": "после анимации: рейсов 10, максимум 10, карточек 10, unique=True"
+   },
+   {
+    "id": "render_error_visible_10x10_long_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "on_screen_recorded_visible_10x10_long_4",
+    "ok": true,
+    "detail": "не записано пересечение карточки с окном в момент видимости"
+   },
+   {
+    "id": "visible_visible_10x10_long_median",
+    "ok": true,
+    "detail": "медиана видимости 96.700000 мс > 300.0 мс"
+   },
+   {
+    "id": "visible_visible_10x10_long_p90",
+    "ok": true,
+    "detail": "p90 видимости 97.200000 мс > 300.0 мс (максимум 99.100000)"
+   },
+   {
+    "id": "runs_edit_30x20_short",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "edit_anim_edit_30x20_short_0",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_short_0",
+    "ok": true,
+    "detail": "правка пришла через 205.80000007152557 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_short_0",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_short_0",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_short_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_short_0",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_short_0",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_short_0",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_short_0",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t29', 't30'] (правится 't29', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_short_0",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't29', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_short_0",
+    "ok": true,
+    "detail": "на экране машина 't29' вместо 't29'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_short_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_short_1",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_short_1",
+    "ok": true,
+    "detail": "правка пришла через 205 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_short_1",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_short_1",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_short_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_short_1",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_short_1",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_short_1",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_short_1",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t29', 't30'] (правится 't29', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_short_1",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't29', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_short_1",
+    "ok": true,
+    "detail": "на экране машина 't29' вместо 't29'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_short_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_short_2",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_short_2",
+    "ok": true,
+    "detail": "правка пришла через 203.5 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_short_2",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_short_2",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_short_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_short_2",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_short_2",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_short_2",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_short_2",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t29', 't30'] (правится 't29', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_short_2",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't29', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_short_2",
+    "ok": true,
+    "detail": "на экране машина 't29' вместо 't29'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_short_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_short_3",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_short_3",
+    "ok": true,
+    "detail": "правка пришла через 204.69999992847443 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_short_3",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_short_3",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_short_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_short_3",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_short_3",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_short_3",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_short_3",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t29', 't30'] (правится 't29', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_short_3",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't29', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_short_3",
+    "ok": true,
+    "detail": "на экране машина 't29' вместо 't29'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_short_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_short_4",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_short_4",
+    "ok": true,
+    "detail": "правка пришла через 208 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_short_4",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_short_4",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_short_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_short_4",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_short_4",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_short_4",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_short_4",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t29', 't30'] (правится 't29', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_short_4",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't29', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_short_4",
+    "ok": true,
+    "detail": "на экране машина 't29' вместо 't29'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_short_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_edit_30x20_short_median",
+    "ok": true,
+    "detail": "медиана видимости правки 92.800000 мс > 300.0 мс"
+   },
+   {
+    "id": "edit_edit_30x20_short_p90",
+    "ok": true,
+    "detail": "p90 видимости правки 93.700000 мс > 300.0 мс (максимум 99.600000)"
+   },
+   {
+    "id": "runs_edit_30x20_long",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "edit_anim_edit_30x20_long_0",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_long_0",
+    "ok": true,
+    "detail": "правка пришла через 204.10000002384186 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_long_0",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_long_0",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_long_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_long_0",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_long_0",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_long_0",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_long_0",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t2', 't30'] (правится 't2', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_long_0",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_long_0",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_long_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_long_1",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_long_1",
+    "ok": true,
+    "detail": "правка пришла через 204.09999990463257 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_long_1",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_long_1",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_long_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_long_1",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_long_1",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_long_1",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_long_1",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t2', 't30'] (правится 't2', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_long_1",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_long_1",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_long_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_long_2",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_long_2",
+    "ok": true,
+    "detail": "правка пришла через 203.70000004768372 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_long_2",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_long_2",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_long_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_long_2",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_long_2",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_long_2",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_long_2",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t2', 't30'] (правится 't2', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_long_2",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_long_2",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_long_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_long_3",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_long_3",
+    "ok": true,
+    "detail": "правка пришла через 204.20000004768372 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_long_3",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_long_3",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_long_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_long_3",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_long_3",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_long_3",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_long_3",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t2', 't30'] (правится 't2', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_long_3",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_long_3",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_long_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_30x20_long_4",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_30x20_long_4",
+    "ok": true,
+    "detail": "правка пришла через 204.80000007152557 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_30x20_long_4",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_30x20_long_4",
+    "ok": true,
+    "detail": "текст карточки не изменился: '20-й рейс · 240 м³' → '20-й рейс · 241 м³'"
+   },
+   {
+    "id": "edit_how_edit_30x20_long_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_30x20_long_4",
+    "ok": true,
+    "detail": "у машины 20 рейсов, ожидалось 20"
+   },
+   {
+    "id": "edit_max_trips_edit_30x20_long_4",
+    "ok": true,
+    "detail": "максимум рейсов у машины 20"
+   },
+   {
+    "id": "edit_cards_edit_30x20_long_4",
+    "ok": true,
+    "detail": "карточек 30, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_30x20_long_4",
+    "ok": true,
+    "detail": "сохранено 28 из 28 карточек (не считая правящейся и анимируемой), заменены ['t2', 't30'] (правится 't2', приезжает 't30')"
+   },
+   {
+    "id": "edit_screen_edit_30x20_long_4",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '20-й рейс · 241 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_30x20_long_4",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_30x20_long_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_edit_30x20_long_median",
+    "ok": true,
+    "detail": "медиана видимости правки 93.700000 мс > 300.0 мс"
+   },
+   {
+    "id": "edit_edit_30x20_long_p90",
+    "ok": true,
+    "detail": "p90 видимости правки 96.900000 мс > 300.0 мс (максимум 101.200000)"
+   },
+   {
+    "id": "runs_edit_10x10_short",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "edit_anim_edit_10x10_short_0",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_short_0",
+    "ok": true,
+    "detail": "правка пришла через 203.29999995231628 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_short_0",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_short_0",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_short_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_short_0",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_short_0",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_short_0",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_short_0",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t9', 't10'] (правится 't9', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_short_0",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't9', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_short_0",
+    "ok": true,
+    "detail": "на экране машина 't9' вместо 't9'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_short_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_short_1",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_short_1",
+    "ok": true,
+    "detail": "правка пришла через 203.10000002384186 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_short_1",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_short_1",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_short_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_short_1",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_short_1",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_short_1",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_short_1",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t9', 't10'] (правится 't9', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_short_1",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't9', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_short_1",
+    "ok": true,
+    "detail": "на экране машина 't9' вместо 't9'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_short_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_short_2",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_short_2",
+    "ok": true,
+    "detail": "правка пришла через 204.69999992847443 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_short_2",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_short_2",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_short_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_short_2",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_short_2",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_short_2",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_short_2",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t9', 't10'] (правится 't9', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_short_2",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't9', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_short_2",
+    "ok": true,
+    "detail": "на экране машина 't9' вместо 't9'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_short_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_short_3",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_short_3",
+    "ok": true,
+    "detail": "правка пришла через 203.20000004768372 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_short_3",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_short_3",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_short_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_short_3",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_short_3",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_short_3",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_short_3",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t9', 't10'] (правится 't9', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_short_3",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't9', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_short_3",
+    "ok": true,
+    "detail": "на экране машина 't9' вместо 't9'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_short_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_short_4",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_short_4",
+    "ok": true,
+    "detail": "правка пришла через 202.39999997615814 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_short_4",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_short_4",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_short_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_short_4",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_short_4",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_short_4",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_short_4",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t9', 't10'] (правится 't9', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_short_4",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't9', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_short_4",
+    "ok": true,
+    "detail": "на экране машина 't9' вместо 't9'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_short_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_edit_10x10_short_median",
+    "ok": true,
+    "detail": "медиана видимости правки 96.700000 мс > 300.0 мс"
+   },
+   {
+    "id": "edit_edit_10x10_short_p90",
+    "ok": true,
+    "detail": "p90 видимости правки 98.400000 мс > 300.0 мс (максимум 100.700000)"
+   },
+   {
+    "id": "runs_edit_10x10_long",
+    "ok": true,
+    "detail": "прогонов 5, нужно не меньше 5"
+   },
+   {
+    "id": "edit_anim_edit_10x10_long_0",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_long_0",
+    "ok": true,
+    "detail": "правка пришла через 203.5 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_long_0",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_long_0",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_long_0",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_long_0",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_long_0",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_long_0",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_long_0",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t2', 't10'] (правится 't2', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_long_0",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_long_0",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_long_0",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_long_1",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_long_1",
+    "ok": true,
+    "detail": "правка пришла через 203.19999992847443 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_long_1",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_long_1",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_long_1",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_long_1",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_long_1",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_long_1",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_long_1",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t2', 't10'] (правится 't2', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_long_1",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_long_1",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_long_1",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_long_2",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_long_2",
+    "ok": true,
+    "detail": "правка пришла через 204.10000002384186 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_long_2",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_long_2",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_long_2",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_long_2",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_long_2",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_long_2",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_long_2",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t2', 't10'] (правится 't2', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_long_2",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_long_2",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_long_2",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_long_3",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_long_3",
+    "ok": true,
+    "detail": "правка пришла через 202.20000004768372 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_long_3",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_long_3",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_long_3",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_long_3",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_long_3",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_long_3",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_long_3",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t2', 't10'] (правится 't2', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_long_3",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_long_3",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_long_3",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_anim_edit_10x10_long_4",
+    "ok": true,
+    "detail": "анимация не шла в нужные моменты: True/True/True"
+   },
+   {
+    "id": "edit_receive_window_edit_10x10_long_4",
+    "ok": true,
+    "detail": "правка пришла через 203.10000002384186 мс после старта анимации"
+   },
+   {
+    "id": "edit_volume_edit_10x10_long_4",
+    "ok": true,
+    "detail": "объём рейса не изменился: 12 → 13"
+   },
+   {
+    "id": "edit_text_changed_edit_10x10_long_4",
+    "ok": true,
+    "detail": "текст карточки не изменился: '10-й рейс · 120 м³' → '10-й рейс · 121 м³'"
+   },
+   {
+    "id": "edit_how_edit_10x10_long_4",
+    "ok": true,
+    "detail": "новый текст не появился в DOM: how='mutation'"
+   },
+   {
+    "id": "edit_trips_edit_10x10_long_4",
+    "ok": true,
+    "detail": "у машины 10 рейсов, ожидалось 10"
+   },
+   {
+    "id": "edit_max_trips_edit_10x10_long_4",
+    "ok": true,
+    "detail": "максимум рейсов у машины 10"
+   },
+   {
+    "id": "edit_cards_edit_10x10_long_4",
+    "ok": true,
+    "detail": "карточек 10, unique=True"
+   },
+   {
+    "id": "edit_identity_edit_10x10_long_4",
+    "ok": true,
+    "detail": "сохранено 8 из 8 карточек (не считая правящейся и анимируемой), заменены ['t2', 't10'] (правится 't2', приезжает 't10')"
+   },
+   {
+    "id": "edit_screen_edit_10x10_long_4",
+    "ok": true,
+    "detail": "видимый текст правки не подтверждён на экране: {'cardInView': True, 'tripInView': True, 'id': 't2', 'trip': '10-й рейс · 121 м³', 'height': 173.125}"
+   },
+   {
+    "id": "edit_screen_machine_edit_10x10_long_4",
+    "ok": true,
+    "detail": "на экране машина 't2' вместо 't2'"
+   },
+   {
+    "id": "edit_render_error_edit_10x10_long_4",
+    "ok": true,
+    "detail": "ошибка пути снимка: None"
+   },
+   {
+    "id": "edit_edit_10x10_long_median",
+    "ok": true,
+    "detail": "медиана видимости правки 91.100000 мс > 300.0 мс"
+   },
+   {
+    "id": "edit_edit_10x10_long_p90",
+    "ok": true,
+    "detail": "p90 видимости правки 97.500000 мс > 300.0 мс (максимум 99.100000)"
+   },
+   {
+    "id": "net_external",
+    "ok": true,
+    "detail": "внешних запросов 0: []"
+   },
+   {
+    "id": "net_pageerrors",
+    "ok": true,
+    "detail": "ошибки страницы: []"
+   },
+   {
+    "id": "net_console",
+    "ok": true,
+    "detail": "ошибки консоли: []"
+   },
+   {
+    "id": "net_http",
+    "ok": true,
+    "detail": "HTTP>=400: []"
+   },
+   {
+    "id": "net_failed",
+    "ok": true,
+    "detail": "оборванные/неудачные запросы: []"
+   },
+   {
+    "id": "final_limits",
+    "ok": true,
+    "detail": "итоговый предел: {'machines': 10, 'totalLogs': 100, 'maxTripsAnyTruck': 10, 'withinLimit': True}"
+   },
+   {
+    "id": "final_animating",
+    "ok": true,
+    "detail": "после замера остался замок анимации: False"
+   }
+  ]
+ }
+}

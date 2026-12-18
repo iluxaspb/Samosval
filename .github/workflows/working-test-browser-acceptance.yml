@@ -10,8 +10,7 @@ on:
       - 'working-test/**'
       - 'tests/tabel-v2/**'
       - 'tests/global/**'
-      # tests/direction/** запускает шаг Chromium acceptance (material-modal и
-      # report-edit-material). Без этого пути правка самих тестов не проверялась.
+      # tests/direction/** запускает шаг Chromium acceptance (material-modal и report-edit-material); без него правка самих тестов не проверялась.
       - 'tests/direction/**'
       - 'tests/pwa/**'
       - 'tests/backend-mode/**'
@@ -21,6 +20,7 @@ on:
       - 'version.json'
       - 'tools/build-working-test.py'
       - 'tools/verify-working-test.py'
+      - 'tools/perf-renderline.py'  # Аудит 106, п.50: правка измерителя «Линии» запускает этот workflow.
       # Android-оболочка собирается из той же сборки, а её проверки стерегут
       # ловушки, на которые уже наступали (pwa.js вне source, служебные файлы
       # публикации, подпись APK). Без этих путей правка в android/ не проверялась.
@@ -63,6 +63,17 @@ jobs:
       # принимала бы пустой журнал за доказанный обрыв.
       - name: Self-test of the update break journal acceptance CLI (in memory)
         run: python3 -B tests/global/update-break-journal-acceptance.py --self-test
+      # Аудит 106, пункт 50: структурная самопроверка приёмки замера «Линии»
+      # (только в памяти, без браузера). Тяжёлый замер 5×2 размеров в
+      # обязательный workflow не ставится: 25-минутный лимит и разное железо
+      # сделали бы пороги недостоверными. Здесь проверяется именно ОТКАЗ:
+      # превышение каждого порога, отсутствующие/нечисловые данные, нарушенный
+      # размер 30×20, пропущенный сценарий, неверная версия — всё даёт
+      # ненулевой код. Сам замер обязателен перед выпуском и запускается
+      # отдельно (docs/superpowers/plans/2026-12-13-samosval-modernizaciya.md,
+      # пункт 50; команда — в tools/perf-renderline.py).
+      - name: Self-test of the line performance gate (in memory)
+        run: python3 -B tools/perf-renderline.py --self-test
       - name: Candidate identity (version / build / channel / history)
         run: |
           python3 - <<'PY'
