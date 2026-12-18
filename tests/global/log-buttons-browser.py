@@ -442,7 +442,6 @@ CSS_INFO = r"""() => {
     bubble: has('#chatBubble'), fixDelete: window.__fixLogDeleteV1 === true,
     deleteHasNas: String(window.deleteLog).includes('nasReportAction'),
     deleteHasOld: String(window.deleteLog).includes('refs.logs.doc(id).delete'),
-    renderWrapped: !!(window.renderReport && window.renderReport.__directionWrapped),
     editWrapped: !!(window.openEditLog && window.openEditLog.__directionWrapped)};
 }"""
 
@@ -735,12 +734,18 @@ def main():
                         failed_local.append(req.url)
                 page.on("requestfailed", on_failed)
                 page.goto(page_url, wait_until="domcontentloaded")
+                # Метку __directionWrapped оставляем только у openEditLog: её никто
+                # не оборачивает повторно. renderReport же после direction-ui
+                # намеренно оборачивает paper-viewer (§29, «указатель у края
+                # листа»), и его метка __paperHintWrapped перекрывает верхнюю.
+                # Поэтому обёртку direction-ui над renderReport ниже проверяем по
+                # её наблюдаемому действию — переразметке направлений на каждом
+                # рендере (decorateLogs), а не по статичной метке верхней функции.
                 page.wait_for_function(
                     "() => typeof window.renderReport === 'function'"
                     " && typeof window.openEditLog === 'function'"
                     " && typeof window.deleteLog === 'function'"
                     " && window.__fixLogDeleteV1 === true"
-                    " && window.renderReport.__directionWrapped === true"
                     " && window.openEditLog.__directionWrapped === true", timeout=15000)
                 page.wait_for_timeout(500)
                 css_info = page.evaluate(CSS_INFO)
@@ -749,8 +754,10 @@ def main():
                 check(failures, "модули/deleteLog-через-nasReportAction",
                       css_info["deleteHasNas"] is True and css_info["deleteHasOld"] is False,
                       repr(css_info))
-                check(failures, "модули/direction-ui-обёртки",
-                      css_info["renderWrapped"] is True and css_info["editWrapped"] is True,
+                # Обёртку renderReport (direction-ui) проверяем ниже по эффекту;
+                # здесь подтверждаем загрузку direction-ui стабильной меткой edit.
+                check(failures, "модули/direction-ui-обёртка-openEditLog",
+                      css_info["editWrapped"] is True,
                       repr(css_info))
                 check(failures, "модули/стиль-журнала", css_info["logActions"] is True, repr(css_info))
                 check(failures, "модули/стиль-чата", css_info["bubble"] is True, repr(css_info))
@@ -1069,6 +1076,23 @@ def main():
                 measured["direction_badges"] = badges
                 check(failures, "направление/активная-смена-бейдж-длинного-объекта",
                       any("→" in b and fixture["longLabel"] in b for b in badges), repr(badges))
+                # direction-ui оборачивает renderReport, но top-level функцию
+                # поверх неё оборачивает paper-viewer (§29), поэтому метки
+                # __directionWrapped на верхней функции нет. Обёртку проверяем
+                # по её единственному наблюдаемому действию: каждый вызов
+                # renderReport заново расставляет направления (.log-direction,
+                # decorateLogs). Убираем их и повторно рендерим — они обязаны
+                # вернуться в прежнем количестве.
+                wrap_before = page.evaluate("() => document.querySelectorAll('#logsContainer .log-direction').length")
+                page.evaluate("""() => {
+                  document.querySelectorAll('#logsContainer .log-direction').forEach(e => e.remove());
+                  renderReport();
+                }""")
+                page.wait_for_timeout(360)
+                wrap_after = page.evaluate("() => document.querySelectorAll('#logsContainer .log-direction').length")
+                check(failures, "модули/direction-ui-обёртка-renderReport-переживает-рендер",
+                      wrap_before > 0 and wrap_after == wrap_before,
+                      "before=%r after=%r" % (wrap_before, wrap_after))
                 restored_badges = page.evaluate("""() => {
                   const rows = [...document.querySelectorAll('#logsContainer .log-item')];
                   return rows.slice(-3).map(r => r.querySelectorAll('.log-direction').length);
