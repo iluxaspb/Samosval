@@ -901,6 +901,79 @@ if callable(record_exc) and callable(annotate_fn):
 # Вернуть диагностику в исходное состояние: следующие проверки от неё не зависят.
 sfb.DIAG.update(stage='output', exc='none', line=0, failed_stage=None)
 
+# --- hosted launch: тот же Chromium, песочница и headless без изменений ------
+# Без явного executable_path Playwright на hosted Actions запускает
+# headless-shell: запуск проходит, а служебная страница chrome://sandbox в нём
+# не открывается (CI 155510236884, stage=sandbox exc=error). Поэтому проверяются
+# ФАКТИЧЕСКИЕ аргументы штатного запуска, а не текст сценария: браузер и сеть
+# здесь не нужны, вместо Playwright — подделка с теми же именами.
+
+
+class FakeChromium:
+    """Подделка штатного Chromium: запоминает аргументы запуска."""
+
+    def __init__(self, path='/playwright/chromium-9999/chrome-linux/chrome'):
+        self.executable_path = path
+        self.calls = []
+
+    def launch(self, **kwargs):
+        self.calls.append(kwargs)
+        return 'browser'
+
+
+class FakePlaywright:
+    def __init__(self):
+        self.chromium = FakeChromium()
+
+
+launch_hosted_fn = getattr(sfb, 'launch_hosted', None)
+case('hosted launch: функция запуска есть', callable(launch_hosted_fn), True)
+case('hosted launch: путь берётся у штатного Chromium',
+     'executable_path=play.chromium.executable_path' in SOURCE, True)
+case('hosted launch: путь не зашит в сценарии',
+     ('/opt/' in SOURCE or 'chrome-linux' in SOURCE), False)
+case('hosted launch: hosted-ветка использует общую функцию',
+     'launch_hosted(play)' in SOURCE, True)
+case('hosted launch: локальный путь gpu_browser не тронут',
+     'launch(play, headless=True, chromium_sandbox=True)' in SOURCE, True)
+
+if callable(launch_hosted_fn):
+    FAKE = FakePlaywright()
+    RESULT = launch_hosted_fn(FAKE)
+    HOSTED_ARGS = FAKE.chromium.calls[0] if FAKE.chromium.calls else {}
+    case('hosted launch: ровно один запуск', len(FAKE.chromium.calls), 1)
+    case('hosted launch: браузер возвращён как есть', RESULT, 'browser')
+    case('hosted launch: headless сохранён', HOSTED_ARGS.get('headless'), True)
+    case('hosted launch: песочница сохранена',
+         HOSTED_ARGS.get('chromium_sandbox'), True)
+    case('hosted launch: аргументы прежние', HOSTED_ARGS.get('args'),
+         ['--disable-dev-shm-usage'])
+    case('hosted launch: путь Chromium взят у playwright',
+         HOSTED_ARGS.get('executable_path'), FAKE.chromium.executable_path)
+    case('hosted launch: лишних ключей нет', sorted(HOSTED_ARGS),
+         ['args', 'chromium_sandbox', 'executable_path', 'headless'])
+
+    # Никаких fallback: сбой запуска — это отказ, второй попытки нет.
+    class BrokenChromium(FakeChromium):
+        def launch(self, **kwargs):
+            self.calls.append(kwargs)
+            raise RuntimeError('запуск не удался token=abc')
+
+    class BrokenPlaywright:
+        def __init__(self):
+            self.chromium = BrokenChromium()
+
+    BROKEN = BrokenPlaywright()
+    try:
+        launch_hosted_fn(BROKEN)
+        raised = False
+    except RuntimeError:
+        raised = True
+    case('hosted launch: сбой не глотается', raised, True)
+    case('hosted launch: второй попытки нет', len(BROKEN.chromium.calls), 1)
+else:
+    case('hosted launch: аргументы проверяемы', 'нет функции', 'есть функция')
+
 # --- перезаписей нет: каталоги только этой пробы в своём корне запуска -------
 AFTER_DIRS = evidence_snapshot(RUN_ROOT)
 created = sorted(set(AFTER_DIRS) - set(BEFORE_DIRS))

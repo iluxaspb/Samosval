@@ -781,6 +781,19 @@ def load_runtime(hosted):
     return sync_playwright, launch, NoGpuError
 
 
+def launch_hosted(play):
+    """Запуск Chromium на hosted Actions: тот же файл, что выбрал Playwright.
+
+    Без явного executable_path Playwright запускает headless-shell: запуск
+    проходит, а служебная страница chrome://sandbox в нём не открывается
+    (CI 155510236884). Путь берётся у штатного Chromium. Headless, песочница и
+    аргументы прежние; fallback нет — сбой запуска остаётся отказом.
+    """
+    return play.chromium.launch(headless=True, chromium_sandbox=True,
+                                executable_path=play.chromium.executable_path,
+                                args=['--disable-dev-shm-usage'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default=None,
@@ -938,8 +951,7 @@ def main():
             # Явные headless и песочница; локально — обязательная видеокарта.
             try:
                 if hosted:
-                    browser = play.chromium.launch(headless=True, chromium_sandbox=True,
-                                                   args=['--disable-dev-shm-usage'])
+                    browser = launch_hosted(play)
                 else:
                     browser = launch(play, headless=True, chromium_sandbox=True)
             except Exception as error:
