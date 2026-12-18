@@ -690,6 +690,85 @@ def main(argv=None) -> int:
         import shutil
         shutil.rmtree(tmpdir, ignore_errors=True)
 
+    print('6. Поздние обрывы до снятия проверяются прежними критериями')
+    # Пробел строки 1885: снимок hits берётся сразу после попыток воркера, а
+    # строка 2160 смотрит строго после break_boundary. Попытка обрыва между
+    # снимком и снятием не проверялась ничем. Форма строки взята из реального
+    # журнала прогона (seq 296, 315, 342): те же поля и значения.
+    def fault_row(seq, **change):
+        row = {'seq': seq, 'ts': 1797625840.0 + (seq or 0), 'method': 'GET',
+               'path': 'working-test/tabel-v2/material-transfer.mjs',
+               'host': '127.0.0.1:39029', 'provenance': 'sw_fetch',
+               'dest': 'empty', 'mode': 'cors', 'site': 'same-origin',
+               'sw_header': '', 'cache_control': 'no-cache', 'pragma': 'no-cache',
+               'referer_present': True, 'proxy': 'absolute', 'generation': 107,
+               'fault': 'http503', 'status': 503, 'bytes': 0}
+        row.update(change)
+        return row
+
+    verify = getattr(scenario, 'fault_hits_problem', None)
+    controls.check(callable(verify),
+                   'сценарий проверяет все обрывы до снятия, а не только ранние',
+                   verify)
+    if not callable(verify):
+        def verify(hits, boundary):
+            return [('нет проверки', 0)]
+    early_hits = [fault_row(296), fault_row(315), fault_row(342)]
+    controls.check(verify(early_hits, 406) == [],
+                   'положительный контроль: исправный круг ранних обрывов принят',
+                   verify(early_hits, 406))
+
+    # Полный поздний круг: счёт по 3 сходится, значит поймать обязан
+    # построчный критерий, а не счётчик.
+    late_hits = early_hits + [fault_row(360), fault_row(375), fault_row(380)]
+    controls.check(verify(late_hits, 406) == [],
+                   'положительный контроль: полный поздний круг до снятия принят',
+                   verify(late_hits, 406))
+    for name, change, expected in (
+            ('чужой dest', {'dest': 'document'}, "dest='document'"),
+            ('чужой proxy', {'proxy': 'direct'}, "proxy='direct'"),
+            ('ответ 500', {'status': 500}, 'status=500'),
+            ('комплект 106', {'generation': 106}, 'generation=106'),
+            ('не запрос воркера', {'provenance': 'page_sub'},
+             "provenance='page_sub'")):
+        spoiled = [fault_row(360), fault_row(375), fault_row(380, **change)]
+        problems = verify(early_hits + spoiled, 406)
+        controls.check(problems == [(380, expected)],
+                       'отрицательный контроль: поздняя попытка %s отклонена' % name,
+                       problems)
+
+    # Запись строго после снятия — не дело этой проверки: её разбирает
+    # строка 2160, отдельный контроль. Смешивать границы нельзя.
+    after = early_hits + [fault_row(360), fault_row(375), fault_row(380)] + [
+        fault_row(420, dest='document', proxy='direct')]
+    controls.check(verify(after, 406) == [],
+                   'записи после снятия обрыва этой проверкой не считаются',
+                   verify(after, 406))
+
+    # Неполный поздний круг — тоже нарушение: воркер обязан исчерпать все три.
+    controls.check([row[0] for row in verify(early_hits + [fault_row(360)], 406)]
+                   == ['count'],
+                   'неполный поздний круг отклонён по счёту',
+                   verify(early_hits + [fault_row(360)], 406))
+    controls.check(verify([], 406) == [('count', 0)],
+                   'пустой набор обрывов не выдаётся за успех',
+                   verify([], 406))
+    controls.check(verify([fault_row(None)], 406) != [],
+                   'запись без seq не теряется молча',
+                   verify([fault_row(None)], 406))
+
+    # Проверка должна стоять у границы снятия обрыва, а не после recover.
+    # code_only() отдаёт поток токенов, поэтому сравнивается сжатый код.
+    scenario_code = ''.join(code_only(scenario_path_text).split())
+    order = [scenario_code.find(item) for item in
+             ('break_boundary=origin.seq',
+              'fault_hits_problem(hits_until_break,break_boundary)',
+              'origin.end_break()')]
+    controls.check(all(position >= 0 for position in order)
+                   and order[0] < order[1] < order[2],
+                   'в сценарии общий набор обрывов сверяется на самой границе',
+                   order)
+
     print('контролей %d, провалов %d' % (controls.total, controls.failed))
     return 0 if controls.failed == 0 else 1
 

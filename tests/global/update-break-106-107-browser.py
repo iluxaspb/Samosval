@@ -1404,6 +1404,40 @@ def strict_console_check(records, api_records, origin: str, windows=None) -> dic
             'attempts': attempts}
 
 
+def fault_hit_problem(hit: dict) -> str:
+    """Причина, по которой запись обрыва не подходит под критерии 1886–1897."""
+    if hit.get('status') != 503:
+        return 'status=%r' % (hit.get('status'),)
+    if hit.get('provenance') != 'sw_fetch':
+        return 'provenance=%r' % (hit.get('provenance'),)
+    if hit.get('generation') != 107:
+        return 'generation=%r' % (hit.get('generation'),)
+    if hit.get('dest') != 'empty':
+        return 'dest=%r' % (hit.get('dest'),)
+    if hit.get('proxy') != 'absolute':
+        return 'proxy=%r' % (hit.get('proxy'),)
+    return ''
+
+
+def fault_hits_problem(hits, boundary: int) -> list:
+    """Нарушения среди ВСЕХ обрывов до снятия, включая поздние попытки.
+
+    Снимок строки 1885 видит только записи, накопленные к тому моменту, а
+    строка 2160 смотрит строго после break_boundary. Обрыв, случившийся
+    между ними, не проверялся ничем. Здесь те же критерии применяются ко
+    всем записям до границы, а счёт кругов по 3 — ко всему набору: поздний
+    неполный круг тоже нарушение. Записи после границы разбирает 2160.
+    """
+    alive = [hit for hit in hits if (hit.get('seq') or 0) <= boundary]
+    problems = []
+    if not (len(alive) >= 3 and len(alive) % 3 == 0):
+        problems.append(('count', len(alive)))
+    for hit in alive:
+        reason = fault_hit_problem(hit)
+        if reason:
+            problems.append((hit.get('seq'), reason))
+    return problems
+
 
 def run(options) -> int:
     # Пустые переменные дисплея тоже запрещены: проверяем только наличие
@@ -2056,6 +2090,20 @@ def run(options) -> int:
         lifecycle_carried_recover = lifecycle_serialize(page)
         result['lifecycle']['carriedBeforeRecoverReload'] = lifecycle_carried_recover
         break_boundary = origin.seq
+        # Поздние попытки обрыва между снимком выше и этой границей не
+        # проверялись ничем: снимок видел только ранние, а строка ниже смотрит
+        # строго после границы. Те же критерии применяются ко всем записям до
+        # границы, счёт кругов по 3 — ко всему набору.
+        hits_until_break = origin.fault_hits(FAULT_PATH)
+        late_fault_problems = fault_hits_problem(hits_until_break, break_boundary)
+        checks.check(not late_fault_problems,
+                     'все обрывы до снятия, включая поздние попытки, — прежние критерии',
+                     late_fault_problems[:3])
+        checks.check([h.get('seq') for h in hits_until_break[:len(hits)]]
+                     == [h.get('seq') for h in hits],
+                     'ранние обрывы вошли в общий набор без подмены',
+                     ([h.get('seq') for h in hits],
+                      [h.get('seq') for h in hits_until_break[:len(hits)]]))
         origin.end_break()
         recover_boundary = origin.seq
         origin.use_api(API_CONFIRMED)
