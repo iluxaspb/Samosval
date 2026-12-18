@@ -119,6 +119,12 @@ jobs:
         run: python3 tests/android/apk-content-only.py
       - name: Chromium acceptance (mobile 393x852, sandbox enabled)
         run: |
+          # Аудит 106 (LINENO): адрес сбоя — номер строки этой run-секции и код
+          # возврата; текст команд и аргументы не печатаются, исходный статус
+          # сохраняется. Адрес берётся из BASH_LINENO[0] с откатом на LINENO,
+          # поэтому не указывает на саму строку trap. Строка 60 и порядок шагов
+          # не изменены; замена — одной вставкой в шаг Chromium acceptance.
+          trap '__rc=$?; __ln=${BASH_LINENO[0]:-0}; case "$__ln" in 0|"") __ln=$LINENO;; esac; echo "::error::Chromium acceptance: сбой на строке run-секции $__ln, код $__rc"; exit "$__rc"' ERR
           BROWSER_PATH=$(python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
           test -x "$BROWSER_PATH"
           python3 -u tests/pwa/push-badge-browser.py
@@ -618,7 +624,10 @@ jobs:
         run: python3 -B tests/global/update-break-106-107-selftest.py
       - name: Install Playwright (Chromium with sandbox support)
         run: |
-          python3 -m pip install playwright==1.56.0
+          # Версия выровнена с локальной 1.65.2 (официальный PyPI): в CI
+          # старт браузера из 1.56.0 блокировался (startup-block 4), локально
+          # на 1.65.2 старт чистый (0). Условия, origin и сценарий не меняются.
+          python3 -m pip install playwright==1.65.2
           python3 -m playwright install --with-deps chromium
       # Реальный обрыв: headless, песочница включена, только loopback-origin.
       # id нужен только чтобы следующий шаг узнал исход этого шага.
