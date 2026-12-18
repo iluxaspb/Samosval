@@ -826,6 +826,55 @@ JS_LIFECYCLE_WAIT_REDUNDANT = r"""async (arg) => {
   return states.length > 0 && states[states.length - 1] === 'redundant';
 }"""
 
+# №84: снимок ПОВТОРНОЙ установки в текущем документе (после перезагрузки во
+# время обрыва). Берутся только объекты ЭТОГО наблюдателя (snapshot.objects),
+# объекты из прежнего документа (carried) целью не считаются. Дополнительно
+# снимаются слоты регистрации, неполный кэш 107, активный воркер и очередь с
+# тем же id. Ничего не меняет: ни приложение, ни обрыв, ни origin, ни защиту.
+JS_REPEAT_INSTALL_STATE = r"""async (arg) => {
+  const registration = await navigator.serviceWorker.getRegistration(arg.scope);
+  const snap = (globalThis.__qa49Lifecycle && __qa49Lifecycle.snapshot)
+    ? __qa49Lifecycle.snapshot() : null;
+  const objects = (snap && snap.objects) || [];
+  const attempt = objects.filter((o) => o.source === 'updatefound'
+    || o.source === 'installing-at-attach')[0] || null;
+  const states = attempt ? (attempt.states || []).map((s) => s.state) : [];
+  const status = async (worker) => {
+    if (!worker) return null;
+    return await new Promise((resolve) => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(null), 3000);
+      channel.port1.onmessage = (event) => { clearTimeout(timer); resolve(event.data); };
+      try { worker.postMessage({type: 'WORKING_TEST_PWA_STATUS'}, [channel.port2]); }
+      catch (_) { clearTimeout(timer); resolve(null); }
+    });
+  };
+  const reply = await status(registration && registration.active);
+  const keys = await caches.keys();
+  let pending = null;
+  try {
+    const journal = offlineJournalRead();
+    pending = {pending: journal.filter((item) => item.status === 'pending').length,
+               ids: journal.filter((item) => item.status === 'pending').map((item) => item.id)};
+  } catch (error) {
+    pending = {error: String((error && error.message) || error)};
+  }
+  return {
+    registration: !!registration,
+    attached: !!(snap && snap.attached),
+    sawUpdatefound: !!(snap && snap.sawUpdatefound),
+    attempt: attempt ? {objId: attempt.objId, source: attempt.source, states: states} : null,
+    lastState: states.length ? states[states.length - 1] : null,
+    installing: !!(registration && registration.installing),
+    waiting: !!(registration && registration.waiting),
+    cache107: keys.indexOf(arg.cache107) !== -1,
+    controller: !!navigator.serviceWorker.controller,
+    activeVersion: (reply && typeof reply.version === 'string') ? reply.version : null,
+    activeComplete: !!reply && reply.complete === true,
+    pending: pending
+  };
+}"""
+
 
 def js_lifecycle_attach(scope: str) -> str:
     """Текст установки наблюдателя для конкретной области видимости."""
@@ -993,6 +1042,93 @@ def wait_for(checks: Checks, page, expression, timeout, description, arg=None,
             time.sleep(0.15)
     raise ScenarioFailure(f'не дождались: {description}'
                           + (f' (последняя ошибка: {last_error})' if last_error else ''))
+
+
+def repeat_install_decision(state, build, op_id):
+    """Решение по одному снимку повторной установки после перезагрузки (№84).
+
+    Возвращает {'action': ..., 'reasons': [...]}:
+      'fail'    — доказанный отказ, ожидание не поможет: нет регистрации,
+                  потеряно наблюдение, пропала очередь с тем же id, ушёл
+                  контроллер или активным стал другой воркер, появился
+                  ожидающий воркер;
+      'normal'  — попытки нет и неполного кэша 107 нет: штатный путь;
+      'settled' — текущий объект установки этого документа дошёл до redundant,
+                  слоты пусты, кэша 107 нет, активен прежний полный 106,
+                  очередь с тем же id цела;
+      'wait'    — установка или уборка ещё идёт: ждать до общего срока.
+    Зависание в 'wait' до срока — отказ в вызывающем цикле, а не успех.
+    """
+    if not state.get('registration'):
+        return {'action': 'fail', 'reasons': ['no-registration']}
+    if not state.get('attached'):
+        return {'action': 'fail', 'reasons': ['observation-lost']}
+    pending = state.get('pending') or {}
+    if (pending.get('error') or pending.get('pending') != 1
+            or pending.get('ids') != [op_id]):
+        return {'action': 'fail', 'reasons': ['queue-lost']}
+    if not state.get('controller'):
+        return {'action': 'fail', 'reasons': ['controller-lost']}
+    version = state.get('activeVersion')
+    if version is not None and version != build:
+        return {'action': 'fail', 'reasons': ['controller-changed']}
+    active_ok = version == build and state.get('activeComplete') is True
+    if state.get('waiting'):
+        return {'action': 'fail', 'reasons': ['waiting-present']}
+    attempt = state.get('attempt')
+    cache = bool(state.get('cache107'))
+    installing = bool(state.get('installing'))
+    if attempt:
+        redundant = state.get('lastState') == 'redundant'
+        if redundant and not installing and not cache and active_ok:
+            return {'action': 'settled', 'reasons': []}
+        reasons = []
+        if not redundant:
+            reasons.append('awaiting-redundant')
+        if installing:
+            reasons.append('installing')
+        if cache:
+            reasons.append('incomplete-cache-present')
+        if not active_ok:
+            reasons.append('active-not-confirmed')
+        return {'action': 'wait', 'reasons': reasons}
+    if installing or cache or not active_ok:
+        reasons = []
+        if installing:
+            reasons.append('unobserved-install')
+        if cache:
+            reasons.append('incomplete-cache-present')
+        if not active_ok:
+            reasons.append('active-not-confirmed')
+        return {'action': 'wait', 'reasons': reasons}
+    return {'action': 'normal', 'reasons': []}
+
+
+def await_repeat_install(page, result, label, scope, cache107, build, op_id, deadline):
+    """Разрешить повторную установку текущего документа до общего срока.
+
+    При наличии установки ждёт redundant именно текущего объекта (updatefound
+    или installing-at-attach, но не carried). Без попытки и кэша 107 — штатный
+    путь без ожидания. Отказ при зависании, потере наблюдения, остатке кэша,
+    waiting, смене контроллера или потере очереди. Дедлайн монотонный и общий
+    на все вызовы этой фазы: он не обновляется внутри функции.
+    """
+    while True:
+        state = page.evaluate(JS_REPEAT_INSTALL_STATE,
+                              {'scope': scope, 'cache107': cache107})
+        decision = repeat_install_decision(state, build, op_id)
+        result.setdefault('repeatInstall', {})[label] = {'decision': decision, 'state': state}
+        if decision['action'] in ('normal', 'settled'):
+            print(f'  ..   повторная установка [{label}]: {decision["action"]}')
+            return decision['action'], state
+        if decision['action'] == 'fail':
+            raise ScenarioFailure('повторная установка [' + label + ']: '
+                                  + ', '.join(decision['reasons']))
+        if time.monotonic() >= deadline:
+            raise ScenarioFailure('повторная установка [' + label + '] не '
+                                  'разрешилась до срока: '
+                                  + ', '.join(decision['reasons']))
+        page.wait_for_timeout(100)
 
 
 def manifest_records(artifact, origin: str):
@@ -1422,11 +1558,11 @@ def fault_hit_problem(hit: dict) -> str:
 def fault_hits_problem(hits, boundary: int) -> list:
     """Нарушения среди ВСЕХ обрывов до снятия, включая поздние попытки.
 
-    Снимок строки 1885 видит только записи, накопленные к тому моменту, а
-    строка 2160 смотрит строго после break_boundary. Обрыв, случившийся
+    Снимок ранних обрывов видит только записи, накопленные к тому моменту, а
+    проверка после снятия смотрит строго после границы. Обрыв, случившийся
     между ними, не проверялся ничем. Здесь те же критерии применяются ко
-    всем записям до границы, а счёт кругов по 3 — ко всему набору: поздний
-    неполный круг тоже нарушение. Записи после границы разбирает 2160.
+    всем записям до настоящей границы снятия (seq записи control/recover),
+    а счёт кругов по 3 — ко всему набору: поздний неполный круг тоже нарушение.
     """
     alive = [hit for hit in hits if (hit.get('seq') or 0) <= boundary]
     problems = []
@@ -1437,6 +1573,22 @@ def fault_hits_problem(hits, boundary: int) -> list:
         if reason:
             problems.append((hit.get('seq'), reason))
     return problems
+
+
+def recover_boundary_from(records) -> int:
+    """Граница снятия обрыва — seq РЕАЛЬНОЙ записи recover из журнала.
+
+    Значение читается уже после ``origin.end_break()``: запись пишется под
+    тем же lock, что убирает обрыв. Поэтому любая попытка обрыва до снятия
+    имеет seq меньше этой границы, а после снятия обрыва новых попыток быть
+    не может. Прочитанное заранее ``origin.seq`` такой гарантии не даёт:
+    между чтением и удалением оставалась щель.
+    """
+    recover = [row for row in records
+               if row.get('mode') == 'control' and row.get('action') == 'recover']
+    if not recover:
+        raise ScenarioFailure('в журнале нет записи снятия обрыва (control/recover)')
+    return recover[-1]['seq']
 
 
 def run(options) -> int:
@@ -2062,7 +2214,30 @@ def run(options) -> int:
         checks.fatal(queue_reload.get('pending') == 1
                      and [row.get('id') for row in queue_reload.get('mine', [])] == [op_id],
                      'после перезагрузки в очереди тот же id pending', queue_reload)
-        reload_state = page.evaluate(JS_SW_STATE, {'scope': base + '/'})
+        # №84: перезагрузка штатно запускает checkForUpdates, и при отдаче
+        # комплекта 107 поверх активного 106 в новом документе может начаться
+        # повторная установка. Снимок сразу после reload мог попасть ровно в
+        # этот короткий миг: кэш 107 ещё не убран, установка уже идёт. Ждём
+        # redundant ИМЕННО текущего объекта установки (updatefound или
+        # installing-at-attach, но не carried) на общем монотонном дедлайне.
+        # Без попытки и без кэша 107 — штатный путь без ожидания.
+        repeat_deadline = time.monotonic() + options.timeout
+        repeat_action, repeat_state = await_repeat_install(
+            page, result, 'afterReload', base + '/',
+            cache_name(delivery.build), site.build, op_id, repeat_deadline)
+        result['repeatInstall']['afterReloadAction'] = repeat_action
+        # Три проверки ниже используют ТОТ ЖЕ снимок, что и решение об
+        # установке. Между решением и отдельным повторным снимком была бы
+        # щель, в которую могла бы пролезть только что начавшаяся повторная
+        # установка: здесь этой щели нет.
+        reload_state = {
+            'active': {'version': repeat_state.get('activeVersion'),
+                       'complete': repeat_state.get('activeComplete')},
+            'installing': repeat_state.get('installing'),
+            'waiting': repeat_state.get('waiting'),
+            'cacheKeys': ([cache_name(delivery.build)]
+                          if repeat_state.get('cache107') else []),
+        }
         checks.check((reload_state.get('active') or {}).get('version') == site.build,
                      'после перезагрузки активен воркер 106', reload_state.get('active'))
         checks.check(reload_state.get('waiting') is False,
@@ -2089,13 +2264,32 @@ def run(options) -> int:
         # наблюдателя; после reload его нужно ставить заново в новом документе.
         lifecycle_carried_recover = lifecycle_serialize(page)
         result['lifecycle']['carriedBeforeRecoverReload'] = lifecycle_carried_recover
-        break_boundary = origin.seq
-        # Поздние попытки обрыва между снимком выше и этой границей не
-        # проверялись ничем: снимок видел только ранние, а строка ниже смотрит
-        # строго после границы. Те же критерии применяются ко всем записям до
-        # границы, счёт кругов по 3 — ко всему набору.
-        hits_until_break = origin.fault_hits(FAULT_PATH)
-        late_fault_problems = fault_hits_problem(hits_until_break, break_boundary)
+        # Перед снятием обрыва состояние перепроверяется заново: активный
+        # воркер — полный 106, ожидающего воркера нет, в очереди по-прежнему
+        # тот же id pending. Иначе recover снял бы обрыв при уже изменившемся
+        # состоянии, и поздние проверки мерили бы не то.
+        pre_recover_state = page.evaluate(JS_SW_STATE, {'scope': base + '/'})
+        pre_recover_queue = page.evaluate(JS_JOURNAL_ONE, op_id)
+        result['stateBeforeRecover'] = pre_recover_state
+        result['queue']['beforeRecover'] = pre_recover_queue
+        checks.fatal((pre_recover_state.get('active') or {}).get('version') == site.build
+                     and (pre_recover_state.get('active') or {}).get('complete') is True
+                     and pre_recover_state.get('waiting') is False,
+                     'перед снятием обрыва активен полный 106 и нет ожидающего',
+                     pre_recover_state.get('active'))
+        checks.fatal(pre_recover_queue.get('pending') == 1
+                     and [row.get('id') for row in pre_recover_queue.get('mine', [])] == [op_id],
+                     'перед снятием обрыва в очереди тот же id pending', pre_recover_queue)
+        origin.end_break()
+        # Граница снятия берётся из РЕАЛЬНОЙ записи recover под lock, а не из
+        # заранее прочитанного origin.seq: между чтением и удалением обрыва
+        # была щель, и поздняя попытка могла не попасть ни в один набор.
+        recover_boundary = recover_boundary_from(origin.snapshot())
+        # Поздние попытки обрыва до настоящей границы снятия проверяются теми
+        # же критериями, что и ранние; счёт кругов по 3 — ко всему набору.
+        hits_until_break = [hit for hit in origin.fault_hits(FAULT_PATH)
+                            if (hit.get('seq') or 0) <= recover_boundary]
+        late_fault_problems = fault_hits_problem(hits_until_break, recover_boundary)
         checks.check(not late_fault_problems,
                      'все обрывы до снятия, включая поздние попытки, — прежние критерии',
                      late_fault_problems[:3])
@@ -2104,8 +2298,6 @@ def run(options) -> int:
                      'ранние обрывы вошли в общий набор без подмены',
                      ([h.get('seq') for h in hits],
                       [h.get('seq') for h in hits_until_break[:len(hits)]]))
-        origin.end_break()
-        recover_boundary = origin.seq
         origin.use_api(API_CONFIRMED)
         phase['name'] = 'recover'
         phase.update(control=None, opId=None, window=None, windowStart=None)
@@ -2205,7 +2397,7 @@ def run(options) -> int:
         checks.check(FAULT_PATH in by_path and by_path[FAULT_PATH].get('status') == 200
                      and by_path[FAULT_PATH].get('sha256') == delivery.sha[FAULT_PATH],
                      'изменённый ресурс при восстановлении скачан успешно и с верным SHA')
-        hits_after = [r for r in origin.fault_hits(FAULT_PATH) if r.get('seq', 0) > break_boundary]
+        hits_after = [r for r in origin.fault_hits(FAULT_PATH) if r.get('seq', 0) > recover_boundary]
         checks.check(not hits_after, 'после снятия обрыва новых 503 нет', len(hits_after))
 
         # 5a. Те же id в очереди после восстановления, до доставки.

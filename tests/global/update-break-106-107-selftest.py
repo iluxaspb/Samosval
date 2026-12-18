@@ -42,6 +42,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -757,17 +758,164 @@ def main(argv=None) -> int:
                    'запись без seq не теряется молча',
                    verify([fault_row(None)], 406))
 
-    # Проверка должна стоять у границы снятия обрыва, а не после recover.
-    # code_only() отдаёт поток токенов, поэтому сравнивается сжатый код.
+    # Граница берётся из РЕАЛЬНОЙ записи recover, а не из заранее
+    # прочитанного seq: между чтением и снятием обрыва могла возникнуть
+    # поздняя попытка. Проверяется на синтетическом журнале.
+    boundary_of = getattr(scenario, 'recover_boundary_from', None)
+    controls.check(callable(boundary_of),
+                   'сценарий вычисляет границу по записи снятия обрыва',
+                   boundary_of)
+    if callable(boundary_of):
+        journal_rows = [fault_row(400),
+                        {'seq': 406, 'mode': 'control', 'action': 'recover',
+                         'generation': 107},
+                        {'seq': 410, 'provenance': 'sw_fetch'}]
+        controls.check(boundary_of(journal_rows) == 406,
+                       'граница — seq записи recover, а не прочитанное заранее',
+                       boundary_of(journal_rows))
+        before = [row for row in journal_rows
+                  if (row.get('seq') or 0) <= boundary_of(journal_rows)
+                  and row.get('fault')]
+        controls.check([row['seq'] for row in before] == [400],
+                       'запись после настоящей границы в набор «до снятия» не входит',
+                       before)
+        try:
+            boundary_of([fault_row(400)])
+            missing = False
+        except Exception:
+            missing = True
+        controls.check(missing,
+                       'отсутствие записи recover не выдаётся за границу',
+                       missing)
+
+    # Проверка должна стоять у настоящей границы снятия обрыва: сначала
+    # end_break(), затем seq реальной записи recover, и только потом сверка
+    # накопленного набора. code_only() отдаёт поток токенов — сравнивается
+    # сжатый код.
     scenario_code = ''.join(code_only(scenario_path_text).split())
     order = [scenario_code.find(item) for item in
-             ('break_boundary=origin.seq',
-              'fault_hits_problem(hits_until_break,break_boundary)',
-              'origin.end_break()')]
+             ('origin.end_break()',
+              'recover_boundary=recover_boundary_from(origin.snapshot())',
+              'fault_hits_problem(hits_until_break,recover_boundary)')]
     controls.check(all(position >= 0 for position in order)
                    and order[0] < order[1] < order[2],
-                   'в сценарии общий набор обрывов сверяется на самой границе',
+                   'в сценарии общий набор обрывов сверяется на настоящей границе',
                    order)
+
+    print('7. Повторная установка после перезагрузки не выдаётся за чистый путь')
+    decide = getattr(scenario, 'repeat_install_decision', None)
+    wait_fn = getattr(scenario, 'await_repeat_install', None)
+    controls.check(callable(decide),
+                   'сценарий различает повторную установку и чистый путь', decide)
+    controls.check(callable(wait_fn),
+                   'сценарий ждёт завершения повторной установки', wait_fn)
+    build, op = BUILD_106, 'op_1'
+    cache107 = 'samosval-working-test-shell-' + BUILD_107
+
+    def attempt_state(last, installing, cache, **extra):
+        states = ['installing'] + ([last] if last != 'installing' else [])
+        row = {'registration': True, 'attached': True, 'sawUpdatefound': True,
+               'attempt': {'objId': 'w1', 'source': 'updatefound',
+                           'states': [{'state': name} for name in states]},
+               'lastState': last, 'installing': installing, 'waiting': False,
+               'cache107': cache, 'controller': True,
+               'activeVersion': build, 'activeComplete': True,
+               'pending': {'pending': 1, 'ids': [op]}}
+        row.update(extra)
+        return row
+
+    if callable(decide):
+        # Кадр из реального прогона: сразу после перезагрузки уже идёт
+        # повторная установка и неполный кэш 107 на месте. Старая проверка
+        # «кэша 107 нет» на этом кадре упала бы.
+        transient = attempt_state('installing', True, True)
+        controls.check(transient['cache107'] is True,
+                       'в кадре гонки неполный кэш 107 действительно виден')
+        controls.check(decide(transient, build, op)['action'] == 'wait',
+                       'идёт повторная установка — не выдаём за чистый путь',
+                       decide(transient, build, op))
+
+        settled = attempt_state('redundant', False, False)
+        normal = attempt_state('installing', False, False, attempt=None,
+                               lastState=None, sawUpdatefound=False)
+        controls.check(decide(settled, build, op)['action'] == 'settled',
+                       'redundant без кэша 107 при полном 106 — установка снята',
+                       decide(settled, build, op))
+        controls.check(decide(normal, build, op)['action'] == 'normal',
+                       'без попытки и без кэша 107 — штатный путь',
+                       decide(normal, build, op))
+
+        for name, change, expected in (
+                ('ожидающий воркер', {'waiting': True}, 'waiting-present'),
+                ('контроллер ушёл', {'controller': False}, 'controller-lost'),
+                ('активен уже 107', {'activeVersion': BUILD_107}, 'controller-changed'),
+                ('потеряна очередь', {'pending': {'pending': 1, 'ids': ['op_2']}},
+                 'queue-lost'),
+                ('потеряно наблюдение', {'attached': False}, 'observation-lost'),
+                ('нет регистрации', {'registration': False}, 'no-registration')):
+            got = decide(attempt_state('installing', True, True, **change), build, op)
+            controls.check(got['action'] == 'fail' and expected in got['reasons'],
+                           'отказ при состоянии «%s»' % name, got)
+
+        unobserved = attempt_state('installing', True, False, attempt=None,
+                                   lastState=None)
+        controls.check(decide(unobserved, build, op)['action'] == 'wait',
+                       'незамеченная установка без кэша — ожидание, а не чистый путь',
+                       decide(unobserved, build, op))
+        leftover = attempt_state('installing', False, True, attempt=None,
+                                 lastState=None)
+        controls.check(decide(leftover, build, op)['action'] == 'wait',
+                       'остаток кэша 107 без объекта установки не выдан за чистый путь',
+                       decide(leftover, build, op))
+
+    if callable(wait_fn):
+        def settled_state():
+            return {'registration': True, 'attached': True, 'sawUpdatefound': True,
+                    'attempt': {'objId': 'w1', 'source': 'updatefound',
+                                'states': [{'state': 'installing'},
+                                           {'state': 'redundant'}]},
+                    'lastState': 'redundant', 'installing': False, 'waiting': False,
+                    'cache107': False, 'controller': True,
+                    'activeVersion': build, 'activeComplete': True,
+                    'pending': {'pending': 1, 'ids': [op]}}
+
+        def transient_state():
+            return {'registration': True, 'attached': True, 'sawUpdatefound': True,
+                    'attempt': {'objId': 'w1', 'source': 'updatefound',
+                                'states': [{'state': 'installing'}]},
+                    'lastState': 'installing', 'installing': True, 'waiting': False,
+                    'cache107': True, 'controller': True,
+                    'activeVersion': build, 'activeComplete': True,
+                    'pending': {'pending': 1, 'ids': [op]}}
+
+        class FakePage:
+            def __init__(self, states):
+                self.states = list(states)
+                self.calls = 0
+
+            def evaluate(self, script, arg):
+                self.calls += 1
+                return self.states[min(self.calls - 1, len(self.states) - 1)]
+
+            def wait_for_timeout(self, ms):
+                return None
+
+        final = settled_state()
+        fake = FakePage([transient_state(), transient_state(), final])
+        action, state = wait_fn(fake, {}, 'unit', 'scope', cache107, build, op,
+                                time.monotonic() + 5)
+        controls.check(action == 'settled' and state is final and fake.calls == 3,
+                       'ожидание снимает установку до redundant и чистит кэш',
+                       (action, fake.calls))
+
+        fake = FakePage([transient_state()])
+        try:
+            wait_fn(fake, {}, 'hang', 'scope', cache107, build, op,
+                    time.monotonic() - 1)
+            hung = False
+        except Exception:
+            hung = True
+        controls.check(hung, 'зависшая установка — отказ по сроку, а не успех', hung)
 
     print('контролей %d, провалов %d' % (controls.total, controls.failed))
     return 0 if controls.failed == 0 else 1
