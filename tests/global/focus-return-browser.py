@@ -1537,6 +1537,10 @@ def main():
                     click_ui(page, "#startShiftModal .modal-head-row .btn-del")
                     page.wait_for_timeout(150)
                     focus_ok(page, "смена/фокус-на-кнопке-старта", selector="#startShiftBtn", scroll_y=base_scroll)
+                    # Две кнопки подряд (shell.html:217–218): «Открыть табель», затем
+                    # «Создать заявку». Оба шага — настоящий Tab, без ручного фокуса.
+                    tab_next(page, "TAB/смена-открыть-табель", expect_selector="#lineOpenTabelBtn",
+                             context_selector=".tab-content.active")
                     tab_next(page, "TAB/смена", expect_selector="#tabelCreateRequestBtn", context_selector=".tab-content.active")
                     page.focus("#historyBtn")
                     page.evaluate("() => { window.openStartShiftModal(); }")
