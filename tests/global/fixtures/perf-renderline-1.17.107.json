@@ -1,6 +1,6 @@
 {
  "schema": "perf-renderline/1",
- "generated_at": "2026-12-19T00:25:02+00:00",
+ "generated_at": "2026-12-19T01:15:11+00:00",
  "tool_sha256": "89e7eadd491f1eb4c870c9910a672a8160e2649aec8ea5ab5b023c5fc957568a",
  "base": {
   "commit": "a5014888",
@@ -32,24 +32,24 @@
  },
  "expected": {
   "version": "1.17.107",
-  "build": "a3c9d90fd513cbe9",
+  "build": "53c27032366bb3e3",
   "channel": "working-1.17.107"
  },
  "result_meta": {
   "version": "1.17.107",
-  "build": "a3c9d90fd513cbe9",
+  "build": "53c27032366bb3e3",
   "channel": "working-1.17.107",
   "built_from_commit": "ff4e9a8c97526e557e6bb38607e606e88b4df2ee",
   "page": {
    "path": "index-working-test.html",
-   "sha256": "d67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a",
+   "sha256": "99d14375127ef3820f9ba13020289e7aec66f44a4aa4fcf9d28d1a86c12f708a",
    "meta_version": "1.17.107",
-   "meta_build": "a3c9d90fd513cbe9"
+   "meta_build": "53c27032366bb3e3"
   },
   "manifest": {
    "path": "working-test/build-manifest.json",
-   "sha256": "69ab90007bcc99213a8b3d3310497030a18d9de2a57fc074f93f5f18d35c79a7",
-   "version": "a3c9d90fd513cbe9",
+   "sha256": "be8caa7caff45569a06ef4f809844cee8b724187eaa484bb990f8ee9ede676a7",
+   "version": "53c27032366bb3e3",
    "channel": "working-1.17.107",
    "assets_total": 123,
    "assets_verified": 123,
@@ -58,14 +58,14 @@
   },
   "version_json": {
    "version": "1.17.107",
-   "build": "a3c9d90fd513cbe9"
+   "build": "53c27032366bb3e3"
   },
   "sw": {
    "path": "sw-working-test.js",
-   "sha256": "9de4fc3388c9a8f02ea730b06db52c82f9129bd08dff83d42936c3ec19ccebfb",
-   "version": "a3c9d90fd513cbe9"
+   "sha256": "afe05d51a695b17c9fe4a3c561e76dd58f386b10aed058c4302416e0820e78d7",
+   "version": "53c27032366bb3e3"
   },
-  "git": "647c510580a8de45878ba6f26deb21c8e5952719"
+  "git": "3c32bd8a744a5345466249540eea7678d3d898ee"
  },
  "environment": {
   "viewport": "393x852@3",
@@ -77,7 +77,7 @@
   "browser": "159.0.8154.6",
   "gotoStatus": 200,
   "durationLimitS": 480,
-  "elapsedSec": 468.9505822658539
+  "elapsedSec": 469.16158056259155
  },
  "repeats": 5,
  "sizes": [
@@ -120,9 +120,9 @@
     "runs": [
      {
       "kind": "same-data",
-      "syncMs": 0.5999999046325684,
-      "layoutMs": 0,
-      "totalMs": 0.5999999046325684,
+      "syncMs": 0.6000000238418579,
+      "layoutMs": 0.09999990463256836,
+      "totalMs": 0.6999999284744263,
       "cardsAfter": 30,
       "limits": {
        "machines": 30,
@@ -145,9 +145,9 @@
      },
      {
       "kind": "same-data",
-      "syncMs": 0.6999999284744263,
-      "layoutMs": 0.10000002384185791,
-      "totalMs": 0.7999999523162842,
+      "syncMs": 0.6000000238418579,
+      "layoutMs": 0,
+      "totalMs": 0.6000000238418579,
       "cardsAfter": 30,
       "limits": {
        "machines": 30,
@@ -170,34 +170,9 @@
      },
      {
       "kind": "same-data",
-      "syncMs": 0.5999999046325684,
+      "syncMs": 0.6000000238418579,
       "layoutMs": 0,
-      "totalMs": 0.5999999046325684,
-      "cardsAfter": 30,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "oldStillConnected": 30,
-      "replaced": 0,
-      "mutationRecords": 0,
-      "addedNodes": 0,
-      "removedNodes": 0,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "same-data",
-      "syncMs": 0.40000009536743164,
-      "layoutMs": 0,
-      "totalMs": 0.40000009536743164,
+      "totalMs": 0.6000000238418579,
       "cardsAfter": 30,
       "limits": {
        "machines": 30,
@@ -242,13 +217,38 @@
        "n": 30,
        "m": 20
       }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.3999999761581421,
+      "layoutMs": 0,
+      "totalMs": 0.3999999761581421,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "oldStillConnected": 30,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
      }
     ],
     "sync": {
      "n": 5,
-     "min": 0.40000009536743164,
-     "median": 0.5999999046325684,
-     "p90": 0.6999999284744263,
+     "min": 0.3999999761581421,
+     "median": 0.6000000238418579,
+     "p90": 0.6000000238418579,
      "max": 0.7000000476837158
     },
     "layout": {
@@ -256,14 +256,14 @@
      "min": 0,
      "median": 0,
      "p90": 0,
-     "max": 0.10000002384185791
+     "max": 0.09999990463256836
     },
     "total": {
      "n": 5,
-     "min": 0.40000009536743164,
-     "median": 0.5999999046325684,
-     "p90": 0.7000000476837158,
-     "max": 0.7999999523162842
+     "min": 0.3999999761581421,
+     "median": 0.6000000238418579,
+     "p90": 0.6999999284744263,
+     "max": 0.7000000476837158
     }
    },
    "10x10": {
@@ -271,58 +271,8 @@
      {
       "kind": "same-data",
       "syncMs": 0.30000007152557373,
-      "layoutMs": 0,
-      "totalMs": 0.30000007152557373,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "oldStillConnected": 10,
-      "replaced": 0,
-      "mutationRecords": 0,
-      "addedNodes": 0,
-      "removedNodes": 0,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "same-data",
-      "syncMs": 0.6000000238418579,
-      "layoutMs": 0,
-      "totalMs": 0.6000000238418579,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "oldStillConnected": 10,
-      "replaced": 0,
-      "mutationRecords": 0,
-      "addedNodes": 0,
-      "removedNodes": 0,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "same-data",
-      "syncMs": 0.5,
       "layoutMs": 0.09999990463256836,
-      "totalMs": 0.5999999046325684,
+      "totalMs": 0.3999999761581421,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -370,9 +320,59 @@
      },
      {
       "kind": "same-data",
-      "syncMs": 0.5,
+      "syncMs": 0.3999999761581421,
       "layoutMs": 0,
-      "totalMs": 0.5,
+      "totalMs": 0.3999999761581421,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.30000007152557373,
+      "layoutMs": 0,
+      "totalMs": 0.30000007152557373,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "oldStillConnected": 10,
+      "replaced": 0,
+      "mutationRecords": 0,
+      "addedNodes": 0,
+      "removedNodes": 0,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "same-data",
+      "syncMs": 0.30000007152557373,
+      "layoutMs": 0,
+      "totalMs": 0.30000007152557373,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -397,9 +397,9 @@
     "sync": {
      "n": 5,
      "min": 0.30000007152557373,
-     "median": 0.5,
-     "p90": 0.5,
-     "max": 0.6000000238418579
+     "median": 0.30000007152557373,
+     "p90": 0.3999999761581421,
+     "max": 0.3999999761581421
     },
     "layout": {
      "n": 5,
@@ -411,9 +411,9 @@
     "total": {
      "n": 5,
      "min": 0.30000007152557373,
-     "median": 0.5,
-     "p90": 0.5999999046325684,
-     "max": 0.6000000238418579
+     "median": 0.3999999761581421,
+     "p90": 0.3999999761581421,
+     "max": 0.3999999761581421
     }
    }
   },
@@ -422,34 +422,9 @@
     "runs": [
      {
       "kind": "content-change-no-reorder",
-      "syncMs": 2,
-      "layoutMs": 1.1999999284744263,
-      "totalMs": 3.1999999284744263,
-      "cardsAfter": 30,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "oldStillConnected": 29,
-      "replaced": 1,
-      "mutationRecords": 7,
-      "addedNodes": 5,
-      "removedNodes": 3,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "content-change-no-reorder",
-      "syncMs": 1.3000000715255737,
-      "layoutMs": 1.0999999046325684,
-      "totalMs": 2.399999976158142,
+      "syncMs": 1.399999976158142,
+      "layoutMs": 0.8000000715255737,
+      "totalMs": 2.200000047683716,
       "cardsAfter": 30,
       "limits": {
        "machines": 30,
@@ -473,58 +448,83 @@
      {
       "kind": "content-change-no-reorder",
       "syncMs": 1.399999976158142,
-      "layoutMs": 1.3000000715255737,
-      "totalMs": 2.700000047683716,
-      "cardsAfter": 30,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "oldStillConnected": 29,
-      "replaced": 1,
-      "mutationRecords": 7,
-      "addedNodes": 5,
-      "removedNodes": 3,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "content-change-no-reorder",
-      "syncMs": 1.2000000476837158,
-      "layoutMs": 0.6000000238418579,
-      "totalMs": 1.8000000715255737,
-      "cardsAfter": 30,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "oldStillConnected": 29,
-      "replaced": 1,
-      "mutationRecords": 7,
-      "addedNodes": 5,
-      "removedNodes": 3,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "content-change-no-reorder",
-      "syncMs": 1.5,
-      "layoutMs": 1,
+      "layoutMs": 1.100000023841858,
       "totalMs": 2.5,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.7999999523162842,
+      "layoutMs": 1,
+      "totalMs": 2.799999952316284,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.100000023841858,
+      "layoutMs": 1.0999999046325684,
+      "totalMs": 2.1999999284744263,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "oldStillConnected": 29,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 0.9000000953674316,
+      "layoutMs": 0.6999999284744263,
+      "totalMs": 1.600000023841858,
       "cardsAfter": 30,
       "limits": {
        "machines": 30,
@@ -548,33 +548,33 @@
     ],
     "sync": {
      "n": 5,
-     "min": 1.2000000476837158,
+     "min": 0.9000000953674316,
      "median": 1.399999976158142,
-     "p90": 1.5,
-     "max": 2
+     "p90": 1.399999976158142,
+     "max": 1.7999999523162842
     },
     "layout": {
      "n": 5,
-     "min": 0.6000000238418579,
-     "median": 1.0999999046325684,
-     "p90": 1.1999999284744263,
-     "max": 1.3000000715255737
+     "min": 0.6999999284744263,
+     "median": 1,
+     "p90": 1.0999999046325684,
+     "max": 1.100000023841858
     },
     "total": {
      "n": 5,
-     "min": 1.8000000715255737,
-     "median": 2.5,
-     "p90": 2.700000047683716,
-     "max": 3.1999999284744263
+     "min": 1.600000023841858,
+     "median": 2.200000047683716,
+     "p90": 2.5,
+     "max": 2.799999952316284
     }
    },
    "10x10": {
     "runs": [
      {
       "kind": "content-change-no-reorder",
-      "syncMs": 0.8999999761581421,
-      "layoutMs": 0.8999999761581421,
-      "totalMs": 1.7999999523162842,
+      "syncMs": 0.9000000953674316,
+      "layoutMs": 0.7999999523162842,
+      "totalMs": 1.7000000476837158,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -597,34 +597,9 @@
      },
      {
       "kind": "content-change-no-reorder",
-      "syncMs": 0.8000000715255737,
-      "layoutMs": 1,
-      "totalMs": 1.8000000715255737,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "oldStillConnected": 9,
-      "replaced": 1,
-      "mutationRecords": 7,
-      "addedNodes": 5,
-      "removedNodes": 3,
-      "animatingAfter": false,
-      "pendingAfter": false,
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "content-change-no-reorder",
-      "syncMs": 1.100000023841858,
-      "layoutMs": 1,
-      "totalMs": 2.100000023841858,
+      "syncMs": 0.7000000476837158,
+      "layoutMs": 1.1999999284744263,
+      "totalMs": 1.899999976158142,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -648,8 +623,8 @@
      {
       "kind": "content-change-no-reorder",
       "syncMs": 1,
-      "layoutMs": 1.100000023841858,
-      "totalMs": 2.100000023841858,
+      "layoutMs": 0.6999999284744263,
+      "totalMs": 1.6999999284744263,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -672,9 +647,34 @@
      },
      {
       "kind": "content-change-no-reorder",
-      "syncMs": 0.7999999523162842,
-      "layoutMs": 1.100000023841858,
-      "totalMs": 1.899999976158142,
+      "syncMs": 2.0999999046325684,
+      "layoutMs": 0.6000000238418579,
+      "totalMs": 2.6999999284744263,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "oldStillConnected": 9,
+      "replaced": 1,
+      "mutationRecords": 7,
+      "addedNodes": 5,
+      "removedNodes": 3,
+      "animatingAfter": false,
+      "pendingAfter": false,
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "content-change-no-reorder",
+      "syncMs": 1.3000000715255737,
+      "layoutMs": 1.1999999284744263,
+      "totalMs": 2.5,
       "cardsAfter": 10,
       "limits": {
        "machines": 10,
@@ -698,24 +698,24 @@
     ],
     "sync": {
      "n": 5,
-     "min": 0.7999999523162842,
-     "median": 0.8999999761581421,
-     "p90": 1,
-     "max": 1.100000023841858
+     "min": 0.7000000476837158,
+     "median": 1,
+     "p90": 1.3000000715255737,
+     "max": 2.0999999046325684
     },
     "layout": {
      "n": 5,
-     "min": 0.8999999761581421,
-     "median": 1,
-     "p90": 1.100000023841858,
-     "max": 1.100000023841858
+     "min": 0.6000000238418579,
+     "median": 0.7999999523162842,
+     "p90": 1.1999999284744263,
+     "max": 1.1999999284744263
     },
     "total": {
      "n": 5,
-     "min": 1.7999999523162842,
+     "min": 1.6999999284744263,
      "median": 1.899999976158142,
-     "p90": 2.100000023841858,
-     "max": 2.100000023841858
+     "p90": 2.5,
+     "max": 2.6999999284744263
     }
    }
   },
@@ -724,11 +724,11 @@
     "runs": [
      {
       "kind": "reorder-one-truck(load)",
-      "syncMs": 13.299999952316284,
+      "syncMs": 9.899999976158142,
       "animatingNow": true,
-      "secondCallMs": 1.100000023841858,
+      "secondCallMs": 0.9000000953674316,
       "secondCallPending": true,
-      "lockHeldMs": 3829.600000023842,
+      "lockHeldMs": 3832.5,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
@@ -752,11 +752,39 @@
      },
      {
       "kind": "reorder-one-truck(load)",
-      "syncMs": 7.700000047683716,
+      "syncMs": 7,
       "animatingNow": true,
-      "secondCallMs": 1,
+      "secondCallMs": 0.5,
       "secondCallPending": true,
-      "lockHeldMs": 3829.7000000476837,
+      "lockHeldMs": 3826.600000023842,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 144,
+      "removedNodes": 142,
+      "cardsAfter": 30,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 6.900000095367432,
+      "animatingNow": true,
+      "secondCallMs": 0.5,
+      "secondCallPending": true,
+      "lockHeldMs": 3827.100000023842,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
@@ -784,35 +812,7 @@
       "animatingNow": true,
       "secondCallMs": 0.3999999761581421,
       "secondCallPending": true,
-      "lockHeldMs": 3816.8000000715256,
-      "replacedDuringWholeSequence": 1,
-      "innerRenderCalls": 3,
-      "batches": 5,
-      "generations": 1,
-      "addedNodes": 145,
-      "removedNodes": 143,
-      "cardsAfter": 30,
-      "longTasksMs": [],
-      "pendingCleared": true,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "reorder-one-truck(load)",
-      "syncMs": 6.899999976158142,
-      "animatingNow": true,
-      "secondCallMs": 0.40000009536743164,
-      "secondCallPending": true,
-      "lockHeldMs": 3818.2000000476837,
+      "lockHeldMs": 3822.2000000476837,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
@@ -836,17 +836,17 @@
      },
      {
       "kind": "reorder-one-truck(load)",
-      "syncMs": 6.900000095367432,
+      "syncMs": 6.5,
       "animatingNow": true,
-      "secondCallMs": 0.5999999046325684,
+      "secondCallMs": 0.6000000238418579,
       "secondCallPending": true,
-      "lockHeldMs": 3828.8000000715256,
+      "lockHeldMs": 3825.899999976158,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
       "generations": 1,
-      "addedNodes": 145,
-      "removedNodes": 143,
+      "addedNodes": 144,
+      "removedNodes": 142,
       "cardsAfter": 30,
       "longTasksMs": [],
       "pendingCleared": true,
@@ -865,24 +865,24 @@
     ],
     "sync": {
      "n": 5,
-     "min": 6.700000047683716,
+     "min": 6.5,
      "median": 6.900000095367432,
-     "p90": 7.700000047683716,
-     "max": 13.299999952316284
+     "p90": 7,
+     "max": 9.899999976158142
     },
     "lock": {
      "n": 5,
-     "min": 3816.8000000715256,
-     "median": 3828.8000000715256,
-     "p90": 3829.600000023842,
-     "max": 3829.7000000476837
+     "min": 3822.2000000476837,
+     "median": 3826.600000023842,
+     "p90": 3827.100000023842,
+     "max": 3832.5
     },
     "second": {
      "n": 5,
      "min": 0.3999999761581421,
-     "median": 0.5999999046325684,
-     "p90": 1,
-     "max": 1.100000023841858
+     "median": 0.5,
+     "p90": 0.6000000238418579,
+     "max": 0.9000000953674316
     }
    },
    "10x10": {
@@ -891,9 +891,9 @@
       "kind": "reorder-one-truck(load)",
       "syncMs": 4,
       "animatingNow": true,
-      "secondCallMs": 0.10000002384185791,
+      "secondCallMs": 0.09999990463256836,
       "secondCallPending": true,
-      "lockHeldMs": 3819.7000000476837,
+      "lockHeldMs": 3815.6999999284744,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
@@ -921,63 +921,7 @@
       "animatingNow": true,
       "secondCallMs": 0.7000000476837158,
       "secondCallPending": true,
-      "lockHeldMs": 3827.899999976158,
-      "replacedDuringWholeSequence": 1,
-      "innerRenderCalls": 3,
-      "batches": 5,
-      "generations": 1,
-      "addedNodes": 55,
-      "removedNodes": 53,
-      "cardsAfter": 10,
-      "longTasksMs": [],
-      "pendingCleared": true,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "reorder-one-truck(load)",
-      "syncMs": 4.399999976158142,
-      "animatingNow": true,
-      "secondCallMs": 0.2999999523162842,
-      "secondCallPending": true,
-      "lockHeldMs": 3827.5,
-      "replacedDuringWholeSequence": 1,
-      "innerRenderCalls": 3,
-      "batches": 5,
-      "generations": 1,
-      "addedNodes": 55,
-      "removedNodes": 53,
-      "cardsAfter": 10,
-      "longTasksMs": [],
-      "pendingCleared": true,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "reorder-one-truck(load)",
-      "syncMs": 3.899999976158142,
-      "animatingNow": true,
-      "secondCallMs": 0.2999999523162842,
-      "secondCallPending": true,
-      "lockHeldMs": 3822,
+      "lockHeldMs": 3824.600000023842,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
@@ -1001,17 +945,73 @@
      },
      {
       "kind": "reorder-one-truck(load)",
-      "syncMs": 3.9000000953674316,
+      "syncMs": 3.3000000715255737,
       "animatingNow": true,
-      "secondCallMs": 0.7999999523162842,
+      "secondCallMs": 0.2999999523162842,
       "secondCallPending": true,
-      "lockHeldMs": 3812.7000000476837,
+      "lockHeldMs": 3820.2000000476837,
       "replacedDuringWholeSequence": 1,
       "innerRenderCalls": 3,
       "batches": 5,
       "generations": 1,
-      "addedNodes": 54,
-      "removedNodes": 52,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 4,
+      "animatingNow": true,
+      "secondCallMs": 0.10000002384185791,
+      "secondCallPending": true,
+      "lockHeldMs": 3822.399999976158,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
+      "cardsAfter": 10,
+      "longTasksMs": [],
+      "pendingCleared": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "reorder-one-truck(load)",
+      "syncMs": 4,
+      "animatingNow": true,
+      "secondCallMs": 0.19999992847442627,
+      "secondCallPending": true,
+      "lockHeldMs": 3820.399999976158,
+      "replacedDuringWholeSequence": 1,
+      "innerRenderCalls": 3,
+      "batches": 5,
+      "generations": 1,
+      "addedNodes": 55,
+      "removedNodes": 53,
       "cardsAfter": 10,
       "longTasksMs": [],
       "pendingCleared": true,
@@ -1030,24 +1030,24 @@
     ],
     "sync": {
      "n": 5,
-     "min": 3.899999976158142,
-     "median": 3.9000000953674316,
+     "min": 3.3000000715255737,
+     "median": 4,
      "p90": 4,
-     "max": 4.399999976158142
+     "max": 4
     },
     "lock": {
      "n": 5,
-     "min": 3812.7000000476837,
-     "median": 3822,
-     "p90": 3827.5,
-     "max": 3827.899999976158
+     "min": 3815.6999999284744,
+     "median": 3820.399999976158,
+     "p90": 3822.399999976158,
+     "max": 3824.600000023842
     },
     "second": {
      "n": 5,
-     "min": 0.10000002384185791,
-     "median": 0.2999999523162842,
-     "p90": 0.7000000476837158,
-     "max": 0.7999999523162842
+     "min": 0.09999990463256836,
+     "median": 0.19999992847442627,
+     "p90": 0.2999999523162842,
+     "max": 0.7000000476837158
     }
    }
   },
@@ -1057,26 +1057,7 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 62.59999990463257,
-      "renderSyncMs": 2,
-      "replaced": 1,
-      "cardsAfter": 30,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "scheduleRenderLine",
-      "fired": true,
-      "latencyMs": 52.89999997615814,
+      "latencyMs": 54.09999990463257,
       "renderSyncMs": 2.0999999046325684,
       "replaced": 1,
       "cardsAfter": 30,
@@ -1095,7 +1076,26 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 63.5,
+      "latencyMs": 65.69999992847443,
+      "renderSyncMs": 2.0999999046325684,
+      "replaced": 1,
+      "cardsAfter": 30,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 52.89999997615814,
       "renderSyncMs": 1.8000000715255737,
       "replaced": 1,
       "cardsAfter": 30,
@@ -1114,8 +1114,8 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 56.39999997615814,
-      "renderSyncMs": 2,
+      "latencyMs": 54,
+      "renderSyncMs": 1.8000000715255737,
       "replaced": 1,
       "cardsAfter": 30,
       "limits": {
@@ -1133,8 +1133,8 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 52.90000009536743,
-      "renderSyncMs": 2.100000023841858,
+      "latencyMs": 53.200000047683716,
+      "renderSyncMs": 2.5,
       "replaced": 1,
       "cardsAfter": 30,
       "limits": {
@@ -1153,16 +1153,16 @@
     "latency": {
      "n": 5,
      "min": 52.89999997615814,
-     "median": 56.39999997615814,
-     "p90": 62.59999990463257,
-     "max": 63.5
+     "median": 54,
+     "p90": 54.09999990463257,
+     "max": 65.69999992847443
     },
     "sync": {
      "n": 5,
      "min": 1.8000000715255737,
-     "median": 2,
+     "median": 2.0999999046325684,
      "p90": 2.0999999046325684,
-     "max": 2.100000023841858
+     "max": 2.5
     }
    },
    "10x10": {
@@ -1170,7 +1170,64 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 64.69999992847443,
+      "latencyMs": 52.299999952316284,
+      "renderSyncMs": 1.1999999284744263,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 59.10000002384186,
+      "renderSyncMs": 3.200000047683716,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 52.60000002384186,
+      "renderSyncMs": 1.600000023841858,
+      "replaced": 1,
+      "cardsAfter": 10,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "scheduleRenderLine",
+      "fired": true,
+      "latencyMs": 56.60000002384186,
       "renderSyncMs": 1.6999999284744263,
       "replaced": 1,
       "cardsAfter": 10,
@@ -1189,65 +1246,8 @@
      {
       "kind": "scheduleRenderLine",
       "fired": true,
-      "latencyMs": 66.90000009536743,
-      "renderSyncMs": 1.100000023841858,
-      "replaced": 1,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "scheduleRenderLine",
-      "fired": true,
-      "latencyMs": 52.799999952316284,
-      "renderSyncMs": 1.5,
-      "replaced": 1,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "scheduleRenderLine",
-      "fired": true,
-      "latencyMs": 58.60000002384186,
-      "renderSyncMs": 1.2999999523162842,
-      "replaced": 1,
-      "cardsAfter": 10,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "scheduleRenderLine",
-      "fired": true,
-      "latencyMs": 56.699999928474426,
-      "renderSyncMs": 1.5,
+      "latencyMs": 55.89999997615814,
+      "renderSyncMs": 1.6999999284744263,
       "replaced": 1,
       "cardsAfter": 10,
       "limits": {
@@ -1265,17 +1265,17 @@
     ],
     "latency": {
      "n": 5,
-     "min": 52.799999952316284,
-     "median": 58.60000002384186,
-     "p90": 64.69999992847443,
-     "max": 66.90000009536743
+     "min": 52.299999952316284,
+     "median": 55.89999997615814,
+     "p90": 56.60000002384186,
+     "max": 59.10000002384186
     },
     "sync": {
      "n": 5,
-     "min": 1.100000023841858,
-     "median": 1.5,
-     "p90": 1.5,
-     "max": 1.6999999284744263
+     "min": 1.1999999284744263,
+     "median": 1.6999999284744263,
+     "p90": 1.6999999284744263,
+     "max": 3.200000047683716
     }
    }
   },
@@ -1285,8 +1285,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 63,
-      "lockAgeAtActionMs": 301.10000002384186,
+      "scheduleLatencyMs": 81.10000002384186,
+      "lockAgeAtActionMs": 300.2999999523163,
       "applied": true,
       "limits": {
        "machines": 30,
@@ -1303,7 +1303,7 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 80.79999995231628,
+      "scheduleLatencyMs": 61,
       "lockAgeAtActionMs": 300.5,
       "applied": true,
       "limits": {
@@ -1321,8 +1321,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 81.39999997615814,
-      "lockAgeAtActionMs": 300.60000002384186,
+      "scheduleLatencyMs": 81.10000002384186,
+      "lockAgeAtActionMs": 301.2999999523163,
       "applied": true,
       "limits": {
        "machines": 30,
@@ -1339,8 +1339,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 81.39999997615814,
-      "lockAgeAtActionMs": 300.6999999284744,
+      "scheduleLatencyMs": 80.60000002384186,
+      "lockAgeAtActionMs": 300,
       "applied": true,
       "limits": {
        "machines": 30,
@@ -1357,8 +1357,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 60.299999952316284,
-      "lockAgeAtActionMs": 300.2000000476837,
+      "scheduleLatencyMs": 63.5,
+      "lockAgeAtActionMs": 300.5,
       "applied": true,
       "limits": {
        "machines": 30,
@@ -1375,10 +1375,10 @@
     ],
     "latency": {
      "n": 5,
-     "min": 60.299999952316284,
-     "median": 80.79999995231628,
-     "p90": 81.39999997615814,
-     "max": 81.39999997615814
+     "min": 61,
+     "median": 80.60000002384186,
+     "p90": 81.10000002384186,
+     "max": 81.10000002384186
     }
    },
    "10x10": {
@@ -1386,8 +1386,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 60.799999952316284,
-      "lockAgeAtActionMs": 300.39999997615814,
+      "scheduleLatencyMs": 60.60000002384186,
+      "lockAgeAtActionMs": 300.7000000476837,
       "applied": true,
       "limits": {
        "machines": 10,
@@ -1404,8 +1404,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 60.89999997615814,
-      "lockAgeAtActionMs": 300.39999997615814,
+      "scheduleLatencyMs": 60.60000002384186,
+      "lockAgeAtActionMs": 300.1999999284744,
       "applied": true,
       "limits": {
        "machines": 10,
@@ -1422,8 +1422,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 60.699999928474426,
-      "lockAgeAtActionMs": 300.5,
+      "scheduleLatencyMs": 61.799999952316284,
+      "lockAgeAtActionMs": 300,
       "applied": true,
       "limits": {
        "machines": 10,
@@ -1440,8 +1440,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 62.299999952316284,
-      "lockAgeAtActionMs": 300.7999999523163,
+      "scheduleLatencyMs": 61.699999928474426,
+      "lockAgeAtActionMs": 301,
       "applied": true,
       "limits": {
        "machines": 10,
@@ -1458,8 +1458,8 @@
      {
       "kind": "action-during-animation",
       "animatingAtStart": true,
-      "scheduleLatencyMs": 81,
-      "lockAgeAtActionMs": 300.59999990463257,
+      "scheduleLatencyMs": 60.39999997615814,
+      "lockAgeAtActionMs": 300.10000002384186,
       "applied": true,
       "limits": {
        "machines": 10,
@@ -1476,16 +1476,33 @@
     ],
     "latency": {
      "n": 5,
-     "min": 60.699999928474426,
-     "median": 60.89999997615814,
-     "p90": 62.299999952316284,
-     "max": 81
+     "min": 60.39999997615814,
+     "median": 60.60000002384186,
+     "p90": 61.699999928474426,
+     "max": 61.799999952316284
     }
    }
   },
   "burst": {
    "30x20": {
     "runs": [
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.7999999523163,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
      {
       "kind": "burst-10-scheduled",
       "innerRenderCalls": 1,
@@ -1507,7 +1524,7 @@
       "kind": "burst-10-scheduled",
       "innerRenderCalls": 1,
       "generations": 0,
-      "elapsedMs": 400.40000009536743,
+      "elapsedMs": 400.3000000715256,
       "limits": {
        "machines": 30,
        "totalLogs": 600,
@@ -1524,24 +1541,7 @@
       "kind": "burst-10-scheduled",
       "innerRenderCalls": 1,
       "generations": 0,
-      "elapsedMs": 400.6999999284744,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "burst-10-scheduled",
-      "innerRenderCalls": 1,
-      "generations": 0,
-      "elapsedMs": 400.7999999523163,
+      "elapsedMs": 400.2999999523163,
       "limits": {
        "machines": 30,
        "totalLogs": 600,
@@ -1579,7 +1579,58 @@
       "kind": "burst-10-scheduled",
       "innerRenderCalls": 1,
       "generations": 0,
-      "elapsedMs": 400.1999999284744,
+      "elapsedMs": 400.3000000715256,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.3000000715256,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.2000000476837,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 100,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "burst-10-scheduled",
+      "innerRenderCalls": 1,
+      "generations": 0,
+      "elapsedMs": 400.3000000715256,
       "limits": {
        "machines": 10,
        "totalLogs": 100,
@@ -1597,57 +1648,6 @@
       "innerRenderCalls": 1,
       "generations": 0,
       "elapsedMs": 400.2999999523163,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "burst-10-scheduled",
-      "innerRenderCalls": 1,
-      "generations": 0,
-      "elapsedMs": 400.60000002384186,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "burst-10-scheduled",
-      "innerRenderCalls": 1,
-      "generations": 0,
-      "elapsedMs": 400.39999997615814,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 100,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "burst-10-scheduled",
-      "innerRenderCalls": 1,
-      "generations": 0,
-      "elapsedMs": 400.39999997615814,
       "limits": {
        "machines": 10,
        "totalLogs": 100,
@@ -1680,14 +1680,14 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.40000009536743,
-      "visibleAfterAnimStart": 305.5,
-      "delta": 101.09999990463257,
-      "domDelta": 71.59999990463257,
-      "domAt": 89847.69999992847,
+      "receiveAfterAnimStart": 204.89999997615814,
+      "visibleAfterAnimStart": 304.6999999284744,
+      "delta": 99.79999995231628,
+      "domDelta": 69.10000002384186,
+      "domAt": 89823.30000007153,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
-      "frames": 7,
+      "frames": 6,
       "animatingAtVisible": true,
       "renderError": null,
       "settled": true,
@@ -1725,7 +1725,7 @@
        "document": 2
       },
       "visibleAt": {
-       "at": 89877.19999992847,
+       "at": 89854,
        "id": "t3",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -1783,11 +1783,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204,
-      "visibleAfterAnimStart": 294.2000000476837,
-      "delta": 90.20000004768372,
-      "domDelta": 60.10000002384186,
-      "domAt": 100929.29999995232,
+      "receiveAfterAnimStart": 203.69999992847443,
+      "visibleAfterAnimStart": 299.2999999523163,
+      "delta": 95.60000002384186,
+      "domDelta": 65.10000002384186,
+      "domAt": 100906.10000002384,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -1826,7 +1826,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 100959.39999997616,
+       "at": 100936.60000002384,
        "id": "t3",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -1884,11 +1884,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.5,
-      "visibleAfterAnimStart": 294.10000002384186,
-      "delta": 90.60000002384186,
-      "domDelta": 60.299999952316284,
-      "domAt": 112028.79999995232,
+      "receiveAfterAnimStart": 203.60000002384186,
+      "visibleAfterAnimStart": 299.39999997615814,
+      "delta": 95.79999995231628,
+      "domDelta": 65,
+      "domAt": 111989.20000004768,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -1927,7 +1927,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 112059.10000002384,
+       "at": 112020,
        "id": "t3",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -1985,11 +1985,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.79999995231628,
-      "visibleAfterAnimStart": 301.39999997615814,
-      "delta": 97.60000002384186,
-      "domDelta": 67.89999997615814,
-      "domAt": 123128.79999995232,
+      "receiveAfterAnimStart": 204,
+      "visibleAfterAnimStart": 295.5,
+      "delta": 91.5,
+      "domDelta": 60.299999952316284,
+      "domAt": 123072.10000002384,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2028,7 +2028,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 123158.5,
+       "at": 123103.30000007153,
        "id": "t3",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2086,11 +2086,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.69999992847443,
-      "visibleAfterAnimStart": 300.59999990463257,
-      "delta": 95.89999997615814,
-      "domDelta": 63.89999997615814,
-      "domAt": 134209.69999992847,
+      "receiveAfterAnimStart": 204,
+      "visibleAfterAnimStart": 291.2000000476837,
+      "delta": 87.20000004768372,
+      "domDelta": 56.60000002384186,
+      "domAt": 134154.70000004768,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2129,7 +2129,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 134241.69999992847,
+       "at": 134185.30000007153,
        "id": "t3",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2178,10 +2178,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 90.20000004768372,
-     "median": 95.89999997615814,
-     "p90": 97.60000002384186,
-     "max": 101.09999990463257
+     "min": 87.20000004768372,
+     "median": 95.60000002384186,
+     "p90": 95.79999995231628,
+     "max": 99.79999995231628
     }
    },
    "long": {
@@ -2198,114 +2198,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.10000002384186,
-      "visibleAfterAnimStart": 291.2000000476837,
-      "delta": 88.10000002384186,
-      "domDelta": 56.60000002384186,
-      "domAt": 146393.60000002384,
-      "domText": "20-й рейс · 241 м³",
-      "how": "visible-frame",
-      "frames": 6,
-      "animatingAtVisible": true,
-      "renderError": null,
-      "settled": true,
-      "prepared": {
-       "ok": true,
-       "scrolled": true,
-       "scrollsBefore": 2,
-       "scrollY": 3216,
-       "measurerScrolls": 1,
-       "check": {
-        "ok": true,
-        "id": "t20",
-        "text": "19-й рейс · 228 м³",
-        "textMatches": true,
-        "fullyInViewport": true,
-        "partlyInViewport": true,
-        "hitTest": true,
-        "hitPoints": 6,
-        "hitTotal": 6,
-        "coveredBy": null,
-        "cssVisible": true,
-        "rect": {
-         "top": 371.0625,
-         "bottom": 386.0625,
-         "left": 187,
-         "right": 364,
-         "width": 177,
-         "height": 15
-        }
-       }
-      },
-      "scrollsDuring": 12,
-      "measurerScrollsDuring": 0,
-      "scrollTargets": {
-       "document": 12
-      },
-      "visibleAt": {
-       "at": 146425.10000002384,
-       "id": "t20",
-       "text": "20-й рейс · 241 м³",
-       "textMatches": true,
-       "fullyInViewport": true,
-       "partlyInViewport": true,
-       "hitTest": true,
-       "hitPoints": 6,
-       "hitTotal": 6,
-       "coveredBy": null,
-       "cssVisible": true,
-       "rect": {
-        "top": 423.4375,
-        "bottom": 438.4375,
-        "left": 187,
-        "right": 364,
-        "width": 177,
-        "height": 15
-       },
-       "animating": true,
-       "scrollsDuring": 12,
-       "measurerScrollsDuring": 0,
-       "appScrolls": 12
-      },
-      "final": {
-       "text": "20-й рейс · 241 м³",
-       "ok": false,
-       "fullyInViewport": false
-      },
-      "finalTrip": "20-й рейс · 241 м³",
-      "finalTrips": 20,
-      "maxTripsAnyTruck": 20,
-      "cards": 30,
-      "unique": true,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 571,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "long",
-      "n": 30,
-      "m": 20,
-      "repeat": 1,
-      "arrivedId": "t15",
-      "otherId": "t20",
-      "textBefore": "19-й рейс · 228 м³",
-      "expectedSum": 241,
-      "tripsBefore": 19,
-      "animStarted": true,
-      "animRunning": true,
-      "receiveAfterAnimStart": 204.10000002384186,
-      "visibleAfterAnimStart": 305,
-      "delta": 100.89999997615814,
-      "domDelta": 71.29999995231628,
-      "domAt": 158594.29999995232,
+      "receiveAfterAnimStart": 204.20000004768372,
+      "visibleAfterAnimStart": 306,
+      "delta": 101.79999995231628,
+      "domDelta": 70.69999992847443,
+      "domAt": 146370.89999997616,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 7,
@@ -2346,7 +2243,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 158623.89999997616,
+       "at": 146402,
        "id": "t20",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2396,7 +2293,7 @@
       "kind": "long",
       "n": 30,
       "m": 20,
-      "repeat": 2,
+      "repeat": 1,
       "arrivedId": "t15",
       "otherId": "t20",
       "textBefore": "19-й рейс · 228 м³",
@@ -2404,11 +2301,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.29999995231628,
-      "visibleAfterAnimStart": 300,
-      "delta": 95.70000004768372,
-      "domDelta": 64.20000004768372,
-      "domAt": 170776.60000002384,
+      "receiveAfterAnimStart": 204,
+      "visibleAfterAnimStart": 299.39999997615814,
+      "delta": 95.39999997615814,
+      "domDelta": 63.700000047683716,
+      "domAt": 158554.20000004768,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2449,7 +2346,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 170808.10000002384,
+       "at": 158585.89999997616,
        "id": "t20",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2499,7 +2396,7 @@
       "kind": "long",
       "n": 30,
       "m": 20,
-      "repeat": 3,
+      "repeat": 2,
       "arrivedId": "t15",
       "otherId": "t20",
       "textBefore": "19-й рейс · 228 м³",
@@ -2507,11 +2404,11 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.60000002384186,
-      "visibleAfterAnimStart": 293.10000002384186,
-      "delta": 89.5,
-      "domDelta": 58.60000002384186,
-      "domAt": 182959.60000002384,
+      "receiveAfterAnimStart": 205.20000004768372,
+      "visibleAfterAnimStart": 296.89999997615814,
+      "delta": 91.69999992847443,
+      "domDelta": 60.299999952316284,
+      "domAt": 170754,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2546,13 +2443,13 @@
         }
        }
       },
-      "scrollsDuring": 10,
+      "scrollsDuring": 12,
       "measurerScrollsDuring": 0,
       "scrollTargets": {
-       "document": 10
+       "document": 12
       },
       "visibleAt": {
-       "at": 182990.5,
+       "at": 170785.39999997616,
        "id": "t20",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2564,17 +2461,120 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 424.4375,
-        "bottom": 439.4375,
+        "top": 425.4375,
+        "bottom": 440.4375,
         "left": 187,
         "right": 364,
         "width": 177,
         "height": 15
        },
        "animating": true,
-       "scrollsDuring": 10,
+       "scrollsDuring": 12,
        "measurerScrollsDuring": 0,
-       "appScrolls": 10
+       "appScrolls": 12
+      },
+      "final": {
+       "text": "20-й рейс · 241 м³",
+       "ok": false,
+       "fullyInViewport": false
+      },
+      "finalTrip": "20-й рейс · 241 м³",
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 571,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
+     },
+     {
+      "kind": "long",
+      "n": 30,
+      "m": 20,
+      "repeat": 3,
+      "arrivedId": "t15",
+      "otherId": "t20",
+      "textBefore": "19-й рейс · 228 м³",
+      "expectedSum": 241,
+      "tripsBefore": 19,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.89999997615814,
+      "visibleAfterAnimStart": 297.2999999523163,
+      "delta": 93.39999997615814,
+      "domDelta": 63.39999997615814,
+      "domAt": 182953.5,
+      "domText": "20-й рейс · 241 м³",
+      "how": "visible-frame",
+      "frames": 6,
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "prepared": {
+       "ok": true,
+       "scrolled": true,
+       "scrollsBefore": 2,
+       "scrollY": 3216,
+       "measurerScrolls": 1,
+       "check": {
+        "ok": true,
+        "id": "t20",
+        "text": "19-й рейс · 228 м³",
+        "textMatches": true,
+        "fullyInViewport": true,
+        "partlyInViewport": true,
+        "hitTest": true,
+        "hitPoints": 6,
+        "hitTotal": 6,
+        "coveredBy": null,
+        "cssVisible": true,
+        "rect": {
+         "top": 371.0625,
+         "bottom": 386.0625,
+         "left": 187,
+         "right": 364,
+         "width": 177,
+         "height": 15
+        }
+       }
+      },
+      "scrollsDuring": 12,
+      "measurerScrollsDuring": 0,
+      "scrollTargets": {
+       "document": 12
+      },
+      "visibleAt": {
+       "at": 182983.5,
+       "id": "t20",
+       "text": "20-й рейс · 241 м³",
+       "textMatches": true,
+       "fullyInViewport": true,
+       "partlyInViewport": true,
+       "hitTest": true,
+       "hitPoints": 6,
+       "hitTotal": 6,
+       "coveredBy": null,
+       "cssVisible": true,
+       "rect": {
+        "top": 425.4375,
+        "bottom": 440.4375,
+        "left": 187,
+        "right": 364,
+        "width": 177,
+        "height": 15
+       },
+       "animating": true,
+       "scrollsDuring": 12,
+       "measurerScrollsDuring": 0,
+       "appScrolls": 12
       },
       "final": {
        "text": "20-й рейс · 241 м³",
@@ -2610,14 +2610,14 @@
       "tripsBefore": 19,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.5,
-      "visibleAfterAnimStart": 305.2999999523163,
-      "delta": 100.79999995231628,
-      "domDelta": 72,
-      "domAt": 195161,
+      "receiveAfterAnimStart": 203,
+      "visibleAfterAnimStart": 290.39999997615814,
+      "delta": 87.39999997615814,
+      "domDelta": 56.699999928474426,
+      "domAt": 195135.39999997616,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
-      "frames": 7,
+      "frames": 6,
       "animatingAtVisible": true,
       "renderError": null,
       "settled": true,
@@ -2655,7 +2655,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 195189.79999995232,
+       "at": 195166.10000002384,
        "id": "t20",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -2667,8 +2667,8 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 429.4375,
-        "bottom": 444.4375,
+        "top": 423.4375,
+        "bottom": 438.4375,
         "left": 187,
         "right": 364,
         "width": 177,
@@ -2704,10 +2704,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 88.10000002384186,
-     "median": 95.70000004768372,
-     "p90": 100.79999995231628,
-     "max": 100.89999997615814
+     "min": 87.39999997615814,
+     "median": 93.39999997615814,
+     "p90": 95.39999997615814,
+     "max": 101.79999995231628
     }
    }
   },
@@ -2726,14 +2726,14 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 202.89999997615814,
-      "visibleAfterAnimStart": 299.2000000476837,
-      "delta": 96.30000007152557,
-      "domDelta": 63.89999997615814,
-      "domAt": 327919.1999999285,
+      "receiveAfterAnimStart": 204.39999997615814,
+      "visibleAfterAnimStart": 289.39999997615814,
+      "delta": 85,
+      "domDelta": 57.89999997615814,
+      "domAt": 327867.39999997616,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
-      "frames": 6,
+      "frames": 4,
       "animatingAtVisible": true,
       "renderError": null,
       "settled": true,
@@ -2769,7 +2769,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 327951.60000002384,
+       "at": 327894.5,
        "id": "t3",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -2827,11 +2827,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.5,
-      "visibleAfterAnimStart": 290.8000000715256,
-      "delta": 87.30000007152557,
-      "domDelta": 54.10000002384186,
-      "domAt": 334318.2999999523,
+      "receiveAfterAnimStart": 202.5,
+      "visibleAfterAnimStart": 289.7000000476837,
+      "delta": 87.20000004768372,
+      "domDelta": 55,
+      "domAt": 334278.60000002384,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2870,7 +2870,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 334351.5,
+       "at": 334310.8000000715,
        "id": "t3",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -2928,11 +2928,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.80000007152557,
-      "visibleAfterAnimStart": 298,
-      "delta": 94.19999992847443,
-      "domDelta": 62.89999997615814,
-      "domAt": 340736,
+      "receiveAfterAnimStart": 202.89999997615814,
+      "visibleAfterAnimStart": 301.5,
+      "delta": 98.60000002384186,
+      "domDelta": 67.39999997615814,
+      "domAt": 340695.60000002384,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -2971,7 +2971,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 340767.2999999523,
+       "at": 340726.8000000715,
        "id": "t3",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3029,11 +3029,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.20000004768372,
-      "visibleAfterAnimStart": 296.60000002384186,
-      "delta": 93.39999997615814,
-      "domDelta": 60.699999928474426,
-      "domAt": 347134.7999999523,
+      "receiveAfterAnimStart": 202.70000004768372,
+      "visibleAfterAnimStart": 289.2000000476837,
+      "delta": 86.5,
+      "domDelta": 53.699999928474426,
+      "domAt": 347095,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -3072,7 +3072,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 347167.5,
+       "at": 347127.8000000715,
        "id": "t3",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3130,11 +3130,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.10000002384186,
-      "visibleAfterAnimStart": 296.2999999523163,
-      "delta": 93.19999992847443,
-      "domDelta": 61.59999990463257,
-      "domAt": 353534.1999999285,
+      "receiveAfterAnimStart": 203.39999997615814,
+      "visibleAfterAnimStart": 295.39999997615814,
+      "delta": 92,
+      "domDelta": 58.800000071525574,
+      "domAt": 353511.7000000477,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -3173,7 +3173,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 353565.7999999523,
+       "at": 353544.89999997616,
        "id": "t3",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3222,10 +3222,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 87.30000007152557,
-     "median": 93.39999997615814,
-     "p90": 94.19999992847443,
-     "max": 96.30000007152557
+     "min": 85,
+     "median": 87.20000004768372,
+     "p90": 92,
+     "max": 98.60000002384186
     }
    },
    "long": {
@@ -3242,11 +3242,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.19999992847443,
-      "visibleAfterAnimStart": 293.5,
-      "delta": 90.30000007152557,
-      "domDelta": 60.10000002384186,
-      "domAt": 361035.39999997616,
+      "receiveAfterAnimStart": 204.10000002384186,
+      "visibleAfterAnimStart": 293,
+      "delta": 88.89999997615814,
+      "domDelta": 58.799999952316284,
+      "domAt": 361029.60000002384,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -3287,7 +3287,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 361065.60000002384,
+       "at": 361059.7000000477,
        "id": "t10",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3345,114 +3345,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.19999992847443,
-      "visibleAfterAnimStart": 300.89999997615814,
-      "delta": 97.70000004768372,
-      "domDelta": 64.60000002384186,
-      "domAt": 368550.39999997616,
-      "domText": "10-й рейс · 121 м³",
-      "how": "visible-frame",
-      "frames": 6,
-      "animatingAtVisible": true,
-      "renderError": null,
-      "settled": true,
-      "prepared": {
-       "ok": true,
-       "scrolled": true,
-       "scrollsBefore": 2,
-       "scrollY": 1166,
-       "measurerScrolls": 1,
-       "check": {
-        "ok": true,
-        "id": "t10",
-        "text": "9-й рейс · 108 м³",
-        "textMatches": true,
-        "fullyInViewport": true,
-        "partlyInViewport": true,
-        "hitTest": true,
-        "hitPoints": 6,
-        "hitTotal": 6,
-        "coveredBy": null,
-        "cssVisible": true,
-        "rect": {
-         "top": 589.8125,
-         "bottom": 604.8125,
-         "left": 187,
-         "right": 364,
-         "width": 177,
-         "height": 15
-        }
-       }
-      },
-      "scrollsDuring": 12,
-      "measurerScrollsDuring": 0,
-      "scrollTargets": {
-       "document": 12
-      },
-      "visibleAt": {
-       "at": 368583.5,
-       "id": "t10",
-       "text": "10-й рейс · 121 м³",
-       "textMatches": true,
-       "fullyInViewport": true,
-       "partlyInViewport": true,
-       "hitTest": true,
-       "hitPoints": 6,
-       "hitTotal": 6,
-       "coveredBy": null,
-       "cssVisible": true,
-       "rect": {
-        "top": 610.1875,
-        "bottom": 625.1875,
-        "left": 187,
-        "right": 364,
-        "width": 177,
-        "height": 15
-       },
-       "animating": true,
-       "scrollsDuring": 12,
-       "measurerScrollsDuring": 0,
-       "appScrolls": 12
-      },
-      "final": {
-       "text": "10-й рейс · 121 м³",
-       "ok": false,
-       "fullyInViewport": false
-      },
-      "finalTrip": "10-й рейс · 121 м³",
-      "finalTrips": 10,
-      "maxTripsAnyTruck": 10,
-      "cards": 10,
-      "unique": true,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 91,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "long",
-      "n": 10,
-      "m": 10,
-      "repeat": 2,
-      "arrivedId": "t5",
-      "otherId": "t10",
-      "textBefore": "9-й рейс · 108 м³",
-      "expectedSum": 121,
-      "tripsBefore": 9,
-      "animStarted": true,
-      "animRunning": true,
       "receiveAfterAnimStart": 203,
-      "visibleAfterAnimStart": 289.60000002384186,
-      "delta": 86.60000002384186,
-      "domDelta": 53,
-      "domAt": 376049.89999997616,
+      "visibleAfterAnimStart": 293.39999997615814,
+      "delta": 90.39999997615814,
+      "domDelta": 58.5,
+      "domAt": 368544.3000000715,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -3493,110 +3390,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 376083.5,
-       "id": "t10",
-       "text": "10-й рейс · 121 м³",
-       "textMatches": true,
-       "fullyInViewport": true,
-       "partlyInViewport": true,
-       "hitTest": true,
-       "hitPoints": 6,
-       "hitTotal": 6,
-       "coveredBy": null,
-       "cssVisible": true,
-       "rect": {
-        "top": 608.1875,
-        "bottom": 623.1875,
-        "left": 187,
-        "right": 364,
-        "width": 177,
-        "height": 15
-       },
-       "animating": true,
-       "scrollsDuring": 12,
-       "measurerScrollsDuring": 0,
-       "appScrolls": 12
-      },
-      "final": {
-       "text": "10-й рейс · 121 м³",
-       "ok": false,
-       "fullyInViewport": false
-      },
-      "finalTrip": "10-й рейс · 121 м³",
-      "finalTrips": 10,
-      "maxTripsAnyTruck": 10,
-      "cards": 10,
-      "unique": true,
-      "limits": {
-       "machines": 10,
-       "totalLogs": 91,
-       "maxTripsAnyTruck": 10,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "10x10",
-       "n": 10,
-       "m": 10
-      }
-     },
-     {
-      "kind": "long",
-      "n": 10,
-      "m": 10,
-      "repeat": 3,
-      "arrivedId": "t5",
-      "otherId": "t10",
-      "textBefore": "9-й рейс · 108 м³",
-      "expectedSum": 121,
-      "tripsBefore": 9,
-      "animStarted": true,
-      "animRunning": true,
-      "receiveAfterAnimStart": 203.59999990463257,
-      "visibleAfterAnimStart": 291.6999999284744,
-      "delta": 88.10000002384186,
-      "domDelta": 57.300000071525574,
-      "domAt": 383567.5,
-      "domText": "10-й рейс · 121 м³",
-      "how": "visible-frame",
-      "frames": 6,
-      "animatingAtVisible": true,
-      "renderError": null,
-      "settled": true,
-      "prepared": {
-       "ok": true,
-       "scrolled": true,
-       "scrollsBefore": 2,
-       "scrollY": 1166,
-       "measurerScrolls": 1,
-       "check": {
-        "ok": true,
-        "id": "t10",
-        "text": "9-й рейс · 108 м³",
-        "textMatches": true,
-        "fullyInViewport": true,
-        "partlyInViewport": true,
-        "hitTest": true,
-        "hitPoints": 6,
-        "hitTotal": 6,
-        "coveredBy": null,
-        "cssVisible": true,
-        "rect": {
-         "top": 589.8125,
-         "bottom": 604.8125,
-         "left": 187,
-         "right": 364,
-         "width": 177,
-         "height": 15
-        }
-       }
-      },
-      "scrollsDuring": 12,
-      "measurerScrollsDuring": 0,
-      "scrollTargets": {
-       "document": 12
-      },
-      "visibleAt": {
-       "at": 383598.2999999523,
+       "at": 368576.2000000477,
        "id": "t10",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3646,7 +3440,7 @@
       "kind": "long",
       "n": 10,
       "m": 10,
-      "repeat": 4,
+      "repeat": 2,
       "arrivedId": "t5",
       "otherId": "t10",
       "textBefore": "9-й рейс · 108 м³",
@@ -3654,11 +3448,11 @@
       "tripsBefore": 9,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 202.80000007152557,
-      "visibleAfterAnimStart": 299.3000000715256,
-      "delta": 96.5,
-      "domDelta": 64.10000002384186,
-      "domAt": 391083.10000002384,
+      "receiveAfterAnimStart": 202.89999997615814,
+      "visibleAfterAnimStart": 301.6999999284744,
+      "delta": 98.79999995231628,
+      "domDelta": 66.89999997615814,
+      "domAt": 376061.5,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -3699,7 +3493,213 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 391115.5,
+       "at": 376093.39999997616,
+       "id": "t10",
+       "text": "10-й рейс · 121 м³",
+       "textMatches": true,
+       "fullyInViewport": true,
+       "partlyInViewport": true,
+       "hitTest": true,
+       "hitPoints": 6,
+       "hitTotal": 6,
+       "coveredBy": null,
+       "cssVisible": true,
+       "rect": {
+        "top": 610.1875,
+        "bottom": 625.1875,
+        "left": 187,
+        "right": 364,
+        "width": 177,
+        "height": 15
+       },
+       "animating": true,
+       "scrollsDuring": 12,
+       "measurerScrollsDuring": 0,
+       "appScrolls": 12
+      },
+      "final": {
+       "text": "10-й рейс · 121 м³",
+       "ok": false,
+       "fullyInViewport": false
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 91,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 3,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "textBefore": "9-й рейс · 108 м³",
+      "expectedSum": 121,
+      "tripsBefore": 9,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 202.89999997615814,
+      "visibleAfterAnimStart": 302.10000002384186,
+      "delta": 99.20000004768372,
+      "domDelta": 67.40000009536743,
+      "domAt": 383576.8000000715,
+      "domText": "10-й рейс · 121 м³",
+      "how": "visible-frame",
+      "frames": 6,
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "prepared": {
+       "ok": true,
+       "scrolled": true,
+       "scrollsBefore": 2,
+       "scrollY": 1166,
+       "measurerScrolls": 1,
+       "check": {
+        "ok": true,
+        "id": "t10",
+        "text": "9-й рейс · 108 м³",
+        "textMatches": true,
+        "fullyInViewport": true,
+        "partlyInViewport": true,
+        "hitTest": true,
+        "hitPoints": 6,
+        "hitTotal": 6,
+        "coveredBy": null,
+        "cssVisible": true,
+        "rect": {
+         "top": 589.8125,
+         "bottom": 604.8125,
+         "left": 187,
+         "right": 364,
+         "width": 177,
+         "height": 15
+        }
+       }
+      },
+      "scrollsDuring": 12,
+      "measurerScrollsDuring": 0,
+      "scrollTargets": {
+       "document": 12
+      },
+      "visibleAt": {
+       "at": 383608.60000002384,
+       "id": "t10",
+       "text": "10-й рейс · 121 м³",
+       "textMatches": true,
+       "fullyInViewport": true,
+       "partlyInViewport": true,
+       "hitTest": true,
+       "hitPoints": 6,
+       "hitTotal": 6,
+       "coveredBy": null,
+       "cssVisible": true,
+       "rect": {
+        "top": 610.1875,
+        "bottom": 625.1875,
+        "left": 187,
+        "right": 364,
+        "width": 177,
+        "height": 15
+       },
+       "animating": true,
+       "scrollsDuring": 12,
+       "measurerScrollsDuring": 0,
+       "appScrolls": 12
+      },
+      "final": {
+       "text": "10-й рейс · 121 м³",
+       "ok": false,
+       "fullyInViewport": false
+      },
+      "finalTrip": "10-й рейс · 121 м³",
+      "finalTrips": 10,
+      "maxTripsAnyTruck": 10,
+      "cards": 10,
+      "unique": true,
+      "limits": {
+       "machines": 10,
+       "totalLogs": 91,
+       "maxTripsAnyTruck": 10,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "10x10",
+       "n": 10,
+       "m": 10
+      }
+     },
+     {
+      "kind": "long",
+      "n": 10,
+      "m": 10,
+      "repeat": 4,
+      "arrivedId": "t5",
+      "otherId": "t10",
+      "textBefore": "9-й рейс · 108 м³",
+      "expectedSum": 121,
+      "tripsBefore": 9,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 202.79999995231628,
+      "visibleAfterAnimStart": 297.2999999523163,
+      "delta": 94.5,
+      "domDelta": 62.89999997615814,
+      "domAt": 391077.39999997616,
+      "domText": "10-й рейс · 121 м³",
+      "how": "visible-frame",
+      "frames": 6,
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "prepared": {
+       "ok": true,
+       "scrolled": true,
+       "scrollsBefore": 2,
+       "scrollY": 1166,
+       "measurerScrolls": 1,
+       "check": {
+        "ok": true,
+        "id": "t10",
+        "text": "9-й рейс · 108 м³",
+        "textMatches": true,
+        "fullyInViewport": true,
+        "partlyInViewport": true,
+        "hitTest": true,
+        "hitPoints": 6,
+        "hitTotal": 6,
+        "coveredBy": null,
+        "cssVisible": true,
+        "rect": {
+         "top": 589.8125,
+         "bottom": 604.8125,
+         "left": 187,
+         "right": 364,
+         "width": 177,
+         "height": 15
+        }
+       }
+      },
+      "scrollsDuring": 12,
+      "measurerScrollsDuring": 0,
+      "scrollTargets": {
+       "document": 12
+      },
+      "visibleAt": {
+       "at": 391109,
        "id": "t10",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -3748,10 +3748,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 86.60000002384186,
-     "median": 90.30000007152557,
-     "p90": 96.5,
-     "max": 97.70000004768372
+     "min": 88.89999997615814,
+     "median": 94.5,
+     "p90": 98.79999995231628,
+     "max": 99.20000004768372
     }
    }
   }
@@ -3775,123 +3775,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.39999997615814,
-      "visibleAfterAnimStart": 291.89999997615814,
-      "delta": 87.5,
-      "domDelta": 56.10000002384186,
-      "domAt": 207358.60000002384,
-      "domText": "20-й рейс · 241 м³",
-      "how": "visible-frame",
-      "frames": 6,
-      "animatingAtVisible": true,
-      "renderError": null,
-      "settled": true,
-      "prepared": {
-       "ok": true,
-       "scrolled": true,
-       "scrollsBefore": 2,
-       "scrollY": 4829,
-       "measurerScrolls": 1,
-       "check": {
-        "ok": true,
-        "id": "t29",
-        "text": "20-й рейс · 240 м³",
-        "textMatches": true,
-        "fullyInViewport": true,
-        "partlyInViewport": true,
-        "hitTest": true,
-        "hitPoints": 6,
-        "hitTotal": 6,
-        "coveredBy": null,
-        "cssVisible": true,
-        "rect": {
-         "top": 406.1875,
-         "bottom": 421.1875,
-         "left": 187,
-         "right": 364,
-         "width": 177,
-         "height": 15
-        }
-       }
-      },
-      "scrollsDuring": 12,
-      "measurerScrollsDuring": 0,
-      "scrollTargets": {
-       "document": 12
-      },
-      "visibleAt": {
-       "at": 207390,
-       "id": "t29",
-       "text": "20-й рейс · 241 м³",
-       "textMatches": true,
-       "fullyInViewport": true,
-       "partlyInViewport": true,
-       "hitTest": true,
-       "hitPoints": 6,
-       "hitTotal": 6,
-       "coveredBy": null,
-       "cssVisible": true,
-       "rect": {
-        "top": 669.6875,
-        "bottom": 684.6875,
-        "left": 187,
-        "right": 364,
-        "width": 177,
-        "height": 15
-       },
-       "animating": true,
-       "scrollsDuring": 12,
-       "measurerScrollsDuring": 0,
-       "appScrolls": 12
-      },
-      "final": {
-       "text": "20-й рейс · 241 м³",
-       "ok": false,
-       "fullyInViewport": false
-      },
-      "replacedIds": [
-       "t29",
-       "t30"
-      ],
-      "replacedCards": 2,
-      "unchangedKept": 28,
-      "expectedUnchanged": 28,
-      "finalTrips": 20,
-      "maxTripsAnyTruck": 20,
-      "cards": 30,
-      "unique": true,
-      "limits": {
-       "machines": 30,
-       "totalLogs": 600,
-       "maxTripsAnyTruck": 20,
-       "withinLimit": true
-      },
-      "size": {
-       "label": "30x20",
-       "n": 30,
-       "m": 20
-      }
-     },
-     {
-      "kind": "short",
-      "n": 30,
-      "m": 20,
-      "repeat": 1,
-      "arrivedId": "t30",
-      "editId": "t29",
-      "tripVolumeBefore": 12,
-      "tripVolumeAfter": 13,
-      "expectedSum": 241,
-      "textBefore": "20-й рейс · 240 м³",
-      "textAfter": "20-й рейс · 241 м³",
-      "textChanged": true,
-      "animStarted": true,
-      "animRunning": true,
-      "receiveAfterAnimStart": 204.19999992847443,
-      "visibleAfterAnimStart": 304.6999999284744,
-      "delta": 100.5,
-      "domDelta": 70.5,
-      "domAt": 220092.29999995232,
+      "receiveAfterAnimStart": 205.09999990463257,
+      "visibleAfterAnimStart": 307.89999997615814,
+      "delta": 102.80000007152557,
+      "domDelta": 69.80000007152557,
+      "domAt": 207367.70000004768,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 7,
@@ -3932,7 +3820,7 @@
        "document": 14
       },
       "visibleAt": {
-       "at": 220122.29999995232,
+       "at": 207400.70000004768,
        "id": "t29",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -3944,8 +3832,8 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 677.6875,
-        "bottom": 692.6875,
+        "top": 679.6875,
+        "bottom": 694.6875,
         "left": 187,
         "right": 364,
         "width": 177,
@@ -3988,7 +3876,7 @@
       "kind": "short",
       "n": 30,
       "m": 20,
-      "repeat": 2,
+      "repeat": 1,
       "arrivedId": "t30",
       "editId": "t29",
       "tripVolumeBefore": 12,
@@ -3999,11 +3887,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204,
-      "visibleAfterAnimStart": 302.7000000476837,
-      "delta": 98.70000004768372,
-      "domDelta": 69.80000007152557,
-      "domAt": 232808.60000002384,
+      "receiveAfterAnimStart": 203.89999997615814,
+      "visibleAfterAnimStart": 293.5,
+      "delta": 89.60000002384186,
+      "domDelta": 58,
+      "domAt": 220068,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4038,13 +3926,13 @@
         }
        }
       },
-      "scrollsDuring": 12,
+      "scrollsDuring": 10,
       "measurerScrollsDuring": 0,
       "scrollTargets": {
-       "document": 12
+       "document": 10
       },
       "visibleAt": {
-       "at": 232837.5,
+       "at": 220099.60000002384,
        "id": "t29",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4056,17 +3944,17 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 676.6875,
-        "bottom": 691.6875,
+        "top": 670.6875,
+        "bottom": 685.6875,
         "left": 187,
         "right": 364,
         "width": 177,
         "height": 15
        },
        "animating": true,
-       "scrollsDuring": 12,
+       "scrollsDuring": 10,
        "measurerScrollsDuring": 0,
-       "appScrolls": 12
+       "appScrolls": 10
       },
       "final": {
        "text": "20-й рейс · 241 м³",
@@ -4100,7 +3988,7 @@
       "kind": "short",
       "n": 30,
       "m": 20,
-      "repeat": 3,
+      "repeat": 2,
       "arrivedId": "t30",
       "editId": "t29",
       "tripVolumeBefore": 12,
@@ -4111,11 +3999,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.19999992847443,
+      "receiveAfterAnimStart": 205.29999995231628,
       "visibleAfterAnimStart": 301.5,
-      "delta": 97.30000007152557,
-      "domDelta": 65.30000007152557,
-      "domAt": 245523,
+      "delta": 96.20000004768372,
+      "domDelta": 66.10000002384186,
+      "domAt": 232785.60000002384,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4156,7 +4044,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 245555,
+       "at": 232815.70000004768,
        "id": "t29",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4212,7 +4100,7 @@
       "kind": "short",
       "n": 30,
       "m": 20,
-      "repeat": 4,
+      "repeat": 3,
       "arrivedId": "t30",
       "editId": "t29",
       "tripVolumeBefore": 12,
@@ -4223,11 +4111,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.20000004768372,
-      "visibleAfterAnimStart": 295.40000009536743,
-      "delta": 91.20000004768372,
-      "domDelta": 59.60000002384186,
-      "domAt": 258223,
+      "receiveAfterAnimStart": 204.39999997615814,
+      "visibleAfterAnimStart": 296.1999999284744,
+      "delta": 91.79999995231628,
+      "domDelta": 60.799999952316284,
+      "domAt": 245483.39999997616,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4268,7 +4156,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 258254.60000002384,
+       "at": 245514.39999997616,
        "id": "t29",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4319,14 +4207,126 @@
        "n": 30,
        "m": 20
       }
+     },
+     {
+      "kind": "short",
+      "n": 30,
+      "m": 20,
+      "repeat": 4,
+      "arrivedId": "t30",
+      "editId": "t29",
+      "tripVolumeBefore": 12,
+      "tripVolumeAfter": 13,
+      "expectedSum": 241,
+      "textBefore": "20-й рейс · 240 м³",
+      "textAfter": "20-й рейс · 241 м³",
+      "textChanged": true,
+      "animStarted": true,
+      "animRunning": true,
+      "receiveAfterAnimStart": 203.20000004768372,
+      "visibleAfterAnimStart": 290.8000000715256,
+      "delta": 87.60000002384186,
+      "domDelta": 56.89999997615814,
+      "domAt": 258183,
+      "domText": "20-й рейс · 241 м³",
+      "how": "visible-frame",
+      "frames": 6,
+      "animatingAtVisible": true,
+      "renderError": null,
+      "settled": true,
+      "prepared": {
+       "ok": true,
+       "scrolled": true,
+       "scrollsBefore": 2,
+       "scrollY": 4829,
+       "measurerScrolls": 1,
+       "check": {
+        "ok": true,
+        "id": "t29",
+        "text": "20-й рейс · 240 м³",
+        "textMatches": true,
+        "fullyInViewport": true,
+        "partlyInViewport": true,
+        "hitTest": true,
+        "hitPoints": 6,
+        "hitTotal": 6,
+        "coveredBy": null,
+        "cssVisible": true,
+        "rect": {
+         "top": 406.1875,
+         "bottom": 421.1875,
+         "left": 187,
+         "right": 364,
+         "width": 177,
+         "height": 15
+        }
+       }
+      },
+      "scrollsDuring": 12,
+      "measurerScrollsDuring": 0,
+      "scrollTargets": {
+       "document": 12
+      },
+      "visibleAt": {
+       "at": 258213.70000004768,
+       "id": "t29",
+       "text": "20-й рейс · 241 м³",
+       "textMatches": true,
+       "fullyInViewport": true,
+       "partlyInViewport": true,
+       "hitTest": true,
+       "hitPoints": 6,
+       "hitTotal": 6,
+       "coveredBy": null,
+       "cssVisible": true,
+       "rect": {
+        "top": 669.6875,
+        "bottom": 684.6875,
+        "left": 187,
+        "right": 364,
+        "width": 177,
+        "height": 15
+       },
+       "animating": true,
+       "scrollsDuring": 12,
+       "measurerScrollsDuring": 0,
+       "appScrolls": 12
+      },
+      "final": {
+       "text": "20-й рейс · 241 м³",
+       "ok": false,
+       "fullyInViewport": false
+      },
+      "replacedIds": [
+       "t29",
+       "t30"
+      ],
+      "replacedCards": 2,
+      "unchangedKept": 28,
+      "expectedUnchanged": 28,
+      "finalTrips": 20,
+      "maxTripsAnyTruck": 20,
+      "cards": 30,
+      "unique": true,
+      "limits": {
+       "machines": 30,
+       "totalLogs": 600,
+       "maxTripsAnyTruck": 20,
+       "withinLimit": true
+      },
+      "size": {
+       "label": "30x20",
+       "n": 30,
+       "m": 20
+      }
      }
     ],
     "deltaStats": {
      "n": 5,
-     "min": 87.5,
-     "median": 97.30000007152557,
-     "p90": 98.70000004768372,
-     "max": 100.5
+     "min": 87.60000002384186,
+     "median": 91.79999995231628,
+     "p90": 96.20000004768372,
+     "max": 102.80000007152557
     }
    },
    "long": {
@@ -4346,11 +4346,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.20000004768372,
-      "visibleAfterAnimStart": 290.2000000476837,
-      "delta": 86,
-      "domDelta": 54.699999928474426,
-      "domAt": 269838.7999999523,
+      "receiveAfterAnimStart": 203.89999997615814,
+      "visibleAfterAnimStart": 297,
+      "delta": 93.10000002384186,
+      "domDelta": 61.89999997615814,
+      "domAt": 269798.5,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4389,7 +4389,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 269870.10000002384,
+       "at": 269829.7000000477,
        "id": "t2",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4456,11 +4456,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.09999990463257,
-      "visibleAfterAnimStart": 303.89999997615814,
-      "delta": 99.80000007152557,
-      "domDelta": 69.70000004768372,
-      "domAt": 281472.89999997616,
+      "receiveAfterAnimStart": 203.5,
+      "visibleAfterAnimStart": 296,
+      "delta": 92.5,
+      "domDelta": 61.5,
+      "domAt": 281399.7000000477,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4499,7 +4499,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 281503,
+       "at": 281430.7000000477,
        "id": "t2",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4566,11 +4566,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 205.5,
-      "visibleAfterAnimStart": 295.5,
-      "delta": 90,
-      "domDelta": 60.799999952316284,
-      "domAt": 293073.1999999285,
+      "receiveAfterAnimStart": 204.5,
+      "visibleAfterAnimStart": 297.09999990463257,
+      "delta": 92.59999990463257,
+      "domDelta": 61.199999928474426,
+      "domAt": 293014.5,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4609,7 +4609,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 293102.39999997616,
+       "at": 293045.89999997616,
        "id": "t2",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4676,11 +4676,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.60000002384186,
-      "visibleAfterAnimStart": 297.89999997615814,
-      "delta": 93.29999995231628,
-      "domDelta": 63.199999928474426,
-      "domAt": 304687.7999999523,
+      "receiveAfterAnimStart": 204.40000009536743,
+      "visibleAfterAnimStart": 298.8000000715256,
+      "delta": 94.39999997615814,
+      "domDelta": 64.29999995231628,
+      "domAt": 304631.60000002384,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4719,7 +4719,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 304717.89999997616,
+       "at": 304661.7000000477,
        "id": "t2",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4786,11 +4786,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 204.29999995231628,
-      "visibleAfterAnimStart": 295.5,
-      "delta": 91.20000004768372,
-      "domDelta": 60.700000047683716,
-      "domAt": 316287.5,
+      "receiveAfterAnimStart": 203.39999997615814,
+      "visibleAfterAnimStart": 305.10000002384186,
+      "delta": 101.70000004768372,
+      "domDelta": 71.89999997615814,
+      "domAt": 316248.89999997616,
       "domText": "20-й рейс · 241 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -4829,7 +4829,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 316318,
+       "at": 316278.7000000477,
        "id": "t2",
        "text": "20-й рейс · 241 м³",
        "textMatches": true,
@@ -4884,10 +4884,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 86,
-     "median": 91.20000004768372,
-     "p90": 93.29999995231628,
-     "max": 99.80000007152557
+     "min": 92.5,
+     "median": 93.10000002384186,
+     "p90": 94.39999997615814,
+     "max": 101.70000004768372
     }
    }
   },
@@ -4909,14 +4909,14 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 202.89999997615814,
-      "visibleAfterAnimStart": 298.39999997615814,
-      "delta": 95.5,
-      "domDelta": 64.5,
-      "domAt": 398599.6999999285,
+      "receiveAfterAnimStart": 203.20000004768372,
+      "visibleAfterAnimStart": 304,
+      "delta": 100.79999995231628,
+      "domDelta": 69.39999997615814,
+      "domAt": 398610.5,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
-      "frames": 6,
+      "frames": 7,
       "animatingAtVisible": true,
       "renderError": null,
       "settled": true,
@@ -4948,13 +4948,13 @@
         }
        }
       },
-      "scrollsDuring": 12,
+      "scrollsDuring": 14,
       "measurerScrollsDuring": 0,
       "scrollTargets": {
-       "document": 12
+       "document": 14
       },
       "visibleAt": {
-       "at": 398630.6999999285,
+       "at": 398641.89999997616,
        "id": "t9",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -4966,17 +4966,17 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 609.1875,
-        "bottom": 624.1875,
+        "top": 610.1875,
+        "bottom": 625.1875,
         "left": 187,
         "right": 364,
         "width": 177,
         "height": 15
        },
        "animating": true,
-       "scrollsDuring": 12,
+       "scrollsDuring": 14,
        "measurerScrollsDuring": 0,
-       "appScrolls": 12
+       "appScrolls": 14
       },
       "final": {
        "text": "10-й рейс · 121 м³",
@@ -5021,11 +5021,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.5,
-      "visibleAfterAnimStart": 295.2000000476837,
-      "delta": 91.70000004768372,
-      "domDelta": 60.5,
-      "domAt": 406100.39999997616,
+      "receiveAfterAnimStart": 203.70000004768372,
+      "visibleAfterAnimStart": 292.7000000476837,
+      "delta": 89,
+      "domDelta": 58.299999952316284,
+      "domAt": 406110.5,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5066,7 +5066,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 406131.60000002384,
+       "at": 406141.2000000477,
        "id": "t9",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5133,11 +5133,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 202.89999997615814,
-      "visibleAfterAnimStart": 300.10000002384186,
-      "delta": 97.20000004768372,
-      "domDelta": 65.10000002384186,
-      "domAt": 413614.89999997616,
+      "receiveAfterAnimStart": 203,
+      "visibleAfterAnimStart": 293.60000002384186,
+      "delta": 90.60000002384186,
+      "domDelta": 58.39999997615814,
+      "domAt": 413625.39999997616,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5178,7 +5178,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 413647,
+       "at": 413657.60000002384,
        "id": "t9",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5190,8 +5190,8 @@
        "coveredBy": null,
        "cssVisible": true,
        "rect": {
-        "top": 609.1875,
-        "bottom": 624.1875,
+        "top": 608.1875,
+        "bottom": 623.1875,
         "left": 187,
         "right": 364,
         "width": 177,
@@ -5245,11 +5245,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.5,
-      "visibleAfterAnimStart": 300.10000002384186,
-      "delta": 96.60000002384186,
-      "domDelta": 66,
-      "domAt": 421116.89999997616,
+      "receiveAfterAnimStart": 204.39999997615814,
+      "visibleAfterAnimStart": 303.5,
+      "delta": 99.10000002384186,
+      "domDelta": 67.10000002384186,
+      "domAt": 421142.10000002384,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5290,7 +5290,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 421147.5,
+       "at": 421174.10000002384,
        "id": "t9",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5357,11 +5357,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.20000004768372,
-      "visibleAfterAnimStart": 297.90000009536743,
-      "delta": 94.70000004768372,
-      "domDelta": 62.60000002384186,
-      "domAt": 428631,
+      "receiveAfterAnimStart": 203.10000002384186,
+      "visibleAfterAnimStart": 302.5,
+      "delta": 99.39999997615814,
+      "domDelta": 69,
+      "domAt": 428661,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5402,7 +5402,7 @@
        "document": 12
       },
       "visibleAt": {
-       "at": 428663.10000002384,
+       "at": 428691.39999997616,
        "id": "t9",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5457,10 +5457,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 91.70000004768372,
-     "median": 95.5,
-     "p90": 96.60000002384186,
-     "max": 97.20000004768372
+     "min": 89,
+     "median": 99.10000002384186,
+     "p90": 99.39999997615814,
+     "max": 100.79999995231628
     }
    },
    "long": {
@@ -5480,11 +5480,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.5,
-      "visibleAfterAnimStart": 299.5,
-      "delta": 96,
-      "domDelta": 63.89999997615814,
-      "domAt": 435047.89999997616,
+      "receiveAfterAnimStart": 204,
+      "visibleAfterAnimStart": 294.59999990463257,
+      "delta": 90.59999990463257,
+      "domDelta": 58.59999990463257,
+      "domAt": 435057.89999997616,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5523,7 +5523,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 435080,
+       "at": 435089.89999997616,
        "id": "t2",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5590,11 +5590,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.19999992847443,
-      "visibleAfterAnimStart": 297.2999999523163,
-      "delta": 94.10000002384186,
-      "domDelta": 61.800000071525574,
-      "domAt": 441447.5,
+      "receiveAfterAnimStart": 202.39999997615814,
+      "visibleAfterAnimStart": 301.2000000476837,
+      "delta": 98.80000007152557,
+      "domDelta": 67,
+      "domAt": 441474.5,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5633,7 +5633,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 441479.7999999523,
+       "at": 441506.3000000715,
        "id": "t2",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5700,11 +5700,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.60000002384186,
-      "visibleAfterAnimStart": 302.1999999284744,
-      "delta": 98.59999990463257,
-      "domDelta": 66.5,
-      "domAt": 447865.10000002384,
+      "receiveAfterAnimStart": 203.69999992847443,
+      "visibleAfterAnimStart": 293.2999999523163,
+      "delta": 89.60000002384186,
+      "domDelta": 58,
+      "domAt": 447875.39999997616,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5743,7 +5743,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 447897.1999999285,
+       "at": 447907,
        "id": "t2",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5810,11 +5810,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 203.69999992847443,
-      "visibleAfterAnimStart": 299.1999999284744,
-      "delta": 95.5,
-      "domDelta": 65,
-      "domAt": 454265.1999999285,
+      "receiveAfterAnimStart": 203.5,
+      "visibleAfterAnimStart": 294.1999999284744,
+      "delta": 90.69999992847443,
+      "domDelta": 59.299999952316284,
+      "domAt": 454291.5,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5853,7 +5853,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 454295.6999999285,
+       "at": 454322.89999997616,
        "id": "t2",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -5920,11 +5920,11 @@
       "textChanged": true,
       "animStarted": true,
       "animRunning": true,
-      "receiveAfterAnimStart": 202.69999992847443,
-      "visibleAfterAnimStart": 302.7999999523163,
-      "delta": 100.10000002384186,
-      "domDelta": 67.60000002384186,
-      "domAt": 460663.89999997616,
+      "receiveAfterAnimStart": 203.20000004768372,
+      "visibleAfterAnimStart": 297,
+      "delta": 93.79999995231628,
+      "domDelta": 64.09999990463257,
+      "domAt": 460692.39999997616,
       "domText": "10-й рейс · 121 м³",
       "how": "visible-frame",
       "frames": 6,
@@ -5963,7 +5963,7 @@
       "measurerScrollsDuring": 0,
       "scrollTargets": {},
       "visibleAt": {
-       "at": 460696.39999997616,
+       "at": 460722.10000002384,
        "id": "t2",
        "text": "10-й рейс · 121 м³",
        "textMatches": true,
@@ -6018,10 +6018,10 @@
     ],
     "deltaStats": {
      "n": 5,
-     "min": 94.10000002384186,
-     "median": 96,
-     "p90": 98.59999990463257,
-     "max": 100.10000002384186
+     "min": 89.60000002384186,
+     "median": 90.69999992847443,
+     "p90": 93.79999995231628,
+     "max": 98.80000007152557
     }
    }
   }
@@ -6045,82 +6045,82 @@
   "consoleErrors": [],
   "consoleAll": [
    {
-    "ts": 1797639435.5427325,
+    "ts": 1797642444.3221745,
     "type": "log",
     "text": "[backup-v1] ✅ Активен. Автобэкап + ручное + восстановление."
    },
    {
-    "ts": 1797639435.5443127,
+    "ts": 1797642444.3227298,
     "type": "log",
     "text": "[undo-redo-v5] ✅ Активен. Только 📜, синхронизация + конфликты."
    },
    {
-    "ts": 1797639435.5448675,
+    "ts": 1797642444.3231323,
     "type": "log",
     "text": "[analytics-v2] ✅ Активен. ГАИ исключён из всех расчётов."
    },
    {
-    "ts": 1797639435.5456932,
+    "ts": 1797642444.3236368,
     "type": "log",
     "text": "[reset-hold-v5] ✅ Активен. Настройка удержания — по праву line_timer_reset."
    },
    {
-    "ts": 1797639435.5460217,
+    "ts": 1797642444.3239186,
     "type": "log",
     "text": "[pretty-confirm] ✅ Красивое окно подтверждения готово."
    },
    {
-    "ts": 1797639435.547116,
+    "ts": 1797642444.3246312,
     "type": "log",
     "text": "[ticker-v9] ✅ Активен. Оригинальная анимация + имя."
    },
    {
-    "ts": 1797639435.54769,
+    "ts": 1797642444.3249595,
     "type": "log",
     "text": "[nav-sort-v2] ✅ Сортировка вкладок активна. Ключ: wt_nav_order_v2"
    },
    {
-    "ts": 1797639435.5479124,
+    "ts": 1797642444.3251472,
     "type": "log",
     "text": "[fix-log-delete] ✅ Активен. Удаление рейсов синхронизировано с отчётом и overlay."
    },
    {
-    "ts": 1797639435.5724192,
+    "ts": 1797642444.3444812,
     "type": "log",
     "text": "[chat] ✅ Общий чат готов"
    },
    {
-    "ts": 1797639435.5727537,
+    "ts": 1797642444.3448443,
     "type": "log",
     "text": "[chat-push] ✅ Подписка на уведомления готова"
    },
    {
-    "ts": 1797639435.5771892,
+    "ts": 1797642444.347934,
     "type": "warning",
     "text": "Service Worker registration blocked by Playwright"
    },
    {
-    "ts": 1797639435.5919244,
+    "ts": 1797642444.3658228,
     "type": "verbose",
     "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
    },
    {
-    "ts": 1797639435.5924225,
+    "ts": 1797642444.3661942,
     "type": "verbose",
     "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
    },
    {
-    "ts": 1797639435.592638,
+    "ts": 1797642444.3663929,
     "type": "verbose",
     "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
    },
    {
-    "ts": 1797639435.592764,
+    "ts": 1797642444.3665173,
     "type": "verbose",
     "text": "[DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o"
    },
    {
-    "ts": 1797639435.5931506,
+    "ts": 1797642444.366898,
     "type": "warning",
     "text": "Service Worker registration blocked by Playwright"
    }
@@ -6146,12 +6146,12 @@
    {
     "id": "identity_expected",
     "ok": true,
-    "detail": "не задано ожидание version/build/channel: {'version': '1.17.107', 'build': 'a3c9d90fd513cbe9', 'channel': 'working-1.17.107'}"
+    "detail": "не задано ожидание version/build/channel: {'version': '1.17.107', 'build': '53c27032366bb3e3', 'channel': 'working-1.17.107'}"
    },
    {
     "id": "report_expected",
     "ok": true,
-    "detail": "отчёт снят с ожиданием {'version': '1.17.107', 'build': 'a3c9d90fd513cbe9', 'channel': 'working-1.17.107'}, проверяем '1.17.107'/'a3c9d90fd513cbe9'/'working-1.17.107'"
+    "detail": "отчёт снят с ожиданием {'version': '1.17.107', 'build': '53c27032366bb3e3', 'channel': 'working-1.17.107'}, проверяем '1.17.107'/'53c27032366bb3e3'/'working-1.17.107'"
    },
    {
     "id": "identity_version",
@@ -6161,7 +6161,7 @@
    {
     "id": "identity_build",
     "ok": true,
-    "detail": "build='a3c9d90fd513cbe9', ожидалось 'a3c9d90fd513cbe9'"
+    "detail": "build='53c27032366bb3e3', ожидалось '53c27032366bb3e3'"
    },
    {
     "id": "identity_channel",
@@ -6171,17 +6171,17 @@
    {
     "id": "identity_page_meta",
     "ok": true,
-    "detail": "meta страницы='1.17.107'/'a3c9d90fd513cbe9', отчёт='1.17.107'/'a3c9d90fd513cbe9'"
+    "detail": "meta страницы='1.17.107'/'53c27032366bb3e3', отчёт='1.17.107'/'53c27032366bb3e3'"
    },
    {
     "id": "identity_page_sha",
     "ok": true,
-    "detail": "SHA страницы='d67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a'"
+    "detail": "SHA страницы='99d14375127ef3820f9ba13020289e7aec66f44a4aa4fcf9d28d1a86c12f708a'"
    },
    {
     "id": "identity_manifest",
     "ok": true,
-    "detail": "манифест='a3c9d90fd513cbe9'/'working-1.17.107'"
+    "detail": "манифест='53c27032366bb3e3'/'working-1.17.107'"
    },
    {
     "id": "identity_assets",
@@ -6191,27 +6191,27 @@
    {
     "id": "identity_sw",
     "ok": true,
-    "detail": "sw VERSION='a3c9d90fd513cbe9'"
+    "detail": "sw VERSION='53c27032366bb3e3'"
    },
    {
     "id": "expected_is_current",
     "ok": true,
-    "detail": "ожидание '1.17.107'/'a3c9d90fd513cbe9'/'working-1.17.107', текущая поставка '1.17.107'/'a3c9d90fd513cbe9'/'working-1.17.107' — проверять можно только её"
+    "detail": "ожидание '1.17.107'/'53c27032366bb3e3'/'working-1.17.107', текущая поставка '1.17.107'/'53c27032366bb3e3'/'working-1.17.107' — проверять можно только её"
    },
    {
     "id": "page_sha_file",
     "ok": true,
-    "detail": "SHA страницы в отчёте 'd67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a', у файла 'd67d523b16a8d14c9072e265501ca44c5d1d93c7f26b135be6b412f27988b08a'"
+    "detail": "SHA страницы в отчёте '99d14375127ef3820f9ba13020289e7aec66f44a4aa4fcf9d28d1a86c12f708a', у файла '99d14375127ef3820f9ba13020289e7aec66f44a4aa4fcf9d28d1a86c12f708a'"
    },
    {
     "id": "page_meta_file",
     "ok": true,
-    "detail": "meta страницы в отчёте '1.17.107'/'a3c9d90fd513cbe9', у файла '1.17.107'/'a3c9d90fd513cbe9'"
+    "detail": "meta страницы в отчёте '1.17.107'/'53c27032366bb3e3', у файла '1.17.107'/'53c27032366bb3e3'"
    },
    {
     "id": "manifest_sha_file",
     "ok": true,
-    "detail": "SHA манифеста в отчёте '69ab90007bcc99213a8b3d3310497030a18d9de2a57fc074f93f5f18d35c79a7', у файла '69ab90007bcc99213a8b3d3310497030a18d9de2a57fc074f93f5f18d35c79a7'"
+    "detail": "SHA манифеста в отчёте 'be8caa7caff45569a06ef4f809844cee8b724187eaa484bb990f8ee9ede676a7', у файла 'be8caa7caff45569a06ef4f809844cee8b724187eaa484bb990f8ee9ede676a7'"
    },
    {
     "id": "tool_sha_file",
@@ -6221,12 +6221,12 @@
    {
     "id": "report_time",
     "ok": true,
-    "detail": "generated_at='2026-12-19T00:25:02+00:00'"
+    "detail": "generated_at='2026-12-19T01:15:11+00:00'"
    },
    {
     "id": "report_not_future",
     "ok": true,
-    "detail": "отчёт датирован будущим: '2026-12-19T00:25:02+00:00'"
+    "detail": "отчёт датирован будущим: '2026-12-19T01:15:11+00:00'"
    },
    {
     "id": "report_fresh",
@@ -6336,7 +6336,7 @@
    {
     "id": "stats_30x20_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 0.40000009536743164, 'median': 0.5999999046325684, 'p90': 0.6999999284744263, 'max': 0.7000000476837158}, по сырым={'n': 5, 'min': 0.40000009536743164, 'median': 0.5999999046325684, 'p90': 0.6999999284744263, 'max': 0.7000000476837158}"
+    "detail": "отчётные sync={'n': 5, 'min': 0.3999999761581421, 'median': 0.6000000238418579, 'p90': 0.6000000238418579, 'max': 0.7000000476837158}, по сырым={'n': 5, 'min': 0.3999999761581421, 'median': 0.6000000238418579, 'p90': 0.6000000238418579, 'max': 0.7000000476837158}"
    },
    {
     "id": "sameData_30x20_median",
@@ -6346,7 +6346,7 @@
    {
     "id": "sameData_30x20_p90",
     "ok": true,
-    "detail": "p90 sync 0.700000 мс > предела 12.500000 мс"
+    "detail": "p90 sync 0.600000 мс > предела 12.500000 мс"
    },
    {
     "id": "runs_contentChange_30x20",
@@ -6386,12 +6386,12 @@
    {
     "id": "stats_contentChange_30x20_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 1.2000000476837158, 'median': 1.399999976158142, 'p90': 1.5, 'max': 2}, по сырым={'n': 5, 'min': 1.2000000476837158, 'median': 1.399999976158142, 'p90': 1.5, 'max': 2.0}"
+    "detail": "отчётные sync={'n': 5, 'min': 0.9000000953674316, 'median': 1.399999976158142, 'p90': 1.399999976158142, 'max': 1.7999999523162842}, по сырым={'n': 5, 'min': 0.9000000953674316, 'median': 1.399999976158142, 'p90': 1.399999976158142, 'max': 1.7999999523162842}"
    },
    {
     "id": "stats_contentChange_30x20_total_consistent",
     "ok": true,
-    "detail": "отчётные total={'n': 5, 'min': 1.8000000715255737, 'median': 2.5, 'p90': 2.700000047683716, 'max': 3.1999999284744263}, по сырым={'n': 5, 'min': 1.8000000715255737, 'median': 2.5, 'p90': 2.700000047683716, 'max': 3.1999999284744263}"
+    "detail": "отчётные total={'n': 5, 'min': 1.600000023841858, 'median': 2.200000047683716, 'p90': 2.5, 'max': 2.799999952316284}, по сырым={'n': 5, 'min': 1.600000023841858, 'median': 2.200000047683716, 'p90': 2.5, 'max': 2.799999952316284}"
    },
    {
     "id": "runs_reorder_30x20",
@@ -6431,17 +6431,17 @@
    {
     "id": "stats_reorder_30x20_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 6.700000047683716, 'median': 6.900000095367432, 'p90': 7.700000047683716, 'max': 13.299999952316284}, по сырым={'n': 5, 'min': 6.700000047683716, 'median': 6.900000095367432, 'p90': 7.700000047683716, 'max': 13.299999952316284}"
+    "detail": "отчётные sync={'n': 5, 'min': 6.5, 'median': 6.900000095367432, 'p90': 7, 'max': 9.899999976158142}, по сырым={'n': 5, 'min': 6.5, 'median': 6.900000095367432, 'p90': 7.0, 'max': 9.899999976158142}"
    },
    {
     "id": "stats_reorder_30x20_lock_consistent",
     "ok": true,
-    "detail": "отчётные lock={'n': 5, 'min': 3816.8000000715256, 'median': 3828.8000000715256, 'p90': 3829.600000023842, 'max': 3829.7000000476837}, по сырым={'n': 5, 'min': 3816.8000000715256, 'median': 3828.8000000715256, 'p90': 3829.600000023842, 'max': 3829.7000000476837}"
+    "detail": "отчётные lock={'n': 5, 'min': 3822.2000000476837, 'median': 3826.600000023842, 'p90': 3827.100000023842, 'max': 3832.5}, по сырым={'n': 5, 'min': 3822.2000000476837, 'median': 3826.600000023842, 'p90': 3827.100000023842, 'max': 3832.5}"
    },
    {
     "id": "stats_reorder_30x20_second_consistent",
     "ok": true,
-    "detail": "отчётные second={'n': 5, 'min': 0.3999999761581421, 'median': 0.5999999046325684, 'p90': 1, 'max': 1.100000023841858}, по сырым={'n': 5, 'min': 0.3999999761581421, 'median': 0.5999999046325684, 'p90': 1.0, 'max': 1.100000023841858}"
+    "detail": "отчётные second={'n': 5, 'min': 0.3999999761581421, 'median': 0.5, 'p90': 0.6000000238418579, 'max': 0.9000000953674316}, по сырым={'n': 5, 'min': 0.3999999761581421, 'median': 0.5, 'p90': 0.6000000238418579, 'max': 0.9000000953674316}"
    },
    {
     "id": "runs_schedule_30x20",
@@ -6481,12 +6481,12 @@
    {
     "id": "stats_schedule_30x20_latency_consistent",
     "ok": true,
-    "detail": "отчётные latency={'n': 5, 'min': 52.89999997615814, 'median': 56.39999997615814, 'p90': 62.59999990463257, 'max': 63.5}, по сырым={'n': 5, 'min': 52.89999997615814, 'median': 56.39999997615814, 'p90': 62.59999990463257, 'max': 63.5}"
+    "detail": "отчётные latency={'n': 5, 'min': 52.89999997615814, 'median': 54, 'p90': 54.09999990463257, 'max': 65.69999992847443}, по сырым={'n': 5, 'min': 52.89999997615814, 'median': 54.0, 'p90': 54.09999990463257, 'max': 65.69999992847443}"
    },
    {
     "id": "stats_schedule_30x20_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 1.8000000715255737, 'median': 2, 'p90': 2.0999999046325684, 'max': 2.100000023841858}, по сырым={'n': 5, 'min': 1.8000000715255737, 'median': 2.0, 'p90': 2.0999999046325684, 'max': 2.100000023841858}"
+    "detail": "отчётные sync={'n': 5, 'min': 1.8000000715255737, 'median': 2.0999999046325684, 'p90': 2.0999999046325684, 'max': 2.5}, по сырым={'n': 5, 'min': 1.8000000715255737, 'median': 2.0999999046325684, 'p90': 2.0999999046325684, 'max': 2.5}"
    },
    {
     "id": "runs_duringLock_30x20",
@@ -6526,7 +6526,7 @@
    {
     "id": "stats_duringLock_30x20_latency_consistent",
     "ok": true,
-    "detail": "отчётные latency={'n': 5, 'min': 60.299999952316284, 'median': 80.79999995231628, 'p90': 81.39999997615814, 'max': 81.39999997615814}, по сырым={'n': 5, 'min': 60.299999952316284, 'median': 80.79999995231628, 'p90': 81.39999997615814, 'max': 81.39999997615814}"
+    "detail": "отчётные latency={'n': 5, 'min': 61, 'median': 80.60000002384186, 'p90': 81.10000002384186, 'max': 81.10000002384186}, по сырым={'n': 5, 'min': 61.0, 'median': 80.60000002384186, 'p90': 81.10000002384186, 'max': 81.10000002384186}"
    },
    {
     "id": "runs_burst_30x20",
@@ -6601,17 +6601,17 @@
    {
     "id": "stats_10x10_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 0.30000007152557373, 'median': 0.5, 'p90': 0.5, 'max': 0.6000000238418579}, по сырым={'n': 5, 'min': 0.30000007152557373, 'median': 0.5, 'p90': 0.5, 'max': 0.6000000238418579}"
+    "detail": "отчётные sync={'n': 5, 'min': 0.30000007152557373, 'median': 0.30000007152557373, 'p90': 0.3999999761581421, 'max': 0.3999999761581421}, по сырым={'n': 5, 'min': 0.30000007152557373, 'median': 0.30000007152557373, 'p90': 0.3999999761581421, 'max': 0.3999999761581421}"
    },
    {
     "id": "sameData_10x10_median",
     "ok": true,
-    "detail": "медиана sync 0.500000 мс > предела 5.800000 мс (база 4.6, разброс 1.2)"
+    "detail": "медиана sync 0.300000 мс > предела 5.800000 мс (база 4.6, разброс 1.2)"
    },
    {
     "id": "sameData_10x10_p90",
     "ok": true,
-    "detail": "p90 sync 0.500000 мс > предела 5.800000 мс"
+    "detail": "p90 sync 0.400000 мс > предела 5.800000 мс"
    },
    {
     "id": "runs_contentChange_10x10",
@@ -6651,12 +6651,12 @@
    {
     "id": "stats_contentChange_10x10_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 0.7999999523162842, 'median': 0.8999999761581421, 'p90': 1, 'max': 1.100000023841858}, по сырым={'n': 5, 'min': 0.7999999523162842, 'median': 0.8999999761581421, 'p90': 1.0, 'max': 1.100000023841858}"
+    "detail": "отчётные sync={'n': 5, 'min': 0.7000000476837158, 'median': 1, 'p90': 1.3000000715255737, 'max': 2.0999999046325684}, по сырым={'n': 5, 'min': 0.7000000476837158, 'median': 1.0, 'p90': 1.3000000715255737, 'max': 2.0999999046325684}"
    },
    {
     "id": "stats_contentChange_10x10_total_consistent",
     "ok": true,
-    "detail": "отчётные total={'n': 5, 'min': 1.7999999523162842, 'median': 1.899999976158142, 'p90': 2.100000023841858, 'max': 2.100000023841858}, по сырым={'n': 5, 'min': 1.7999999523162842, 'median': 1.899999976158142, 'p90': 2.100000023841858, 'max': 2.100000023841858}"
+    "detail": "отчётные total={'n': 5, 'min': 1.6999999284744263, 'median': 1.899999976158142, 'p90': 2.5, 'max': 2.6999999284744263}, по сырым={'n': 5, 'min': 1.6999999284744263, 'median': 1.899999976158142, 'p90': 2.5, 'max': 2.6999999284744263}"
    },
    {
     "id": "runs_reorder_10x10",
@@ -6696,17 +6696,17 @@
    {
     "id": "stats_reorder_10x10_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 3.899999976158142, 'median': 3.9000000953674316, 'p90': 4, 'max': 4.399999976158142}, по сырым={'n': 5, 'min': 3.899999976158142, 'median': 3.9000000953674316, 'p90': 4.0, 'max': 4.399999976158142}"
+    "detail": "отчётные sync={'n': 5, 'min': 3.3000000715255737, 'median': 4, 'p90': 4, 'max': 4}, по сырым={'n': 5, 'min': 3.3000000715255737, 'median': 4.0, 'p90': 4.0, 'max': 4.0}"
    },
    {
     "id": "stats_reorder_10x10_lock_consistent",
     "ok": true,
-    "detail": "отчётные lock={'n': 5, 'min': 3812.7000000476837, 'median': 3822, 'p90': 3827.5, 'max': 3827.899999976158}, по сырым={'n': 5, 'min': 3812.7000000476837, 'median': 3822.0, 'p90': 3827.5, 'max': 3827.899999976158}"
+    "detail": "отчётные lock={'n': 5, 'min': 3815.6999999284744, 'median': 3820.399999976158, 'p90': 3822.399999976158, 'max': 3824.600000023842}, по сырым={'n': 5, 'min': 3815.6999999284744, 'median': 3820.399999976158, 'p90': 3822.399999976158, 'max': 3824.600000023842}"
    },
    {
     "id": "stats_reorder_10x10_second_consistent",
     "ok": true,
-    "detail": "отчётные second={'n': 5, 'min': 0.10000002384185791, 'median': 0.2999999523162842, 'p90': 0.7000000476837158, 'max': 0.7999999523162842}, по сырым={'n': 5, 'min': 0.10000002384185791, 'median': 0.2999999523162842, 'p90': 0.7000000476837158, 'max': 0.7999999523162842}"
+    "detail": "отчётные second={'n': 5, 'min': 0.09999990463256836, 'median': 0.19999992847442627, 'p90': 0.2999999523162842, 'max': 0.7000000476837158}, по сырым={'n': 5, 'min': 0.09999990463256836, 'median': 0.19999992847442627, 'p90': 0.2999999523162842, 'max': 0.7000000476837158}"
    },
    {
     "id": "runs_schedule_10x10",
@@ -6746,12 +6746,12 @@
    {
     "id": "stats_schedule_10x10_latency_consistent",
     "ok": true,
-    "detail": "отчётные latency={'n': 5, 'min': 52.799999952316284, 'median': 58.60000002384186, 'p90': 64.69999992847443, 'max': 66.90000009536743}, по сырым={'n': 5, 'min': 52.799999952316284, 'median': 58.60000002384186, 'p90': 64.69999992847443, 'max': 66.90000009536743}"
+    "detail": "отчётные latency={'n': 5, 'min': 52.299999952316284, 'median': 55.89999997615814, 'p90': 56.60000002384186, 'max': 59.10000002384186}, по сырым={'n': 5, 'min': 52.299999952316284, 'median': 55.89999997615814, 'p90': 56.60000002384186, 'max': 59.10000002384186}"
    },
    {
     "id": "stats_schedule_10x10_sync_consistent",
     "ok": true,
-    "detail": "отчётные sync={'n': 5, 'min': 1.100000023841858, 'median': 1.5, 'p90': 1.5, 'max': 1.6999999284744263}, по сырым={'n': 5, 'min': 1.100000023841858, 'median': 1.5, 'p90': 1.5, 'max': 1.6999999284744263}"
+    "detail": "отчётные sync={'n': 5, 'min': 1.1999999284744263, 'median': 1.6999999284744263, 'p90': 1.6999999284744263, 'max': 3.200000047683716}, по сырым={'n': 5, 'min': 1.1999999284744263, 'median': 1.6999999284744263, 'p90': 1.6999999284744263, 'max': 3.200000047683716}"
    },
    {
     "id": "runs_duringLock_10x10",
@@ -6791,7 +6791,7 @@
    {
     "id": "stats_duringLock_10x10_latency_consistent",
     "ok": true,
-    "detail": "отчётные latency={'n': 5, 'min': 60.699999928474426, 'median': 60.89999997615814, 'p90': 62.299999952316284, 'max': 81}, по сырым={'n': 5, 'min': 60.699999928474426, 'median': 60.89999997615814, 'p90': 62.299999952316284, 'max': 81.0}"
+    "detail": "отчётные latency={'n': 5, 'min': 60.39999997615814, 'median': 60.60000002384186, 'p90': 61.699999928474426, 'max': 61.799999952316284}, по сырым={'n': 5, 'min': 60.39999997615814, 'median': 60.60000002384186, 'p90': 61.699999928474426, 'max': 61.799999952316284}"
    },
    {
     "id": "runs_burst_10x10",
@@ -6846,7 +6846,7 @@
    {
     "id": "receive_window_visible_30x20_short_0",
     "ok": true,
-    "detail": "событие Б пришло через 204.40000009536743 мс после старта анимации"
+    "detail": "событие Б пришло через 204.89999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_short_0",
@@ -6926,7 +6926,7 @@
    {
     "id": "frames_visible_30x20_short_0",
     "ok": true,
-    "detail": "подтверждающих кадров 7, нужно не меньше 2"
+    "detail": "подтверждающих кадров 6, нужно не меньше 2"
    },
    {
     "id": "render_error_visible_30x20_short_0",
@@ -6936,7 +6936,7 @@
    {
     "id": "order_visible_30x20_short_0",
     "ok": true,
-    "detail": "появление в DOM 71.59999990463257 позже видимости 101.09999990463257"
+    "detail": "появление в DOM 69.10000002384186 позже видимости 99.79999995231628"
    },
    {
     "id": "final_trips_visible_30x20_short_0",
@@ -6956,7 +6956,7 @@
    {
     "id": "receive_window_visible_30x20_short_1",
     "ok": true,
-    "detail": "событие Б пришло через 204 мс после старта анимации"
+    "detail": "событие Б пришло через 203.69999992847443 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_short_1",
@@ -7046,7 +7046,7 @@
    {
     "id": "order_visible_30x20_short_1",
     "ok": true,
-    "detail": "появление в DOM 60.10000002384186 позже видимости 90.20000004768372"
+    "detail": "появление в DOM 65.10000002384186 позже видимости 95.60000002384186"
    },
    {
     "id": "final_trips_visible_30x20_short_1",
@@ -7066,7 +7066,7 @@
    {
     "id": "receive_window_visible_30x20_short_2",
     "ok": true,
-    "detail": "событие Б пришло через 203.5 мс после старта анимации"
+    "detail": "событие Б пришло через 203.60000002384186 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_short_2",
@@ -7156,7 +7156,7 @@
    {
     "id": "order_visible_30x20_short_2",
     "ok": true,
-    "detail": "появление в DOM 60.299999952316284 позже видимости 90.60000002384186"
+    "detail": "появление в DOM 65.0 позже видимости 95.79999995231628"
    },
    {
     "id": "final_trips_visible_30x20_short_2",
@@ -7176,7 +7176,7 @@
    {
     "id": "receive_window_visible_30x20_short_3",
     "ok": true,
-    "detail": "событие Б пришло через 203.79999995231628 мс после старта анимации"
+    "detail": "событие Б пришло через 204 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_short_3",
@@ -7266,7 +7266,7 @@
    {
     "id": "order_visible_30x20_short_3",
     "ok": true,
-    "detail": "появление в DOM 67.89999997615814 позже видимости 97.60000002384186"
+    "detail": "появление в DOM 60.299999952316284 позже видимости 91.5"
    },
    {
     "id": "final_trips_visible_30x20_short_3",
@@ -7286,7 +7286,7 @@
    {
     "id": "receive_window_visible_30x20_short_4",
     "ok": true,
-    "detail": "событие Б пришло через 204.69999992847443 мс после старта анимации"
+    "detail": "событие Б пришло через 204 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_short_4",
@@ -7376,7 +7376,7 @@
    {
     "id": "order_visible_30x20_short_4",
     "ok": true,
-    "detail": "появление в DOM 63.89999997615814 позже видимости 95.89999997615814"
+    "detail": "появление в DOM 56.60000002384186 позже видимости 87.20000004768372"
    },
    {
     "id": "final_trips_visible_30x20_short_4",
@@ -7386,17 +7386,17 @@
    {
     "id": "stats_visible_30x20_short_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 90.20000004768372, 'median': 95.89999997615814, 'p90': 97.60000002384186, 'max': 101.09999990463257}, по сырым={'n': 5, 'min': 90.20000004768372, 'median': 95.89999997615814, 'p90': 97.60000002384186, 'max': 101.09999990463257}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 87.20000004768372, 'median': 95.60000002384186, 'p90': 95.79999995231628, 'max': 99.79999995231628}, по сырым={'n': 5, 'min': 87.20000004768372, 'median': 95.60000002384186, 'p90': 95.79999995231628, 'max': 99.79999995231628}"
    },
    {
     "id": "visible_30x20_short_median",
     "ok": true,
-    "detail": "медиана видимости 95.900000 мс > 300.0 мс"
+    "detail": "медиана видимости 95.600000 мс > 300.0 мс"
    },
    {
     "id": "visible_30x20_short_p90",
     "ok": true,
-    "detail": "p90 видимости 97.600000 мс > 300.0 мс (максимум 101.100000)"
+    "detail": "p90 видимости 95.800000 мс > 300.0 мс (максимум 99.800000)"
    },
    {
     "id": "runs_visible_30x20_long",
@@ -7416,7 +7416,7 @@
    {
     "id": "receive_window_visible_30x20_long_0",
     "ok": true,
-    "detail": "событие Б пришло через 203.10000002384186 мс после старта анимации"
+    "detail": "событие Б пришло через 204.20000004768372 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_long_0",
@@ -7451,7 +7451,7 @@
    {
     "id": "visible_at_view_visible_30x20_long_0",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 423.4375, 'bottom': 438.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 429.4375, 'bottom': 444.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_30x20_long_0",
@@ -7496,7 +7496,7 @@
    {
     "id": "frames_visible_30x20_long_0",
     "ok": true,
-    "detail": "подтверждающих кадров 6, нужно не меньше 2"
+    "detail": "подтверждающих кадров 7, нужно не меньше 2"
    },
    {
     "id": "render_error_visible_30x20_long_0",
@@ -7506,7 +7506,7 @@
    {
     "id": "order_visible_30x20_long_0",
     "ok": true,
-    "detail": "появление в DOM 56.60000002384186 позже видимости 88.10000002384186"
+    "detail": "появление в DOM 70.69999992847443 позже видимости 101.79999995231628"
    },
    {
     "id": "final_trips_visible_30x20_long_0",
@@ -7526,7 +7526,7 @@
    {
     "id": "receive_window_visible_30x20_long_1",
     "ok": true,
-    "detail": "событие Б пришло через 204.10000002384186 мс после старта анимации"
+    "detail": "событие Б пришло через 204 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_long_1",
@@ -7561,7 +7561,7 @@
    {
     "id": "visible_at_view_visible_30x20_long_1",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 429.4375, 'bottom': 444.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 426.4375, 'bottom': 441.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_30x20_long_1",
@@ -7606,7 +7606,7 @@
    {
     "id": "frames_visible_30x20_long_1",
     "ok": true,
-    "detail": "подтверждающих кадров 7, нужно не меньше 2"
+    "detail": "подтверждающих кадров 6, нужно не меньше 2"
    },
    {
     "id": "render_error_visible_30x20_long_1",
@@ -7616,7 +7616,7 @@
    {
     "id": "order_visible_30x20_long_1",
     "ok": true,
-    "detail": "появление в DOM 71.29999995231628 позже видимости 100.89999997615814"
+    "detail": "появление в DOM 63.700000047683716 позже видимости 95.39999997615814"
    },
    {
     "id": "final_trips_visible_30x20_long_1",
@@ -7636,7 +7636,7 @@
    {
     "id": "receive_window_visible_30x20_long_2",
     "ok": true,
-    "detail": "событие Б пришло через 204.29999995231628 мс после старта анимации"
+    "detail": "событие Б пришло через 205.20000004768372 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_long_2",
@@ -7671,7 +7671,7 @@
    {
     "id": "visible_at_view_visible_30x20_long_2",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 426.4375, 'bottom': 441.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 425.4375, 'bottom': 440.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_30x20_long_2",
@@ -7726,7 +7726,7 @@
    {
     "id": "order_visible_30x20_long_2",
     "ok": true,
-    "detail": "появление в DOM 64.20000004768372 позже видимости 95.70000004768372"
+    "detail": "появление в DOM 60.299999952316284 позже видимости 91.69999992847443"
    },
    {
     "id": "final_trips_visible_30x20_long_2",
@@ -7746,7 +7746,7 @@
    {
     "id": "receive_window_visible_30x20_long_3",
     "ok": true,
-    "detail": "событие Б пришло через 203.60000002384186 мс после старта анимации"
+    "detail": "событие Б пришло через 203.89999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_long_3",
@@ -7781,7 +7781,7 @@
    {
     "id": "visible_at_view_visible_30x20_long_3",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 424.4375, 'bottom': 439.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 425.4375, 'bottom': 440.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_30x20_long_3",
@@ -7806,7 +7806,7 @@
    {
     "id": "visible_at_scroll_visible_30x20_long_3",
     "ok": true,
-    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 10)"
+    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 12)"
    },
    {
     "id": "visible_at_anim_visible_30x20_long_3",
@@ -7816,7 +7816,7 @@
    {
     "id": "scrolls_during_visible_30x20_long_3",
     "ok": true,
-    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 10)"
+    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 12)"
    },
    {
     "id": "how_visible_30x20_long_3",
@@ -7836,7 +7836,7 @@
    {
     "id": "order_visible_30x20_long_3",
     "ok": true,
-    "detail": "появление в DOM 58.60000002384186 позже видимости 89.5"
+    "detail": "появление в DOM 63.39999997615814 позже видимости 93.39999997615814"
    },
    {
     "id": "final_trips_visible_30x20_long_3",
@@ -7856,7 +7856,7 @@
    {
     "id": "receive_window_visible_30x20_long_4",
     "ok": true,
-    "detail": "событие Б пришло через 204.5 мс после старта анимации"
+    "detail": "событие Б пришло через 203 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_30x20_long_4",
@@ -7891,7 +7891,7 @@
    {
     "id": "visible_at_view_visible_30x20_long_4",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 429.4375, 'bottom': 444.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 423.4375, 'bottom': 438.4375, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_30x20_long_4",
@@ -7936,7 +7936,7 @@
    {
     "id": "frames_visible_30x20_long_4",
     "ok": true,
-    "detail": "подтверждающих кадров 7, нужно не меньше 2"
+    "detail": "подтверждающих кадров 6, нужно не меньше 2"
    },
    {
     "id": "render_error_visible_30x20_long_4",
@@ -7946,7 +7946,7 @@
    {
     "id": "order_visible_30x20_long_4",
     "ok": true,
-    "detail": "появление в DOM 72.0 позже видимости 100.79999995231628"
+    "detail": "появление в DOM 56.699999928474426 позже видимости 87.39999997615814"
    },
    {
     "id": "final_trips_visible_30x20_long_4",
@@ -7956,17 +7956,17 @@
    {
     "id": "stats_visible_30x20_long_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 88.10000002384186, 'median': 95.70000004768372, 'p90': 100.79999995231628, 'max': 100.89999997615814}, по сырым={'n': 5, 'min': 88.10000002384186, 'median': 95.70000004768372, 'p90': 100.79999995231628, 'max': 100.89999997615814}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 87.39999997615814, 'median': 93.39999997615814, 'p90': 95.39999997615814, 'max': 101.79999995231628}, по сырым={'n': 5, 'min': 87.39999997615814, 'median': 93.39999997615814, 'p90': 95.39999997615814, 'max': 101.79999995231628}"
    },
    {
     "id": "visible_30x20_long_median",
     "ok": true,
-    "detail": "медиана видимости 95.700000 мс > 300.0 мс"
+    "detail": "медиана видимости 93.400000 мс > 300.0 мс"
    },
    {
     "id": "visible_30x20_long_p90",
     "ok": true,
-    "detail": "p90 видимости 100.800000 мс > 300.0 мс (максимум 100.900000)"
+    "detail": "p90 видимости 95.400000 мс > 300.0 мс (максимум 101.800000)"
    },
    {
     "id": "runs_visible_10x10_short",
@@ -7986,7 +7986,7 @@
    {
     "id": "receive_window_visible_10x10_short_0",
     "ok": true,
-    "detail": "событие Б пришло через 202.89999997615814 мс после старта анимации"
+    "detail": "событие Б пришло через 204.39999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_short_0",
@@ -8066,7 +8066,7 @@
    {
     "id": "frames_visible_10x10_short_0",
     "ok": true,
-    "detail": "подтверждающих кадров 6, нужно не меньше 2"
+    "detail": "подтверждающих кадров 4, нужно не меньше 2"
    },
    {
     "id": "render_error_visible_10x10_short_0",
@@ -8076,7 +8076,7 @@
    {
     "id": "order_visible_10x10_short_0",
     "ok": true,
-    "detail": "появление в DOM 63.89999997615814 позже видимости 96.30000007152557"
+    "detail": "появление в DOM 57.89999997615814 позже видимости 85.0"
    },
    {
     "id": "final_trips_visible_10x10_short_0",
@@ -8096,7 +8096,7 @@
    {
     "id": "receive_window_visible_10x10_short_1",
     "ok": true,
-    "detail": "событие Б пришло через 203.5 мс после старта анимации"
+    "detail": "событие Б пришло через 202.5 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_short_1",
@@ -8186,7 +8186,7 @@
    {
     "id": "order_visible_10x10_short_1",
     "ok": true,
-    "detail": "появление в DOM 54.10000002384186 позже видимости 87.30000007152557"
+    "detail": "появление в DOM 55.0 позже видимости 87.20000004768372"
    },
    {
     "id": "final_trips_visible_10x10_short_1",
@@ -8206,7 +8206,7 @@
    {
     "id": "receive_window_visible_10x10_short_2",
     "ok": true,
-    "detail": "событие Б пришло через 203.80000007152557 мс после старта анимации"
+    "detail": "событие Б пришло через 202.89999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_short_2",
@@ -8296,7 +8296,7 @@
    {
     "id": "order_visible_10x10_short_2",
     "ok": true,
-    "detail": "появление в DOM 62.89999997615814 позже видимости 94.19999992847443"
+    "detail": "появление в DOM 67.39999997615814 позже видимости 98.60000002384186"
    },
    {
     "id": "final_trips_visible_10x10_short_2",
@@ -8316,7 +8316,7 @@
    {
     "id": "receive_window_visible_10x10_short_3",
     "ok": true,
-    "detail": "событие Б пришло через 203.20000004768372 мс после старта анимации"
+    "detail": "событие Б пришло через 202.70000004768372 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_short_3",
@@ -8406,7 +8406,7 @@
    {
     "id": "order_visible_10x10_short_3",
     "ok": true,
-    "detail": "появление в DOM 60.699999928474426 позже видимости 93.39999997615814"
+    "detail": "появление в DOM 53.699999928474426 позже видимости 86.5"
    },
    {
     "id": "final_trips_visible_10x10_short_3",
@@ -8426,7 +8426,7 @@
    {
     "id": "receive_window_visible_10x10_short_4",
     "ok": true,
-    "detail": "событие Б пришло через 203.10000002384186 мс после старта анимации"
+    "detail": "событие Б пришло через 203.39999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_short_4",
@@ -8516,7 +8516,7 @@
    {
     "id": "order_visible_10x10_short_4",
     "ok": true,
-    "detail": "появление в DOM 61.59999990463257 позже видимости 93.19999992847443"
+    "detail": "появление в DOM 58.800000071525574 позже видимости 92.0"
    },
    {
     "id": "final_trips_visible_10x10_short_4",
@@ -8526,17 +8526,17 @@
    {
     "id": "stats_visible_10x10_short_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 87.30000007152557, 'median': 93.39999997615814, 'p90': 94.19999992847443, 'max': 96.30000007152557}, по сырым={'n': 5, 'min': 87.30000007152557, 'median': 93.39999997615814, 'p90': 94.19999992847443, 'max': 96.30000007152557}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 85, 'median': 87.20000004768372, 'p90': 92, 'max': 98.60000002384186}, по сырым={'n': 5, 'min': 85.0, 'median': 87.20000004768372, 'p90': 92.0, 'max': 98.60000002384186}"
    },
    {
     "id": "visible_10x10_short_median",
     "ok": true,
-    "detail": "медиана видимости 93.400000 мс > 300.0 мс"
+    "detail": "медиана видимости 87.200000 мс > 300.0 мс"
    },
    {
     "id": "visible_10x10_short_p90",
     "ok": true,
-    "detail": "p90 видимости 94.200000 мс > 300.0 мс (максимум 96.300000)"
+    "detail": "p90 видимости 92.000000 мс > 300.0 мс (максимум 98.600000)"
    },
    {
     "id": "runs_visible_10x10_long",
@@ -8556,7 +8556,7 @@
    {
     "id": "receive_window_visible_10x10_long_0",
     "ok": true,
-    "detail": "событие Б пришло через 203.19999992847443 мс после старта анимации"
+    "detail": "событие Б пришло через 204.10000002384186 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_long_0",
@@ -8646,7 +8646,7 @@
    {
     "id": "order_visible_10x10_long_0",
     "ok": true,
-    "detail": "появление в DOM 60.10000002384186 позже видимости 90.30000007152557"
+    "detail": "появление в DOM 58.799999952316284 позже видимости 88.89999997615814"
    },
    {
     "id": "final_trips_visible_10x10_long_0",
@@ -8666,7 +8666,7 @@
    {
     "id": "receive_window_visible_10x10_long_1",
     "ok": true,
-    "detail": "событие Б пришло через 203.19999992847443 мс после старта анимации"
+    "detail": "событие Б пришло через 203 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_long_1",
@@ -8701,7 +8701,7 @@
    {
     "id": "visible_at_view_visible_10x10_long_1",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 610.1875, 'bottom': 625.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 609.1875, 'bottom': 624.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_10x10_long_1",
@@ -8756,7 +8756,7 @@
    {
     "id": "order_visible_10x10_long_1",
     "ok": true,
-    "detail": "появление в DOM 64.60000002384186 позже видимости 97.70000004768372"
+    "detail": "появление в DOM 58.5 позже видимости 90.39999997615814"
    },
    {
     "id": "final_trips_visible_10x10_long_1",
@@ -8776,7 +8776,7 @@
    {
     "id": "receive_window_visible_10x10_long_2",
     "ok": true,
-    "detail": "событие Б пришло через 203 мс после старта анимации"
+    "detail": "событие Б пришло через 202.89999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_long_2",
@@ -8811,7 +8811,7 @@
    {
     "id": "visible_at_view_visible_10x10_long_2",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 608.1875, 'bottom': 623.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 610.1875, 'bottom': 625.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_10x10_long_2",
@@ -8866,7 +8866,7 @@
    {
     "id": "order_visible_10x10_long_2",
     "ok": true,
-    "detail": "появление в DOM 53.0 позже видимости 86.60000002384186"
+    "detail": "появление в DOM 66.89999997615814 позже видимости 98.79999995231628"
    },
    {
     "id": "final_trips_visible_10x10_long_2",
@@ -8886,7 +8886,7 @@
    {
     "id": "receive_window_visible_10x10_long_3",
     "ok": true,
-    "detail": "событие Б пришло через 203.59999990463257 мс после старта анимации"
+    "detail": "событие Б пришло через 202.89999997615814 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_long_3",
@@ -8921,7 +8921,7 @@
    {
     "id": "visible_at_view_visible_10x10_long_3",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 609.1875, 'bottom': 624.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 610.1875, 'bottom': 625.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_visible_10x10_long_3",
@@ -8976,7 +8976,7 @@
    {
     "id": "order_visible_10x10_long_3",
     "ok": true,
-    "detail": "появление в DOM 57.300000071525574 позже видимости 88.10000002384186"
+    "detail": "появление в DOM 67.40000009536743 позже видимости 99.20000004768372"
    },
    {
     "id": "final_trips_visible_10x10_long_3",
@@ -8996,7 +8996,7 @@
    {
     "id": "receive_window_visible_10x10_long_4",
     "ok": true,
-    "detail": "событие Б пришло через 202.80000007152557 мс после старта анимации"
+    "detail": "событие Б пришло через 202.79999995231628 мс после старта анимации"
    },
    {
     "id": "trips_before_visible_10x10_long_4",
@@ -9086,7 +9086,7 @@
    {
     "id": "order_visible_10x10_long_4",
     "ok": true,
-    "detail": "появление в DOM 64.10000002384186 позже видимости 96.5"
+    "detail": "появление в DOM 62.89999997615814 позже видимости 94.5"
    },
    {
     "id": "final_trips_visible_10x10_long_4",
@@ -9096,17 +9096,17 @@
    {
     "id": "stats_visible_10x10_long_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 86.60000002384186, 'median': 90.30000007152557, 'p90': 96.5, 'max': 97.70000004768372}, по сырым={'n': 5, 'min': 86.60000002384186, 'median': 90.30000007152557, 'p90': 96.5, 'max': 97.70000004768372}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 88.89999997615814, 'median': 94.5, 'p90': 98.79999995231628, 'max': 99.20000004768372}, по сырым={'n': 5, 'min': 88.89999997615814, 'median': 94.5, 'p90': 98.79999995231628, 'max': 99.20000004768372}"
    },
    {
     "id": "visible_10x10_long_median",
     "ok": true,
-    "detail": "медиана видимости 90.300000 мс > 300.0 мс"
+    "detail": "медиана видимости 94.500000 мс > 300.0 мс"
    },
    {
     "id": "visible_10x10_long_p90",
     "ok": true,
-    "detail": "p90 видимости 96.500000 мс > 300.0 мс (максимум 97.700000)"
+    "detail": "p90 видимости 98.800000 мс > 300.0 мс (максимум 99.200000)"
    },
    {
     "id": "runs_edit_30x20_short",
@@ -9121,7 +9121,7 @@
    {
     "id": "edit_receive_window_edit_30x20_short_0",
     "ok": true,
-    "detail": "правка пришла через 204.39999997615814 мс после старта анимации"
+    "detail": "правка пришла через 205.09999990463257 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_short_0",
@@ -9161,7 +9161,7 @@
    {
     "id": "visible_at_view_edit_30x20_short_0",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 669.6875, 'bottom': 684.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 679.6875, 'bottom': 694.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_30x20_short_0",
@@ -9186,7 +9186,7 @@
    {
     "id": "visible_at_scroll_edit_30x20_short_0",
     "ok": true,
-    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 12)"
+    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 14)"
    },
    {
     "id": "visible_at_anim_edit_30x20_short_0",
@@ -9196,7 +9196,7 @@
    {
     "id": "scrolls_during_edit_30x20_short_0",
     "ok": true,
-    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 12)"
+    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 14)"
    },
    {
     "id": "how_edit_30x20_short_0",
@@ -9206,7 +9206,7 @@
    {
     "id": "frames_edit_30x20_short_0",
     "ok": true,
-    "detail": "подтверждающих кадров 6, нужно не меньше 2"
+    "detail": "подтверждающих кадров 7, нужно не меньше 2"
    },
    {
     "id": "render_error_edit_30x20_short_0",
@@ -9216,7 +9216,7 @@
    {
     "id": "order_edit_30x20_short_0",
     "ok": true,
-    "detail": "появление в DOM 56.10000002384186 позже видимости 87.5"
+    "detail": "появление в DOM 69.80000007152557 позже видимости 102.80000007152557"
    },
    {
     "id": "edit_trips_edit_30x20_short_0",
@@ -9246,7 +9246,7 @@
    {
     "id": "edit_receive_window_edit_30x20_short_1",
     "ok": true,
-    "detail": "правка пришла через 204.19999992847443 мс после старта анимации"
+    "detail": "правка пришла через 203.89999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_short_1",
@@ -9286,7 +9286,7 @@
    {
     "id": "visible_at_view_edit_30x20_short_1",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 677.6875, 'bottom': 692.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 670.6875, 'bottom': 685.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_30x20_short_1",
@@ -9311,7 +9311,7 @@
    {
     "id": "visible_at_scroll_edit_30x20_short_1",
     "ok": true,
-    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 14)"
+    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 10)"
    },
    {
     "id": "visible_at_anim_edit_30x20_short_1",
@@ -9321,7 +9321,7 @@
    {
     "id": "scrolls_during_edit_30x20_short_1",
     "ok": true,
-    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 14)"
+    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 10)"
    },
    {
     "id": "how_edit_30x20_short_1",
@@ -9331,7 +9331,7 @@
    {
     "id": "frames_edit_30x20_short_1",
     "ok": true,
-    "detail": "подтверждающих кадров 7, нужно не меньше 2"
+    "detail": "подтверждающих кадров 6, нужно не меньше 2"
    },
    {
     "id": "render_error_edit_30x20_short_1",
@@ -9341,7 +9341,7 @@
    {
     "id": "order_edit_30x20_short_1",
     "ok": true,
-    "detail": "появление в DOM 70.5 позже видимости 100.5"
+    "detail": "появление в DOM 58.0 позже видимости 89.60000002384186"
    },
    {
     "id": "edit_trips_edit_30x20_short_1",
@@ -9371,7 +9371,7 @@
    {
     "id": "edit_receive_window_edit_30x20_short_2",
     "ok": true,
-    "detail": "правка пришла через 204 мс после старта анимации"
+    "detail": "правка пришла через 205.29999995231628 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_short_2",
@@ -9411,7 +9411,7 @@
    {
     "id": "visible_at_view_edit_30x20_short_2",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 676.6875, 'bottom': 691.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 675.6875, 'bottom': 690.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_30x20_short_2",
@@ -9466,7 +9466,7 @@
    {
     "id": "order_edit_30x20_short_2",
     "ok": true,
-    "detail": "появление в DOM 69.80000007152557 позже видимости 98.70000004768372"
+    "detail": "появление в DOM 66.10000002384186 позже видимости 96.20000004768372"
    },
    {
     "id": "edit_trips_edit_30x20_short_2",
@@ -9496,7 +9496,7 @@
    {
     "id": "edit_receive_window_edit_30x20_short_3",
     "ok": true,
-    "detail": "правка пришла через 204.19999992847443 мс после старта анимации"
+    "detail": "правка пришла через 204.39999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_short_3",
@@ -9536,7 +9536,7 @@
    {
     "id": "visible_at_view_edit_30x20_short_3",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 675.6875, 'bottom': 690.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 672.6875, 'bottom': 687.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_30x20_short_3",
@@ -9591,7 +9591,7 @@
    {
     "id": "order_edit_30x20_short_3",
     "ok": true,
-    "detail": "появление в DOM 65.30000007152557 позже видимости 97.30000007152557"
+    "detail": "появление в DOM 60.799999952316284 позже видимости 91.79999995231628"
    },
    {
     "id": "edit_trips_edit_30x20_short_3",
@@ -9621,7 +9621,7 @@
    {
     "id": "edit_receive_window_edit_30x20_short_4",
     "ok": true,
-    "detail": "правка пришла через 204.20000004768372 мс после старта анимации"
+    "detail": "правка пришла через 203.20000004768372 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_short_4",
@@ -9661,7 +9661,7 @@
    {
     "id": "visible_at_view_edit_30x20_short_4",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 672.6875, 'bottom': 687.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 669.6875, 'bottom': 684.6875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_30x20_short_4",
@@ -9716,7 +9716,7 @@
    {
     "id": "order_edit_30x20_short_4",
     "ok": true,
-    "detail": "появление в DOM 59.60000002384186 позже видимости 91.20000004768372"
+    "detail": "появление в DOM 56.89999997615814 позже видимости 87.60000002384186"
    },
    {
     "id": "edit_trips_edit_30x20_short_4",
@@ -9741,17 +9741,17 @@
    {
     "id": "stats_edit_30x20_short_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 87.5, 'median': 97.30000007152557, 'p90': 98.70000004768372, 'max': 100.5}, по сырым={'n': 5, 'min': 87.5, 'median': 97.30000007152557, 'p90': 98.70000004768372, 'max': 100.5}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 87.60000002384186, 'median': 91.79999995231628, 'p90': 96.20000004768372, 'max': 102.80000007152557}, по сырым={'n': 5, 'min': 87.60000002384186, 'median': 91.79999995231628, 'p90': 96.20000004768372, 'max': 102.80000007152557}"
    },
    {
     "id": "edit_30x20_short_median",
     "ok": true,
-    "detail": "медиана видимости правки 97.300000 мс > 300.0 мс"
+    "detail": "медиана видимости правки 91.800000 мс > 300.0 мс"
    },
    {
     "id": "edit_30x20_short_p90",
     "ok": true,
-    "detail": "p90 видимости правки 98.700000 мс > 300.0 мс (максимум 100.500000)"
+    "detail": "p90 видимости правки 96.200000 мс > 300.0 мс (максимум 102.800000)"
    },
    {
     "id": "runs_edit_30x20_long",
@@ -9766,7 +9766,7 @@
    {
     "id": "edit_receive_window_edit_30x20_long_0",
     "ok": true,
-    "detail": "правка пришла через 204.20000004768372 мс после старта анимации"
+    "detail": "правка пришла через 203.89999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_long_0",
@@ -9861,7 +9861,7 @@
    {
     "id": "order_edit_30x20_long_0",
     "ok": true,
-    "detail": "появление в DOM 54.699999928474426 позже видимости 86.0"
+    "detail": "появление в DOM 61.89999997615814 позже видимости 93.10000002384186"
    },
    {
     "id": "edit_trips_edit_30x20_long_0",
@@ -9891,7 +9891,7 @@
    {
     "id": "edit_receive_window_edit_30x20_long_1",
     "ok": true,
-    "detail": "правка пришла через 204.09999990463257 мс после старта анимации"
+    "detail": "правка пришла через 203.5 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_long_1",
@@ -9986,7 +9986,7 @@
    {
     "id": "order_edit_30x20_long_1",
     "ok": true,
-    "detail": "появление в DOM 69.70000004768372 позже видимости 99.80000007152557"
+    "detail": "появление в DOM 61.5 позже видимости 92.5"
    },
    {
     "id": "edit_trips_edit_30x20_long_1",
@@ -10016,7 +10016,7 @@
    {
     "id": "edit_receive_window_edit_30x20_long_2",
     "ok": true,
-    "detail": "правка пришла через 205.5 мс после старта анимации"
+    "detail": "правка пришла через 204.5 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_long_2",
@@ -10111,7 +10111,7 @@
    {
     "id": "order_edit_30x20_long_2",
     "ok": true,
-    "detail": "появление в DOM 60.799999952316284 позже видимости 90.0"
+    "detail": "появление в DOM 61.199999928474426 позже видимости 92.59999990463257"
    },
    {
     "id": "edit_trips_edit_30x20_long_2",
@@ -10141,7 +10141,7 @@
    {
     "id": "edit_receive_window_edit_30x20_long_3",
     "ok": true,
-    "detail": "правка пришла через 204.60000002384186 мс после старта анимации"
+    "detail": "правка пришла через 204.40000009536743 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_long_3",
@@ -10236,7 +10236,7 @@
    {
     "id": "order_edit_30x20_long_3",
     "ok": true,
-    "detail": "появление в DOM 63.199999928474426 позже видимости 93.29999995231628"
+    "detail": "появление в DOM 64.29999995231628 позже видимости 94.39999997615814"
    },
    {
     "id": "edit_trips_edit_30x20_long_3",
@@ -10266,7 +10266,7 @@
    {
     "id": "edit_receive_window_edit_30x20_long_4",
     "ok": true,
-    "detail": "правка пришла через 204.29999995231628 мс после старта анимации"
+    "detail": "правка пришла через 203.39999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_30x20_long_4",
@@ -10361,7 +10361,7 @@
    {
     "id": "order_edit_30x20_long_4",
     "ok": true,
-    "detail": "появление в DOM 60.700000047683716 позже видимости 91.20000004768372"
+    "detail": "появление в DOM 71.89999997615814 позже видимости 101.70000004768372"
    },
    {
     "id": "edit_trips_edit_30x20_long_4",
@@ -10386,17 +10386,17 @@
    {
     "id": "stats_edit_30x20_long_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 86, 'median': 91.20000004768372, 'p90': 93.29999995231628, 'max': 99.80000007152557}, по сырым={'n': 5, 'min': 86.0, 'median': 91.20000004768372, 'p90': 93.29999995231628, 'max': 99.80000007152557}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 92.5, 'median': 93.10000002384186, 'p90': 94.39999997615814, 'max': 101.70000004768372}, по сырым={'n': 5, 'min': 92.5, 'median': 93.10000002384186, 'p90': 94.39999997615814, 'max': 101.70000004768372}"
    },
    {
     "id": "edit_30x20_long_median",
     "ok": true,
-    "detail": "медиана видимости правки 91.200000 мс > 300.0 мс"
+    "detail": "медиана видимости правки 93.100000 мс > 300.0 мс"
    },
    {
     "id": "edit_30x20_long_p90",
     "ok": true,
-    "detail": "p90 видимости правки 93.300000 мс > 300.0 мс (максимум 99.800000)"
+    "detail": "p90 видимости правки 94.400000 мс > 300.0 мс (максимум 101.700000)"
    },
    {
     "id": "runs_edit_10x10_short",
@@ -10411,7 +10411,7 @@
    {
     "id": "edit_receive_window_edit_10x10_short_0",
     "ok": true,
-    "detail": "правка пришла через 202.89999997615814 мс после старта анимации"
+    "detail": "правка пришла через 203.20000004768372 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_short_0",
@@ -10451,7 +10451,7 @@
    {
     "id": "visible_at_view_edit_10x10_short_0",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 609.1875, 'bottom': 624.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 610.1875, 'bottom': 625.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_10x10_short_0",
@@ -10476,7 +10476,7 @@
    {
     "id": "visible_at_scroll_edit_10x10_short_0",
     "ok": true,
-    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 12)"
+    "detail": "измеритель прокручивал страницу во время ожидания: 0 (прокрутки приложения: 14)"
    },
    {
     "id": "visible_at_anim_edit_10x10_short_0",
@@ -10486,7 +10486,7 @@
    {
     "id": "scrolls_during_edit_10x10_short_0",
     "ok": true,
-    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 12)"
+    "detail": "измеритель прокручивал страницу после приёма события: 0 (прокрутки приложения: 14)"
    },
    {
     "id": "how_edit_10x10_short_0",
@@ -10496,7 +10496,7 @@
    {
     "id": "frames_edit_10x10_short_0",
     "ok": true,
-    "detail": "подтверждающих кадров 6, нужно не меньше 2"
+    "detail": "подтверждающих кадров 7, нужно не меньше 2"
    },
    {
     "id": "render_error_edit_10x10_short_0",
@@ -10506,7 +10506,7 @@
    {
     "id": "order_edit_10x10_short_0",
     "ok": true,
-    "detail": "появление в DOM 64.5 позже видимости 95.5"
+    "detail": "появление в DOM 69.39999997615814 позже видимости 100.79999995231628"
    },
    {
     "id": "edit_trips_edit_10x10_short_0",
@@ -10536,7 +10536,7 @@
    {
     "id": "edit_receive_window_edit_10x10_short_1",
     "ok": true,
-    "detail": "правка пришла через 203.5 мс после старта анимации"
+    "detail": "правка пришла через 203.70000004768372 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_short_1",
@@ -10631,7 +10631,7 @@
    {
     "id": "order_edit_10x10_short_1",
     "ok": true,
-    "detail": "появление в DOM 60.5 позже видимости 91.70000004768372"
+    "detail": "появление в DOM 58.299999952316284 позже видимости 89.0"
    },
    {
     "id": "edit_trips_edit_10x10_short_1",
@@ -10661,7 +10661,7 @@
    {
     "id": "edit_receive_window_edit_10x10_short_2",
     "ok": true,
-    "detail": "правка пришла через 202.89999997615814 мс после старта анимации"
+    "detail": "правка пришла через 203 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_short_2",
@@ -10701,7 +10701,7 @@
    {
     "id": "visible_at_view_edit_10x10_short_2",
     "ok": true,
-    "detail": "текст не был виден целиком в момент видимости: rect={'top': 609.1875, 'bottom': 624.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
+    "detail": "текст не был виден целиком в момент видимости: rect={'top': 608.1875, 'bottom': 623.1875, 'left': 187, 'right': 364, 'width': 177, 'height': 15}, частично=True"
    },
    {
     "id": "visible_at_hit_edit_10x10_short_2",
@@ -10756,7 +10756,7 @@
    {
     "id": "order_edit_10x10_short_2",
     "ok": true,
-    "detail": "появление в DOM 65.10000002384186 позже видимости 97.20000004768372"
+    "detail": "появление в DOM 58.39999997615814 позже видимости 90.60000002384186"
    },
    {
     "id": "edit_trips_edit_10x10_short_2",
@@ -10786,7 +10786,7 @@
    {
     "id": "edit_receive_window_edit_10x10_short_3",
     "ok": true,
-    "detail": "правка пришла через 203.5 мс после старта анимации"
+    "detail": "правка пришла через 204.39999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_short_3",
@@ -10881,7 +10881,7 @@
    {
     "id": "order_edit_10x10_short_3",
     "ok": true,
-    "detail": "появление в DOM 66.0 позже видимости 96.60000002384186"
+    "detail": "появление в DOM 67.10000002384186 позже видимости 99.10000002384186"
    },
    {
     "id": "edit_trips_edit_10x10_short_3",
@@ -10911,7 +10911,7 @@
    {
     "id": "edit_receive_window_edit_10x10_short_4",
     "ok": true,
-    "detail": "правка пришла через 203.20000004768372 мс после старта анимации"
+    "detail": "правка пришла через 203.10000002384186 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_short_4",
@@ -11006,7 +11006,7 @@
    {
     "id": "order_edit_10x10_short_4",
     "ok": true,
-    "detail": "появление в DOM 62.60000002384186 позже видимости 94.70000004768372"
+    "detail": "появление в DOM 69.0 позже видимости 99.39999997615814"
    },
    {
     "id": "edit_trips_edit_10x10_short_4",
@@ -11031,17 +11031,17 @@
    {
     "id": "stats_edit_10x10_short_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 91.70000004768372, 'median': 95.5, 'p90': 96.60000002384186, 'max': 97.20000004768372}, по сырым={'n': 5, 'min': 91.70000004768372, 'median': 95.5, 'p90': 96.60000002384186, 'max': 97.20000004768372}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 89, 'median': 99.10000002384186, 'p90': 99.39999997615814, 'max': 100.79999995231628}, по сырым={'n': 5, 'min': 89.0, 'median': 99.10000002384186, 'p90': 99.39999997615814, 'max': 100.79999995231628}"
    },
    {
     "id": "edit_10x10_short_median",
     "ok": true,
-    "detail": "медиана видимости правки 95.500000 мс > 300.0 мс"
+    "detail": "медиана видимости правки 99.100000 мс > 300.0 мс"
    },
    {
     "id": "edit_10x10_short_p90",
     "ok": true,
-    "detail": "p90 видимости правки 96.600000 мс > 300.0 мс (максимум 97.200000)"
+    "detail": "p90 видимости правки 99.400000 мс > 300.0 мс (максимум 100.800000)"
    },
    {
     "id": "runs_edit_10x10_long",
@@ -11056,7 +11056,7 @@
    {
     "id": "edit_receive_window_edit_10x10_long_0",
     "ok": true,
-    "detail": "правка пришла через 203.5 мс после старта анимации"
+    "detail": "правка пришла через 204 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_long_0",
@@ -11151,7 +11151,7 @@
    {
     "id": "order_edit_10x10_long_0",
     "ok": true,
-    "detail": "появление в DOM 63.89999997615814 позже видимости 96.0"
+    "detail": "появление в DOM 58.59999990463257 позже видимости 90.59999990463257"
    },
    {
     "id": "edit_trips_edit_10x10_long_0",
@@ -11181,7 +11181,7 @@
    {
     "id": "edit_receive_window_edit_10x10_long_1",
     "ok": true,
-    "detail": "правка пришла через 203.19999992847443 мс после старта анимации"
+    "detail": "правка пришла через 202.39999997615814 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_long_1",
@@ -11276,7 +11276,7 @@
    {
     "id": "order_edit_10x10_long_1",
     "ok": true,
-    "detail": "появление в DOM 61.800000071525574 позже видимости 94.10000002384186"
+    "detail": "появление в DOM 67.0 позже видимости 98.80000007152557"
    },
    {
     "id": "edit_trips_edit_10x10_long_1",
@@ -11306,7 +11306,7 @@
    {
     "id": "edit_receive_window_edit_10x10_long_2",
     "ok": true,
-    "detail": "правка пришла через 203.60000002384186 мс после старта анимации"
+    "detail": "правка пришла через 203.69999992847443 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_long_2",
@@ -11401,7 +11401,7 @@
    {
     "id": "order_edit_10x10_long_2",
     "ok": true,
-    "detail": "появление в DOM 66.5 позже видимости 98.59999990463257"
+    "detail": "появление в DOM 58.0 позже видимости 89.60000002384186"
    },
    {
     "id": "edit_trips_edit_10x10_long_2",
@@ -11431,7 +11431,7 @@
    {
     "id": "edit_receive_window_edit_10x10_long_3",
     "ok": true,
-    "detail": "правка пришла через 203.69999992847443 мс после старта анимации"
+    "detail": "правка пришла через 203.5 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_long_3",
@@ -11526,7 +11526,7 @@
    {
     "id": "order_edit_10x10_long_3",
     "ok": true,
-    "detail": "появление в DOM 65.0 позже видимости 95.5"
+    "detail": "появление в DOM 59.299999952316284 позже видимости 90.69999992847443"
    },
    {
     "id": "edit_trips_edit_10x10_long_3",
@@ -11556,7 +11556,7 @@
    {
     "id": "edit_receive_window_edit_10x10_long_4",
     "ok": true,
-    "detail": "правка пришла через 202.69999992847443 мс после старта анимации"
+    "detail": "правка пришла через 203.20000004768372 мс после старта анимации"
    },
    {
     "id": "edit_volume_edit_10x10_long_4",
@@ -11651,7 +11651,7 @@
    {
     "id": "order_edit_10x10_long_4",
     "ok": true,
-    "detail": "появление в DOM 67.60000002384186 позже видимости 100.10000002384186"
+    "detail": "появление в DOM 64.09999990463257 позже видимости 93.79999995231628"
    },
    {
     "id": "edit_trips_edit_10x10_long_4",
@@ -11676,17 +11676,17 @@
    {
     "id": "stats_edit_10x10_long_deltaStats_consistent",
     "ok": true,
-    "detail": "отчётные deltaStats={'n': 5, 'min': 94.10000002384186, 'median': 96, 'p90': 98.59999990463257, 'max': 100.10000002384186}, по сырым={'n': 5, 'min': 94.10000002384186, 'median': 96.0, 'p90': 98.59999990463257, 'max': 100.10000002384186}"
+    "detail": "отчётные deltaStats={'n': 5, 'min': 89.60000002384186, 'median': 90.69999992847443, 'p90': 93.79999995231628, 'max': 98.80000007152557}, по сырым={'n': 5, 'min': 89.60000002384186, 'median': 90.69999992847443, 'p90': 93.79999995231628, 'max': 98.80000007152557}"
    },
    {
     "id": "edit_10x10_long_median",
     "ok": true,
-    "detail": "медиана видимости правки 96.000000 мс > 300.0 мс"
+    "detail": "медиана видимости правки 90.700000 мс > 300.0 мс"
    },
    {
     "id": "edit_10x10_long_p90",
     "ok": true,
-    "detail": "p90 видимости правки 98.600000 мс > 300.0 мс (максимум 100.100000)"
+    "detail": "p90 видимости правки 93.800000 мс > 300.0 мс (максимум 98.800000)"
    },
    {
     "id": "net_external",
