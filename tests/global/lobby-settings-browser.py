@@ -12,19 +12,48 @@
 Граница синтетики одна и узкая: `window.nasV2Shifts = () => ({ transport })`,
 где transport — настоящий `WorkingTestV2Transport.createV2Transport({uid,
 workspaceId, request})` из 41-v2-transport.js. `request` берёт options.method и
-options.operation и делает fetch(path) в свой локальный HTTP-стенд; ответ
-маршрута — вымышленный, но по клиентскому контракту (format, revision,
-sections как карта роль → раздел → видно). 19-navigation, 41-v2-transport,
-52-lobby-settings, подтверждение и сохранение не подменяются. Синтетический
-version.json отдаётся с тем же build, что у открытой страницы: иначе страница
-писала бы «Устанавливаю обновление…». Service worker заблокирован, не
-регистрируется и не запускается.
+options.operation и делает fetch(path) в свой локальный HTTP-стенд. 19-navigation,
+41-v2-transport, 52-lobby-settings, подтверждение и сохранение не подменяются.
+Синтетический version.json отдаётся с тем же build, что у открытой страницы:
+иначе страница писала бы «Устанавливаю обновление…». Service worker заблокирован,
+не регистрируется и не запускается.
+
+Стенд отвечает СТРОГО так, как отвечает серверный код этой ветки
+(`server/src/lobby-sections-v2.mjs` + `lobby-sections-rules.mjs` +
+`v2-errors.mjs`):
+  * GET /api/v2/lobby/sections/admin — `{format:
+    "samosval-lobby-sections-admin", version: 1, roles: {роль: {раздел: bool}}
+    — 6×8, sections: [8 идентификаторов], revision: целое}`;
+  * POST /api/v2/lobby/sections/admin — тело `{revision, changes:[{role,
+    section, allowed}]}`. Сервер принимает любой непустой список уникальных
+    клеток, в том числе no-op (значение совпадает с текущим): он записывает
+    присланное и повышает ревизию. Отличия от подтверждённой матрицы шлёт
+    именно клиент. Пустой список, неизвестная роль/раздел, не bool и дубликат —
+    400 `invalid-command` с полем, неверная ревизия — 409 `revision-conflict`;
+    успех — 200 `{format: "samosval-lobby-sections-admin", version: 1,
+    revision: было+1, changed: [...]}`.
+  * Ошибки — ровно проводной формат `v2-errors.mjs`:
+    `{protocolVersion: 2, error: "<code>", details: {…}}`, только реальные
+    безопасные поля (`field`, `expectedRevision`, `actualRevision`); у 405
+    `method-not-allowed` — `details: {}`.
+  * Запись одной правки проверяется по 48 клеткам: в сценарии клиент присылает
+    одну отличающуюся клетку, меняется ровно одна, остальные 47 прежние;
+    «Отмена» в окне подтверждения не отправляет POST; повторное открытие
+    читает новую ревизию и все 48 значений.
+
+КРАСНЫЙ на исходном `7ac976aa`: там клиент ещё говорил на прежнем формате
+(`samosval-lobby-sections`, `sections` как карта, POST `{revision, sections}`),
+поэтому честный серверный стенд обязан назвать первый сбой
+(`lobby-sections-format`), а не подыгрывать клиенту. На клиенте `6a8625b8`
+(перевод на серверный контракт) тот же сценарий должен быть ЗЕЛЁНЫМ; тест
+ничего не ослабляет и контракт не обходит.
 
 Сценарий на двух ширинах (393×852 и 320×640) через настоящие клики:
   * «Админ» (#nav-admin) → «Лобби» ([data-admin-tab=lobby]) — штатный путь;
-  * ровно один GET /api/v2/lobby/sections/admin, серверная матрица (не
-    значения по умолчанию) реально отрисована: 8 разделов × 6 ролей,
-    заблокированы 6 клеток админки, имена ролей читаемы (aria-label и размер);
+  * ровно один GET /api/v2/lobby/sections/admin; стенд и его ответ сверяются с
+    полями серверного кода, серверная матрица (не значения по умолчанию)
+    должна быть отрисована: 8 разделов × 6 ролей, заблокированы 6 клеток
+    админки, имена ролей читаемы (aria-label и размер);
   * на 320 снимается левый край таблицы с читаемыми именами ролей ДО сдвига
     таблицы вправо, затем правый край, затем кнопка сохранения обычной
     прокруткой доводится в видимую область;
@@ -33,10 +62,11 @@ version.json отдаётся с тем же build, что у открытой �
     встала (класс pcm-ready и opacity:1, без отключения CSS);
   * перезагрузка страницы и повторная фикстура: ещё один GET, отменённое
     значение не сохранилось;
-  * снова включить клетку, «Сохранить», «Сохранить»: ровно один POST с телом
-    `{revision, sections}` строго из всех ключей без лишних (6 ролей × 8
-    разделов, только bool), остальные клетки не изменились, экран показывает
-    «Настройки сохранены.»;
+  * снова включить клетку, «Сохранить», «Сохранить»: ровно один POST строго
+    с телом `{revision, changes}` серверного кода — одна запись `{role,
+    section, allowed}` без лишних ключей; стенд применяет её, и по 48 клеткам
+    изменена ровно одна, остальные 47 прежние; экран показывает «Настройки
+    сохранены.»;
   * открыть страницу заново после сохранения: GET ревизии 2 и восстановление
     всех 48 значений из ответа, без второго POST;
   * ноль ошибок страницы, консоли, сорванных запросов, ответов с ошибкой и
@@ -46,14 +76,17 @@ version.json отдаётся с тем же build, что у открытой �
 другой метод получает 405, матрицу не меняет, попадает в `unexpected_methods` и
 роняет проверки «ровно один POST» и порядка методов. Ожидаемый порядок на каждой
 ширине — GET, GET, POST, GET: первое открытие, повтор после перезагрузки,
-сохранение, повторное открытие после сохранения.
+сохранение, повторное открытие после сохранения. Тело клиентского формата
+(`sections` вместо `changes`) получает серверный 400 и отдельно считается в
+`client_format_payloads`: синтетика не должна принимать формат, которого сервер
+не выдаёт.
 В JSON пишутся действительные SHA источника/сборки, ошибки наблюдения и
 счётчики запросов обеих ширин.
 
 Наблюдение за вызовами внутренних функций CDP здесь НЕ выполняется — это
 отдельный шаг тестировщика. Ограничение контракта (формат GET/POST серверного
-кода этой ветки против клиента, отчёт qa40-contract-ad117781) в этом тесте не
-доказывается и не обходится: успешный сценарий — строго клиентский формат.
+кода этой ветки против клиента, отчёт qa40-contract-7ac976aa) здесь именно
+доказывается: стенд повторяет серверный код, а не клиентский формат.
 
 Запуск:
   env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY \\
@@ -88,6 +121,23 @@ SECTIONS = ("games", "timesheet_history", "directories", "history",
 ROLES = ("admin", "senior_foreman", "foreman", "master", "lopater", "viewer")
 ROLE_LABELS = ("Администратор", "Старший прораб", "Прораб", "Мастер",
                "Лопатёр", "Наблюдатель")
+
+# Точные значения серверного кода (server/src/lobby-sections-rules.mjs).
+SERVER_ADMIN_FORMAT = "samosval-lobby-sections-admin"
+SERVER_VERSION = 1
+PROTOCOL_VERSION = 2
+
+
+def v2_error_payload(code, details=None):
+    """Проводной формат v2-errors.mjs: protocolVersion + код + безопасные поля."""
+    return {"protocolVersion": PROTOCOL_VERSION, "error": code,
+            "details": dict(details or {})}
+
+try:  # Очередь и флаги видеокарты; в CI без GPU модуля нет — обычный запуск.
+    from gpu_browser import gpu_available, launch as gpu_launch
+except ImportError:  # pragma: no cover - зависит от машины
+    gpu_available = None
+    gpu_launch = None
 
 
 def seed_sections():
@@ -140,7 +190,6 @@ FIXTURE_KEEP = r"""(() => {
 BRIDGE_JS = r"""async () => {
   const uid = currentUid;
   const workspaceId = typeof WORKSPACE_ID === 'string' ? WORKSPACE_ID : 'main_workspace';
-  if (!window.__p40Log) window.__p40Log = [];
   const request = (path, options) => {
     const method = (options && options.method) || 'GET';
     const body = options && options.operation;
@@ -148,15 +197,14 @@ BRIDGE_JS = r"""async () => {
     if (body !== undefined) init.body = JSON.stringify(body);
     return fetch(path, init).then(async response => {
       const data = await response.json();
-      window.__p40Log.push({
-        method: method, path: String(path), status: response.status,
-        body: body === undefined ? null : body
-      });
       if (!response.ok) {
         const error = new Error('p40-local-http');
         error.status = response.status;
-        error.serverCode = data && data.error && data.error.code ? data.error.code : 'http-' + response.status;
-        error.serverDetails = data && data.error && data.error.details ? data.error.details : {};
+        // Проводной формат v2-errors.mjs: {protocolVersion:2, error, details}.
+        error.serverCode = data && typeof data.error === 'string'
+          ? data.error : 'http-' + response.status;
+        error.serverDetails = data && data.details && typeof data.details === 'object'
+          ? data.details : {};
         throw error;
       }
       return data;
@@ -203,14 +251,12 @@ MATRIX_STATE_JS = r"""() => {
     cellCount: cells.length,
     lockedCount: locked.length,
     saveVisible: !!save && !!(save.offsetWidth || save.offsetHeight),
-    saveText: save ? save.textContent : '',
     saveInViewport: !!hitBox && hitBox.top >= -0.5 && hitBox.bottom <= window.innerHeight + 0.5
       && hitBox.width > 0 && hitBox.height > 0,
     status: status ? status.textContent : '',
     error: errorText ? errorText.textContent : '',
-    toggleExists: !!toggle,
+    loading: !!document.querySelector('.lobby-settings-loading'),
     toggleChecked: toggle ? toggle.getAttribute('aria-checked') : null,
-    toggleDisabled: toggle ? !!toggle.disabled : null,
     adminChecked: adminCell ? adminCell.getAttribute('aria-checked') : null,
     adminDisabled: adminCell ? !!adminCell.disabled : null,
     distinctChat: distinctChat ? distinctChat.getAttribute('aria-checked') : null,
@@ -230,11 +276,7 @@ MATRIX_STATE_JS = r"""() => {
       short: c.textContent.trim(), label: c.getAttribute('aria-label'),
       width: Math.round(c.getBoundingClientRect().width),
       height: Math.round(c.getBoundingClientRect().height)
-    })),
-    sectionLabels: Array.from(document.querySelectorAll('.lobby-matrix-section'))
-      .map(c => c.textContent.trim()),
-    width: window.innerWidth,
-    log: window.__p40Log ? window.__p40Log.slice() : []
+    }))
   };
 }"""
 
@@ -253,34 +295,98 @@ TABLE_BOX_JS = r"""() => {
 }"""
 
 
-def post_body_problem(body, expected):
-    """Строгая сверка тела POST: ровно revision + sections, 6×8 bool, без лишних."""
-    if not isinstance(body, dict):
-        return "тело не объект: %r" % (body,)
-    if set(body.keys()) != {"revision", "sections"}:
-        return "ключи тела: %s" % sorted(body.keys())
-    if body.get("revision") != 1:
-        return "revision=%r" % (body.get("revision"),)
-    sections = body.get("sections")
-    if not isinstance(sections, dict):
-        return "sections не объект"
-    if set(sections.keys()) != set(ROLES):
-        return "роли: %s" % sorted(sections.keys())
+def normalize_changes(value):
+    """Повтор серверного normalizeLobbyChanges (поле ошибки или записи)."""
+    if not isinstance(value, list) or not value:
+        return None, "changes"
+    if len(value) > len(SECTIONS) * len(ROLES):
+        return None, "changes"
+    seen = set()
+    out = []
+    for index, change in enumerate(value):
+        if not isinstance(change, dict):
+            return None, "changes[%d]" % index
+        role = change.get("role")
+        section = change.get("section")
+        if role not in ROLES:
+            return None, "changes[%d].role" % index
+        if section not in SECTIONS:
+            return None, "changes[%d].section" % index
+        if not isinstance(change.get("allowed"), bool):
+            return None, "changes[%d].allowed" % index
+        key = (role, section)
+        if key in seen:
+            return None, "changes[%d]" % index
+        seen.add(key)
+        out.append({"role": role, "section": section, "allowed": change["allowed"]})
+    return out, None
+
+
+def server_get_problem(payload, expected, revision):
+    """Сверка GET с серверным кодом: поля, формат, roles 6×8, sections-список."""
+    if not isinstance(payload, dict):
+        return "ответ не объект: %r" % (payload,)
+    if set(payload.keys()) != {"format", "version", "roles", "sections", "revision"}:
+        return "ключи ответа: %s" % sorted(payload.keys())
+    if payload.get("format") != SERVER_ADMIN_FORMAT:
+        return "format=%r" % (payload.get("format"),)
+    if payload.get("version") != SERVER_VERSION:
+        return "version=%r" % (payload.get("version"),)
+    if payload.get("revision") != revision:
+        return "revision=%r (ждали %r)" % (payload.get("revision"), revision)
+    sections = payload.get("sections")
+    if sections != list(SECTIONS):
+        return "sections=%r" % (sections,)
+    roles = payload.get("roles")
+    if not isinstance(roles, dict) or set(roles.keys()) != set(ROLES):
+        return "роли: %r" % (sorted(roles.keys()) if isinstance(roles, dict) else roles,)
     for role in ROLES:
-        row = sections.get(role)
-        if not isinstance(row, dict):
-            return "роль %s не объект" % role
-        if set(row.keys()) != set(SECTIONS):
-            return "разделы %s: %s" % (role, sorted(row.keys()))
+        row = roles.get(role)
+        if not isinstance(row, dict) or set(row.keys()) != set(SECTIONS):
+            return "роль %s: %r" % (role, row)
         for section in SECTIONS:
             if not isinstance(row[section], bool):
                 return "%s.%s не bool: %r" % (role, section, row[section])
-    if sections != expected:
-        diff = {r: {s: sections[r][s] for s in SECTIONS if sections[r][s] != expected[r][s]}
+    if roles != expected:
+        diff = {r: {s: roles[r][s] for s in SECTIONS if roles[r][s] != expected[r][s]}
                 for r in ROLES}
         diff = {r: v for r, v in diff.items() if v}
         return "значения: %s" % json.dumps(diff, ensure_ascii=False)
     return None
+
+
+EXPECTED_CHANGE = {"role": "lopater", "section": "history", "allowed": True}
+
+
+def server_post_problem(body, revision):
+    """Строгая сверка POST с сервером: ровно revision + changes, одна запись."""
+    if not isinstance(body, dict):
+        return "тело не объект: %r" % (body,)
+    if set(body.keys()) != {"revision", "changes"}:
+        return "ключи тела: %s" % sorted(body.keys())
+    if body.get("revision") != revision:
+        return "revision=%r (ждали %r)" % (body.get("revision"), revision)
+    changes = body.get("changes")
+    if not isinstance(changes, list):
+        return "changes не список: %r" % (changes,)
+    if len(changes) != 1:
+        return "changes: %d записей" % len(changes)
+    change = changes[0]
+    if not isinstance(change, dict):
+        return "запись не объект: %r" % (change,)
+    if set(change.keys()) != {"role", "section", "allowed"}:
+        return "ключи записи: %s" % sorted(change.keys())
+    if change != EXPECTED_CHANGE:
+        return "запись: %r (ждали %r)" % (change, EXPECTED_CHANGE)
+    return None
+
+
+def matrix_diff(before, after):
+    """Клетки, которые реально изменились, — для проверки «одна из 48»."""
+    return [{"role": role, "section": section,
+             "before": before[role][section], "after": after[role][section]}
+            for role in ROLES for section in SECTIONS
+            if before[role][section] != after[role][section]]
 
 
 def main():
@@ -354,14 +460,18 @@ def main():
             origin_info["core"], origin_info["core_sha256"][:16],
             origin_info["page_sha256"][:16], build))
     print("version.json: синтетический %s (service worker заблокирован)" % json.dumps(version_payload))
-    print("ЗАПУСК: headless=True chromium_sandbox=True args=[] service_workers=block "
-          "DISPLAY=%r WAYLAND_DISPLAY=%r" % (os.environ.get("DISPLAY"),
-                                              os.environ.get("WAYLAND_DISPLAY")))
+    print("ЗАПУСК: headless=True chromium_sandbox=True service_workers=block; "
+          "браузер: %s; DISPLAY=%r WAYLAND_DISPLAY=%r" % (
+              "gpu_browser-очередь (Radeon)" if (gpu_launch is not None
+                                                and gpu_available is not None
+                                                and gpu_available() and not args.chromium)
+              else "playwright-chromium",
+              os.environ.get("DISPLAY"), os.environ.get("WAYLAND_DISPLAY")))
 
     lobby_state = {}
     observed = {"page_errors": [], "console_errors": [], "external_requests": [],
                 "failed_requests": [], "bad_responses": [], "local_requests": [],
-                "lobby_requests": [], "version_requests": [], "navigations": [],
+                "lobby_requests": [], "version_requests": [],
                 "max_trucks": 0, "max_trips": 0}
     results = []
     failures = []
@@ -375,6 +485,46 @@ def main():
             print("  FAIL:", text, flush=True)
         else:
             print("  PASS:", name, flush=True)
+
+    # Самоконтроль синтетики: правила changes, no-op и проводной формат ошибок
+    # повторяют серверный код. Проверка не зависит от готовности клиента.
+    stand_matrix = seed_sections()
+    normalized, field_none = normalize_changes(None)
+    one_change, field_one = normalize_changes([EXPECTED_CHANGE])
+    noop_change, field_noop = normalize_changes(
+        [{"role": "lopater", "section": "history", "allowed": False}])
+    stand_after = json.loads(json.dumps(stand_matrix))
+    for change in one_change or []:
+        stand_after[change["role"]][change["section"]] = change["allowed"]
+    stand_diff = matrix_diff(stand_matrix, stand_after)
+    noop_after = json.loads(json.dumps(stand_matrix))
+    for change in noop_change or []:
+        noop_after[change["role"]][change["section"]] = change["allowed"]
+    noop_diff = matrix_diff(stand_matrix, noop_after)
+    check("сервер/правила-стенда-совпадают-с-кодом",
+          field_none == "changes" and field_one is None and len(one_change or []) == 1
+          and field_noop is None and noop_diff == []
+          and normalize_changes([{"role": "nobody", "section": "chat",
+                                  "allowed": True}])[1] == "changes[0].role"
+          and normalize_changes([{"role": "lopater", "section": "line",
+                                  "allowed": True}])[1] == "changes[0].section"
+          and normalize_changes([{"role": "lopater", "section": "chat",
+                                  "allowed": "yes"}])[1] == "changes[0].allowed"
+          and normalize_changes([{"role": "lopater", "section": "chat", "allowed": True},
+                                 {"role": "lopater", "section": "chat",
+                                  "allowed": False}])[1] == "changes[1]"
+          and normalize_changes([])[1] == "changes"
+          and v2_error_payload("invalid-command", {"field": "changes"}) == {
+              "protocolVersion": 2, "error": "invalid-command",
+              "details": {"field": "changes"}}
+          and v2_error_payload("revision-conflict",
+                               {"expectedRevision": 1, "actualRevision": 2})["details"] == {
+              "expectedRevision": 1, "actualRevision": 2}
+          and v2_error_payload("method-not-allowed")["details"] == {}
+          and stand_diff == [{"role": "lopater", "section": "history",
+                              "before": False, "after": True}],
+          repr({"no_changes": field_none, "one": field_one, "noop": field_noop,
+                "diff": stand_diff, "noop_diff": noop_diff}))
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         extensions_map = {
@@ -435,9 +585,32 @@ def main():
             "posts": 0,
             "posts_body": [],
             "get_revisions": [],
+            "get_payloads": [],
+            "post_events": [],
+            "post_rejections": [],
+            "client_format_payloads": [],
+            "stand_problems": [],
             "requests": [],
             "unexpected_methods": [],
         })
+
+    def admin_payload():
+        # Точно ответ readLobbySectionsAdmin: формат, версия, roles-карта,
+        # список разделов и ревизия.
+        return {
+            "format": SERVER_ADMIN_FORMAT,
+            "version": SERVER_VERSION,
+            "roles": {role: dict(lobby_state["sections"][role]) for role in ROLES},
+            "sections": list(SECTIONS),
+            "revision": lobby_state["revision"],
+        }
+
+    def lobby_reject(status, code, details):
+        # Тело отказа — ровно {protocolVersion, error, details}; в журнал
+        # пишутся только реальные поля сервера.
+        lobby_state["post_rejections"].append(
+            {"status": status, "code": code, **details})
+        return v2_error_payload(code, details)
 
     def route_request(route_obj):
         url = route_obj.request.url
@@ -466,33 +639,68 @@ def main():
                     if method == "GET":
                         lobby_state["gets"] += 1
                         lobby_state["get_revisions"].append(lobby_state["revision"])
-                        payload = {"format": "samosval-lobby-sections",
-                                   "revision": lobby_state["revision"],
-                                   "sections": lobby_state["sections"]}
+                        payload = admin_payload()
+                        problem = server_get_problem(payload, lobby_state["sections"],
+                                                     lobby_state["revision"])
+                        if problem:
+                            lobby_state["stand_problems"].append(
+                                {"method": "GET", "problem": problem})
+                        if isinstance(payload.get("sections"), dict):
+                            lobby_state["client_format_payloads"].append(
+                                {"method": "GET", "body": payload})
+                        lobby_state["get_payloads"].append(payload)
                         status = 200
                     elif method == "POST":
                         lobby_state["posts"] += 1
                         lobby_state["posts_body"].append(body)
-                        if (not isinstance(body, dict)
-                                or body.get("revision") != lobby_state["revision"]
-                                or not isinstance(body.get("sections"), dict)):
+                        # Серверный порядок: сначала changes, затем revision,
+                        # затем сверка ревизии и запись одной транзакцией.
+                        changes = body.get("changes") if isinstance(body, dict) else None
+                        normalized, field = normalize_changes(changes)
+                        revision = body.get("revision") if isinstance(body, dict) else None
+                        if isinstance(body, dict) and (
+                                "sections" in body
+                                or body.get("format") == "samosval-lobby-sections"):
+                            lobby_state["client_format_payloads"].append(
+                                {"method": "POST", "body": body})
+                        if field:
+                            status = 400
+                            payload = lobby_reject(400, "invalid-command",
+                                                   {"field": field})
+                        elif (not isinstance(revision, int)
+                              or isinstance(revision, bool) or revision < 0
+                              or revision >= 2 ** 53):
+                            status = 400
+                            payload = lobby_reject(400, "invalid-command",
+                                                   {"field": "revision"})
+                        elif revision != lobby_state["revision"]:
                             status = 409
-                            payload = {"error": {"code": "revision-conflict",
-                                                 "details": {"expectedRevision": lobby_state["revision"],
-                                                             "actualRevision": lobby_state["revision"]}}}
+                            payload = lobby_reject(409, "revision-conflict",
+                                                   {"expectedRevision": revision,
+                                                    "actualRevision": lobby_state["revision"]})
                         else:
-                            lobby_state["sections"] = body["sections"]
+                            before = json.loads(json.dumps(lobby_state["sections"]))
+                            for change in normalized:
+                                lobby_state["sections"][change["role"]][change["section"]] = \
+                                    change["allowed"]
                             lobby_state["revision"] += 1
+                            changed = matrix_diff(before, lobby_state["sections"])
+                            lobby_state["post_events"].append({
+                                "revision_before": revision,
+                                "revision": lobby_state["revision"],
+                                "changes": normalized,
+                                "changed": changed,
+                                "status": 200,
+                            })
                             status = 200
-                            payload = {"format": "samosval-lobby-sections",
+                            payload = {"format": SERVER_ADMIN_FORMAT,
+                                       "version": SERVER_VERSION,
                                        "revision": lobby_state["revision"],
-                                       "sections": lobby_state["sections"]}
+                                       "changed": normalized}
                     else:
                         lobby_state["unexpected_methods"].append(method)
                         status = 405
-                        payload = {"error": {"code": "method-not-allowed",
-                                             "details": {"allowed": ["GET", "POST"],
-                                                         "got": method}}}
+                        payload = v2_error_payload("method-not-allowed")
                     entry = {"method": method, "path": parsed.path, "body": body, "status": status}
                     lobby_state["requests"].append(entry)
                     observed["lobby_requests"].append(entry)
@@ -532,7 +740,7 @@ def main():
         if not ok:
             raise RuntimeError("снимок не записан или пуст: %s" % path)
 
-    def wait_ready(page, width_label):
+    def wait_ready(page):
         page.goto(page_url, wait_until="domcontentloaded")
         page.wait_for_function(
             "() => typeof window.switchTab === 'function'"
@@ -602,8 +810,18 @@ def main():
 
     def click_save(page):
         page.locator('.lobby-settings-save').click()
-        page.locator('.pcm-card').wait_for(state="visible", timeout=5000)
-        wait_confirmation_ready(page)
+        # Ждём любой честный исход: окно подтверждения либо отказ клиента.
+        # Так красный кандидат доходит до точных проверок, а не падает по
+        # таймауту на несуществующем окне.
+        page.wait_for_function(
+            "() => { const c = document.querySelector('.pcm-card');"
+            " const e = document.querySelector('.lobby-settings-error');"
+            " const s = document.querySelector('.lobby-settings-status');"
+            " return !!c || (!!e && e.textContent.length > 0)"
+            " || (!!s && s.textContent !== 'Изменений: 1'"
+            "     && s.textContent !== 'Загружаем настройки…'); }",
+            timeout=4000)
+        page.wait_for_timeout(100)
         return page.evaluate(MATRIX_STATE_JS)
 
     def scroll_to_save(page):
@@ -611,7 +829,7 @@ def main():
         page.wait_for_timeout(80)
         return page.evaluate(MATRIX_STATE_JS)
 
-    def capture_matrix_frames(page, width, label, state):
+    def capture_matrix_frames(page, width, label):
         # Обычная прокрутка доводит кнопку сохранения в видимую область.
         revealed = scroll_to_save(page)
         check("узкий/%s/кнопка-сохранения-в-видимой-области" % label,
@@ -649,9 +867,25 @@ def main():
         page = context.new_page()
         attach(page, label)
         try:
-            wait_ready(page, label)
+            wait_ready(page)
             apply_fixture(page, label)
             state = open_lobby_matrix(page, label, "старт")
+            served = lobby_state["get_payloads"][-1] if lobby_state["get_payloads"] else None
+            get_problem = (server_get_problem(served, seed_sections(), 1)
+                           if served is not None else "GET не было")
+            check("сервер/%s/GET-по-полям-кода" % label,
+                  lobby_state["gets"] == 1 and get_problem is None,
+                  repr({"gets": lobby_state["gets"], "problem": get_problem,
+                        "payload": served if get_problem else "ok"}))
+            cells = page.evaluate(CELLS_JS)
+            expected = cells_expected(seed_sections())
+            mismatch = {k: {"got": cells.get(k), "want": v}
+                        for k, v in expected.items() if cells.get(k) != v}
+            check("клиент/%s/принял-серверный-GET-и-все-48-значений" % label,
+                  state["error"] == "" and not state["loading"]
+                  and len(cells) == 48 and not mismatch,
+                  repr({"error": state["error"], "loading": state["loading"],
+                        "cells": len(cells), "mismatch": mismatch}))
             check("матрица/%s/один-GET-и-серверные-значения" % label,
                   lobby_state["gets"] == 1 and state["distinctChat"] == "false"
                   and state["distinctGames"] == "false" and state["adminChecked"] == "true"
@@ -672,7 +906,7 @@ def main():
                   "Устанавливаю обновление" not in state["headerStatus"],
                   repr(state["headerStatus"]))
             snap(page, "01-matrix-%s.png" % width)
-            capture_matrix_frames(page, width, label, state)
+            capture_matrix_frames(page, width, label)
 
             click_toggle(page)
             state = page.evaluate(MATRIX_STATE_JS)
@@ -680,6 +914,9 @@ def main():
                   state["toggleChecked"] == "true" and state["status"] == "Изменений: 1",
                   repr({"toggle": state["toggleChecked"], "status": state["status"]}))
             state = click_save(page)
+            if state["modal"]:
+                wait_confirmation_ready(page)
+                state = page.evaluate(MATRIX_STATE_JS)
             check("подтверждение/%s/окно-с-понятным-изменением" % label,
                   state["modal"] and state["modalReady"] and state["modalOpacity"] == 1
                   and "Сохранить настройки" in state["modalTitle"]
@@ -687,18 +924,23 @@ def main():
                   and "было скрыто, станет видно" in state["modalMessage"],
                   repr({"title": state["modalTitle"], "message": state["modalMessage"],
                         "ready": state["modalReady"], "opacity": state["modalOpacity"],
-                        "transform": state["modalTransform"]}))
+                        "transform": state["modalTransform"], "error": state["error"]}))
             snap(page, "02-confirm-%s.png" % width)
-            page.locator('.pcm-btn-cancel').click()
-            page.wait_for_function(
-                "() => !document.querySelector('.pcm-overlay')", timeout=5000)
-            page.wait_for_timeout(80)
-            state = page.evaluate(MATRIX_STATE_JS)
-            check("отмена/%s/ноль-POST-и-черновик-остался" % label,
-                  lobby_state["posts"] == 0 and state["toggleChecked"] == "true"
-                  and state["status"] == "Изменений: 1", repr({
-                      "posts": lobby_state["posts"], "toggle": state["toggleChecked"],
-                      "status": state["status"]}))
+            if state["modal"]:
+                page.locator('.pcm-btn-cancel').click()
+                page.wait_for_function(
+                    "() => !document.querySelector('.pcm-overlay')", timeout=5000)
+                page.wait_for_timeout(80)
+                state = page.evaluate(MATRIX_STATE_JS)
+                check("отмена/%s/ноль-POST-и-черновик-остался" % label,
+                      lobby_state["posts"] == 0 and state["toggleChecked"] == "true"
+                      and state["status"] == "Изменений: 1", repr({
+                          "posts": lobby_state["posts"], "toggle": state["toggleChecked"],
+                          "status": state["status"]}))
+            else:
+                check("отмена/%s/ноль-POST-и-черновик-остался" % label, False,
+                      "окно подтверждения не открылось (%r), отменять нечего" % (
+                          state["error"],))
             snap(page, "03-after-cancel-%s.png" % width)
 
             # Уходим с раздела «Лобби» перед перезагрузкой: восстановление
@@ -710,7 +952,7 @@ def main():
             page.wait_for_timeout(80)
             gets_before_reload = lobby_state["gets"]
 
-            wait_ready(page, label)
+            wait_ready(page)
             apply_fixture(page, label)
             state = open_lobby_matrix(page, label, "после-перезагрузки")
             check("перезагрузка/%s/ещё-один-GET-и-отмена-не-сохранилась" % label,
@@ -725,32 +967,46 @@ def main():
             # Сохранение: одна включённая клетка, подтверждение, ровно один POST.
             click_toggle(page)
             state = click_save(page)
-            page.locator('.pcm-btn-confirm').click()
-            # Ждём любой конечный исход: успех или текст ошибки. Успешный
-            # сценарий всё равно проверяется отдельно строгим равенством ниже,
-            # а сломанный кандидат доходит до точных проверок, а не падает по
-            # таймауту в середине.
-            page.wait_for_function(
-                "() => { const s = document.querySelector('.lobby-settings-status');"
-                " const e = document.querySelector('.lobby-settings-error');"
-                " return (!!s && s.textContent === 'Настройки сохранены.')"
-                " || (!!e && e.textContent.length > 0); }",
-                timeout=5000)
-            page.wait_for_timeout(80)
+            if state["modal"]:
+                wait_confirmation_ready(page)
+                page.locator('.pcm-btn-confirm').click()
+                # Ждём любой конечный исход: успех или текст ошибки. Успешный
+                # сценарий всё равно проверяется отдельно строгим равенством
+                # ниже, а сломанный кандидат доходит до точных проверок, а не
+                # падает по таймауту в середине.
+                page.wait_for_function(
+                    "() => { const s = document.querySelector('.lobby-settings-status');"
+                    " const e = document.querySelector('.lobby-settings-error');"
+                    " return (!!s && s.textContent === 'Настройки сохранены.')"
+                    " || (!!e && e.textContent.length > 0); }",
+                    timeout=5000)
+                page.wait_for_timeout(80)
             state = page.evaluate(MATRIX_STATE_JS)
             posts = lobby_state["posts_body"]
             body = posts[0] if posts else {}
-            problem = post_body_problem(body, saved_sections())
-            check("сохранение/%s/ровно-один-POST-строго-по-ключам" % label,
-                  lobby_state["posts"] == 1 and len(posts) == 1 and problem is None,
+            problem = server_post_problem(body, 1)
+            events = lobby_state["post_events"]
+            event = events[0] if events else None
+            check("сервер/%s/POST-changes-с-revision-и-одной-правкой" % label,
+                  lobby_state["posts"] == 1 and len(posts) == 1 and problem is None
+                  and event is not None and event["changes"] == [EXPECTED_CHANGE],
                   repr({"posts": lobby_state["posts"], "problem": problem,
-                        "body": body if problem else "ok"}))
+                        "body": body if problem else "ok",
+                        "changes": event["changes"] if event else None}))
+            check("сервер/%s/одна-клетка-из-48-остальные-47-прежние" % label,
+                  event is not None and event["changed"] == [
+                      {"role": "lopater", "section": "history",
+                       "before": False, "after": True}],
+                  repr({"changed": event["changed"] if event else None,
+                        "revision": event["revision"] if event else None}))
             check("сохранение/%s/экран-подтверждает-и-остальные-клетки-целы" % label,
                   state["status"] == "Настройки сохранены." and state["error"] == ""
-                  and state["toggleChecked"] == "true" and lobby_state["revision"] == 2,
+                  and state["toggleChecked"] == "true" and lobby_state["revision"] == 2
+                  and event is not None and len(event["changed"]) == 1,
                   repr({"status": state["status"], "error": state["error"],
                         "toggle": state["toggleChecked"],
-                        "revision": lobby_state["revision"]}))
+                        "revision": lobby_state["revision"],
+                        "changed": len(event["changed"]) if event else None}))
             snap(page, "05-saved-%s.png" % width)
 
             # Открываем страницу заново после сохранения: GET ревизии 2 и
@@ -761,7 +1017,7 @@ def main():
                 timeout=5000)
             page.wait_for_timeout(80)
             gets_before_reopen = lobby_state["gets"]
-            wait_ready(page, label)
+            wait_ready(page)
             apply_fixture(page, label)
             state = open_lobby_matrix(page, label, "после-сохранения")
             cells = page.evaluate(CELLS_JS)
@@ -795,15 +1051,29 @@ def main():
                 "methods": [r["method"] for r in lobby_state.get("requests", [])],
                 "unexpected_methods": list(lobby_state.get("unexpected_methods", [])),
                 "requests": [dict(r) for r in lobby_state.get("requests", [])],
+                "get_payloads": [dict(p) for p in lobby_state.get("get_payloads", [])],
+                "post_events": [dict(e) for e in lobby_state.get("post_events", [])],
+                "post_rejections": [dict(r) for r in lobby_state.get("post_rejections", [])],
+                "client_format_payloads": [dict(p) for p in lobby_state.get(
+                    "client_format_payloads", [])],
+                "stand_problems": list(lobby_state.get("stand_problems", [])),
             }
             context.close()
 
+    browser_launch = "playwright-chromium"
     try:
         with sync_playwright() as play:
             launch_kwargs = {"headless": True, "chromium_sandbox": True}
             if args.chromium:
                 launch_kwargs["executable_path"] = args.chromium
-            browser = play.chromium.launch(**launch_kwargs)
+            # На сервере с видеокартой — очередь gpu_browser и Radeon (strict
+            # проверяет рендерер). В CI модуля/GPU нет: обычный Chromium.
+            if not args.chromium and gpu_launch is not None and gpu_available is not None \
+                    and gpu_available():
+                browser = gpu_launch(play, **launch_kwargs)
+                browser_launch = "gpu_browser-queue"
+            else:
+                browser = play.chromium.launch(**launch_kwargs)
             try:
                 run_width(browser, 393, 852, "393")
                 run_width(browser, 320, 640, "320")
@@ -830,6 +1100,20 @@ def main():
           all(r["method"] in ("GET", "POST") for r in observed["lobby_requests"]),
           repr([{"method": r["method"], "status": r["status"]}
                 for r in observed["lobby_requests"]]))
+    def collected(key):
+        return [item for result in widths.values() for item in result.get(key, [])]
+
+    accepted = collected("post_events")
+    rejections = collected("post_rejections")
+    stand_problems = collected("stand_problems")
+    client_formats = collected("client_format_payloads")
+    check("сервер/стенд-строго-в-формате-кода-и-принял-запись",
+          len(widths) == 2 and len(accepted) == len(widths)
+          and not stand_problems and not client_formats and not rejections,
+          repr({"widths": len(widths), "accepted": len(accepted),
+                "stand_problems": stand_problems,
+                "client_format_payloads": client_formats,
+                "rejections": rejections}))
     check("наблюдение/вымышленные-данные-в-пределах",
           0 <= observed["max_trucks"] <= 30 and 0 <= observed["max_trips"] <= 20,
           repr({"trucks": observed["max_trucks"], "trips": observed["max_trips"]}))
@@ -842,12 +1126,20 @@ def main():
         "version_json": version_payload,
         "headless": True,
         "chromium_sandbox": True,
+        "browser_launch": browser_launch,
+        "server_format": SERVER_ADMIN_FORMAT,
         "service_workers": "block",
         "display": os.environ.get("DISPLAY"),
         "wayland_display": os.environ.get("WAYLAND_DISPLAY"),
         "origin": origin_info,
         "widths": widths,
         "lobby_requests": observed["lobby_requests"],
+        "server_contract": {
+            "stand_problems": stand_problems,
+            "client_format_payloads": client_formats,
+            "post_events": accepted,
+            "post_rejections": rejections,
+        },
         "version_requests": observed["version_requests"],
         "errors": {
             "page": observed["page_errors"],
