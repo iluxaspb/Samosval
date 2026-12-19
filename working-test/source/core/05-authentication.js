@@ -886,7 +886,18 @@
       renderAppSettingsIfActive();
       // Пункт 19 плана: блок настроек мини-игр создаёт отложенный модуль игр.
       // Открыл «Настройки» — поднимаем группу, чтобы настройки были на месте.
-      if (window.__wtLazy) window.__wtLazy.load('games');
+      // Отказ группы не молчаливый (регрессия пункта 19, найдена аудитом 106):
+      // раньше промис отвергался без обработчика — браузер считал это ошибкой
+      // страницы, а блок мини-игр молча исчезал из настроек. Говорим причину,
+      // если человек всё ещё в «Настройках», и оставляем повтор: загрузчик
+      // держит состояние failed и берёт только незагруженный остаток группы.
+      if (window.__wtLazy) {
+        window.__wtLazy.load('games').then(null, function () {
+          if (!document.getElementById('tab-admin')?.classList.contains('active')) return;
+          if (!document.getElementById('admin-sub-appsettings')?.classList.contains('active')) return;
+          if (typeof showError === 'function') showError('Настройки игр не загрузились. Откройте раздел ещё раз');
+        });
+      }
     }
     // Матрица разделов приветственного экрана (52-lobby-settings.js).
     if (tab === 'lobby' && typeof window.renderLobbySectionsAdmin === 'function') window.renderLobbySectionsAdmin();

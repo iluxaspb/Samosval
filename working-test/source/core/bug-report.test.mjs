@@ -1522,3 +1522,204 @@ test('№19: значок админа — узкий счётчик, групп
   assert.match(shell, /data-wt-lazy-done/,
     'повтор после отказа не перезагружает уже исполненные файлы группы');
 });
+
+// ---------- №19: ветка «Настройки» при отказе группы «игры» ----------
+//
+// Тот же пункт 19, но проверка поведением, а не текстом. switchAdminTab
+// ('appsettings') поднимает группу «игры» ради блока настроек мини-игр и
+// раньше не прикладывал обработчик отказа: промис отвергался «в пустоту».
+// Браузер считает это ошибкой страницы (unhandledrejection), а сам блок
+// мини-игр в настройках молча не появлялся.
+//
+// Здесь исполняется настоящий код: загрузчик из shell.html и настоящий
+// core/05-authentication.js в песочнице. Поддельный только документ —
+// сети нет, исход загрузки тегов задаёт тест.
+
+function lazyLoaderSource() {
+  const groupsAt = shell.indexOf('var groups = {};');
+  assert.notEqual(groupsAt, -1, 'в shell.html есть загрузчик отложенных групп');
+  const start = shell.lastIndexOf('(function () {', groupsAt);
+  const apiAt = shell.indexOf('window.__wtLazy = {', groupsAt);
+  const end = shell.indexOf('})();', apiAt);
+  assert.ok(start >= 0 && apiAt > groupsAt && end > apiAt, 'загрузчик вырезан целиком');
+  return shell.slice(start, end + '})();'.length);
+}
+
+function fakeNode(tag) {
+  const classes = new Set();
+  return {
+    tagName: String(tag || '').toUpperCase(),
+    style: {}, value: '', checked: false, textContent: '', id: '',
+    attributes: {},
+    classList: {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name),
+    },
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
+    },
+    removeAttribute(name) { delete this.attributes[name]; },
+    remove() { this.removed = true; },
+    addEventListener() {},
+    closest() { return null; },
+  };
+}
+
+// Мир «Настройки»: документ, заглушки группы «игры» и план загрузки файлов.
+// plan — исход каждого запроса тега по порядку: 'fail' или 'ok' (по умолчанию).
+function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
+  const world = { shown: [], requested: [], plan: plan.slice(), adminChecks: 0 };
+
+  const placeholders = [];
+  for (let index = 0; index < files; index += 1) {
+    const holder = fakeNode('script');
+    holder.id = 'road-mod-' + index;
+    holder.attributes = {
+      id: holder.id, type: 'text/plain', 'data-wt-lazy': 'games',
+      src: './games-' + index + '.js',
+    };
+    holder.parentNode = { insertBefore() {} };
+    holder.nextSibling = null;
+    placeholders.push(holder);
+  }
+  let request = 0;
+  for (const holder of placeholders) {
+    holder.parentNode.insertBefore = (script) => {
+      world.requested.push(script.getAttribute('src') || script.src);
+      const outcome = world.plan[request] || 'ok';
+      request += 1;
+      setImmediate(() => {
+        if (outcome === 'fail') { if (typeof script.onerror === 'function') script.onerror(); }
+        else if (typeof script.onload === 'function') script.onload();
+      });
+    };
+  }
+
+  const byId = new Map();
+  const node = (id) => {
+    if (!byId.has(id)) { const created = fakeNode('div'); created.id = id; byId.set(id, created); }
+    return byId.get(id);
+  };
+  // Человек стоит в «Настройках»: вкладка админки и подраздел активны.
+  node('tab-admin').classList.add('active');
+  node('admin-sub-appsettings').classList.add('active');
+
+  const sandbox = {
+    console,
+    setTimeout, setImmediate, queueMicrotask,
+    Promise, Error, Array, Object, String, Math, JSON,
+    CustomEvent: function ProbeCustomEvent(type, init) {
+      this.type = type;
+      this.detail = init && init.detail;
+    },
+    document: {
+      readyState: 'complete',
+      addEventListener() {},
+      dispatchEvent() {},
+      getElementById: (id) => node(id),
+      querySelector(selector) {
+        return selector.includes('data-admin-tab="appsettings"') ? fakeNode('button') : null;
+      },
+      querySelectorAll(selector) {
+        const match = /data-wt-lazy="([^"]+)"/.exec(selector);
+        if (!match) return [];
+        return placeholders.filter((holder) => holder.getAttribute('data-wt-lazy') === match[1]
+          && holder.getAttribute('data-wt-lazy-done') !== '1');
+      },
+      createElement: (tag) => fakeNode(tag),
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    // Соседние модули собранного core.js: здесь их роль — только заглушки.
+    wtApplyAuthUser() {},
+    wtSetSessionHandler() {},
+    WorkingTestLastTab: { saveAdmin() {} },
+    renderAppSettingsIfActive() {},
+    canAdmin: () => { world.adminChecks += 1; return true; },
+    showError: (message) => world.shown.push(String(message)),
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(lazyLoaderSource(), sandbox, { filename: 'shell.html (__wtLazy)' });
+  vm.runInContext(auth, sandbox, { filename: 'core/05-authentication.js' });
+  sandbox.window = sandbox;
+
+  world.openSettings = () => sandbox.switchAdminTab('appsettings', null);
+  // Человек ушёл с «Настроек», пока группа грузилась.
+  world.leaveSettings = () => {
+    node('admin-sub-appsettings').classList.remove('active');
+    node('tab-admin').classList.remove('active');
+  };
+  world.state = () => sandbox.__wtLazy.state('games');
+  return world;
+}
+
+const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('№19: отказ группы «игры» в «Настройках» — без необработанного отказа, одно сообщение, повтор догружает', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    // Первый файл группы загрузился, второй — нет: проверяем и повтор.
+    const world = settingsWorld({ files: 3, plan: ['ok', 'fail'] });
+    world.openSettings();
+    assert.equal(world.state(), 'loading', 'открытие «Настроек» поднимает группу «игры»');
+    await settle();
+
+    assert.deepEqual(rejections, [], 'отказ группы обработан, необработанного отказа нет');
+    assert.equal(world.state(), 'failed', 'загрузчик держит состояние failed — повтор возможен');
+    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+      'человек видит одно понятное сообщение в открытых «Настройках»');
+    assert.equal(world.adminChecks, 0, 'отказ не добавляет проверок прав');
+    assert.deepEqual(world.requested, ['./games-0.js', './games-1.js'], 'второй файл не загрузился');
+
+    // Повтор: человек открывает раздел ещё раз — план теперь 'ok' по умолчанию.
+    world.openSettings();
+    await settle();
+    assert.equal(world.state(), 'loaded', 'повторный вход догружает группу');
+    assert.deepEqual(world.requested, ['./games-0.js', './games-1.js', './games-1.js', './games-2.js'],
+      'исполненный файл группы повторно не скачивается');
+    assert.equal(world.shown.length, 1, 'успешный повтор не добавляет сообщений');
+    assert.deepEqual(rejections, [], 'после успеха отказов нет');
+
+    // Третий вход: группа уже загружена — ни запросов, ни сообщений.
+    world.openSettings();
+    await settle();
+    assert.equal(world.requested.length, 4, 'загруженная группа не запрашивается снова');
+    assert.equal(world.shown.length, 1, 'сообщений по-прежнему одно');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('№19: человек ушёл с «Настроек» — отказ обработан, но сообщения на чужом экране нет', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    const world = settingsWorld({ files: 2, plan: ['fail'] });
+    world.openSettings();
+    world.leaveSettings();
+    await settle();
+
+    assert.deepEqual(rejections, [], 'отказ обработан и после ухода с раздела');
+    assert.deepEqual(world.shown, [], 'сообщение не показывается на покинутом экране');
+    assert.equal(world.state(), 'failed', 'состояние готово к повтору');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('№19: группа «игры» загрузилась — сообщений нет', async () => {
+  const world = settingsWorld({ files: 2, plan: ['ok', 'ok'] });
+  world.openSettings();
+  await settle();
+  assert.equal(world.state(), 'loaded', 'группа загрузилась');
+  assert.deepEqual(world.shown, [], 'при успехе человеку ничего не говорят');
+  assert.equal(world.adminChecks, 0, 'успешная загрузка прав не трогает');
+});
