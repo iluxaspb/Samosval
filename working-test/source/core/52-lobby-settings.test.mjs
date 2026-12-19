@@ -11,6 +11,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import {
+  LOBBY_SECTIONS,
+  LOBBY_SECTIONS_ADMIN_FORMAT,
+  buildLobbyMatrix,
+  normalizeLobbyChanges
+} from '../../../server/src/lobby-sections-rules.mjs';
 
 const here = fileURLToPath(new URL('./', import.meta.url));
 const sandbox = { console, structuredClone };
@@ -22,6 +28,135 @@ for (const name of ['41-v2-transport.js', '50-lobby.js', '52-lobby-settings.js']
 const transportApi = sandbox.WorkingTestV2Transport || {};
 const lobbyApi = sandbox.WorkingTestLobby || {};
 const settingsApi = sandbox.WorkingTestLobbySettings || {};
+
+// Формат ответа настоящего серверного кода (server/src/lobby-sections-v2.mjs):
+// матрица в `roles`, список разделов в `sections`, админский `format`.
+function serverAdminPayload(roles, revision) {
+  return {
+    format: LOBBY_SECTIONS_ADMIN_FORMAT,
+    version: 1,
+    roles,
+    sections: [...LOBBY_SECTIONS],
+    revision
+  };
+}
+
+function serverDefaults() {
+  return structuredClone(buildLobbyMatrix([]).roles);
+}
+
+function cloneMatrix(input) {
+  return structuredClone(input);
+}
+
+// Матрица из vm принадлежит другому realm: для deepEqual приводим её к
+// обычным объектам текущего теста.
+function plainMatrix(input) {
+  return JSON.parse(JSON.stringify(input));
+}
+
+function cellCount(roles) {
+  let count = 0;
+  for (const role of Object.keys(roles)) {
+    for (const section of Object.keys(roles[role])) {
+      if (typeof roles[role][section] === 'boolean') count += 1;
+    }
+  }
+  return count;
+}
+
+function changedCells(before, after) {
+  const diff = [];
+  for (const role of Object.keys(after)) {
+    for (const section of Object.keys(after[role])) {
+      if (before[role][section] !== after[role][section]) {
+        diff.push({ role, section, allowed: after[role][section] });
+      }
+    }
+  }
+  return diff;
+}
+
+// Ошибка в том виде, в каком её бросает session-client после ответа сервера.
+function nasFromServer(error, fallbackStatus) {
+  const out = new Error(error && error.code ? error.code : 'api-http-400');
+  out.name = 'NasClientError';
+  out.status = Number(error && error.status) || fallbackStatus || 400;
+  out.serverCode = error && typeof error.code === 'string' ? error.code : 'invalid-command';
+  out.serverDetails = error && error.details ? error.details : {};
+  out.retryable = false;
+  out.uncertain = false;
+  return out;
+}
+
+function serverConflict(expectedRevision, actualRevision) {
+  const error = new Error('api-http-409');
+  error.name = 'NasClientError';
+  Object.assign(error, {
+    status: 409,
+    serverCode: 'revision-conflict',
+    serverDetails: { expectedRevision, actualRevision },
+    retryable: false,
+    uncertain: false
+  });
+  return error;
+}
+
+// Настоящий серверный контракт на чистых функциях сервера: чтение отдаёт
+// формат `samosval-lobby-sections-admin`, запись принимает `{revision, changes}`,
+// проверяет ревизию, применяет РОВНО переданные отличия и повышает ревизию на 1.
+// Базы и сети нет: `request` — подставной общий запрос session-client.
+function makeServer(overrides) {
+  const opts = overrides || {};
+  const state = {
+    roles: cloneMatrix(opts.roles || serverDefaults()),
+    revision: opts.revision === undefined ? 5 : opts.revision,
+    postError: opts.postError || null,
+    postPayload: opts.postPayload || null,
+    requests: []
+  };
+  const request = async (path, options) => {
+    const settings = options || {};
+    const method = settings.method || 'GET';
+    const body = settings.operation;
+    state.requests.push({
+      path,
+      method,
+      body: body === undefined ? undefined : structuredClone(body)
+    });
+    if (path !== '/api/v2/lobby/sections/admin') {
+      throw new Error('неожиданный путь: ' + path);
+    }
+    if (method === 'GET') return serverAdminPayload(cloneMatrix(state.roles), state.revision);
+    if (method !== 'POST') throw new Error('неожиданный метод: ' + method);
+    if (state.postError) throw state.postError;
+    // Сервер сначала проверяет форму изменений (400), затем ревизию (409).
+    let changes;
+    try {
+      changes = normalizeLobbyChanges(body && body.changes);
+    } catch (error) {
+      throw nasFromServer(error);
+    }
+    if (!body || body.revision !== state.revision) {
+      throw serverConflict(body && body.revision, state.revision);
+    }
+    for (const change of changes) state.roles[change.role][change.section] = change.allowed;
+    state.revision += 1;
+    if (state.postPayload) return state.postPayload;
+    return {
+      format: LOBBY_SECTIONS_ADMIN_FORMAT,
+      version: 1,
+      revision: state.revision,
+      changed: changes
+    };
+  };
+  const transport = transportApi.createV2Transport({
+    request,
+    uid: 'u_admin',
+    workspaceId: 'main_workspace'
+  });
+  return { transport, state, requests: state.requests };
+}
 
 class FakeElement {
   constructor(tag) {
@@ -129,38 +264,140 @@ test('транспорт: набор разделов принимается с�
   assert.equal(fromMap.sections.join('|'), 'games|online');
 });
 
-test('транспорт: матрица админа требует ревизию, сохранение шлёт её на сервер', async () => {
-  const matrix = { admin: { games: true }, master: { games: false } };
-  const { transport, calls } = makeTransport((path, options) => Promise.resolve(options.method === 'POST'
-    ? { revision: 6 }
-    : { revision: 5, sections: matrix }));
-  const loaded = await transport.readLobbySectionsAdmin();
+test('транспорт: админская матрица читается в формате настоящего серверного кода', async () => {
+  const server = makeServer({ revision: 3 });
+  const loaded = await server.transport.readLobbySectionsAdmin();
   assert.equal(loaded.ok, true);
-  assert.equal(loaded.revision, 5);
-  assert.equal(JSON.stringify(loaded.matrix), JSON.stringify(matrix));
-  assert.equal(calls[0].path, '/api/v2/lobby/sections/admin');
-
-  const saved = await transport.saveLobbySections({ revision: 5, matrix: matrix });
-  assert.equal(saved.ok, true);
-  assert.equal(saved.revision, 6);
-  assert.equal(calls[1].options.method, 'POST');
-  assert.equal(JSON.stringify(calls[1].options.operation), JSON.stringify({ revision: 5, sections: matrix }));
-
-  const noRevision = await transport.saveLobbySections({ matrix: matrix });
-  assert.equal(noRevision.ok, false);
-  assert.equal(noRevision.error.code, 'invalid-argument');
+  assert.equal(loaded.revision, 3);
+  assert.equal(cellCount(loaded.matrix), 48, '6 ролей × 8 разделов');
+  assert.deepEqual(Object.keys(loaded.matrix).sort(),
+    ['admin', 'foreman', 'lopater', 'master', 'senior_foreman', 'viewer']);
+  assert.deepEqual(Object.keys(loaded.matrix.admin).sort(), [...LOBBY_SECTIONS].sort());
+  assert.deepEqual(plainMatrix(loaded.matrix), plainMatrix(server.state.roles), 'матрица берётся из roles, а не из списка sections');
+  assert.deepEqual(server.requests[0], {
+    path: '/api/v2/lobby/sections/admin', method: 'GET', body: undefined
+  });
 });
 
-test('транспорт: конфликт ревизий приходит с кодом 409, а не теряется', async () => {
-  const { transport } = makeTransport(() => Promise.reject({
-    status: 409, serverCode: 'revision-conflict', retryable: false
+test('транспорт: чужой формат, плоский sections и отсутствие ревизии не принимаются', async () => {
+  const clientFormat = makeTransport(() => Promise.resolve({
+    format: 'samosval-lobby-sections', version: 1, revision: 3, roles: serverDefaults()
   }));
-  const result = await transport.saveLobbySections({
-    revision: 2, matrix: { admin: { games: true } }
+  let result = await clientFormat.transport.readLobbySectionsAdmin();
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'invalid-api-response');
+  assert.equal(result.error.details.reason, 'lobby-sections-format');
+
+  const flatSections = makeTransport(() => Promise.resolve({
+    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 3, sections: [...LOBBY_SECTIONS]
+  }));
+  result = await flatSections.transport.readLobbySectionsAdmin();
+  assert.equal(result.ok, false);
+  assert.equal(result.error.details.reason, 'lobby-sections-matrix');
+
+  const badVersion = makeTransport(() => Promise.resolve({
+    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 2, revision: 3, roles: serverDefaults()
+  }));
+  result = await badVersion.transport.readLobbySectionsAdmin();
+  assert.equal(result.ok, false);
+  assert.equal(result.error.details.reason, 'lobby-sections-version');
+
+  const noRevision = makeTransport(() => Promise.resolve({
+    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, roles: serverDefaults()
+  }));
+  result = await noRevision.transport.readLobbySectionsAdmin();
+  assert.equal(result.ok, false);
+  assert.equal(result.error.details.reason, 'lobby-sections-revision');
+});
+
+test('транспорт: сохранение шлёт только отличия с revision и changes, POST и повторное чтение согласованы', async () => {
+  const server = makeServer({ revision: 4 });
+  const before = cloneMatrix(server.state.roles);
+  const changes = [{ role: 'master', section: 'chat', allowed: true }];
+  const saved = await server.transport.saveLobbySections({ revision: 4, changes });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.revision, 5);
+  assert.deepEqual(plainMatrix(saved.changed), changes, 'ответ POST называет ровно принятые изменения');
+
+  const post = server.requests.find(request => request.method === 'POST');
+  assert.deepEqual(post.body, { revision: 4, changes }, 'в теле только ревизия и отличия');
+  assert.ok(!('sections' in post.body), 'полная матрица в теле не отправляется');
+  assert.equal(normalizeLobbyChanges(post.body.changes).length, 1, 'тело принимает настоящий серверный разбор');
+
+  const afterPost = cloneMatrix(server.state.roles);
+  assert.equal(cellCount(afterPost), 48, 'матрица остаётся полной');
+  assert.deepEqual(changedCells(before, afterPost), changes, 'изменена ровно одна клетка из 48');
+  assert.equal(afterPost.master.chat, true);
+  for (const role of Object.keys(before)) {
+    for (const section of Object.keys(before[role])) {
+      if (role === 'master' && section === 'chat') continue;
+      assert.equal(afterPost[role][section], before[role][section], 'остальные 47 клеток не тронуты: ' + role + '.' + section);
+    }
+  }
+
+  const reread = await server.transport.readLobbySectionsAdmin();
+  assert.equal(reread.ok, true);
+  assert.equal(reread.revision, 5, 'повторное чтение отдаёт новую ревизию');
+  assert.deepEqual(plainMatrix(reread.matrix), plainMatrix(afterPost), 'повторное чтение отдаёт сохранённую матрицу');
+  assert.equal(reread.matrix.master.chat, true);
+  assert.equal(cellCount(reread.matrix), 48);
+});
+
+test('транспорт: неполные или некорректные изменения не уходят на сервер', async () => {
+  const one = { role: 'master', section: 'chat', allowed: true };
+  const cases = [
+    { revision: 5 },
+    { revision: 5, changes: [] },
+    { revision: 5, changes: 'not-a-list' },
+    { revision: 5, changes: [{ role: 'master', section: 'chat' }] },
+    { revision: 5, changes: [{ role: 'master', section: 'chat', allowed: 'yes' }] },
+    { revision: 5, changes: [{ role: '', section: 'chat', allowed: true }] },
+    { revision: 5, changes: [one, { ...one }] },
+    { revision: 5, changes: Array.from({ length: 49 }, (_, index) => ({
+      role: 'master', section: 'chat', allowed: index % 2 === 0
+    })) },
+    { changes: [one] },
+    { revision: -1, changes: [one] }
+  ];
+  for (const input of cases) {
+    const { transport, calls } = makeTransport(() => { throw new Error('запрос не должен уходить'); });
+    const result = await transport.saveLobbySections(input);
+    assert.equal(result.ok, false, JSON.stringify(input));
+    assert.equal(result.error.code, 'invalid-argument');
+    assert.ok(['changes', 'revision'].includes(result.error.details.field), JSON.stringify(result.error));
+    assert.equal(calls.length, 0, 'некорректные данные не отправляются: ' + JSON.stringify(input));
+  }
+});
+
+test('транспорт: ответ POST проверяется — без ложного успеха', async () => {
+  const changes = [{ role: 'master', section: 'chat', allowed: true }];
+  const badResponses = [
+    { reason: 'lobby-sections-save', body: null },
+    { reason: 'lobby-sections-format', body: { format: 'samosval-lobby-sections', version: 1, revision: 8, changed: changes } },
+    { reason: 'lobby-sections-version', body: { format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 2, revision: 8, changed: changes } },
+    { reason: 'lobby-sections-revision', body: { format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 7, changed: changes } },
+    { reason: 'lobby-sections-changed', body: { format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 8 } },
+    { reason: 'lobby-sections-changed', body: { format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 8, changed: [{ role: 'master', section: 'chat', allowed: false }] } }
+  ];
+  for (const item of badResponses) {
+    const { transport } = makeTransport(() => Promise.resolve(item.body));
+    const result = await transport.saveLobbySections({ revision: 7, changes });
+    assert.equal(result.ok, false, item.reason);
+    assert.equal(result.error.code, 'invalid-api-response', item.reason);
+    assert.equal(result.error.details.reason, item.reason);
+  }
+});
+
+test('транспорт: конфликт ревизий приходит с кодом 409 и фактическими числами', async () => {
+  const server = makeServer({ revision: 6 });
+  const result = await server.transport.saveLobbySections({
+    revision: 5, changes: [{ role: 'master', section: 'chat', allowed: true }]
   });
   assert.equal(result.ok, false);
   assert.equal(result.error.status, 409);
   assert.equal(result.error.code, 'revision-conflict');
+  assert.equal(result.error.details.expectedRevision, 5);
+  assert.equal(result.error.details.actualRevision, 6);
 });
 
 // ---------- экран админки ----------
@@ -169,13 +406,24 @@ function makeSettings(overrides) {
   const opts = overrides || {};
   const mount = new FakeElement('div');
   const calls = { confirm: [], save: [], changed: 0 };
+  // По умолчанию экран работает через настоящий транспорт и серверный
+  // контракт на чистых функциях сервера, а не через литералы клиентского
+  // формата. `admin`/`saveResult` остаются для проверки текста ошибок.
+  const server = opts.server || (opts.transport ? null : makeServer({
+    roles: opts.matrix,
+    revision: opts.revision === undefined ? 7 : opts.revision,
+    postError: opts.postError,
+    postPayload: opts.postPayload
+  }));
+  const base = opts.transport || server.transport;
   const transport = {
-    readLobbySectionsAdmin: () => Promise.resolve(opts.admin || {
-      ok: true, revision: 7, matrix: opts.matrix || settingsApi.defaultMatrix()
-    }),
+    readLobbySectionsAdmin: opts.admin
+      ? () => Promise.resolve(opts.admin)
+      : () => base.readLobbySectionsAdmin(),
     saveLobbySections: input => {
-      calls.save.push(input);
-      return Promise.resolve(opts.saveResult || { ok: true, revision: 8 });
+      calls.save.push(structuredClone(input));
+      if (opts.saveResult) return Promise.resolve(opts.saveResult);
+      return base.saveLobbySections(input);
     }
   };
   const settings = settingsApi.createLobbySettings({
@@ -189,7 +437,7 @@ function makeSettings(overrides) {
     notify: () => {},
     onChange: () => { calls.changed += 1; }
   });
-  return { settings, mount, calls };
+  return { settings, mount, calls, server };
 }
 
 test('матрица рисуется по ответу сервера: 8 разделов и 6 ролей, без «Линии»', async () => {
@@ -225,9 +473,10 @@ test('матрица рисуется по ответу сервера: 8 раз
   assert.match(h.mount.textContent, /Админку видит только администратор/);
 });
 
-test('изменение и подтверждение: текст простым языком, запрос с ревизией', async () => {
+test('изменение и подтверждение: текст простым языком, запрос с ревизией и только отличиями', async () => {
   const h = makeSettings();
   await h.settings.load();
+  const before = cloneMatrix(h.server.state.roles);
 
   assert.equal(h.settings.toggle('master', 'games'), false);
   assert.equal(h.settings.changes().length, 1);
@@ -241,30 +490,120 @@ test('изменение и подтверждение: текст просты�
   assert.equal(h.calls.confirm[0].opts.cancelLabel, 'Отмена');
   assert.equal(h.calls.save.length, 1);
   assert.equal(h.calls.save[0].revision, 7);
-  assert.equal(h.calls.save[0].matrix.master.games, false);
+  assert.deepEqual(h.calls.save[0].changes,
+    [{ role: 'master', section: 'games', allowed: false }], 'на сервер уходит ровно подтверждённое отличие');
+  assert.ok(!('sections' in h.calls.save[0]), 'полная матрица не отправляется');
   assert.equal(h.settings.state().status, 'Настройки сохранены.');
   assert.equal(h.settings.state().revision, 8);
   assert.equal(h.calls.changed, 1, 'лобби просят обновиться');
+
+  assert.deepEqual(changedCells(before, h.server.state.roles),
+    [{ role: 'master', section: 'games', allowed: false }], 'сервер изменил ровно одну клетку');
+  assert.equal(cellCount(h.server.state.roles), 48);
+  const reread = await h.server.transport.readLobbySectionsAdmin();
+  assert.equal(reread.ok, true);
+  assert.equal(reread.revision, 8);
+  assert.deepEqual(plainMatrix(reread.matrix), plainMatrix(h.server.state.roles), 'повторное чтение согласовано с POST');
+  assert.equal(reread.matrix.master.games, false);
 });
 
-test('без подтверждения запрос не уходит', async () => {
+test('две правки: сохранены только они, 46 клеток не тронуты', async () => {
+  const h = makeSettings();
+  await h.settings.load();
+  const before = cloneMatrix(h.server.state.roles);
+  h.settings.toggle('master', 'games');
+  h.settings.toggle('viewer', 'chat');
+  const result = await h.settings.submit();
+  assert.equal(result.ok, true);
+  const accepted = [
+    { role: 'master', section: 'games', allowed: false },
+    { role: 'viewer', section: 'chat', allowed: true }
+  ];
+  assert.deepEqual(h.calls.save[0].changes, accepted);
+  assert.deepEqual(changedCells(before, h.server.state.roles), accepted);
+  assert.equal(cellCount(h.server.state.roles), 48);
+  const reread = await h.server.transport.readLobbySectionsAdmin();
+  assert.deepEqual(plainMatrix(reread.matrix), plainMatrix(h.server.state.roles));
+  assert.equal(h.settings.changes().length, 0, 'после сохранения отличий нет');
+});
+
+test('без подтверждения запрос не уходит и сервер не меняется', async () => {
   const h = makeSettings({ agree: false });
   await h.settings.load();
+  const before = cloneMatrix(h.server.state.roles);
   h.settings.toggle('lopater', 'settings');
   const result = await h.settings.submit();
   assert.equal(result.ok, false);
   assert.equal(result.cancelled, true);
   assert.equal(h.calls.save.length, 0);
+  assert.equal(h.server.requests.filter(request => request.method === 'POST').length, 0, 'POST не уходил');
+  assert.deepEqual(h.server.state.roles, before);
+  assert.equal(h.server.state.revision, 7);
+  assert.equal(h.settings.changes().length, 1, 'черновик остался');
+  const reread = await h.server.transport.readLobbySectionsAdmin();
+  assert.equal(reread.revision, 7);
+  assert.deepEqual(plainMatrix(reread.matrix), plainMatrix(before));
 });
 
-test('409 от сервера — понятный текст «изменил другой администратор»', async () => {
-  const h = makeSettings({ saveResult: { ok: false, error: { code: 'revision-conflict', status: 409 } } });
+test('409 от сервера — понятный текст, черновик и ревизия не теряются', async () => {
+  const h = makeSettings();
   await h.settings.load();
+  const before = cloneMatrix(h.server.state.roles);
+  // Пока админ думал, настройку сохранил другой администратор.
+  h.server.state.revision = 8;
   h.settings.toggle('foreman', 'directories');
   const result = await h.settings.submit();
   assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'revision-conflict');
+  assert.equal(result.error.details.expectedRevision, 7);
+  assert.equal(result.error.details.actualRevision, 8);
   assert.equal(h.settings.state().error, 'Настройки изменил другой администратор, обновите страницу.');
   assert.match(h.mount.textContent, /Настройки изменил другой администратор, обновите страницу\./);
+  assert.equal(h.settings.state().status, '', 'ложного «сохранено» нет');
+  assert.equal(h.settings.state().revision, 7, 'ревизия не подменена');
+  assert.equal(h.settings.changes().length, 1, 'черновик не потерян');
+  assert.deepEqual(h.server.state.roles, before, 'чужая настройка не затёрта');
+});
+
+test('ошибка сервера — понятный текст, ложного успеха нет', async () => {
+  const error = new Error('api-http-500');
+  Object.assign(error, { status: 500, serverCode: 'internal', retryable: false });
+  const h = makeSettings({ postError: error });
+  await h.settings.load();
+  h.settings.toggle('master', 'games');
+  const result = await h.settings.submit();
+  assert.equal(result.ok, false);
+  assert.equal(h.settings.state().status, '');
+  assert.equal(h.settings.state().error, 'Не удалось сохранить настройки. Попробуйте ещё раз.');
+  assert.equal(h.settings.state().revision, 7);
+  assert.equal(h.settings.changes().length, 1);
+});
+
+test('некорректный ответ POST не выдаётся за сохранение', async () => {
+  // Сервер мог записать, но ответ без changed/revision не доказывает успех.
+  const h = makeSettings({
+    postPayload: { format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 8 }
+  });
+  await h.settings.load();
+  h.settings.toggle('master', 'games');
+  const result = await h.settings.submit();
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'invalid-api-response');
+  assert.equal(h.settings.state().status, '', 'ложного «Настройки сохранены.» нет');
+  assert.equal(h.settings.state().error, 'Не удалось сохранить настройки. Попробуйте ещё раз.');
+  assert.equal(h.settings.state().revision, 7);
+  assert.equal(h.settings.changes().length, 1);
+});
+
+test('без изменений окно не спрашивается и POST не уходит', async () => {
+  const h = makeSettings();
+  await h.settings.load();
+  const result = await h.settings.submit();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'no-changes');
+  assert.equal(h.calls.confirm.length, 0);
+  assert.equal(h.calls.save.length, 0);
+  assert.equal(h.server.requests.filter(request => request.method === 'POST').length, 0);
 });
 
 test('наблюдателю игры и чат остаются видны даже если сервер их не дал', async () => {

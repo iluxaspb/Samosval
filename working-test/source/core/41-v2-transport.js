@@ -17,6 +17,14 @@
   const VISIBLE_STATES = ['active', 'closing'];
   const DEFAULT_INTERVAL_MS = 4000;
   const MAX_DETAIL_LENGTH = 200;
+  // Админский ответ настроек приветственного экрана и число клеток матрицы
+  // (6 ролей × 8 разделов). Формат — из server/src/lobby-sections-rules.mjs:
+  // матрица в `roles`, список разделов в `sections`, запись принимает
+  // `{revision, changes:[{role, section, allowed}]}`. Раньше клиент ждал свой
+  // формат и отправлял полную матрицу — настоящий сервер отвечал 400/отвергал
+  // чтение (условие №40).
+  const LOBBY_SECTIONS_ADMIN_FORMAT = 'samosval-lobby-sections-admin';
+  const LOBBY_MATRIX_CELLS = 48;
   // Только эти поля серверных details безопасно показывать: никаких телефонов,
   // почты, uid и вложенных объектов. Список обязан совпадать с серверным
   // `DETAIL_KEYS` (server/src/v2-errors.mjs) плюс поля, которые клиент выводит
@@ -352,6 +360,40 @@
       return Object.keys(out).length ? out : null;
     }
 
+    // Тело записи — только отличия от подтверждённой матрицы, ровно в форме
+    // серверного `normalizeLobbyChanges`: непустой список уникальных клеток
+    // `{role, section, allowed}`. Пустой список сервер отвергает (400), поэтому
+    // «нечего сохранять» — ошибка клиента, а не запрос.
+    function lobbyChanges(input) {
+      if (!Array.isArray(input) || input.length === 0 || input.length > LOBBY_MATRIX_CELLS) return null;
+      const seen = Object.create(null);
+      const out = [];
+      for (const item of input) {
+        if (!isRecord(item)) return null;
+        if (!isNonEmptyString(item.role) || !isNonEmptyString(item.section)) return null;
+        if (typeof item.allowed !== 'boolean') return null;
+        const key = item.role + '\u0000' + item.section;
+        if (seen[key]) return null;
+        seen[key] = true;
+        out.push({ role: item.role, section: item.section, allowed: item.allowed });
+      }
+      return out;
+    }
+
+    // Ответ POST обязан подтвердить ровно те клетки, которые принял: иначе
+    // «сохранено» показывать нельзя (частичное применение — не успех).
+    function sameLobbyChanges(expected, actual) {
+      if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+      for (let index = 0; index < expected.length; index++) {
+        const row = actual[index];
+        if (!isRecord(row)) return false;
+        if (row.role !== expected[index].role
+            || row.section !== expected[index].section
+            || row.allowed !== expected[index].allowed) return false;
+      }
+      return true;
+    }
+
     async function readLobbySections() {
       const response = await call('/api/v2/lobby/sections', { method: 'GET' });
       if (!response.ok) return response;
@@ -376,6 +418,10 @@
       };
     }
 
+    // Матрица админки в формате действующего серверного кода: `format`
+    // `samosval-lobby-sections-admin`, матрица в `roles` (роль → раздел → видно),
+    // `sections` — только список идентификаторов, а не карта. Клиентский формат
+    // `samosval-lobby-sections` здесь не принимается: это ответ личной выдачи.
     async function readLobbySectionsAdmin() {
       const response = await call('/api/v2/lobby/sections/admin', { method: 'GET' });
       if (!response.ok) return response;
@@ -383,10 +429,13 @@
       if (!isRecord(data)) {
         return failure('invalid-api-response', { reason: 'lobby-sections-admin' }, { retried: !!response.retried });
       }
-      if (data.format !== undefined && data.format !== 'samosval-lobby-sections') {
+      if (data.format !== LOBBY_SECTIONS_ADMIN_FORMAT) {
         return failure('invalid-api-response', { reason: 'lobby-sections-format' }, { retried: !!response.retried });
       }
-      const matrix = lobbyMatrix(data.sections !== undefined ? data.sections : data.matrix);
+      if (data.version !== 1) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-version' }, { retried: !!response.retried });
+      }
+      const matrix = lobbyMatrix(data.roles);
       if (!matrix) {
         return failure('invalid-api-response', { reason: 'lobby-sections-matrix' }, { retried: !!response.retried });
       }
@@ -397,25 +446,39 @@
     }
 
     // Сохранение матрицы. Ревизия обязательна: без неё сервер не может
-    // заметить, что настройки уже изменил другой администратор. Тело повторяет
-    // форму GET /admin (`sections` — карта роль → раздел → видно).
+    // заметить, что настройки уже изменил другой администратор. Тело — только
+    // отличия от подтверждённой матрицы: `{revision, changes}`. Ответ сервера
+    // проверяется: он обязан назвать новую ревизию и ровно принятые клетки.
     async function saveLobbySections(input) {
       const settings = input || {};
-      const matrix = lobbyMatrix(settings.matrix);
-      if (!matrix) return failure('invalid-argument', { field: 'matrix' });
+      const changes = lobbyChanges(settings.changes);
+      if (!changes) return failure('invalid-argument', { field: 'changes' });
       if (!isRevision(settings.revision)) return failure('invalid-argument', { field: 'revision' });
       const response = await call('/api/v2/lobby/sections/admin', {
         method: 'POST',
-        body: { revision: settings.revision, sections: matrix }
+        body: { revision: settings.revision, changes }
       });
       if (!response.ok) return response;
       const data = response.data;
       if (!isRecord(data)) {
         return failure('invalid-api-response', { reason: 'lobby-sections-save' }, { retried: !!response.retried });
       }
+      if (data.format !== LOBBY_SECTIONS_ADMIN_FORMAT) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-format' }, { retried: !!response.retried });
+      }
+      if (data.version !== 1) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-version' }, { retried: !!response.retried });
+      }
+      if (!isRevision(data.revision) || data.revision !== settings.revision + 1) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-revision' }, { retried: !!response.retried });
+      }
+      if (!sameLobbyChanges(changes, data.changed)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-changed' }, { retried: !!response.retried });
+      }
       return {
         ok: true,
-        revision: isRevision(data.revision) ? data.revision : settings.revision + 1,
+        revision: data.revision,
+        changed: data.changed.map(row => ({ role: row.role, section: row.section, allowed: row.allowed })),
         retried: !!response.retried
       };
     }

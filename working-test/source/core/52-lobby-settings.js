@@ -365,9 +365,16 @@
       state.error = '';
       state.status = '';
       render();
+      // На сервер уходят только отличия, ровно те, что человек подтвердил в
+      // окне. Полная матрица не отправляется: сервер принимает `changes` и
+      // отвергает лишнюю/чужую форму (условие №40).
       const result = await transport.saveLobbySections({
         revision: state.revision,
-        matrix: cloneMatrix(state.matrix)
+        changes: list.map(item => ({
+          role: item.role,
+          section: item.section,
+          allowed: item.to
+        }))
       });
       state.saving = false;
       if (!result || result.ok !== true) {
