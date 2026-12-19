@@ -35,8 +35,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -50,8 +52,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ORIGIN_SHA = 'c3b53f6a762306edfefdf28893907e2aeb54c78844bb4692129073221d6dcabc'
 NETPHASE_SHA = 'd22ea5f73a8a12793b60aecc7b1a58bc44d67f13df0f788f109f1962510543f9'
 BUILD_106 = 'e18b04055455bf0a'
-BUILD_107 = 'a3c9d90fd513cbe9'
+BUILD_107 = '53c27032366bb3e3'
 OLD_BUILD = 'c3bb9118f4f6e033'
+# Снятый с проверки кандидат: в поставке его уже нет, как ожидание он
+# не принимается ни шлюзом, ни загрузчиком сценария.
+PREV_BUILD = 'a3c9d90fd513cbe9'
 COMMIT = 'a50148887382a0bc4cb1d78840f05e872b18fa0f'
 SELFTEST_LINE = '        run: python3 -B tests/global/update_break_evidence.py --self-test'
 
@@ -191,6 +196,169 @@ def main(argv=None) -> int:
     kits = load_module(os.path.join(HERE, 'update-break-kits.py'), 'ub_kits')
     scenario = load_module(scenario_path, 'ub_scenario')
 
+    print('0. Привязка независимого ожидания к поставке в репозитории')
+    # Ожидание сборки объявлено в шлюзе (BUILD_HISTORY) и НЕ читается из
+    # проверяемого артефакта. Здесь оно сверяется с настоящей поставкой этого
+    # checkout: версия берётся из version.json (её объявляет собранная
+    # страница), а сборка — из независимого списка по этой версии. Поэтому
+    # штатная следующая версия проходит проверку без правки этих строк:
+    # достаточно новой записи в BUILD_HISTORY. Жёстко закреплены только
+    # проверенные 106 и 107, а отсутствие записи для версии поставки обязано
+    # быть отказом, а не пропуском.
+    with open(os.path.join(repo, 'version.json'), encoding='utf-8') as handle:
+        delivery = json.load(handle)
+    delivery_version = str(delivery.get('version') or '')
+    delivery_build = str(delivery.get('build') or '')
+    declared = kits.declared_build(delivery_version)
+    controls.check(kits.declared_build('1.17.106') == BUILD_106,
+                   'жёстко закреплена сборка 106',
+                   (kits.declared_build('1.17.106'), BUILD_106))
+    controls.check(kits.declared_build('1.17.107') == BUILD_107,
+                   'жёстко закреплена сборка 107',
+                   (kits.declared_build('1.17.107'), BUILD_107))
+    controls.check(BUILD_107 not in (PREV_BUILD, OLD_BUILD),
+                   'закреплённая 107 не равна ни снятому кандидату, ни сборке с дефектом',
+                   (BUILD_107, PREV_BUILD, OLD_BUILD))
+    controls.check(declared is not None,
+                   'для версии поставки %s объявлено независимое ожидание'
+                   % delivery_version,
+                   'допишите строку в BUILD_HISTORY')
+    controls.check(declared == delivery_build,
+                   'поставка собрана объявленной сборкой, а не той, что записана в ней',
+                   (declared, delivery_build))
+    controls.check(bool(delivery_build) and delivery_build not in kits.REFUSED_BUILDS,
+                   'сборка поставки не снята и не содержит прежнего дефекта',
+                   delivery_build)
+    expected = declared or delivery_build
+    real_problems = (kits.check_kit(repo, declared) if declared
+                     else ['ожидание для версии %s не объявлено' % delivery_version])
+    controls.check(declared is not None and real_problems == [],
+                   'настоящая поставка проходит шлюз по объявленному ожиданию',
+                   real_problems[:3])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = kits.main(['--print-build107', '--kit107', repo])
+    controls.check(code == 0 and out.getvalue().strip() == expected,
+                   '--print-build107 печатает объявленное ожидание, а не сборку '
+                   'из version.json', (code, out.getvalue().strip(), expected))
+    controls.check(kits.check_kit(repo, PREV_BUILD) != [],
+                   'снятый кандидат как ожидание не принимается', PREV_BUILD)
+    controls.check(set(kits.REFUSED_BUILDS) == {OLD_BUILD, PREV_BUILD},
+                   'шлюз отказывает обеим недопустимым сборкам',
+                   sorted(kits.REFUSED_BUILDS))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = kits.main(['--kit107', repo, '--expect-build107', PREV_BUILD])
+    controls.check(code == 1 and 'не принимается' in out.getvalue(),
+                   'снятый кандидат отвергнут прямым отказом, а не совпадением',
+                   (code, out.getvalue().strip()[:120]))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = kits.main(['--kit107', repo, '--expect-build107', OLD_BUILD])
+    controls.check(code == 1 and 'не принимается' in out.getvalue(),
+                   'сборка с дефектом отвергнута прямым отказом, а не совпадением',
+                   (code, out.getvalue().strip()[:120]))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = kits.main(['--print-build107', '--kit107', repo,
+                          '--expect-build107', PREV_BUILD])
+    controls.check(code == 1 and out.getvalue().strip() != PREV_BUILD,
+                   'снятый кандидат не печатается как ожидание',
+                   (code, out.getvalue().strip()))
+
+    print('0a. Мутации настоящей поставки отвергаются')
+    with open(os.path.join(HERE, 'update-break-kits.py'), encoding='utf-8') as handle:
+        gate_code = handle.read()
+    controls.check('REFUSED_BUILDS' in gate_code and PREV_BUILD in gate_code,
+                   'шлюз сам объявляет снятый кандидат недопустимым')
+
+    real = {}
+    for rel_path in ('version.json', 'working-test/build-manifest.json',
+                     'sw-working-test.js', 'index-working-test.html'):
+        with open(os.path.join(repo, rel_path), encoding='utf-8') as handle:
+            real[rel_path] = handle.read()
+
+    # Канал в манифесте выводится из версии поставки, поэтому и здесь он не
+    # записан числом: иначе мутация канала перестала бы ловиться на 108.
+    channel = 'working-' + delivery_version
+    with tempfile.TemporaryDirectory(prefix='ub-mut-') as mut_root:
+        counter = [0]
+
+        def put_kit(changes):
+            """Копия настоящей поставки с подменой; None — подменять нечего."""
+            records = dict(real)
+            for rel_path, (old, new) in changes.items():
+                if old not in records[rel_path]:
+                    return None
+                records[rel_path] = records[rel_path].replace(old, new)
+            root = os.path.join(mut_root, 'm%d' % counter[0])
+            counter[0] += 1
+            os.makedirs(os.path.join(root, 'working-test'), exist_ok=True)
+            for rel_path, text in records.items():
+                with open(os.path.join(root, rel_path), 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+            return root
+
+        intact = put_kit({})
+        controls.check(intact is not None and kits.check_kit(intact, expected) == [],
+                       'копия настоящей поставки без подмен принимается',
+                       kits.check_kit(intact, expected)[:3] if intact else None)
+        mutations = [
+            ('снятый кандидат в version.json',
+             {'version.json': (delivery_build, PREV_BUILD)}),
+            ('сборка с дефектом в version.json',
+             {'version.json': (delivery_build, OLD_BUILD)}),
+            ('снятый кандидат в манифесте',
+             {'working-test/build-manifest.json': (delivery_build, PREV_BUILD)}),
+            ('снятый кандидат в воркере',
+             {'sw-working-test.js': (delivery_build, PREV_BUILD)}),
+            ('чужая сборка только в VERSION воркера',
+             {'sw-working-test.js': ("const VERSION = '%s'" % delivery_build,
+                                     "const VERSION = '1111111111111111'")}),
+            ('снятый кандидат в meta страницы',
+             {'index-working-test.html': (delivery_build, PREV_BUILD)}),
+            ('чужая сборка только в meta страницы',
+             {'index-working-test.html': ('content="%s"' % delivery_build,
+                                          'content="1111111111111111"')}),
+            ('чужая сборка в ссылке страницы',
+             {'index-working-test.html':
+              ('working-test/build/' + delivery_build,
+               'working-test/build/' + OLD_BUILD)}),
+            ('чужой канал в манифесте',
+             {'working-test/build-manifest.json':
+              (channel, 'prod-' + delivery_version)}),
+            ('версия не совпадает с каналом',
+             {'version.json': (delivery_version, '9.9.998')}),
+        ]
+        for name, changes in mutations:
+            root = put_kit(changes)
+            if root is None:
+                controls.check(False, 'отклонена подмена: ' + name,
+                               'подмена не собрана: в поставке нет ожидаемого текста')
+                continue
+            problems = kits.check_kit(root, expected)
+            controls.check(bool(problems), 'отклонена подмена: ' + name, problems[:3])
+
+        # Отсутствие записи — отказ, а не молчаливый пропуск: версия настоящей
+        # поставки подменяется на незаведённую, всё остальное остаётся её же.
+        unregistered = put_kit({'version.json': (delivery_version, '9.9.999'),
+                               'working-test/build-manifest.json':
+                               (channel, 'working-9.9.999')})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kits.main(['--kit107', unregistered]) if unregistered else None
+        controls.check(code == 1 and 'не задано' in out.getvalue(),
+                       'незаведённая версия поставки отвергнута с указанием, что дописать',
+                       (code, out.getvalue().strip()[:120]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = (kits.main(['--print-build107', '--kit107', unregistered])
+                    if unregistered else None)
+        controls.check(code == 1 and 'не задано' in out.getvalue()
+                       and not re.fullmatch(r'[0-9a-f]{16}', out.getvalue().strip()),
+                       'ожидание незаведённой версии не печатается',
+                       (code, out.getvalue().strip()[:120]))
+
     print('1. Шлюз комплекта 106 на подделках')
     with tempfile.TemporaryDirectory(prefix='ub-kits-') as tmp:
         good = write_kit(os.path.join(tmp, 'good106'), BUILD_106, 'working-1.17.106',
@@ -240,6 +408,10 @@ def main(argv=None) -> int:
         chan107 = write_kit(os.path.join(tmp, 'chan107'), BUILD_107, 'prod-1.17.107')
         controls.check(kits.check_kit(chan107, BUILD_107) != [],
                        'чужой канал 107 отклонён')
+        prev107 = write_kit(os.path.join(tmp, 'prev107'), PREV_BUILD, 'working-1.17.107')
+        controls.check(kits.check_kit(prev107, BUILD_107) != [],
+                       'снятый кандидат под видом 107 отклонён',
+                       kits.check_kit(prev107, BUILD_107)[:2])
 
     print('2. Загрузчик комплектов сценария на подделках')
     with tempfile.TemporaryDirectory(prefix='ub-load-') as tmp:
@@ -262,6 +434,7 @@ def main(argv=None) -> int:
                 controls.check(False, 'отклонено: ' + name, 'отказа не было')
 
         refused('прежняя сборка 107', expect107=OLD_BUILD)
+        refused('снятый кандидат 107', expect107=PREV_BUILD)
         refused('чужое ожидание 106', expect106='ffffffffffffffff')
         refused('несовпадение ожидания 107', expect107='2222222222333344')
 
@@ -285,10 +458,8 @@ def main(argv=None) -> int:
             controls.check(False, 'отклонён подменённый байт', 'отказа не было')
 
         # Независимое ожидание сборки: список BUILD_HISTORY, а не сам артефакт.
-        import contextlib
-        import io
         controls.check(kits.declared_build('1.17.107') == BUILD_107,
-                       'для 1.17.107 объявлено независимое ожидание a3c9d90fd513cbe9',
+                       'для 1.17.107 объявлено независимое ожидание ' + BUILD_107,
                        kits.declared_build('1.17.107'))
         controls.check(kits.declared_build('1.17.999') is None,
                        'для незаведённой версии ожидания нет')
@@ -674,8 +845,6 @@ def main(argv=None) -> int:
                        'позиция провала не раскрывает строку отчёта', line)
 
         # Код возврата диагностики всегда 0, даже при отсутствии каталога.
-        import contextlib
-        import io
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = diag_module.main(['--out', os.path.join(tmpdir, 'nope'),
