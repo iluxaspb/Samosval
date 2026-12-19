@@ -1569,7 +1569,10 @@ function fakeNode(tag) {
 
 // Мир «Настройки»: документ, заглушки группы «игры» и план загрузки файлов.
 // plan — исход каждого запроса тега по порядку: 'fail' или 'ok' (по умолчанию).
-function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
+// delayMs — задержка ответа «сети» перед исходом. Она нужна, чтобы ожидание
+// конца загрузки шло по настоящему событию: при задержке больше любого
+// фиксированного тайма тест не может решить, что всё готово, по часам.
+function settingsWorld({ files = 3, plan = ['fail'], delayMs = 0 } = {}) {
   const world = { shown: [], requested: [], plan: plan.slice(), adminChecks: 0 };
 
   const placeholders = [];
@@ -1585,12 +1588,15 @@ function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
     placeholders.push(holder);
   }
   let request = 0;
+  // Ответ «сети» приходит только после этой задержки. Ноль — ближайший ход
+  // цикла событий, без выдуманных пауз в обычных проверках.
+  const deliver = delayMs > 0 ? (fn) => setTimeout(fn, delayMs) : setImmediate;
   for (const holder of placeholders) {
     holder.parentNode.insertBefore = (script) => {
       world.requested.push(script.getAttribute('src') || script.src);
       const outcome = world.plan[request] || 'ok';
       request += 1;
-      setImmediate(() => {
+      deliver(() => {
         if (outcome === 'fail') { if (typeof script.onerror === 'function') script.onerror(); }
         else if (typeof script.onload === 'function') script.onload();
       });
@@ -1606,6 +1612,38 @@ function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
   node('tab-admin').classList.add('active');
   node('admin-sub-appsettings').classList.add('active');
 
+  // Настоящий приёмник событий документа: загрузчик сообщает о конце группы
+  // событиями wt-lazy-loaded / wt-lazy-failed (shell.html, load). Тест ждёт
+  // именно их, а не часы.
+  const listeners = new Map();
+  const documentStub = {
+    readyState: 'complete',
+    addEventListener(type, handler) {
+      if (typeof handler !== 'function') return;
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(handler);
+    },
+    removeEventListener(type, handler) {
+      if (listeners.has(type)) listeners.get(type).delete(handler);
+    },
+    dispatchEvent(event) {
+      const set = listeners.get(event && event.type);
+      if (set) for (const handler of Array.from(set)) handler(event);
+      return true;
+    },
+    getElementById: (id) => node(id),
+    querySelector(selector) {
+      return selector.includes('data-admin-tab="appsettings"') ? fakeNode('button') : null;
+    },
+    querySelectorAll(selector) {
+      const match = /data-wt-lazy="([^"]+)"/.exec(selector);
+      if (!match) return [];
+      return placeholders.filter((holder) => holder.getAttribute('data-wt-lazy') === match[1]
+        && holder.getAttribute('data-wt-lazy-done') !== '1');
+    },
+    createElement: (tag) => fakeNode(tag),
+  };
+
   const sandbox = {
     console,
     setTimeout, setImmediate, queueMicrotask,
@@ -1614,22 +1652,7 @@ function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
       this.type = type;
       this.detail = init && init.detail;
     },
-    document: {
-      readyState: 'complete',
-      addEventListener() {},
-      dispatchEvent() {},
-      getElementById: (id) => node(id),
-      querySelector(selector) {
-        return selector.includes('data-admin-tab="appsettings"') ? fakeNode('button') : null;
-      },
-      querySelectorAll(selector) {
-        const match = /data-wt-lazy="([^"]+)"/.exec(selector);
-        if (!match) return [];
-        return placeholders.filter((holder) => holder.getAttribute('data-wt-lazy') === match[1]
-          && holder.getAttribute('data-wt-lazy-done') !== '1');
-      },
-      createElement: (tag) => fakeNode(tag),
-    },
+    document: documentStub,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     addEventListener() {},
     removeEventListener() {},
@@ -1663,70 +1686,98 @@ function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
   // Загрузку группы мог начать кто-то другой — например кнопка 🎮
   // (shell.html:856). Вход в «Настройки» в это время должен остаться слышимым.
   world.lazyLoad = () => sandbox.__wtLazy.load('games');
+
+  // Ожидание настоящего конца загрузки группы: событие загрузчика, а не срок.
+  // Ограничение времени — только предохранитель: если события нет, ожидание
+  // падает с текущим состоянием, а не выдаёт успех по часам.
+  world.waitSettled = (limitMs = 5000, group = 'games') => new Promise((resolve, reject) => {
+    let timer = null;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      documentStub.removeEventListener('wt-lazy-loaded', done);
+      documentStub.removeEventListener('wt-lazy-failed', done);
+    };
+    const done = (event) => {
+      if (!event.detail || event.detail.group !== group) return;
+      cleanup();
+      resolve(event.type === 'wt-lazy-loaded' ? 'loaded' : 'failed');
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('группа ' + group + ' не завершила загрузку за ' + limitMs
+        + ' мс; состояние: ' + sandbox.__wtLazy.state(group)));
+    }, limitMs);
+    documentStub.addEventListener('wt-lazy-loaded', done);
+    documentStub.addEventListener('wt-lazy-failed', done);
+  });
+
+  // Барьер микрозадач сразу после события: обработчик отказа, приложенный к
+  // промису загрузки, встаёт в очередь за событием. Это ожидание хода, а не
+  // пауза: если обработчика нет, ждать нечего и тест упадёт на проверке.
+  world.flush = async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+  };
   return world;
 }
 
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+// Все проверки ниже ждут настоящий конец загрузки группы: событие загрузчика
+// (wt-lazy-loaded / wt-lazy-failed) с предохранителем по времени. Ответ «сети»
+// в этих мирах приходит с задержкой 60 мс — больше любого прежнего
+// фиксированного тайма успеха, поэтому «просто подождали 40 мс» здесь не
+// проходит. Необработанный отказ тест не перехватывает: если обработчика в
+// приложении нет, прогон node --test падает сам.
+const SLOW = 60;
 
 test('№19: отказ группы «игры» в «Настройках» — без необработанного отказа, одно сообщение, повтор догружает', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    // Первый файл группы загрузился, второй — нет: проверяем и повтор.
-    const world = settingsWorld({ files: 3, plan: ['ok', 'fail'] });
-    world.openSettings();
-    assert.equal(world.state(), 'loading', 'открытие «Настроек» поднимает группу «игры»');
-    await settle();
+  // Первый файл группы загрузился, второй — нет: проверяем и повтор.
+  const world = settingsWorld({ files: 3, plan: ['ok', 'fail'], delayMs: SLOW });
+  const first = world.waitSettled();
+  world.openSettings();
+  assert.equal(world.state(), 'loading', 'открытие «Настроек» поднимает группу «игры»');
+  assert.equal(await first, 'failed', 'загрузка закончилась отказом, а не сроком');
+  await world.flush();
 
-    assert.deepEqual(rejections, [], 'отказ группы обработан, необработанного отказа нет');
-    assert.equal(world.state(), 'failed', 'загрузчик держит состояние failed — повтор возможен');
-    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
-      'человек видит одно понятное сообщение в открытых «Настройках»');
-    assert.equal(world.adminChecks, 0, 'отказ не добавляет проверок прав');
-    assert.deepEqual(world.requested, ['./games-0.js', './games-1.js'], 'второй файл не загрузился');
+  assert.equal(world.state(), 'failed', 'загрузчик держит состояние failed — повтор возможен');
+  assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+    'человек видит одно понятное сообщение в открытых «Настройках»');
+  assert.equal(world.adminChecks, 0, 'отказ не добавляет проверок прав');
+  assert.deepEqual(world.requested, ['./games-0.js', './games-1.js'], 'второй файл не загрузился');
 
-    // Повтор: человек открывает раздел ещё раз — план теперь 'ok' по умолчанию.
-    world.openSettings();
-    await settle();
-    assert.equal(world.state(), 'loaded', 'повторный вход догружает группу');
-    assert.deepEqual(world.requested, ['./games-0.js', './games-1.js', './games-1.js', './games-2.js'],
-      'исполненный файл группы повторно не скачивается');
-    assert.equal(world.shown.length, 1, 'успешный повтор не добавляет сообщений');
-    assert.deepEqual(rejections, [], 'после успеха отказов нет');
+  // Повтор: человек открывает раздел ещё раз — план теперь 'ok' по умолчанию.
+  const retry = world.waitSettled();
+  world.openSettings();
+  assert.equal(await retry, 'loaded', 'повтор догрузил остаток группы');
+  await world.flush();
+  assert.equal(world.state(), 'loaded', 'повторный вход догружает группу');
+  assert.deepEqual(world.requested, ['./games-0.js', './games-1.js', './games-1.js', './games-2.js'],
+    'исполненный файл группы повторно не скачивается');
+  assert.equal(world.shown.length, 1, 'успешный повтор не добавляет сообщений');
 
-    // Третий вход: группа уже загружена — ни запросов, ни сообщений.
-    world.openSettings();
-    await settle();
-    assert.equal(world.requested.length, 4, 'загруженная группа не запрашивается снова');
-    assert.equal(world.shown.length, 1, 'сообщений по-прежнему одно');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  // Третий вход: группа уже загружена — ни запросов, ни сообщений, ни события.
+  world.openSettings();
+  await world.flush();
+  assert.equal(world.requested.length, 4, 'загруженная группа не запрашивается снова');
+  assert.equal(world.shown.length, 1, 'сообщений по-прежнему одно');
 });
 
 test('№19: человек ушёл с «Настроек» — отказ обработан, но сообщения на чужом экране нет', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    const world = settingsWorld({ files: 2, plan: ['fail'] });
-    world.openSettings();
-    world.leaveSettings();
-    await settle();
+  const world = settingsWorld({ files: 2, plan: ['fail'], delayMs: SLOW });
+  const done = world.waitSettled();
+  world.openSettings();
+  world.leaveSettings();
+  assert.equal(await done, 'failed', 'загрузка закончилась отказом после ухода');
+  await world.flush();
 
-    assert.deepEqual(rejections, [], 'отказ обработан и после ухода с раздела');
-    assert.deepEqual(world.shown, [], 'сообщение не показывается на покинутом экране');
-    assert.equal(world.state(), 'failed', 'состояние готово к повтору');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  assert.deepEqual(world.shown, [], 'сообщение не показывается на покинутом экране');
+  assert.equal(world.state(), 'failed', 'состояние готово к повтору');
 });
 
 test('№19: группа «игры» загрузилась — сообщений нет', async () => {
-  const world = settingsWorld({ files: 2, plan: ['ok', 'ok'] });
+  const world = settingsWorld({ files: 2, plan: ['ok', 'ok'], delayMs: SLOW });
+  const done = world.waitSettled();
   world.openSettings();
-  await settle();
+  assert.equal(await done, 'loaded', 'загрузка закончилась успешно');
+  await world.flush();
   assert.equal(world.state(), 'loaded', 'группа загрузилась');
   assert.deepEqual(world.shown, [], 'при успехе человеку ничего не говорят');
   assert.equal(world.adminChecks, 0, 'успешная загрузка прав не трогает');
@@ -1736,80 +1787,58 @@ test('№19: группа «игры» загрузилась — сообщен
 // Значит, повторный вход до отказа не должен прибавлять второе сообщение:
 // отказ один — и сказать о нём надо один раз.
 test('№19: два быстрых входа в «Настройки» до отказа — одно сообщение', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    const world = settingsWorld({ files: 2, plan: ['fail'] });
-    world.openSettings();
-    world.openSettings();          // второй вход, пока первая загрузка идёт
-    assert.equal(world.state(), 'loading', 'обе загрузки — одна и та же');
-    await settle();
+  const world = settingsWorld({ files: 2, plan: ['fail'], delayMs: SLOW });
+  const done = world.waitSettled();
+  world.openSettings();
+  world.openSettings();          // второй вход, пока первая загрузка идёт
+  assert.equal(world.state(), 'loading', 'обе загрузки — одна и та же');
+  assert.equal(await done, 'failed', 'общая загрузка закончилась отказом');
+  await world.flush();
 
-    assert.deepEqual(rejections, [], 'отказ обработан');
-    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
-      'один отказ — ровно одно сообщение');
-    assert.equal(world.state(), 'failed', 'состояние готово к независимому повтору');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+    'один отказ — ровно одно сообщение');
+  assert.equal(world.state(), 'failed', 'состояние готово к независимому повтору');
 });
 
 test('№19: ушёл и вернулся, пока грузится, — одно сообщение', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    const world = settingsWorld({ files: 2, plan: ['fail'] });
-    world.openSettings();
-    world.leaveSettings();         // ушёл на другой экран
-    world.openSettings();          // вернулся до отказа
-    await settle();
+  const world = settingsWorld({ files: 2, plan: ['fail'], delayMs: SLOW });
+  const done = world.waitSettled();
+  world.openSettings();
+  world.leaveSettings();         // ушёл на другой экран
+  world.openSettings();          // вернулся до отказа
+  assert.equal(await done, 'failed', 'загрузка закончилась отказом');
+  await world.flush();
 
-    assert.deepEqual(rejections, [], 'отказ обработан');
-    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
-      'одно сообщение на один отказ, а не по числу входов');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+    'одно сообщение на один отказ, а не по числу входов');
 });
 
 test('№19: независимый повтор после отказа снова не загрузился — новое сообщение одно', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    const world = settingsWorld({ files: 2, plan: ['fail', 'fail'] });
-    world.openSettings();
-    await settle();
-    assert.equal(world.shown.length, 1, 'первый отказ — одно сообщение');
-    assert.equal(world.state(), 'failed', 'после отказа можно повторить');
+  const world = settingsWorld({ files: 2, plan: ['fail', 'fail'], delayMs: SLOW });
+  const first = world.waitSettled();
+  world.openSettings();
+  assert.equal(await first, 'failed', 'первая загрузка закончилась отказом');
+  await world.flush();
+  assert.equal(world.shown.length, 1, 'первый отказ — одно сообщение');
+  assert.equal(world.state(), 'failed', 'после отказа можно повторить');
 
-    world.openSettings();
-    await settle();
-    assert.equal(world.state(), 'failed', 'повтор снова не загрузился');
-    assert.equal(world.shown.length, 2, 'второй отказ — второе сообщение, по одному на отказ');
-    assert.deepEqual(rejections, [], 'оба отказа обработаны');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  const retry = world.waitSettled();
+  world.openSettings();
+  assert.equal(await retry, 'failed', 'повтор тоже закончился отказом');
+  await world.flush();
+  assert.equal(world.state(), 'failed', 'повтор снова не загрузился');
+  assert.equal(world.shown.length, 2, 'второй отказ — второе сообщение, по одному на отказ');
 });
 
 test('№19: вход в «Настройки» во время чужой загрузки — причина всё равно слышна один раз', async () => {
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
-  process.on('unhandledRejection', onRejection);
-  try {
-    const world = settingsWorld({ files: 2, plan: ['fail'] });
-    // Группу уже поднимает кнопка 🎮 (shell.html:856) — свой обработчик у неё есть.
-    world.lazyLoad().then(null, () => {});
-    world.openSettings();
-    await settle();
+  const world = settingsWorld({ files: 2, plan: ['fail'], delayMs: SLOW });
+  const done = world.waitSettled();
+  // Группу уже поднимает кнопка 🎮 (shell.html:856) — свой обработчик у неё есть.
+  world.lazyLoad().then(null, () => {});
+  world.openSettings();
+  assert.equal(await done, 'failed', 'загрузка закончилась отказом');
+  await world.flush();
 
-    assert.deepEqual(rejections, [], 'отказ обработан');
-    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
-      'вход во время чужой загрузки говорит причину один раз');
-  } finally {
-    process.off('unhandledRejection', onRejection);
-  }
+  assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+    'вход во время чужой загрузки говорит причину один раз');
 });
