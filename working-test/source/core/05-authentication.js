@@ -865,6 +865,12 @@
     if (typeof window.__wtDenyAdminAccess === 'function') window.__wtDenyAdminAccess();
     else if (typeof showError === 'function') showError('Только админ');
   }
+  // Группа «игры» отдаёт всем, кто пришёл во время загрузки, один и тот же
+  // промис (shell.html, load). Поэтому вход в «Настройки» прикладывает свой
+  // обработчик к каждому промису один раз: отказ один — и сообщение одно, даже
+  // если человек успел зайти дважды или уйти и вернуться. После отказа
+  // загрузчик заводит новый промис, и независимый повтор снова слышен.
+  let wtGamesNoticeFor = null;
   function switchAdminTab(tab, btn) {
     document.querySelectorAll('.admin-tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.admin-section').forEach(s => s.classList.remove('active'));
@@ -892,11 +898,15 @@
       // если человек всё ещё в «Настройках», и оставляем повтор: загрузчик
       // держит состояние failed и берёт только незагруженный остаток группы.
       if (window.__wtLazy) {
-        window.__wtLazy.load('games').then(null, function () {
-          if (!document.getElementById('tab-admin')?.classList.contains('active')) return;
-          if (!document.getElementById('admin-sub-appsettings')?.classList.contains('active')) return;
-          if (typeof showError === 'function') showError('Настройки игр не загрузились. Откройте раздел ещё раз');
-        });
+        const loading = window.__wtLazy.load('games');
+        if (wtGamesNoticeFor !== loading) {
+          wtGamesNoticeFor = loading;
+          loading.then(null, function () {
+            if (!document.getElementById('tab-admin')?.classList.contains('active')) return;
+            if (!document.getElementById('admin-sub-appsettings')?.classList.contains('active')) return;
+            if (typeof showError === 'function') showError('Настройки игр не загрузились. Откройте раздел ещё раз');
+          });
+        }
       }
     }
     // Матрица разделов приветственного экрана (52-lobby-settings.js).

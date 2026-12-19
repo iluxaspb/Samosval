@@ -1648,13 +1648,21 @@ function settingsWorld({ files = 3, plan = ['fail'] } = {}) {
   vm.runInContext(auth, sandbox, { filename: 'core/05-authentication.js' });
   sandbox.window = sandbox;
 
-  world.openSettings = () => sandbox.switchAdminTab('appsettings', null);
+  // Вход в «Настройки» так, как это делает приложение: сначала открыта вкладка
+  // «Админ», затем её подраздел.
+  world.openSettings = () => {
+    node('tab-admin').classList.add('active');
+    sandbox.switchAdminTab('appsettings', null);
+  };
   // Человек ушёл с «Настроек», пока группа грузилась.
   world.leaveSettings = () => {
     node('admin-sub-appsettings').classList.remove('active');
     node('tab-admin').classList.remove('active');
   };
   world.state = () => sandbox.__wtLazy.state('games');
+  // Загрузку группы мог начать кто-то другой — например кнопка 🎮
+  // (shell.html:856). Вход в «Настройки» в это время должен остаться слышимым.
+  world.lazyLoad = () => sandbox.__wtLazy.load('games');
   return world;
 }
 
@@ -1722,4 +1730,86 @@ test('№19: группа «игры» загрузилась — сообщен
   assert.equal(world.state(), 'loaded', 'группа загрузилась');
   assert.deepEqual(world.shown, [], 'при успехе человеку ничего не говорят');
   assert.equal(world.adminChecks, 0, 'успешная загрузка прав не трогает');
+});
+
+// Загрузчик отдаёт всем пришедшим во время загрузки один и тот же промис.
+// Значит, повторный вход до отказа не должен прибавлять второе сообщение:
+// отказ один — и сказать о нём надо один раз.
+test('№19: два быстрых входа в «Настройки» до отказа — одно сообщение', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    const world = settingsWorld({ files: 2, plan: ['fail'] });
+    world.openSettings();
+    world.openSettings();          // второй вход, пока первая загрузка идёт
+    assert.equal(world.state(), 'loading', 'обе загрузки — одна и та же');
+    await settle();
+
+    assert.deepEqual(rejections, [], 'отказ обработан');
+    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+      'один отказ — ровно одно сообщение');
+    assert.equal(world.state(), 'failed', 'состояние готово к независимому повтору');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('№19: ушёл и вернулся, пока грузится, — одно сообщение', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    const world = settingsWorld({ files: 2, plan: ['fail'] });
+    world.openSettings();
+    world.leaveSettings();         // ушёл на другой экран
+    world.openSettings();          // вернулся до отказа
+    await settle();
+
+    assert.deepEqual(rejections, [], 'отказ обработан');
+    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+      'одно сообщение на один отказ, а не по числу входов');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('№19: независимый повтор после отказа снова не загрузился — новое сообщение одно', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    const world = settingsWorld({ files: 2, plan: ['fail', 'fail'] });
+    world.openSettings();
+    await settle();
+    assert.equal(world.shown.length, 1, 'первый отказ — одно сообщение');
+    assert.equal(world.state(), 'failed', 'после отказа можно повторить');
+
+    world.openSettings();
+    await settle();
+    assert.equal(world.state(), 'failed', 'повтор снова не загрузился');
+    assert.equal(world.shown.length, 2, 'второй отказ — второе сообщение, по одному на отказ');
+    assert.deepEqual(rejections, [], 'оба отказа обработаны');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+test('№19: вход в «Настройки» во время чужой загрузки — причина всё равно слышна один раз', async () => {
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(String((reason && reason.message) || reason));
+  process.on('unhandledRejection', onRejection);
+  try {
+    const world = settingsWorld({ files: 2, plan: ['fail'] });
+    // Группу уже поднимает кнопка 🎮 (shell.html:856) — свой обработчик у неё есть.
+    world.lazyLoad().then(null, () => {});
+    world.openSettings();
+    await settle();
+
+    assert.deepEqual(rejections, [], 'отказ обработан');
+    assert.deepEqual(world.shown, ['Настройки игр не загрузились. Откройте раздел ещё раз'],
+      'вход во время чужой загрузки говорит причину один раз');
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
 });
