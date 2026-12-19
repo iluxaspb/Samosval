@@ -324,3 +324,65 @@ test('сообщение об обновлении живёт в третьей 
   }
 });
 
+// Специфичность селектора (id — 100, класс/атрибут/псевдокласс — 10).
+// Нужна, чтобы доказать: сброс номера версии в style-04.css перебивает
+// `.version-text` из модуля истории, который вставляется позже в <head>.
+function specificity(selector) {
+  const ids = (selector.match(/#/g) || []).length;
+  const classes = (selector.match(/\./g) || []).length +
+    (selector.match(/\[[^\]]*\]/g) || []).length +
+    (selector.match(/:(?!:)[a-z-]+/g) || []).length;
+  return ids * 100 + classes * 10;
+}
+
+test('номер версии — подпись, а не системная кнопка: нет рамки и плашки до загрузки истории', () => {
+  // Регрессия аудита 106. Модуль истории приходит по первому нажатию на номер
+  // (и только при праве на историю), а сброс `border:0; background:none` жил
+  // только в нём. До загрузки браузер рисовал у <button> нативную рамку
+  // 2px outset и серую плашку — и на экране входа, и в шапке.
+  const rules = [
+    ['.hdr-status-row .version-text', rule(style04, '.hdr-status-row .version-text')],
+    ['#authVersionText', rule(style04, '#authVersionText')]
+  ];
+  for (const [selector, css] of rules) {
+    assert.ok(css, selector + ': правило есть в style-04.css');
+    assert.match(css, /-webkit-appearance:\s*none/, selector + ': без системного вида кнопки');
+    assert.match(css, /appearance:\s*none/, selector + ': без системного вида кнопки');
+    assert.match(css, /border:\s*0/, selector + ': без рамки браузера');
+    assert.match(css, /background:\s*none/, selector + ': без серой плашки');
+    assert.match(css, /box-shadow:\s*none/, selector + ': без тени кнопки');
+    // Модуль истории вставляет padding 1px 0 и min-height 18px: наш сброс
+    // обязан их перебивать, иначе после загрузки кнопка снова станет выше.
+    assert.ok(specificity(selector) > specificity('.version-text'),
+      selector + ': перебивает .version-text из модуля истории');
+  }
+});
+
+test('номер версии: одна высота до и после загрузки истории, строка шапки не растёт', () => {
+  // Рамка 2px + строка 16px давали 20px кнопки в строке 16px: рамку срезало по
+  // 1,5px сверху и 2,5px снизу. Теперь кнопка ровно в строку — до и после
+  // загрузки истории, при той же высоте шапки (решение владельца 01.12.2026).
+  const row = rule(style04, '.hdr-status-row');
+  const header = rule(style04, '.hdr-status-row .version-text');
+  const auth = rule(style04, '#authVersionText');
+  assert.match(row, /height:\s*16px/, 'нулевая строка остаётся 16px');
+  assert.match(row, /overflow:\s*hidden/);
+  for (const [name, css] of [['шапка', header], ['вход', auth]]) {
+    assert.match(css, /height:\s*16px/, name + ': кнопка ровно в строку 16px');
+    assert.match(css, /box-sizing:\s*border-box/, name + ': рамка не добавляет высоту');
+    assert.match(css, /padding:\s*0/, name + ': без внутренних отступов кнопки');
+    assert.match(css, /min-height:\s*0/, name + ': min-height 18px модуля снят');
+  }
+  // Стиль номера не меняем: шрифт, отступ и вид на входе прежние.
+  assert.match(header, /font-size:\s*10\.5px/, 'шрифт в шапке прежний');
+  assert.match(header, /line-height:\s*16px/, 'строка номера по центру 16px');
+  assert.match(auth, /font-size:\s*12px/, 'шрифт на входе прежний');
+  assert.match(auth, /margin-bottom:\s*10px/, 'отступ под номером на входе прежний');
+  // Права и работоспособность не трогаем: номер остаётся нажимаемым.
+  // Общий rule() берёт первое совпадение, а выше стоит `.hdr-status-row
+  // .version-text`, поэтому базовое правило ищем по началу строки.
+  const base = (/\n\s{4}\.version-text\s*\{([^}]*)\}/.exec(style04) || [])[1] || '';
+  assert.match(base, /cursor:\s*pointer/, 'номер остаётся нажимаемым');
+  assert.doesNotMatch(style04, /\.version-text[^{]*\{[^}]*pointer-events:\s*none/,
+    'номер не выключается из нажатий');
+});

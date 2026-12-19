@@ -46,9 +46,21 @@
     /* Номер версии в нулевой строке — спокойный серый, а не красный, как на
        экране входа: красный цвет здесь читался бы как ошибка. !important
        перебивает общее правило .version-text из style-05.css. */
+    /* Аудит 106 (рамка и плашка у номера версии). Номер — подпись, а не
+       системная кнопка. Пока модуль истории не загружен (он приходит по
+       первому нажатию и только при праве на историю), браузер рисовал у
+       <button> нативную рамку 2px outset и серую плашку, а рамка не влезала
+       в строку 16px и обрезалась. Сброс стоит в всегда загружаемых стилях и
+       перебивает .version-text модуля истории (там padding 1px 0 и
+       min-height 18px), поэтому вид и высота одинаковы до и после загрузки.
+       Высота строки 16px не меняется (решение владельца 01.12.2026). */
     .hdr-status-row .version-text {
       flex: 0 0 auto; font-size: 10.5px; line-height: 16px; text-decoration: none;
       color: var(--muted) !important; letter-spacing: 0.2px;
+      -webkit-appearance: none; appearance: none;
+      background: none; border: 0; box-shadow: none;
+      padding: 0; margin: 0; min-width: 0; min-height: 0;
+      height: 16px; box-sizing: border-box;
     }
     .hdr-status-row .version-text:hover { color: var(--text) !important; }
     /* Дорожка бегущей строки обрезает текст: он никогда не наезжает на
@@ -941,7 +953,18 @@
     .tp-call { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
     /* === Вынос inline-стилей из shell.html (классы применяются точечно) === */
-    #authVersionText { text-align:center;font-size:12px;color:var(--muted);margin-bottom:10px; }
+    /* Номер версии на экране входа — та же подпись, а не системная кнопка:
+       иначе до загрузки истории (и навсегда у того, кому история недоступна)
+       у <button> оставались нативная рамка и серая плашка. Высота одна и та
+       же до и после загрузки модуля: 16px, как в шапке; шрифт и отступ под
+       номером прежние. */
+    #authVersionText {
+      text-align:center;font-size:12px;color:var(--muted);margin-bottom:10px;
+      -webkit-appearance:none;appearance:none;
+      background:none;border:0;box-shadow:none;
+      padding:0;min-width:0;min-height:0;
+      height:16px;line-height:16px;box-sizing:border-box;
+    }
     .auth-actions { display:flex;gap:8px;margin-top:20px; }
     .pending-title-warning { font-size:20px;font-weight:700;margin-bottom:12px;color:var(--warning); }
     .pending-title-danger { font-size:20px;font-weight:700;margin-bottom:12px;color:var(--danger); }
