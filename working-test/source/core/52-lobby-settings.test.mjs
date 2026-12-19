@@ -49,6 +49,20 @@ function cloneMatrix(input) {
   return structuredClone(input);
 }
 
+// Полный список ролей серверного кода — эталон проверок матрицы.
+const SERVER_ROLES = Object.keys(buildLobbyMatrix([]).roles);
+
+// Матрица с ключами в обратном порядке: проверка не должна зависеть от порядка.
+function reverseKeys(matrix) {
+  const out = {};
+  for (const role of Object.keys(matrix).reverse()) {
+    const row = {};
+    for (const section of Object.keys(matrix[role]).reverse()) row[section] = matrix[role][section];
+    out[role] = row;
+  }
+  return out;
+}
+
 // Матрица из vm принадлежит другому realm: для deepEqual приводим её к
 // обычным объектам текущего теста.
 function plainMatrix(input) {
@@ -264,6 +278,32 @@ test('транспорт: набор разделов принимается с�
   assert.equal(fromMap.sections.join('|'), 'games|online');
 });
 
+test('транспорт: личный GET не меняется — свой формат, список или карта, чужой формат отклонён', async () => {
+  const own = makeTransport(() => Promise.resolve({
+    format: 'samosval-lobby-sections', version: 1, revision: 4, sections: ['games', 'chat']
+  }));
+  const personal = await own.transport.readLobbySections();
+  assert.equal(personal.ok, true);
+  assert.equal(personal.sections.join('|'), 'games|chat');
+  assert.equal(personal.revision, 4);
+  assert.equal(own.calls[0].path, '/api/v2/lobby/sections');
+  assert.equal(own.calls[0].options.method, 'GET');
+
+  const legacyMap = makeTransport(() => Promise.resolve({
+    format: 'samosval-lobby-sections', revision: 2, allowed: { games: true, admin: true }
+  }));
+  const fromMap = await legacyMap.transport.readLobbySections();
+  assert.equal(fromMap.ok, true);
+  assert.equal(fromMap.sections.join('|'), 'games|admin', 'карта allowed по-прежнему принимается');
+
+  const foreign = makeTransport(() => Promise.resolve({
+    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, revision: 4, sections: ['games']
+  }));
+  const rejected = await foreign.transport.readLobbySections();
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.error.details.reason, 'lobby-sections-format');
+});
+
 test('транспорт: админская матрица читается в формате настоящего серверного кода', async () => {
   const server = makeServer({ revision: 3 });
   const loaded = await server.transport.readLobbySectionsAdmin();
@@ -303,11 +343,98 @@ test('транспорт: чужой формат, плоский sections и о
   assert.equal(result.error.details.reason, 'lobby-sections-version');
 
   const noRevision = makeTransport(() => Promise.resolve({
-    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, roles: serverDefaults()
+    format: LOBBY_SECTIONS_ADMIN_FORMAT, version: 1, sections: [...LOBBY_SECTIONS], roles: serverDefaults()
   }));
   result = await noRevision.transport.readLobbySectionsAdmin();
   assert.equal(result.ok, false);
   assert.equal(result.error.details.reason, 'lobby-sections-revision');
+});
+
+test('транспорт: неполная, лишняя или небулева матрица не принимается', async () => {
+  const full = serverDefaults();
+  const withoutRole = cloneMatrix(full);
+  delete withoutRole.viewer;
+  const extraRole = cloneMatrix(full);
+  extraRole.driver = cloneMatrix(full.viewer);
+  const withoutSection = cloneMatrix(full);
+  delete withoutSection.master.chat;
+  const extraSection = cloneMatrix(full);
+  extraSection.master.line = true;
+  const stringCell = cloneMatrix(full);
+  stringCell.foreman.games = 'true';
+  const numberCell = cloneMatrix(full);
+  numberCell.lopater.online = 1;
+  const nullCell = cloneMatrix(full);
+  nullCell.admin.chat = null;
+  const cases = [
+    ['без роли viewer', withoutRole],
+    ['чужая роль driver', extraRole],
+    ['без раздела chat', withoutSection],
+    ['чужой раздел line', extraSection],
+    ['строка вместо boolean', stringCell],
+    ['число вместо boolean', numberCell],
+    ['null вместо boolean', nullCell],
+    ['массив вместо карты ролей', []],
+    ['строка вместо карты ролей', 'roles'],
+    ['null вместо карты ролей', null]
+  ];
+  for (const [name, roles] of cases) {
+    const { transport } = makeTransport(() => Promise.resolve(serverAdminPayload(roles, 3)));
+    const result = await transport.readLobbySectionsAdmin();
+    assert.equal(result.ok, false, name);
+    assert.equal(result.error.code, 'invalid-api-response', name);
+    assert.equal(result.error.details.reason, 'lobby-sections-matrix', name);
+  }
+});
+
+test('транспорт: список sections сверяется с матрицей как множество, без дублей и подмены', async () => {
+  const full = serverDefaults();
+  const base = () => serverAdminPayload(full, 3);
+  const badLists = [
+    ['без раздела', LOBBY_SECTIONS.filter(id => id !== 'chat')],
+    ['чужой раздел', [...LOBBY_SECTIONS, 'line']],
+    ['дубль раздела', [...LOBBY_SECTIONS, 'games']],
+    ['карта вместо списка', { games: true, chat: false }],
+    ['строка вместо списка', 'games,chat'],
+    ['пустой список', []]
+  ];
+  for (const [name, sections] of badLists) {
+    const { transport } = makeTransport(() => Promise.resolve({ ...base(), sections }));
+    const result = await transport.readLobbySectionsAdmin();
+    assert.equal(result.ok, false, name);
+    assert.equal(result.error.code, 'invalid-api-response', name);
+    assert.equal(result.error.details.reason, 'lobby-sections-sections', name);
+  }
+});
+
+test('транспорт: полная матрица принимается при любом порядке ключей и разделов', async () => {
+  const full = serverDefaults();
+  const { transport } = makeTransport(() => Promise.resolve({
+    ...serverAdminPayload(reverseKeys(full), 3),
+    sections: [...LOBBY_SECTIONS].reverse()
+  }));
+  const loaded = await transport.readLobbySectionsAdmin();
+  assert.equal(loaded.ok, true);
+  assert.deepEqual(plainMatrix(loaded.matrix), plainMatrix(full), 'значения совпадают с эталоном');
+  assert.deepEqual(Object.keys(loaded.matrix).sort(), [...SERVER_ROLES].sort());
+  for (const role of SERVER_ROLES) {
+    assert.deepEqual(Object.keys(loaded.matrix[role]).sort(), [...LOBBY_SECTIONS].sort(), role);
+    for (const section of LOBBY_SECTIONS) {
+      assert.equal(typeof loaded.matrix[role][section], 'boolean', role + '.' + section);
+    }
+  }
+});
+
+test('транспорт: известные роли и разделы совпадают с экраном и сервером', async () => {
+  assert.equal(settingsApi.ROLES.map(item => item.id).sort().join('|'), [...SERVER_ROLES].sort().join('|'),
+    'роли транспорта и экрана не разошлись с сервером');
+  assert.equal(settingsApi.SECTIONS.map(item => item.id).sort().join('|'), [...LOBBY_SECTIONS].sort().join('|'),
+    'разделы транспорта и экрана не разошлись с сервером');
+  const screen = settingsApi.defaultMatrix();
+  assert.equal(Object.keys(screen).sort().join('|'), [...SERVER_ROLES].sort().join('|'));
+  for (const role of SERVER_ROLES) {
+    assert.equal(Object.keys(screen[role]).sort().join('|'), [...LOBBY_SECTIONS].sort().join('|'), role);
+  }
 });
 
 test('транспорт: сохранение шлёт только отличия с revision и changes, POST и повторное чтение согласованы', async () => {
@@ -398,6 +525,32 @@ test('транспорт: конфликт ревизий приходит с к
   assert.equal(result.error.code, 'revision-conflict');
   assert.equal(result.error.details.expectedRevision, 5);
   assert.equal(result.error.details.actualRevision, 6);
+});
+
+test('транспорт: 409 не маскируется разбором тела и не повторяется', async () => {
+  const conflict = Object.assign(new Error('api-http-409'), {
+    status: 409,
+    serverCode: 'revision-conflict',
+    serverDetails: { expectedRevision: 4, actualRevision: 5 },
+    retryable: false
+  });
+  // Тело ответа даже не разбирается: серверный отказ должен дойти как есть.
+  let calls = 0;
+  const transport = transportApi.createV2Transport({
+    request: () => {
+      calls += 1;
+      return Promise.reject(conflict);
+    },
+    uid: 'u_admin',
+    workspaceId: 'main_workspace'
+  });
+  const result = await transport.saveLobbySections({
+    revision: 4, changes: [{ role: 'master', section: 'chat', allowed: true }]
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'revision-conflict');
+  assert.equal(result.error.status, 409);
+  assert.equal(calls, 1, 'повтора после конфликта нет');
 });
 
 // ---------- экран админки ----------
@@ -543,6 +696,33 @@ test('без подтверждения запрос не уходит и сер
   const reread = await h.server.transport.readLobbySectionsAdmin();
   assert.equal(reread.revision, 7);
   assert.deepEqual(plainMatrix(reread.matrix), plainMatrix(before));
+});
+
+test('невалидное первое чтение: сохранять нельзя, окно не спрашивается, POST не уходит', async () => {
+  const withoutViewer = serverDefaults();
+  delete withoutViewer.viewer;
+  const { transport: broken } = makeTransport(() => Promise.resolve(serverAdminPayload(withoutViewer, 7)));
+  const posts = [];
+  const h = makeSettings({
+    transport: {
+      readLobbySectionsAdmin: () => broken.readLobbySectionsAdmin(),
+      saveLobbySections: input => {
+        posts.push(structuredClone(input));
+        return Promise.resolve({ ok: true, revision: 8 });
+      }
+    }
+  });
+  const loaded = await h.settings.load();
+  assert.equal(loaded.ok, false);
+  assert.equal(h.settings.state().revision, null, 'ревизии для записи нет');
+  assert.equal(h.settings.state().error, 'Не удалось загрузить настройки. Показаны текущие значения.');
+  h.settings.toggle('master', 'games');
+  const result = await h.settings.submit();
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'transport-unavailable');
+  assert.equal(h.calls.confirm.length, 0, 'окно подтверждения не открывалось');
+  assert.equal(posts.length, 0, 'POST не уходил');
+  assert.equal(h.settings.changes().length, 1, 'черновик остался');
 });
 
 test('409 от сервера — понятный текст, черновик и ревизия не теряются', async () => {

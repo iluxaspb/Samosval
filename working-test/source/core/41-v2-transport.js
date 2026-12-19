@@ -17,14 +17,21 @@
   const VISIBLE_STATES = ['active', 'closing'];
   const DEFAULT_INTERVAL_MS = 4000;
   const MAX_DETAIL_LENGTH = 200;
-  // Админский ответ настроек приветственного экрана и число клеток матрицы
-  // (6 ролей × 8 разделов). Формат — из server/src/lobby-sections-rules.mjs:
+  // Админский ответ настроек приветственного экрана, известные роли и разделы
+  // матрицы (6 × 8 = 48 клеток). Формат — из server/src/lobby-sections-rules.mjs:
   // матрица в `roles`, список разделов в `sections`, запись принимает
   // `{revision, changes:[{role, section, allowed}]}`. Раньше клиент ждал свой
   // формат и отправлял полную матрицу — настоящий сервер отвечал 400/отвергал
-  // чтение (условие №40).
+  // чтение (условие №40). Списки обязаны совпадать с сервером и с экраном
+  // (52-lobby-settings.js): это стережёт тест.
   const LOBBY_SECTIONS_ADMIN_FORMAT = 'samosval-lobby-sections-admin';
   const LOBBY_MATRIX_CELLS = 48;
+  const LOBBY_ROLE_IDS = Object.freeze([
+    'admin', 'senior_foreman', 'foreman', 'master', 'lopater', 'viewer'
+  ]);
+  const LOBBY_SECTION_IDS = Object.freeze([
+    'games', 'timesheet_history', 'directories', 'history', 'settings', 'admin', 'online', 'chat'
+  ]);
   // Только эти поля серверных details безопасно показывать: никаких телефонов,
   // почты, uid и вложенных объектов. Список обязан совпадать с серверным
   // `DETAIL_KEYS` (server/src/v2-errors.mjs) плюс поля, которые клиент выводит
@@ -344,20 +351,44 @@
       return null;
     }
 
+    // Матрица админки принимается только целиком: ровно 6 известных ролей,
+    // в каждой ровно 8 известных разделов, каждое значение — boolean. Неполную
+    // карту принимать нельзя: экран (52-lobby-settings.js) дополнил бы пробелы
+    // умолчаниями и сохранил бы чужие значения как «настройку» (условие №40).
     function lobbyMatrix(input) {
       if (!isRecord(input)) return null;
+      if (Object.keys(input).length !== LOBBY_ROLE_IDS.length) return null;
       const out = {};
-      for (const role of Object.keys(input)) {
+      for (const role of LOBBY_ROLE_IDS) {
+        if (!Object.hasOwn(input, role)) return null;
         const row = input[role];
         if (!isRecord(row)) return null;
+        if (Object.keys(row).length !== LOBBY_SECTION_IDS.length) return null;
         const cells = {};
-        for (const section of Object.keys(row)) {
+        for (const section of LOBBY_SECTION_IDS) {
+          if (!Object.hasOwn(row, section)) return null;
           if (typeof row[section] !== 'boolean') return null;
           cells[section] = row[section];
         }
         out[role] = cells;
       }
-      return Object.keys(out).length ? out : null;
+      return out;
+    }
+
+    // Список разделов в ответе — тот же набор 8 идентификаторов, что в матрице:
+    // порядок не важен, а недостача, подмена и дубликат — ошибка ответа.
+    function lobbySectionSet(input) {
+      if (!Array.isArray(input) || input.length !== LOBBY_SECTION_IDS.length) return null;
+      const seen = Object.create(null);
+      for (const value of input) {
+        if (!isNonEmptyString(value)) return null;
+        if (seen[value]) return null;
+        seen[value] = true;
+      }
+      for (const section of LOBBY_SECTION_IDS) {
+        if (!seen[section]) return null;
+      }
+      return LOBBY_SECTION_IDS.slice();
     }
 
     // Тело записи — только отличия от подтверждённой матрицы, ровно в форме
@@ -438,6 +469,9 @@
       const matrix = lobbyMatrix(data.roles);
       if (!matrix) {
         return failure('invalid-api-response', { reason: 'lobby-sections-matrix' }, { retried: !!response.retried });
+      }
+      if (!lobbySectionSet(data.sections)) {
+        return failure('invalid-api-response', { reason: 'lobby-sections-sections' }, { retried: !!response.retried });
       }
       if (!isRevision(data.revision)) {
         return failure('invalid-api-response', { reason: 'lobby-sections-revision' }, { retried: !!response.retried });
