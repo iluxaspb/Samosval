@@ -52,11 +52,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ORIGIN_SHA = 'c3b53f6a762306edfefdf28893907e2aeb54c78844bb4692129073221d6dcabc'
 NETPHASE_SHA = 'd22ea5f73a8a12793b60aecc7b1a58bc44d67f13df0f788f109f1962510543f9'
 BUILD_106 = 'e18b04055455bf0a'
-BUILD_107 = '53c27032366bb3e3'
+BUILD_107 = 'b28aa8235380ffac'
 OLD_BUILD = 'c3bb9118f4f6e033'
-# Снятый с проверки кандидат: в поставке его уже нет, как ожидание он
-# не принимается ни шлюзом, ни загрузчиком сценария.
+# Снятые с проверки сборки: в поставке их уже нет, как ожидание они не
+# принимаются ни шлюзом, ни загрузчиком сценария. PREV_BUILD — кандидат
+# аудита 106, RETIRED_BUILD — поставка, снятая после №40.
 PREV_BUILD = 'a3c9d90fd513cbe9'
+RETIRED_BUILD = '53c27032366bb3e3'
 COMMIT = 'a50148887382a0bc4cb1d78840f05e872b18fa0f'
 SELFTEST_LINE = '        run: python3 -B tests/global/update_break_evidence.py --self-test'
 
@@ -216,9 +218,9 @@ def main(argv=None) -> int:
     controls.check(kits.declared_build('1.17.107') == BUILD_107,
                    'жёстко закреплена сборка 107',
                    (kits.declared_build('1.17.107'), BUILD_107))
-    controls.check(BUILD_107 not in (PREV_BUILD, OLD_BUILD),
-                   'закреплённая 107 не равна ни снятому кандидату, ни сборке с дефектом',
-                   (BUILD_107, PREV_BUILD, OLD_BUILD))
+    controls.check(BUILD_107 not in (PREV_BUILD, OLD_BUILD, RETIRED_BUILD),
+                   'закреплённая 107 не равна ни одной снятой сборке',
+                   (BUILD_107, PREV_BUILD, OLD_BUILD, RETIRED_BUILD))
     controls.check(declared is not None,
                    'для версии поставки %s объявлено независимое ожидание'
                    % delivery_version,
@@ -243,14 +245,24 @@ def main(argv=None) -> int:
                    'из version.json', (code, out.getvalue().strip(), expected))
     controls.check(kits.check_kit(repo, PREV_BUILD) != [],
                    'снятый кандидат как ожидание не принимается', PREV_BUILD)
-    controls.check(set(kits.REFUSED_BUILDS) == {OLD_BUILD, PREV_BUILD},
-                   'шлюз отказывает обеим недопустимым сборкам',
+    controls.check(kits.check_kit(repo, RETIRED_BUILD) != [],
+                   'снятая после №40 сборка как ожидание не принимается',
+                   RETIRED_BUILD)
+    controls.check(set(kits.REFUSED_BUILDS) == {OLD_BUILD, PREV_BUILD,
+                                                RETIRED_BUILD},
+                   'шлюз отказывает всем трём недопустимым сборкам',
                    sorted(kits.REFUSED_BUILDS))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = kits.main(['--kit107', repo, '--expect-build107', PREV_BUILD])
     controls.check(code == 1 and 'не принимается' in out.getvalue(),
                    'снятый кандидат отвергнут прямым отказом, а не совпадением',
+                   (code, out.getvalue().strip()[:120]))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = kits.main(['--kit107', repo, '--expect-build107', RETIRED_BUILD])
+    controls.check(code == 1 and 'не принимается' in out.getvalue(),
+                   'снятая после №40 сборка отвергнута прямым отказом',
                    (code, out.getvalue().strip()[:120]))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -269,8 +281,9 @@ def main(argv=None) -> int:
     print('0a. Мутации настоящей поставки отвергаются')
     with open(os.path.join(HERE, 'update-break-kits.py'), encoding='utf-8') as handle:
         gate_code = handle.read()
-    controls.check('REFUSED_BUILDS' in gate_code and PREV_BUILD in gate_code,
-                   'шлюз сам объявляет снятый кандидат недопустимым')
+    controls.check('REFUSED_BUILDS' in gate_code and PREV_BUILD in gate_code
+                   and RETIRED_BUILD in gate_code,
+                   'шлюз сам объявляет обе снятые сборки недопустимыми')
 
     real = {}
     for rel_path in ('version.json', 'working-test/build-manifest.json',
@@ -308,6 +321,8 @@ def main(argv=None) -> int:
              {'version.json': (delivery_build, PREV_BUILD)}),
             ('сборка с дефектом в version.json',
              {'version.json': (delivery_build, OLD_BUILD)}),
+            ('снятая после №40 сборка в version.json',
+             {'version.json': (delivery_build, RETIRED_BUILD)}),
             ('снятый кандидат в манифесте',
              {'working-test/build-manifest.json': (delivery_build, PREV_BUILD)}),
             ('снятый кандидат в воркере',
@@ -412,6 +427,11 @@ def main(argv=None) -> int:
         controls.check(kits.check_kit(prev107, BUILD_107) != [],
                        'снятый кандидат под видом 107 отклонён',
                        kits.check_kit(prev107, BUILD_107)[:2])
+        retired107 = write_kit(os.path.join(tmp, 'retired107'), RETIRED_BUILD,
+                               'working-1.17.107')
+        controls.check(kits.check_kit(retired107, BUILD_107) != [],
+                       'снятая после №40 сборка под видом 107 отклонена',
+                       kits.check_kit(retired107, BUILD_107)[:2])
 
     print('2. Загрузчик комплектов сценария на подделках')
     with tempfile.TemporaryDirectory(prefix='ub-load-') as tmp:
