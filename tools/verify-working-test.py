@@ -19,7 +19,7 @@ node-проверки и отрицательные сценарии, а так�
 заранее известными чужими изменениями.
 
 Запуск: python3 tools/verify-working-test.py
-Самопроверка проверки отчёта замера без браузера:
+Самопроверка без браузера (отчёт замера и правила git-базиса):
     python3 tools/verify-working-test.py --self-test
 Коды выхода: 0 — пройдено, 1 — дефект, 2 — артефакты ещё не готовы.
 """
@@ -801,12 +801,24 @@ ALLOWED_NEW_FILES = {
     # кандидата (образец для самопроверки отказов) и его подключение к
     # обязательному workflow.
     'tools/perf-renderline.py',
-    # git status показывает неотслеживаемый каталог целиком, поэтому здесь и
-    # каталог (первое появление), и точный путь файла: после коммита образец
-    # уже отслеживается и обновляется как обычный изменённый файл.
-    'tests/global/fixtures',
-    'tests/global/fixtures/perf-renderline-1.17.107.json',
 }
+
+
+# Отчёт обязательного замера «Линии» разрешается ровно одним путём — под
+# ТЕКУЩУЮ версию из REQUIRED_VERSION (а не под записанный когда-то 1.17.107):
+# при штатном обновлении версии новый отчёт обязан проходить без правки
+# списка. Весь каталог образцов не открывается: старый, соседний или
+# произвольно названный отчёт того же вида должен отказывать (второе ревью
+# 647c5105, замечание 19.12.2026). Поведение закреплено самопроверкой
+# git_baseline_self_test.
+def report_fixture_rel(version):
+    return 'tests/global/fixtures/perf-renderline-%s.json' % version
+
+
+def allowed_new_files():
+    return ALLOWED_NEW_FILES | {report_fixture_rel(REQUIRED_VERSION)}
+
+
 # Планы и дизайн-документы задачи тоже живут в репозитории и не являются
 # изменением продукта.
 ALLOWED_NEW_PREFIXES = ('working-test/', 'docs/superpowers/')
@@ -1792,19 +1804,10 @@ def check_negative_behaviour():
 
 # ---------- 12. защищённый git-базис ----------
 
-def check_git():
-    try:
-        result = subprocess.run(['git', 'status', '--short', '--branch'],
-                                cwd=str(ROOT), capture_output=True, text=True, timeout=120,
-                                env=child_env())
-    except (OSError, subprocess.TimeoutExpired) as error:
-        fail('git-базис', 'не удалось выполнить git status: %s' % error)
-        return
-    if result.returncode != 0:
-        fail('git-базис', 'git status завершился с ошибкой: %s' % result.stderr.strip()[:200])
-        return
+def parse_git_status(text):
+    """Разбирает вывод git status --short --branch на ветку и записи."""
     branch, entries = '', []
-    for line in result.stdout.splitlines():
+    for line in (text or '').splitlines():
         if not line.strip():
             continue
         if line.startswith('##'):
@@ -1815,6 +1818,11 @@ def check_git():
         if ' -> ' in path:
             path = path.split(' -> ', 1)[1]
         entries.append((code, path.strip('"').rstrip('/')))
+    return branch, entries
+
+
+def check_git_entries(branch, entries):
+    """Правила защищённого базиса: что чужое, что разрешено, что нельзя."""
     if branch and not branch.startswith('release/working-test'):
         fail('git-базис', 'ветка %r, ожидалась release/working-test' % branch)
     preexisting, ours = [], []
@@ -1822,7 +1830,7 @@ def check_git():
         if path in BASELINE_CHANGES.get(code, set()):
             preexisting.append('%s %s' % (code, path))
             continue
-        if path in ALLOWED_NEW_FILES or path.startswith(ALLOWED_NEW_PREFIXES):
+        if path in allowed_new_files() or path.startswith(ALLOWED_NEW_PREFIXES):
             ours.append('%s %s' % (code, path))
             continue
         protected = (path in ('index-test.html', 'sw-test.js', 'manifest-test.webmanifest',
@@ -1839,6 +1847,105 @@ def check_git():
     note('прежние чужие изменения (подтверждены главным, не результат задачи, '
          'в коммит не включать): %s' % (', '.join(sorted(preexisting)) or 'нет'))
     note('новые файлы задачи в git status: %d' % len(ours))
+
+
+def check_git():
+    try:
+        result = subprocess.run(['git', 'status', '--short', '--branch'],
+                                cwd=str(ROOT), capture_output=True, text=True, timeout=120,
+                                env=child_env())
+    except (OSError, subprocess.TimeoutExpired) as error:
+        fail('git-базис', 'не удалось выполнить git status: %s' % error)
+        return
+    if result.returncode != 0:
+        fail('git-базис', 'git status завершился с ошибкой: %s' % result.stderr.strip()[:200])
+        return
+    branch, entries = parse_git_status(result.stdout)
+    check_git_entries(branch, entries)
+
+
+# ---------- 12.1. поведенческая самопроверка базиса (в памяти) ----------
+#
+# Разрешение на файл отчёта не должно быть «прибито» к номеру 1.17.107 и не
+# должно открывать весь каталог образцов: иначе при штатном обновлении версии
+# свежий отчёт не пройдёт, а старый, соседний или произвольно названный пройдёт
+# молча. Здесь проверяются правила на подставленном списке git status, без
+# запуска git и без файлов.
+
+def git_baseline_self_test():
+    global REQUIRED_VERSION
+    print('== Самопроверка защищённого базиса (в памяти) ==')
+    fixture = 'tests/global/fixtures/perf-renderline-%s.json'
+    current = REQUIRED_VERSION
+    cases = []
+
+    def add(name, entries, expected, version=None, branch='release/working-test-audit106'):
+        cases.append((name, entries, expected, version, branch))
+
+    add('clean', [], None)
+    add('report_current_new', [('??', fixture % current)], None)
+    add('report_current_modified', [('M', fixture % current)], None)
+    add('report_foreign_name',
+        [('??', 'tests/global/fixtures/perf-renderline.json')],
+        'защищённый файл/каталог')
+    add('report_wrong_suffix',
+        [('??', fixture % current + '.bak')], 'защищённый файл/каталог')
+    add('report_other_extension',
+        [('??', 'tests/global/fixtures/perf-renderline-%s.txt' % current)],
+        'защищённый файл/каталог')
+    add('fixtures_whole_dir', [('??', 'tests/global/fixtures')],
+        'защищённый файл/каталог')
+    add('fixtures_whole_dir_slash', [('??', 'tests/global/fixtures/')],
+        'защищённый файл/каталог')
+    add('fixtures_other_file', [('??', 'tests/global/fixtures/sample.json')],
+        'защищённый файл/каталог')
+    add('report_old', [('??', fixture % '1.17.106')], 'защищённый файл/каталог')
+    add('report_neighbour', [('??', fixture % '1.17.108')],
+        'защищённый файл/каталог')
+    add('future_report_current', [('??', fixture % '1.17.108')], None,
+        version='1.17.108')
+    add('future_report_old', [('??', fixture % '1.17.107')],
+        'защищённый файл/каталог', version='1.17.108')
+    add('foreign_branch', [], 'ветка', branch='feature/other')
+    add('allowed_tool', [('M', 'tools/perf-renderline.py')], None)
+    add('allowed_plan', [('??', 'docs/superpowers/plans/x.md')], None)
+    add('unexpected_root', [('M', 'seed.txt')], 'неожиданное изменение')
+
+    problems = 0
+    for name, entries, expected, version, branch in cases:
+        failures.clear()
+        notes.clear()
+        passed.clear()
+        if version is not None:
+            REQUIRED_VERSION = version
+        check_git_entries(branch, entries)
+        found = [message for _section, message in failures]
+        REQUIRED_VERSION = current
+        if expected is None:
+            if found:
+                problems += 1
+                print('ПРОВАЛ %-24s отвергнут разрешённый случай: %r'
+                      % (name, found[:2]))
+            else:
+                print('OK   %-24s разрешено' % name)
+        elif any(expected in message for message in found):
+            print('OK   %-24s отказ по своей причине: %s' % (name, expected))
+        elif found:
+            problems += 1
+            print('ПРОВАЛ %-24s ожидалось %r, отказ по чужой причине: %r'
+                  % (name, expected, found[:2]))
+        else:
+            problems += 1
+            print('ПРОВАЛ %-24s ожидалось %r, изменение принято — правило не работает'
+                  % (name, expected))
+    REQUIRED_VERSION = current
+
+    if problems:
+        print('ИТОГ САМОПРОВЕРКИ: ОТКАЗ (%d случаев, проблем %d)'
+              % (len(cases), problems))
+        return 1
+    print('ИТОГ САМОПРОВЕРКИ: OK (%d случаев)' % len(cases))
+    return 0
 
 
 # ---------- 13. обязательный замер «Линии» по отчёту текущей поставки ----------
@@ -2416,6 +2523,24 @@ def perf_report_self_test():
     total = 0
     workdir = Path(tempfile.mkdtemp(prefix='perf-report-selftest-', dir=str(TEMP)))
     try:
+        # Отсутствие отчёта до выпуска — отказ, а не «проверять нечего».
+        total += 1
+        empty = workdir / 'missing_report'
+        empty.mkdir()
+        PERF_FIXTURES, PERF_TOOL = empty, tool
+        failures.clear()
+        notes.clear()
+        passed.clear()
+        check_perf_report()
+        found = [message for _section, message in failures]
+        PERF_FIXTURES, PERF_TOOL = saved
+        if any('нет отчёта обязательного замера' in message for message in found):
+            print('OK   %-22s отказ: отчёта текущей сборки нет' % 'missing_report')
+        else:
+            problems += 1
+            print('ПРОВАЛ %-22s ожидалось «нет отчёта», получено: %r'
+                  % ('missing_report', found[:2]))
+
         for name, mutator, expected in _perf_self_cases():
             total += 1
             folder = workdir / name
@@ -2465,7 +2590,11 @@ def perf_report_self_test():
 
 def main():
     if '--self-test' in sys.argv[1:]:
-        return perf_report_self_test()
+        report = perf_report_self_test()
+        baseline = git_baseline_self_test()
+        if report or baseline:
+            return 2 if 2 in (report, baseline) else 1
+        return 0
     missing = []
     if not ENTRY.is_file():
         missing.append('index-working-test.html')
