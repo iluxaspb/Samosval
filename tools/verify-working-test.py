@@ -2521,7 +2521,18 @@ def perf_report_self_test():
     saved = (PERF_FIXTURES, PERF_TOOL)
     problems = 0
     total = 0
-    workdir = Path(tempfile.mkdtemp(prefix='perf-report-selftest-', dir=str(TEMP)))
+    # Каталог временных файлов создаём здесь же: на раннере GitHub каталога
+    # /tmp/opencode нет, а mkdtemp родителя не создаёт (docs/opyt-oshibok.md,
+    # урок 26.11.2026 про mkdtempSync '/tmp/opencode/...' → ENOENT). Остальные
+    # места этого файла каталог уже создают — самопроверка обязана так же.
+    # Не удалось создать каталог — «не готово», а не «проверка пройдена».
+    try:
+        TEMP.mkdir(parents=True, exist_ok=True)
+        workdir = Path(tempfile.mkdtemp(prefix='perf-report-selftest-', dir=str(TEMP)))
+    except OSError:
+        print('НЕ ГОТОВО: нет временного каталога для самопроверки отчёта замера '
+              '(perf_report_self_test). Самопроверка не запускалась.')
+        return 2
     try:
         # Отсутствие отчёта до выпуска — отказ, а не «проверять нечего».
         total += 1
