@@ -74,6 +74,14 @@ jobs:
       # пункт 50; команда — в tools/perf-renderline.py).
       - name: Self-test of the line performance gate (in memory)
         run: python3 -B tools/perf-renderline.py --self-test
+      # Аудит 106, пункт 50 (второе ревью): самопроверка проверки ГОТОВОГО
+      # отчёта замера, встроенной в проверку поставки. Тоже в памяти, без
+      # браузера: годный отчёт обязан пройти, а каждая подмена — чужой build,
+      # другой SHA измерителя/страницы/манифеста, просроченный отчёт, старый
+      # формат без настоящего момента видимости, поднятый порог, чужое окно
+      # или программная отрисовка — отказать по своей причине.
+      - name: Self-test of the delivery report gate (in memory)
+        run: python3 -B tools/verify-working-test.py --self-test
       - name: Candidate identity (version / build / channel / history)
         run: |
           python3 - <<'PY'

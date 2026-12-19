@@ -19,16 +19,21 @@ node-проверки и отрицательные сценарии, а так�
 заранее известными чужими изменениями.
 
 Запуск: python3 tools/verify-working-test.py
+Самопроверка проверки отчёта замера без браузера:
+    python3 tools/verify-working-test.py --self-test
 Коды выхода: 0 — пройдено, 1 — дефект, 2 — артефакты ещё не готовы.
 """
+import copy
 import hashlib
 import json
 import os
 import re
+import math
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1836,9 +1841,631 @@ def check_git():
     note('новые файлы задачи в git status: %d' % len(ours))
 
 
+# ---------- 13. обязательный замер «Линии» по отчёту текущей поставки ----------
+#
+# Проверка быстрая: браузер не запускается, читается только готовый отчёт
+# замера tools/perf-renderline.py. Числа сверяются с сырыми значениями и с
+# порогами, закреплёнными по исходному замеру 1.17.106, а отметке «проверено»
+# внутри отчёта не верим: иначе можно предъявить чужой, просроченный или
+# подправленный отчёт. Версия, build и канал берутся из файлов поставки.
+PERF_TOOL = ROOT / 'tools' / 'perf-renderline.py'
+PERF_FIXTURES = ROOT / 'tests' / 'global' / 'fixtures'
+PERF_MAX_AGE_DAYS = 90
+PERF_REPEATS = 5
+PERF_SIZES = (('10x10', 10, 10), ('30x20', 30, 20))
+# Исходный замер 1.17.106 на том же Radeon: медиана и p90 sameData.
+PERF_SYNCD_BASE = {'10x10': (4.6, 5.8), '30x20': (11.5, 12.5)}
+# Пределы: медиана не выше базового p90, p90 не выше базового p90.
+PERF_SYNCD_LIMIT = {'10x10': (5.8, 5.8), '30x20': (12.5, 12.5)}
+PERF_VISIBLE_LIMIT_MS = 300.0
+PERF_MIN_GATE_CHECKS = 200
+PERF_DIAG = {
+    'contentChange': (('syncMs', 'sync'), ('totalMs', 'total')),
+    'reorder': (('syncMs', 'sync'), ('lockHeldMs', 'lock'), ('secondCallMs', 'second')),
+    'schedule': (('latencyMs', 'latency'), ('renderSyncMs', 'sync')),
+    'duringLock': (('scheduleLatencyMs', 'latency'),),
+    'burst': (('innerRenderCalls', None), ('generations', None)),
+}
+PERF_SOFTWARE_RENDERERS = ('swiftshader', 'llvmpipe', 'softpipe', 'swrast', 'lavapipe')
+
+
+def perf_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def perf_stats(values):
+    """Медиана и p90 по исходной методике замера 1.17.106 (без округления)."""
+    ordered = sorted(values)
+    count = len(ordered)
+    if count == 0:
+        return None
+    median = (ordered[count // 2] if count % 2
+              else (ordered[count // 2 - 1] + ordered[count // 2]) / 2)
+    p90 = ordered[min(count - 1, int(0.9 * (count - 1)))]
+    return {'n': count, 'min': ordered[0], 'median': median,
+            'p90': p90, 'max': ordered[-1]}
+
+
+def check_perf_report():
+    problems = []
+
+    def bad(message):
+        problems.append(message)
+
+    try:
+        version = json.loads(read(ROOT / 'version.json'))
+        manifest = json.loads(read(BUILD_MANIFEST))
+    except (OSError, ValueError) as error:
+        fail('замер линии', 'не читаются файлы поставки: %s' % error)
+        return
+    current = (version.get('version'), version.get('build'), manifest.get('channel'))
+    if not all(isinstance(item, str) and item for item in current):
+        fail('замер линии', 'в файлах поставки нет version/build/channel: %r' % (current,))
+        return
+
+    report_path = PERF_FIXTURES / ('perf-renderline-%s.json' % current[0])
+    if not report_path.is_file():
+        fail('замер линии', 'нет отчёта обязательного замера %s. Снять его текущей '
+             'сборкой: python3 tools/perf-renderline.py' % rel(report_path))
+        return
+    try:
+        report = json.loads(read(report_path))
+    except (OSError, ValueError) as error:
+        fail('замер линии', 'отчёт %s не читается: %s' % (rel(report_path), error))
+        return
+    if not isinstance(report, dict):
+        fail('замер линии', 'отчёт %s — не объект' % rel(report_path))
+        return
+
+    if report.get('schema') != 'perf-renderline/1':
+        bad('схема отчёта %r, ожидалась perf-renderline/1' % (report.get('schema'),))
+
+    expected = report.get('expected') if isinstance(report.get('expected'), dict) else {}
+    got = (expected.get('version'), expected.get('build'), expected.get('channel'))
+    if got != current:
+        bad('отчёт снят с ожиданием %r, текущая поставка %r — нужен замер этой сборки'
+            % (got, current))
+    meta = report.get('result_meta') if isinstance(report.get('result_meta'), dict) else {}
+    got = (meta.get('version'), meta.get('build'), meta.get('channel'))
+    if got != current:
+        bad('личность отчёта %r не совпадает с поставкой %r' % (got, current))
+
+    if not PERF_TOOL.is_file():
+        bad('нет измерителя %s' % rel(PERF_TOOL))
+    elif report.get('tool_sha256') != sha256(PERF_TOOL):
+        bad('SHA измерителя в отчёте %r, у файла %r — отчёт снят другим кодом'
+            % (report.get('tool_sha256'), sha256(PERF_TOOL)))
+
+    page = meta.get('page') if isinstance(meta.get('page'), dict) else {}
+    if page.get('sha256') != sha256(ENTRY):
+        bad('SHA страницы в отчёте %r, у файла %r'
+            % (page.get('sha256'), sha256(ENTRY)))
+    if page.get('meta_version') != current[0] or page.get('meta_build') != current[1]:
+        bad('meta страницы в отчёте %r/%r, ожидалось %r/%r'
+            % (page.get('meta_version'), page.get('meta_build'), current[0], current[1]))
+
+    man = meta.get('manifest') if isinstance(meta.get('manifest'), dict) else {}
+    if man.get('sha256') != sha256(BUILD_MANIFEST):
+        bad('SHA манифеста в отчёте %r, у файла %r'
+            % (man.get('sha256'), sha256(BUILD_MANIFEST)))
+    if man.get('version') != current[1] or man.get('channel') != current[2]:
+        bad('манифест в отчёте %r/%r, ожидалось %r/%r'
+            % (man.get('version'), man.get('channel'), current[1], current[2]))
+    if not (perf_number(man.get('assets_total')) and man['assets_total'] > 0
+            and man.get('assets_total') == man.get('assets_verified')
+            and not man.get('missing') and not man.get('mismatches')):
+        bad('ресурсы в отчёте: %r из %r, missing=%r, mismatches=%r'
+            % (man.get('assets_verified'), man.get('assets_total'),
+               (man.get('missing') or [])[:3], (man.get('mismatches') or [])[:3]))
+
+    worker = meta.get('sw') if isinstance(meta.get('sw'), dict) else {}
+    if worker.get('sha256') != sha256(SW):
+        bad('SHA service worker в отчёте %r, у файла %r'
+            % (worker.get('sha256'), sha256(SW)))
+    if worker.get('version') != current[1]:
+        bad('версия service worker в отчёте %r, ожидалась %r'
+            % (worker.get('version'), current[1]))
+
+    generated = report.get('generated_at')
+    try:
+        stamp = datetime.fromisoformat(str(generated).replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        stamp = None
+    if stamp is None:
+        bad('в отчёте нет времени замера (generated_at=%r)' % (generated,))
+    else:
+        age = (datetime.now(timezone.utc) - stamp).total_seconds() / 86400.0
+        if age < -1.0 / 24.0:
+            bad('отчёт датирован будущим: %r' % (generated,))
+        elif age > PERF_MAX_AGE_DAYS:
+            bad('отчёту %.1f сут, предел %d — нужен новый замер этой же сборки'
+                % (age, PERF_MAX_AGE_DAYS))
+
+    env = report.get('environment') if isinstance(report.get('environment'), dict) else {}
+    if env.get('viewport') != '393x852@3':
+        bad('окно замера %r, ожидалось 393x852@3' % (env.get('viewport'),))
+    if env.get('headless') is not True:
+        bad('замер не headless: headless=%r' % (env.get('headless'),))
+    if env.get('chromium_sandbox') is not True:
+        bad('песочница Chromium выключена: chromium_sandbox=%r'
+            % (env.get('chromium_sandbox'),))
+    if env.get('display') not in (None, ''):
+        bad('замер шёл на экране %r, разрешён только headless' % (env.get('display'),))
+    renderer = env.get('renderer') if isinstance(env.get('renderer'), str) else ''
+    low = renderer.lower()
+    if (any(name in low for name in PERF_SOFTWARE_RENDERERS)
+            or not ('radv' in low or 'amd' in low)):
+        bad('отрисовка %r: нужен Radeon (radv), программная не годится' % (renderer,))
+    if env.get('gotoStatus') != 200:
+        bad('страница отдала код %r' % (env.get('gotoStatus'),))
+
+    # Пороги закреплены исходным замером 1.17.106. Их нельзя «поднять» в отчёте:
+    # тогда регрессия прошла бы незамеченной.
+    base = report.get('base') if isinstance(report.get('base'), dict) else {}
+    if base.get('version') != '1.17.106':
+        bad('база порогов %r вместо замера 1.17.106' % (base.get('version'),))
+    syncd = base.get('syncd') if isinstance(base.get('syncd'), dict) else {}
+    for label, (median, p90) in PERF_SYNCD_BASE.items():
+        row = syncd.get(label) if isinstance(syncd.get(label), dict) else {}
+        if not (perf_number(row.get('median')) and perf_number(row.get('p90'))
+                and abs(row['median'] - median) < 1e-9 and abs(row['p90'] - p90) < 1e-9):
+            bad('исходные числа 1.17.106 у %s изменены: %r' % (label, row))
+    for key in ('median_limit', 'p90_limit'):
+        row = base.get(key) if isinstance(base.get(key), dict) else {}
+        position = 0 if key == 'median_limit' else 1
+        for label, limits in PERF_SYNCD_LIMIT.items():
+            limit = limits[position]
+            if not (perf_number(row.get(label)) and abs(row[label] - limit) < 1e-9):
+                bad('порог %s у %s = %r, закреплено %.1f'
+                    % (key, label, row.get(label), limit))
+    if not (perf_number(base.get('visible_limit_ms'))
+            and abs(base['visible_limit_ms'] - PERF_VISIBLE_LIMIT_MS) < 1e-9):
+        bad('порог видимости %r, закреплено %.0f мс'
+            % (base.get('visible_limit_ms'), PERF_VISIBLE_LIMIT_MS))
+
+    sizes = {row.get('label'): row for row in (report.get('sizes') or [])
+             if isinstance(row, dict)}
+    for label, n, m in PERF_SIZES:
+        row = sizes.get(label)
+        if not (row and row.get('n') == n and row.get('m') == m):
+            bad('в отчёте нет размера %s (%d машин × %d рейсов): %r'
+                % (label, n, m, row))
+    repeats = report.get('repeats')
+    if not (isinstance(repeats, int) and not isinstance(repeats, bool)
+            and repeats >= PERF_REPEATS):
+        bad('повторов %r, нужно не меньше %d' % (repeats, PERF_REPEATS))
+
+    measurements = report.get('measurements') if isinstance(report.get('measurements'), dict) else {}
+
+    def runs_of(node, where):
+        if not isinstance(node, dict) or not isinstance(node.get('runs'), list):
+            bad('нет списка прогонов %s' % where)
+            return []
+        runs = node['runs']
+        if len(runs) < PERF_REPEATS:
+            bad('прогонов %s: %d, нужно не меньше %d' % (where, len(runs), PERF_REPEATS))
+        return runs
+
+    def check_size(run, where, label, n, m):
+        size = run.get('size') if isinstance(run, dict) else None
+        if not (isinstance(size, dict) and size.get('label') == label
+                and size.get('n') == n and size.get('m') == m):
+            bad('%s: размер прогона %r' % (where, size))
+        limits = run.get('limits') if isinstance(run, dict) else None
+        if not (isinstance(limits, dict) and limits.get('withinLimit') is True
+                and limits.get('machines') == n
+                and limits.get('maxTripsAnyTruck') == m):
+            bad('%s: предел 30×20 в прогоне %r' % (where, limits))
+
+    def check_node_stats(node, values, where, field):
+        '''Сохранённая статистика обязана совпадать с сырыми значениями.'''
+        actual = perf_stats(values)
+        reported = node.get(field) if isinstance(node, dict) else None
+        if actual is None:
+            bad('%s: нет числовых значений для %s' % (where, field))
+            return None
+        if not isinstance(reported, dict) or any(
+                not perf_number(reported.get(key))
+                or abs(reported[key] - actual[key]) >= 1e-9
+                for key in ('n', 'min', 'median', 'p90', 'max')):
+            bad('%s: статистика %s=%r не совпадает с сырыми %r'
+                % (where, field, reported, actual))
+            return actual
+        return actual
+
+    for label, n, m in PERF_SIZES:
+        node = (measurements.get('sameData') or {}).get(label) \
+            if isinstance(measurements.get('sameData'), dict) else None
+        where = 'sameData/%s' % label
+        runs = runs_of(node, where)
+        values = []
+        for idx, run in enumerate(runs):
+            spot = '%s/%d' % (where, idx)
+            check_size(run, spot, label, n, m)
+            value = run.get('syncMs') if isinstance(run, dict) else None
+            if not perf_number(value):
+                bad('%s: syncMs=%r — не число' % (spot, value))
+            else:
+                values.append(float(value))
+        actual = check_node_stats(node, values, where, 'sync')
+        if actual is not None:
+            limit_median, limit_p90 = PERF_SYNCD_LIMIT[label]
+            if actual['median'] > limit_median:
+                bad('%s: медиана %.3f мс > предела %.1f мс (база 1.17.106 %.1f/%.1f)'
+                    % (where, actual['median'], limit_median, *PERF_SYNCD_BASE[label]))
+            if actual['p90'] > limit_p90:
+                bad('%s: p90 %.3f мс > предела %.1f мс'
+                    % (where, actual['p90'], limit_p90))
+
+        for scenario, fields in PERF_DIAG.items():
+            block = measurements.get(scenario) if isinstance(measurements.get(scenario), dict) else None
+            node = block.get(label) if isinstance(block, dict) else None
+            where = '%s/%s' % (scenario, label)
+            runs = runs_of(node, where)
+            collected = {field: [] for field, _stat in fields}
+            for idx, run in enumerate(runs):
+                spot = '%s/%d' % (where, idx)
+                check_size(run, spot, label, n, m)
+                for field, _stat in fields:
+                    value = run.get(field) if isinstance(run, dict) else None
+                    if not perf_number(value):
+                        bad('%s: %s=%r — не число' % (spot, field, value))
+                    else:
+                        collected[field].append(float(value))
+            for field, stat in fields:
+                if stat:
+                    check_node_stats(node, collected[field], where, stat)
+
+    def check_visible(name, target_key):
+        for label, n, m in PERF_SIZES:
+            for kind in ('short', 'long'):
+                block = report.get(name) if isinstance(report.get(name), dict) else {}
+                node = block.get(label) if isinstance(block.get(label), dict) else {}
+                run_node = node.get(kind) if isinstance(node.get(kind), dict) else None
+                where = '%s/%s/%s' % (name, label, kind)
+                runs = runs_of(run_node, where)
+                values = []
+                for idx, run in enumerate(runs):
+                    spot = '%s/%d' % (where, idx)
+                    if not isinstance(run, dict):
+                        bad('%s: прогон не объект' % spot)
+                        continue
+                    check_size(run, spot, label, n, m)
+                    delta = run.get('delta')
+                    if not perf_number(delta):
+                        bad('%s: delta=%r — не число' % (spot, delta))
+                    else:
+                        values.append(float(delta))
+                    moment = run.get('visibleAt')
+                    if not isinstance(moment, dict):
+                        bad('%s: нет visibleAt — настоящий момент видимости не зафиксирован'
+                            % spot)
+                        continue
+                    if moment.get('fullyInViewport') is not True:
+                        bad('%s: в момент видимости текст не был целиком в окне: %r'
+                            % (spot, moment.get('rect')))
+                    if moment.get('hitTest') is not True:
+                        bad('%s: текст перекрыт (%r)' % (spot, moment.get('coveredBy')))
+                    if moment.get('cssVisible') is not True:
+                        bad('%s: текст не отрисован по CSS' % spot)
+                    if moment.get('measurerScrollsDuring') != 0:
+                        bad('%s: измеритель прокручивал страницу (%r)'
+                            % (spot, moment.get('measurerScrollsDuring')))
+                    if moment.get('id') != run.get(target_key):
+                        bad('%s: в момент видимости карточка %r вместо %r'
+                            % (spot, moment.get('id'), run.get(target_key)))
+                    legacy = run.get('onScreenAtVisible')
+                    if isinstance(legacy, dict) and not (
+                            legacy.get('cardInView') is True
+                            and legacy.get('tripInView') is True):
+                        bad('%s: отчёт старого формата — в момент видимости карточка '
+                            'была вне окна, зачёт после прокрутки недействителен' % spot)
+                actual = check_node_stats(run_node, values, where, 'deltaStats')
+                if actual is not None and actual['p90'] > PERF_VISIBLE_LIMIT_MS:
+                    bad('%s: p90 видимости %.1f мс > %.0f мс'
+                        % (where, actual['p90'], PERF_VISIBLE_LIMIT_MS))
+
+    check_visible('visible', 'otherId')
+    check_visible('visibleEdit', 'editId')
+
+    network = report.get('network') if isinstance(report.get('network'), dict) else {}
+    if network.get('externalCount') != 0 or network.get('external'):
+        bad('в отчёте есть внешние запросы: %r'
+            % ((network.get('external') or [])[:3],))
+    if network.get('pageerrors'):
+        bad('в отчёте есть ошибки страницы: %d' % len(network.get('pageerrors') or []))
+    if network.get('consoleErrors'):
+        bad('в отчёте есть ошибки консоли: %d'
+            % len(network.get('consoleErrors') or []))
+
+    gate = report.get('gate') if isinstance(report.get('gate'), dict) else {}
+    checks = gate.get('checks') if isinstance(gate.get('checks'), list) else []
+    if gate.get('implemented') is not True:
+        bad('в отчёте нет отметки, что гейт реализован')
+    if gate.get('ok') is not True:
+        bad('встроенный гейт замера дал отказ (gate.ok=%r)' % (gate.get('ok'),))
+    if len(checks) < PERF_MIN_GATE_CHECKS:
+        bad('проверок в гейте %d, нужно не меньше %d — часть проверок пропущена'
+            % (len(checks), PERF_MIN_GATE_CHECKS))
+    failed = [item.get('id') for item in checks
+              if isinstance(item, dict) and item.get('ok') is not True][:5]
+    if failed:
+        bad('провалены проверки гейта: %r' % (failed,))
+
+    if problems:
+        for message in problems:
+            fail('замер линии', message)
+        return
+    note('замер «Линии» сверен с файлами поставки: %s, %d проверок гейта, '
+         'пороги 1.17.106 не изменены' % (rel(report_path), len(checks)))
+
+
+# ---------- 13.1. самопроверка проверки отчёта (в памяти, без браузера) ----------
+#
+# Проверка отчёта выше обязана краснеть на подмене, а не «на любом расхождении»:
+# иначе подправленный отчёт пройдёт за успех. Самопроверка берёт годный отчёт
+# текущей поставки и портит его по одному правилу за раз; каждый случай обязан
+# отказать по СВОЕЙ причине. Это же ловит и обратное — правило, которое тихо
+# перестало ловить ошибку.
+
+def _perf_report_path():
+    try:
+        version = json.loads(read(ROOT / 'version.json')).get('version')
+    except (OSError, ValueError):
+        return None
+    if not isinstance(version, str) or not version:
+        return None
+    return PERF_FIXTURES / ('perf-renderline-%s.json' % version)
+
+
+def _put(source, path, value):
+    node = source
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    return source
+
+
+def _cut(source, path):
+    node = source
+    for key in path[:-1]:
+        node = node[key]
+    del node[path[-1]]
+    return source
+
+
+def _each(source, path, key, value):
+    """Ставит key=value каждому словарю в списке по path, возвращает отчёт."""
+    node = source
+    for step in path:
+        node = node[step]
+    for item in node:
+        item[key] = value
+    return source
+
+
+def _gate_fail(source):
+    source['gate']['checks'][0]['ok'] = False
+    return source
+
+
+def _perf_self_cases():
+    """Список (название, порча отчёта, ожидаемый текст отказа)."""
+    cases = []
+
+    def add(name, expected, mutator=None):
+        cases.append((name, mutator, expected))
+
+    add('valid', None)
+    add('not_object', 'не объект', lambda r: [])
+    add('schema', 'схема отчёта',
+        lambda r: _put(r, ['schema'], 'perf-renderline/0'))
+    add('foreign_expected', 'снят с ожиданием',
+        lambda r: _put(r, ['expected', 'build'], 'deadbeefdeadbeef'))
+    add('foreign_meta', 'личность отчёта',
+        lambda r: _put(r, ['result_meta', 'build'], 'deadbeefdeadbeef'))
+    add('tool_sha', 'SHA измерителя',
+        lambda r: _put(r, ['tool_sha256'], '0' * 64))
+    add('page_sha', 'SHA страницы',
+        lambda r: _put(r, ['result_meta', 'page', 'sha256'], '0' * 64))
+    add('page_meta', 'meta страницы',
+        lambda r: _put(r, ['result_meta', 'page', 'meta_version'], '1.17.0'))
+    add('manifest_sha', 'SHA манифеста',
+        lambda r: _put(r, ['result_meta', 'manifest', 'sha256'], '0' * 64))
+    add('manifest_channel', 'манифест в отчёте',
+        lambda r: _put(r, ['result_meta', 'manifest', 'channel'], 'working-1.17.1'))
+    add('assets_missing', 'ресурсы в отчёте',
+        lambda r: _put(r, ['result_meta', 'manifest', 'missing'], ['x']))
+    add('assets_mismatch', 'ресурсы в отчёте',
+        lambda r: _put(r, ['result_meta', 'manifest', 'mismatches'], ['y']))
+    add('assets_count', 'ресурсы в отчёте',
+        lambda r: _put(r, ['result_meta', 'manifest', 'assets_verified'],
+                       (r['result_meta']['manifest'].get('assets_total') or 0) - 1))
+    add('sw_sha', 'SHA service worker',
+        lambda r: _put(r, ['result_meta', 'sw', 'sha256'], '0' * 64))
+    add('stale', 'предел 90',
+        lambda r: _put(r, ['generated_at'], '2020-01-01T00:00:00+00:00'))
+    add('future', 'датирован будущим',
+        lambda r: _put(r, ['generated_at'], '2099-01-01T00:00:00+00:00'))
+    add('no_time', 'нет времени замера', lambda r: _cut(r, ['generated_at']))
+    add('bad_time', 'нет времени замера',
+        lambda r: _put(r, ['generated_at'], 'вчера вечером'))
+    add('viewport', 'окно замера',
+        lambda r: _put(r, ['environment', 'viewport'], '1280x800'))
+    add('not_headless', 'замер не headless',
+        lambda r: _put(r, ['environment', 'headless'], False))
+    add('sandbox_off', 'песочница Chromium',
+        lambda r: _put(r, ['environment', 'chromium_sandbox'], False))
+    add('display_on', 'разрешён только headless',
+        lambda r: _put(r, ['environment', 'display'], ':99'))
+    add('software_renderer', 'программная не годится',
+        lambda r: _put(r, ['environment', 'renderer'],
+                       'ANGLE (Google, Vulkan 1.3.0 (SwiftShader), SwiftShader)'))
+    add('not_radeon', 'нужен Radeon',
+        lambda r: _put(r, ['environment', 'renderer'], 'Apple M2'))
+    add('goto', 'страница отдала код',
+        lambda r: _put(r, ['environment', 'gotoStatus'], 500))
+    add('base_version', 'база порогов',
+        lambda r: _put(r, ['base', 'version'], '1.17.105'))
+    add('base_numbers', 'исходные числа 1.17.106',
+        lambda r: _put(r, ['base', 'syncd', '10x10', 'p90'], 99.0))
+    add('base_median', 'исходные числа 1.17.106',
+        lambda r: _put(r, ['base', 'syncd', '30x20', 'median'], 0.1))
+    add('limit_raised', 'порог p90_limit',
+        lambda r: _put(r, ['base', 'p90_limit', '10x10'], 99.0))
+    add('median_limit_raised', 'порог median_limit',
+        lambda r: _put(r, ['base', 'median_limit', '30x20'], 99.0))
+    add('visible_limit_raised', 'порог видимости',
+        lambda r: _put(r, ['base', 'visible_limit_ms'], 5000.0))
+    add('size_missing', 'нет размера 30x20',
+        lambda r: _put(r, ['sizes'], [row for row in r['sizes']
+                                      if row.get('label') != '30x20']))
+    add('size_wrong', 'нет размера 10x10',
+        lambda r: _each(r, ['sizes'], 'm', 11))
+    add('repeats_few', 'повторов', lambda r: _put(r, ['repeats'], 2))
+    add('stats_lie', 'не совпадает с сырыми',
+        lambda r: _put(r, ['measurements', 'sameData', '10x10', 'sync', 'median'], 0.01))
+    add('stats_p90_lie', 'не совпадает с сырыми',
+        lambda r: _put(r, ['measurements', 'sameData', '30x20', 'sync', 'p90'], 0.01))
+    add('runs_empty', 'нет числовых значений',
+        lambda r: _put(r, ['measurements', 'sameData', '10x10', 'runs'], []))
+    add('sync_not_number', 'не число',
+        lambda r: _put(r, ['measurements', 'sameData', '10x10', 'runs', 0,
+                           'syncMs'], None))
+    add('sync_slow', 'медиана',
+        lambda r: _each(r, ['measurements', 'sameData', '10x10', 'runs'],
+                        'syncMs', 300.0))
+    add('limit_flag', 'предел 30×20',
+        lambda r: _put(r, ['measurements', 'sameData', '10x10', 'runs', 0,
+                           'limits', 'withinLimit'], False))
+    add('size_evidence', 'размер прогона',
+        lambda r: _put(r, ['measurements', 'sameData', '10x10', 'runs', 0,
+                           'size', 'label'], '9x9'))
+    add('visible_offscreen', 'не был целиком в окне',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt',
+                           'fullyInViewport'], False))
+    add('visible_covered', 'текст перекрыт',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt',
+                           'hitTest'], False))
+    add('visible_css', 'не отрисован по CSS',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt',
+                           'cssVisible'], False))
+    add('visible_scrolled', 'измеритель прокручивал',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt',
+                           'measurerScrollsDuring'], 3))
+    add('visible_wrong_card', 'карточка',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt',
+                           'id'], 't999'))
+    add('visible_no_moment', 'нет visibleAt',
+        lambda r: _cut(r, ['visible', '10x10', 'short', 'runs', 0, 'visibleAt']))
+    add('legacy_offscreen', 'отчёт старого формата',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'runs', 0,
+                           'onScreenAtVisible'],
+                       {'cardInView': False, 'tripInView': False}))
+    add('visible_stats_lie', 'не совпадает с сырыми',
+        lambda r: _put(r, ['visible', '10x10', 'short', 'deltaStats', 'p90'], 0.01))
+    add('visible_slow', 'p90 видимости',
+        lambda r: _each(r, ['visible', '10x10', 'short', 'runs'], 'delta', 400.0))
+    add('edit_no_moment', 'нет visibleAt',
+        lambda r: _cut(r, ['visibleEdit', '30x20', 'long', 'runs', 0, 'visibleAt']))
+    add('edit_offscreen', 'не был целиком в окне',
+        lambda r: _put(r, ['visibleEdit', '30x20', 'long', 'runs', 0, 'visibleAt',
+                           'fullyInViewport'], False))
+    add('edit_stats_lie', 'не совпадает с сырыми',
+        lambda r: _put(r, ['visibleEdit', '30x20', 'long', 'deltaStats', 'median'], 0.01))
+    add('network_external', 'внешние запросы',
+        lambda r: _put(r, ['network', 'external'], [{'url': 'https://x'}]))
+    add('pageerrors', 'ошибки страницы',
+        lambda r: _put(r, ['network', 'pageerrors'], [{'error': 'boom'}]))
+    add('console_errors', 'ошибки консоли',
+        lambda r: _put(r, ['network', 'consoleErrors'], [{'error': 'boom'}]))
+    add('gate_flag', 'нет отметки, что гейт реализован',
+        lambda r: _put(r, ['gate', 'implemented'], False))
+    add('gate_ok', 'встроенный гейт замера дал отказ',
+        lambda r: _put(r, ['gate', 'ok'], False))
+    add('gate_short', 'часть проверок пропущена',
+        lambda r: _put(r, ['gate', 'checks'], r['gate']['checks'][:50]))
+    add('gate_failed', 'провалены проверки гейта', _gate_fail)
+    return cases
+
+
+def perf_report_self_test():
+    global PERF_FIXTURES, PERF_TOOL
+    source = _perf_report_path()
+    print('== Самопроверка проверки отчёта замера «Линии» ==')
+    if source is None or not source.is_file():
+        print('НЕ ГОТОВО: нет отчёта текущей поставки (%r). Самопроверка не '
+              'запускалась.' % (rel(source) if source else None,))
+        return 2
+    tool = PERF_TOOL
+    if not tool.is_file():
+        print('НЕ ГОТОВО: нет измерителя %s.' % rel(tool))
+        return 2
+    try:
+        base = json.loads(read(source))
+    except (OSError, ValueError) as error:
+        print('НЕ ГОТОВО: отчёт %s не читается: %s' % (rel(source), error))
+        return 2
+    print('Опора: %s, измеритель %s' % (rel(source), rel(tool)))
+
+    saved = (PERF_FIXTURES, PERF_TOOL)
+    problems = 0
+    total = 0
+    workdir = Path(tempfile.mkdtemp(prefix='perf-report-selftest-', dir=str(TEMP)))
+    try:
+        for name, mutator, expected in _perf_self_cases():
+            total += 1
+            folder = workdir / name
+            folder.mkdir()
+            if mutator is None:
+                report = copy.deepcopy(base)
+            else:
+                report = mutator(copy.deepcopy(base))
+            path = folder / source.name
+            path.write_text(json.dumps(report, ensure_ascii=False), encoding='utf-8')
+            PERF_FIXTURES, PERF_TOOL = folder, tool
+            failures.clear()
+            notes.clear()
+            passed.clear()
+            check_perf_report()
+            found = [message for _section, message in failures]
+            PERF_FIXTURES, PERF_TOOL = saved
+            if expected is None:
+                if found:
+                    problems += 1
+                    print('ПРОВАЛ %-22s годный отчёт отвергнут: %r'
+                          % (name, found[:3]))
+                else:
+                    print('OK   %-22s принят' % name)
+            elif any(expected in message for message in found):
+                print('OK   %-22s отказ по своей причине: %s' % (name, expected))
+            elif found:
+                problems += 1
+                print('ПРОВАЛ %-22s ожидалось %r, отказ по чужой причине: %r'
+                      % (name, expected, found[:3]))
+            else:
+                problems += 1
+                print('ПРОВАЛ %-22s ожидалось %r, отчёт принят — правило не работает'
+                      % (name, expected))
+    finally:
+        PERF_FIXTURES, PERF_TOOL = saved
+        shutil.rmtree(workdir, ignore_errors=True)
+
+    if problems:
+        print('ИТОГ САМОПРОВЕРКИ: ОТКАЗ (%d случаев, проблем %d)' % (total, problems))
+        return 1
+    print('ИТОГ САМОПРОВЕРКИ: OK (%d случаев)' % total)
+    return 0
+
+
 # ---------- запуск ----------
 
 def main():
+    if '--self-test' in sys.argv[1:]:
+        return perf_report_self_test()
     missing = []
     if not ENTRY.is_file():
         missing.append('index-working-test.html')
@@ -1886,6 +2513,7 @@ def main():
     run_section('node-проверки', node_check, [SW])
     run_section('node-тесты', node_tests)
     run_section('отрицательные сценарии', check_negative_behaviour)
+    run_section('замер линии', check_perf_report)
     run_section('git-базис', check_git)
 
     print('== Независимая проверка релиза working test ==')

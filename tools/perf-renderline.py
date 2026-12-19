@@ -73,7 +73,28 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 OUT_DEFAULT = Path("/tmp/opencode/modernization-30x20/audit106-p50")
-FIXTURE = REPO / "tests" / "global" / "fixtures" / "perf-renderline-1.17.107.json"
+FIXTURES = REPO / "tests" / "global" / "fixtures"
+
+
+def _fixture_path():
+    """Образец самопроверки: отчёт именно текущей поставки, если он есть.
+
+    Сначала ищется файл под текущую версию, иначе берётся самый новый образец:
+    самопроверка проверяет ПРАВИЛА гейта, а личность и SHA всё равно берутся
+    из файлов поставки (см. _normalized), поэтому устаревший образец её не
+    «сломает». Свежесть и совпадение с текущей сборкой проверяет отдельно
+    tools/verify-working-test.py.
+    """
+    try:
+        version = json.loads((REPO / "version.json").read_text(encoding="utf-8")).get("version")
+    except Exception:
+        version = None
+    if isinstance(version, str) and version:
+        exact = FIXTURES / ("perf-renderline-%s.json" % version)
+        if exact.is_file():
+            return exact
+    found = sorted(FIXTURES.glob("perf-renderline-*.json"))
+    return found[-1] if found else FIXTURES / ("perf-renderline-%s.json" % (version or "sample"))
 
 PAGE = "index-working-test.html"
 MANIFEST = Path("working-test") / "build-manifest.json"
@@ -84,6 +105,12 @@ VIEWPORT = "393x852@3"
 SIZES = [{"label": "30x20", "n": 30, "m": 20}, {"label": "10x10", "n": 10, "m": 10}]
 REPEATS = 5
 DURATION_LIMIT_S = 480
+# Срок годности отчёта: он подтверждает конкретную сборку, а не «линию вообще».
+# Дольше квартала отчёт не считается свежим — нужен новый замер того же Radeon.
+REPORT_MAX_AGE_DAYS = 90
+# Нижняя граница числа проверок: если циклы молча пропущены (нет прогонов),
+# гейт обязан отказать, а не вернуть «OK» с пустым или куцым списком.
+MIN_GATE_CHECKS = 200
 
 # Пороги закреплены ДО замера кандидата по исходному замеру 1.17.106
 # (/tmp/opencode/modernization-30x20/result.json). Допуск медианы — один
@@ -344,7 +371,7 @@ RUN = r"""(args) => {
     recs.forEach(r => { added += r.addedNodes.length; removed += r.removedNodes.length; });
     const stillConnected = before.filter(el => el.isConnected).length;
     return {kind, syncMs:t1-t0, layoutMs:t2-t1,
-      totalMs:t2-t0, cardsAfter:after.length,
+      totalMs:t2-t0, cardsAfter:after.length, limits:actualLimits(),
       oldStillConnected:stillConnected, replaced:before.length-stillConnected,
       mutationRecords:recs.length, addedNodes:added, removedNodes:removed,
       animatingAfter:!!window.__lineAnimating, pendingAfter:!!window.__linePendingRender};
@@ -484,7 +511,7 @@ RUN = r"""(args) => {
     if (!v.length) return null;
     const s = v.slice().sort((a,b)=>a-b);
     const q = p => s[Math.min(s.length-1, Math.floor(p*(s.length-1)))];
-    return {n:v.length, min:s[0], med:median(s), p90:q(0.9), max:s[s.length-1]};
+    return {n:v.length, min:s[0], median:median(s), p90:q(0.9), max:s[s.length-1]};
   }
 
   return (async () => {
@@ -530,16 +557,40 @@ RUN = r"""(args) => {
   })();
 }"""
 
-# Пункт 12: метки «получено» и «видно». Отличия от tests/global/line-card-index-browser.py:
-# delta не округляется, добавлены пересечение карточки с окном, принадлежность
-# нужной машине и подтверждение видимого текста на экране (после прокрутки,
-# если карточка оказалась ниже окна). Анимация — штатная.
-VISIBLE = r"""(args) => {
-  const {n, m, repeats} = args;
-  const list = () => document.getElementById('trucksLineList');
+# Пункт 12 и вариант A: настоящий момент видимости изменённого текста.
+#
+# Что было не так (P1, ревью 647c5105): метрика заканчивалась на появлении
+# текста в DOM, а «подтверждение на экране» делалось ПОСЛЕ замера, с прокруткой
+# карточки в окно. В результате первые прогоны каждой клетки (4 из 40) были
+# offscreen в момент видимости, но всё равно засчитывались: поздняя прокрутка
+# шла в зачёт. Теперь наоборот:
+#   * позиция пользователя готовится ДО старта анимации: карточка ставится в
+#     окно и проверяется теми же признаками, что и в момент видимости;
+#   * после приёма события прокрутка запрещена: любое прокручивание в этот
+#     момент — провал, а не повод прокрутить и засчитать;
+#   * момент видимости — первый кадр, в котором изменённый текст нужной машины
+#     целиком в окне, не перекрыт (elementFromPoint по точкам .info-trip) и
+#     реально отрисован (checkVisibility: display/visibility/opacity), и это
+#     подтверждено следующим кадром; задержка считается до него, без округления;
+#   * отдельно сохраняется момент появления текста в DOM (domDelta), чтобы
+#     отрисовку и DOM не смешивать;
+#   * проверяется сам изменённый текст (номер рейса и сумма объёма), а не
+#     «какой-нибудь новый текст».
+JS_COMMON = r"""  const list = () => document.getElementById('trucksLineList');
   const cards = () => Array.from(list().querySelectorAll('.truck-card[data-truck-id]'));
   const now = () => performance.now();
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const raf = () => new Promise(r => requestAnimationFrame(r));
+  // Предел 30×20 по фактическому состоянию сцены — для КАЖДОГО прогона.
+  function actualLimits(){
+    const per={};
+    state.logs.forEach(function(l){per[l.truckId]=(per[l.truckId]||0)+1;});
+    const vals=Object.values(per);
+    const maxTrips=vals.length?Math.max.apply(null,vals):0;
+    return {machines:state.trucks.length,totalLogs:state.logs.length,
+      maxTripsAnyTruck:maxTrips,
+      withinLimit: state.trucks.length<=30 && maxTrips<=20};
+  }
 
   function setup(n, m) {
     try { localStorage.setItem('wt_anim_speeds_v1',
@@ -572,6 +623,9 @@ VISIBLE = r"""(args) => {
       document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
     window.__lineAnimating=false; window.__linePendingRender=false;
     window.__cardJustLoaded=null; window.__cardJustArrived=null;
+    // Сколько раз САМ измеритель прокручивал страницу. Прокрутка приложения
+    // считается отдельно: это поведение продукта, а не действие измерителя.
+    window.__measurerScrolls=0;
     list().innerHTML='';
     window.renderLine();
     return {cards:cards().length, logs:state.logs.length};
@@ -589,220 +643,199 @@ VISIBLE = r"""(args) => {
   function cardOf(id){
     return list().querySelector('.truck-card[data-truck-id="'+id+'"]');
   }
+  function tripElOf(card){
+    return card ? card.querySelector('.info-trip') : null;
+  }
   function tripTextOf(card){
-    if(!card)return null;
-    const t=card.querySelector('.info-trip');
+    const t=tripElOf(card);
     return t?t.textContent.trim():null;
   }
-  function inViewport(rect){
+  function tripSum(text){
+    const hit=/(\d+)\s*м³/.exec(text||'');
+    return hit?Number(hit[1]):null;
+  }
+  function rectInfo(r){
+    return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,
+      width:r.width,height:r.height};
+  }
+  function fullyInViewport(r){
     const vw=window.innerWidth, vh=window.innerHeight;
-    return rect.width>0 && rect.height>0 && rect.bottom>0 && rect.right>0 &&
-      rect.top<vh && rect.left<vw;
+    return r.width>0 && r.height>0 && r.top>=0 && r.left>=0 &&
+      r.bottom<=vh && r.right<=vw;
   }
-  function geometry(id){
-    const c=cardOf(id);
-    if(!c)return {card:null};
-    const r=c.getBoundingClientRect();
-    const t=c.querySelector('.info-trip');
-    const tr=t?t.getBoundingClientRect():null;
-    return {card:{top:r.top,bottom:r.bottom,left:r.left,right:r.right,
-        width:r.width,height:r.height},
-      cardInView:inViewport(r),
-      tripInView:tr?inViewport(tr):false,
-      trip:tripTextOf(c), connected:c.isConnected, parent:c.parentElement===list(),
-      id:c.dataset.truckId||null};
+  function partlyInViewport(r){
+    const vw=window.innerWidth, vh=window.innerHeight;
+    return r.width>0 && r.height>0 && r.bottom>0 && r.right>0 &&
+      r.top<vh && r.left<vw;
   }
+  // Отрисован ли элемент по CSS, а не только присутствует в DOM.
+  function cssVisible(el){
+    if (!el || !el.isConnected) return false;
+    try {
+      if (typeof el.checkVisibility === 'function') {
+        return el.checkVisibility({contentVisibilityAuto:true, opacityProperty:true,
+          visibilityProperty:true}) === true;
+      }
+    } catch(e) {
+      try {
+        return el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}) === true;
+      } catch(e2) {}
+    }
+    let node=el;
+    while (node && node.nodeType===1) {
+      const cs=getComputedStyle(node);
+      if (cs.display==='none') return false;
+      if (cs.visibility==='hidden' || cs.visibility==='collapse') return false;
+      const op=parseFloat(cs.opacity);
+      if (!isNaN(op) && op<=0.01) return false;
+      node=node.parentElement;
+    }
+    return true;
+  }
+  // Перекрытие: точки внутри .info-trip обязаны попадать в сам текст или его
+  // потомков. Панель, модальное окно, чужая карточка поверх — провал.
+  function hitTest(trip){
+    if (!trip) return {ok:false, points:0, total:0, coveredBy:'no-trip'};
+    const r=trip.getBoundingClientRect();
+    if (r.width<4 || r.height<4) return {ok:false, points:0, total:0, coveredBy:'zero-size'};
+    const xs=[0.15,0.5,0.85], ys=[0.3,0.7];
+    let okPoints=0, total=0, coveredBy=null;
+    for (let i=0;i<xs.length;i++) for (let j=0;j<ys.length;j++) {
+      total++;
+      const x=Math.min(window.innerWidth-1, Math.max(1, r.left + r.width*xs[i]));
+      const y=Math.min(window.innerHeight-1, Math.max(1, r.top + r.height*ys[j]));
+      const el=document.elementFromPoint(x,y);
+      if (el && (el===trip || trip.contains(el))) okPoints++;
+      else if (!coveredBy) {
+        coveredBy = el ? (el.tagName + (el.id?'#'+el.id:'')
+          + (typeof el.className==='string'&&el.className?'.'+el.className.split(' ')[0]:'')) : 'null';
+      }
+    }
+    return {ok: okPoints===total && total>0, points:okPoints, total:total, coveredBy:coveredBy};
+  }
+  function measure(id, wantText){
+    const card=cardOf(id);
+    const trip=tripElOf(card);
+    if (!card || !trip) return {ok:false, id:id, text:null, reason:'node-missing'};
+    const text=trip.textContent.trim();
+    const r=trip.getBoundingClientRect();
+    const hit=hitTest(trip);
+    const vis=cssVisible(trip);
+    const textMatches = typeof wantText==='function' ? !!wantText(text)
+      : (typeof wantText==='string' ? text===wantText : text.length>0);
+    const full=fullyInViewport(r);
+    return {ok: textMatches && full && hit.ok && vis,
+      id:card.dataset.truckId||null, text:text, textMatches:textMatches,
+      fullyInViewport:full, partlyInViewport:partlyInViewport(r),
+      hitTest:hit.ok, hitPoints:hit.points, hitTotal:hit.total,
+      coveredBy:hit.coveredBy, cssVisible:vis, rect:rectInfo(r)};
+  }
+  // Наблюдатель прокрутки. Считает все события (факт о поведении страницы) и
+  // запоминает время и цель, чтобы отличить прокрутку приложения от прокрутки
+  // самого измерителя.
+  function scrollWatch(){
+    const state={count:0, times:[], targets:{}};
+    const onScroll=function(e){
+      state.count++;
+      if (state.times.length<400) state.times.push(now());
+      const t=e&&e.target;
+      const key=(t===document)?'document':(t&&t.id?'#'+t.id:
+        (t&&t.tagName?t.tagName.toLowerCase():'unknown'));
+      state.targets[key]=(state.targets[key]||0)+1;
+    };
+    window.addEventListener('scroll', onScroll, {capture:true, passive:true});
+    document.addEventListener('scroll', onScroll, {capture:true, passive:true});
+    return {state:state, stop:function(){
+      window.removeEventListener('scroll', onScroll, {capture:true});
+      document.removeEventListener('scroll', onScroll, {capture:true});
+    }};
+  }
+  // Позиция пользователя готовится ДО старта: карточка ставится в окно и
+  // проверяется заранее. Возвращается, была ли прокрутка и её число.
+  async function prepareTarget(id){
+    // Позиция пользователя готовится ДО начала измерения и доводится до конца:
+    // плавная прокрутка страницы занимает сотни миллисекунд, и проверять окно
+    // сразу после вызова нельзя — карточка ещё в пути.
+    const watch=scrollWatch();
+    let check=measure(id, null);
+    let scrolled=false;
+    if (!check.ok) {
+      const c=cardOf(id);
+      if (c && typeof c.scrollIntoView==='function') {
+        c.scrollIntoView({block:'center', inline:'nearest'});
+        window.__measurerScrolls=(window.__measurerScrolls|0)+1;
+        scrolled=true;
+        // Плавная прокрутка идёт сама; частые замеры в цикле её «съедают»
+        // (каждый кадр — дорогая раскладка), поэтому сначала даём ей доехать.
+        await sleep(900); await raf();
+        const t0=now();
+        while (!check.ok && now()-t0<1500) {
+          await sleep(120);
+          check=measure(id, null);
+        }
+        await sleep(80); await raf();
+      }
+      check=measure(id, null);
+    }
+    watch.stop();
+    return {ok:check.ok===true, scrolled:scrolled,
+      scrollsBefore:watch.state.count, scrollY:window.scrollY,
+      measurerScrolls:window.__measurerScrolls|0, check:check};
+  }
+  // Первый кадр, где изменённый текст нужной машины целиком в окне, не
+  // перекрыт и отрисован, подтверждённый следующим кадром. Момент — на
+  // подтверждающем кадре: к этому времени кадр с новым текстом уже отрисован.
+  function waitVisible(id, textBefore, wantText, deadlineMs){
+    return new Promise(function(resolve){
+      const t0=now();
+      let domAt=null, domText=null, frames=0, streak=0, done=false;
+      const mo=new MutationObserver(function(){
+        const t=tripTextOf(cardOf(id));
+        if (domAt===null && t!==null && t!==textBefore) { domAt=now(); domText=t; }
+      });
+      mo.observe(list(),{childList:true,subtree:true,characterData:true,attributes:true});
+      function finish(ok, how, check){
+        if (done) return; done=true;
+        mo.disconnect();
+        resolve({ok:ok, how:how, at:now(), frames:frames,
+          domAt:domAt, domText:domText, check:check||measure(id, wantText)});
+      }
+      function tick(){
+        if (done) return;
+        frames++;
+        const cur=tripTextOf(cardOf(id));
+        if (domAt===null && cur!==null && cur!==textBefore) { domAt=now(); domText=cur; }
+        const check=measure(id, wantText);
+        if (check.ok) {
+          streak++;
+          if (streak>=2) { finish(true, 'visible-frame', check); return; }
+        } else {
+          streak=0;
+        }
+        if (now()-t0>deadlineMs) { finish(false, 'timeout', check); return; }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+  }
+"""
 
+# Пункт 12 (штатное событие второго оператора во время анимации приезда).
+VISIBLE = r"""(args) => {
+  const {n, m, repeats} = args;
+""" + JS_COMMON + r"""
   async function one(kind,n,m,r){
     setup(n,m-1);
     await settle(9000); await sleep(120);
-    try {
-      const arrivedId = kind==='short' ? 't2' : 't'+Math.max(2,Math.round(n/2));
-      const otherId = kind==='short' ? 't3' : 't'+Math.min(n,Math.round(n/2)+5);
-      const st=state.truckStatus[arrivedId]||{};
-      state.truckStatus[arrivedId]={...st,arriveStatus:'09:00',arriveBy:'Оператор А',
-        arriveTimestamp:Date.now()};
-      window.__cardJustArrived={id:arrivedId,time:Date.now()};
-      window.__cardJustLoaded=null;
-      const animStart=now();
-      window.renderLine();
-      const animStarted=!!window.__lineAnimating;
-      await sleep(200);
-      const animRunning=!!window.__lineAnimating;
-      const tripsBefore=state.logs.filter(l=>l.truckId===otherId).length;
-      // Чужое событие: снимок уже спроецирован в state, дальше renderAll().
-      state.logs.push({id:'lx'+r+'_'+otherId,truckId:otherId,volume:13,
-        timestamp:Date.now(),shiftId:'s'});
-      const receiveAt=now();
-      let renderError=null;
-      try { renderAll(); } catch(e) { renderError=String(e&&e.message); }
-      const want=String(m)+'-й';
-      const vis=await new Promise(resolve=>{
-        let done=false;
-        const finish=how=>{
-          if(done)return; done=true;
-          try { mo.disconnect(); } catch(e) {}
-          clearTimeout(to);
-          requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({how,at:now()})));
-        };
-        const check=()=>{
-          const c=cardOf(otherId);
-          const trip=tripTextOf(c);
-          if(c && trip && trip.split(' ')[0]===want && c.isConnected &&
-             c.parentElement===list()) finish('mutation');
-        };
-        const mo=new MutationObserver(check);
-        mo.observe(list(),{childList:true,subtree:true,characterData:true,attributes:true});
-        const to=setTimeout(()=>finish('timeout'),12000);
-        check();
-      });
-      const delta=vis.at-receiveAt;              // без округления
-      const animatingAtVisible=!!window.__lineAnimating;
-      const onScreen=geometry(otherId);
-      const settled=await settle(15000);
-      // Подтверждение на экране: если карточка не попала в окно, прокручиваем
-      // её и проверяем видимый текст; это уже после метрики, не влияет на delta.
-      let screen=geometry(otherId);
-      let scrolled=false;
-      if (!(screen.cardInView && screen.tripInView)) {
-        const c=cardOf(otherId);
-        if (c) c.scrollIntoView({block:'center', inline:'nearest'});
-        await sleep(120);
-        await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));
-        scrolled=true;
-        screen=geometry(otherId);
-      }
-      const perTruck={};
-      state.logs.forEach(l=>{perTruck[l.truckId]=(perTruck[l.truckId]||0)+1;});
-      const maxTrips=Math.max.apply(null,Object.values(perTruck));
-      const ids=cards().map(c=>c.dataset.truckId);
-      return {kind,n,m,repeat:r,arrivedId,otherId,animStarted,animRunning,
-        tripsBefore,receiveAfterAnimStart:receiveAt-animStart,
-        delta, how:vis.how, animatingAtVisible, renderError, settled,
-        onScreenAtVisible:{cardInView:onScreen.cardInView,
-          tripInView:onScreen.tripInView, id:onScreen.id,
-          trip:onScreen.trip, connected:onScreen.connected,
-          height:onScreen.card?onScreen.card.height:null},
-        screenConfirmed:!!(screen.cardInView && screen.tripInView &&
-          screen.id===otherId && screen.connected && screen.parent &&
-          screen.trip && screen.trip.split(' ')[0]===want),
-        screenScrolled:scrolled,
-        screen:{cardInView:screen.cardInView, tripInView:screen.tripInView,
-          id:screen.id, trip:screen.trip,
-          height:screen.card?screen.card.height:null},
-        finalTrip:tripTextOf(cardOf(otherId)),
-        finalTrips:perTruck[otherId]||0, maxTripsAnyTruck:maxTrips,
-        cards:ids.length, unique:new Set(ids).size===ids.length,
-        size:{label:n+'x'+m,n,m}};
-    } finally {
-      // ничего не подменяем: стенд штатный
-    }
-  }
-
-  return (async () => {
-    const shortRuns=[], longRuns=[];
-    for (let r=0;r<repeats;r++) shortRuns.push(await one('short',n,m,r));
-    for (let r=0;r<repeats;r++) longRuns.push(await one('long',n,m,r));
-    return {short:shortRuns, long:longRuns};
-  })();
-}"""
-
-# Обязательный сценарий задачи 50 (вариант A): правка объёма СУЩЕСТВУЮЩЕГО
-# рейса, применённая через renderAll() во время чужой анимации. Метрика
-# T_visible − T_receive без округления. Дополнительно сохраняется идентичность
-# узлов: заменены могут быть только правящаяся и анимируемая карточки (FLIP
-# штатно меняет узел анимируемой), остальные обязаны остаться теми же
-# элементами, иначе «обновление карточки» окажется пересборкой списка.
-VISIBLE_EDIT = r"""(args) => {
-  const {n, m, repeats} = args;
-  const list = () => document.getElementById('trucksLineList');
-  const cards = () => Array.from(list().querySelectorAll('.truck-card[data-truck-id]'));
-  const now = () => performance.now();
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-  function setup(n, m) {
-    try { localStorage.setItem('wt_anim_speeds_v1',
-      JSON.stringify({overall:1, fill:1, shake:1, wave:1})); } catch(e) {}
-    hasPermission=()=>true; hasTabAccess=()=>true; permissionsLoaded=true;
-    document.body.setAttribute('data-perms-ready','1');
-    const overlay=document.getElementById('authOverlay'); if(overlay) overlay.style.display='none';
-    settings.cycleMinutes=15;
-    settings.holdArrive=0.5; settings.holdLoad=0.5; settings.holdTtn=0.5;
-    settings.holdNoReturn=0.5; settings.holdVib=0;
-    isScrolling=false; touchStartY=0; touchStartX=0;
-    state.shift={id:'s',objectId:'o',objectName:'Объект',startDate:'13.12.2026'};
-    const base=Date.now()-30*24*3600000;
-    state.trucks=[]; state.logs=[]; state.truckStatus={};
-    for (let i=1;i<=n;i++) {
-      const id='t'+i;
-      state.trucks.push({id,brand:'Мерседес '+i,number:'к'+String(100+i)+'хм199',
-        defaultVol:12,isGAI:false});
-      for (let j=0;j<m;j++) {
-        state.logs.push({id:'l'+i+'_'+j,truckId:id,volume:12,
-          timestamp:base+i*60000+j*1000,shiftId:'s'});
-      }
-      state.truckStatus[id]={onLine:true,shiftId:'s',cycleRevision:1,ttnRevision:0};
-    }
-    offlinePendingForTruck=()=>false;
-    document.querySelectorAll('.container').forEach(x=>x.style.display='block');
-    document.querySelectorAll('.tab-content').forEach(x=>x.classList.remove('active'));
-    const tab=document.getElementById('tab-line');
-    if(tab){tab.classList.add('active');tab.style.display='block';
-      document.querySelectorAll('.tab-content').forEach(x=>{if(x!==tab)x.style.display='none';});}
-    window.__lineAnimating=false; window.__linePendingRender=false;
-    window.__cardJustLoaded=null; window.__cardJustArrived=null;
-    list().innerHTML='';
-    window.renderLine();
-    return {cards:cards().length, logs:state.logs.length};
-  }
-
-  async function settle(maxMs){
-    const t0=now();
-    while(now()-t0<maxMs){
-      if(!window.__lineAnimating&&!window.__linePendingRender){await sleep(60);return true;}
-      await sleep(20);
-    }
-    return false;
-  }
-
-  function cardOf(id){
-    return list().querySelector('.truck-card[data-truck-id="'+id+'"]');
-  }
-  function tripTextOf(card){
-    if(!card)return null;
-    const t=card.querySelector('.info-trip');
-    return t?t.textContent.trim():null;
-  }
-  function inViewport(rect){
-    const vw=window.innerWidth, vh=window.innerHeight;
-    return rect.width>0 && rect.height>0 && rect.bottom>0 && rect.right>0 &&
-      rect.top<vh && rect.left<vw;
-  }
-  function geometry(id){
-    const c=cardOf(id);
-    if(!c)return {card:null};
-    const r=c.getBoundingClientRect();
-    const t=c.querySelector('.info-trip');
-    const tr=t?t.getBoundingClientRect():null;
-    return {card:{top:r.top,bottom:r.bottom,left:r.left,right:r.right,
-        width:r.width,height:r.height},
-      cardInView:inViewport(r),
-      tripInView:tr?inViewport(tr):false,
-      trip:tripTextOf(c), connected:c.isConnected, parent:c.parentElement===list(),
-      id:c.dataset.truckId||null};
-  }
-
-  async function one(kind,n,m,r){
-    setup(n,m);
-    await settle(9000); await sleep(120);
-    // Приезжает последняя машина (её карточка гарантированно меняет порядок,
-    // иначе штатная анимация не запускается). Объём правится у ДРУГОЙ машины:
-    // short — соседняя, long — вторая сверху, то есть далеко от анимации.
-    const arrivedId = 't'+n;
-    const editId = kind==='short' ? 't'+(n-1) : 't2';
-    const beforeCards = cards();
-    const beforeById = new Map(beforeCards.map(c=>[c.dataset.truckId, c]));
-    const textBefore = tripTextOf(cardOf(editId));
+    const arrivedId = kind==='short' ? 't2' : 't'+Math.max(2,Math.round(n/2));
+    const otherId = kind==='short' ? 't3' : 't'+Math.min(n,Math.round(n/2)+5);
+    const expectedSum = 12*(m-1)+13;
+    const want = function(t){
+      return t.split(' ')[0]===String(m)+'-й' && tripSum(t)===expectedSum;
+    };
+    const textBefore = tripTextOf(cardOf(otherId));
+    const prepared = await prepareTarget(otherId);
+    const tripsBefore = state.logs.filter(function(l){return l.truckId===otherId;}).length;
     const st=state.truckStatus[arrivedId]||{};
     state.truckStatus[arrivedId]={...st,arriveStatus:'09:00',arriveBy:'Оператор А',
       arriveTimestamp:Date.now()};
@@ -813,80 +846,59 @@ VISIBLE_EDIT = r"""(args) => {
     const animStarted=!!window.__lineAnimating;
     await sleep(200);
     const animRunning=!!window.__lineAnimating;
-    const ownLogs=state.logs.filter(l=>l.truckId===editId);
-    const target=ownLogs[ownLogs.length-1];
-    const volumeBefore=target?target.volume:null;
-    if (target) target.volume = (Number(target.volume)||0) + 1;   // тот же рейс, новый объём
+    const scrolls=scrollWatch();
+    // Чужое событие: рейс, внесённый вторым оператором ЗАДНИМ ЧИСЛОМ (штатный
+    // случай). Время рейса раньше последнего у этой машины, поэтому ключ
+    // сортировки линии не меняется: карточка остаётся на своём месте, и
+    // измеряется именно момент появления изменённого текста, а не пересортировка
+    // (свежий рейс увёл бы машину в конец линии и за пределы экрана).
+    const ownMax=state.logs.filter(function(l){return l.truckId===otherId;})
+      .reduce(function(a,l){return Math.max(a,Number(l.timestamp)||0);},0);
+    state.logs.push({id:'lx'+r+'_'+otherId,truckId:otherId,volume:13,
+      timestamp:ownMax-500,shiftId:'s'});
     const receiveAt=now();
     let renderError=null;
     try { renderAll(); } catch(e) { renderError=String(e&&e.message); }
-    const vis=await new Promise(resolve=>{
-      let done=false;
-      const finish=how=>{
-        if(done)return; done=true;
-        try { mo.disconnect(); } catch(e) {}
-        clearTimeout(to);
-        requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({how,at:now()})));
-      };
-      const check=()=>{
-        const c=cardOf(editId);
-        const txt=tripTextOf(c);
-        if(c && txt && textBefore!==null && txt!==textBefore &&
-           c.isConnected && c.parentElement===list()) finish('mutation');
-      };
-      const mo=new MutationObserver(check);
-      mo.observe(list(),{childList:true,subtree:true,characterData:true,attributes:true});
-      const to=setTimeout(()=>finish('timeout'),12000);
-      check();
-    });
-    const delta=vis.at-receiveAt;               // без округления
+    const vis=await waitVisible(otherId, textBefore, want, 3000);
+    const scrollsDuring=scrolls.state.count; scrolls.stop();
+    // Прокрутки самого измерителя после приёма события: обязаны быть нулём.
+    const measurerScrollsDuring=(window.__measurerScrolls|0)
+      -((prepared&&prepared.measurerScrolls)||0);
+    const delta=vis.at-receiveAt;                // без округления
+    const domDelta=vis.domAt===null?null:vis.domAt-receiveAt;
     const animatingAtVisible=!!window.__lineAnimating;
-    const onScreen=geometry(editId);
     const settled=await settle(15000);
-    // Идентичность узлов: пересборки списка быть не должно. Заменены могут быть
-    // только две карточки — изменённая и анимируемая (FLIP штатно меняет её
-    // узел, как и в сценарии перестановки); все остальные остаются теми же.
-    const replacedIds=[];
-    beforeById.forEach((el,id)=>{ if(!el.isConnected) replacedIds.push(id); });
-    let unchangedKept=0;
-    beforeById.forEach((el,id)=>{
-      if(id!==editId && id!==arrivedId && el.isConnected) unchangedKept++;
-    });
-    let screen=geometry(editId);
-    let scrolled=false;
-    if (!(screen.cardInView && screen.tripInView)) {
-      const c=cardOf(editId);
-      if (c) c.scrollIntoView({block:'center', inline:'nearest'});
-      await sleep(120);
-      await new Promise(res=>requestAnimationFrame(()=>requestAnimationFrame(res)));
-      scrolled=true;
-      screen=geometry(editId);
-    }
+    const final=measure(otherId, want);          // только диагностика
     const perTruck={};
-    state.logs.forEach(l=>{perTruck[l.truckId]=(perTruck[l.truckId]||0)+1;});
+    state.logs.forEach(function(l){perTruck[l.truckId]=(perTruck[l.truckId]||0)+1;});
     const maxTrips=Math.max.apply(null,Object.values(perTruck));
-    const ids=cards().map(c=>c.dataset.truckId);
-    const textAfter=tripTextOf(cardOf(editId));
-    return {kind,n,m,repeat:r,arrivedId,editId,
-      volumeBefore, volumeAfter: target?target.volume:null,
-      textBefore, textAfter, textChanged: !!(textAfter && textAfter!==textBefore),
-      animStarted,animRunning,receiveAfterAnimStart:receiveAt-animStart,
+    const ids=cards().map(function(c){return c.dataset.truckId;});
+    const v=vis.check||{};
+    return {kind,n,m,repeat:r,arrivedId,otherId,textBefore:textBefore,
+      expectedSum:expectedSum, tripsBefore:tripsBefore,
+      animStarted:animStarted,animRunning:animRunning,
+      receiveAfterAnimStart:receiveAt-animStart,
       visibleAfterAnimStart:vis.at-animStart,
-      delta, how:vis.how, animatingAtVisible, renderError, settled,
-      onScreenAtVisible:{cardInView:onScreen.cardInView, tripInView:onScreen.tripInView,
-        id:onScreen.id, trip:onScreen.trip, connected:onScreen.connected,
-        height:onScreen.card?onScreen.card.height:null},
-      screenConfirmed:!!(screen.cardInView && screen.tripInView &&
-        screen.id===editId && screen.connected && screen.parent &&
-        screen.trip && screen.trip===textAfter),
-      screenScrolled:scrolled,
-      screen:{cardInView:screen.cardInView, tripInView:screen.tripInView,
-        id:screen.id, trip:screen.trip,
-        height:screen.card?screen.card.height:null},
-      replacedIds, replacedCards:replacedIds.length,
-      unchangedKept, expectedUnchanged:n-2,
-      finalTrips:perTruck[editId]||0, maxTripsAnyTruck:maxTrips,
+      delta:delta, domDelta:domDelta, domAt:vis.domAt, domText:vis.domText,
+      how:vis.how, frames:vis.frames, animatingAtVisible:animatingAtVisible,
+      renderError:renderError, settled:settled,
+      prepared:prepared, scrollsDuring:scrollsDuring,
+      measurerScrollsDuring:measurerScrollsDuring,
+      scrollTargets:scrolls.state.targets,
+      visibleAt:{at:vis.at, id:v.id||null, text:v.text||null,
+        textMatches:v.textMatches===true, fullyInViewport:v.fullyInViewport===true,
+        partlyInViewport:v.partlyInViewport===true, hitTest:v.hitTest===true,
+        hitPoints:v.hitPoints, hitTotal:v.hitTotal, coveredBy:v.coveredBy||null,
+        cssVisible:v.cssVisible===true, rect:v.rect||null,
+        animating:animatingAtVisible, scrollsDuring:scrollsDuring,
+        measurerScrollsDuring:measurerScrollsDuring,
+        appScrolls:scrollsDuring},
+      final:{text:final.text||null, ok:final.ok===true,
+        fullyInViewport:final.fullyInViewport===true},
+      finalTrip:tripTextOf(cardOf(otherId)),
+      finalTrips:perTruck[otherId]||0, maxTripsAnyTruck:maxTrips,
       cards:ids.length, unique:new Set(ids).size===ids.length,
+      limits:actualLimits(),
       size:{label:n+'x'+m,n,m}};
   }
 
@@ -898,6 +910,108 @@ VISIBLE_EDIT = r"""(args) => {
   })();
 }"""
 
+# Вариант A: правка объёма существующего рейса внутри чужой анимации.
+# Приезжает последняя машина (порядок гарантированно меняется, FLIP идёт),
+# объём правится у ДРУГОЙ машины: short — соседняя, long — вторая сверху.
+VISIBLE_EDIT = r"""(args) => {
+  const {n, m, repeats} = args;
+""" + JS_COMMON + r"""
+  async function one(kind,n,m,r){
+    setup(n,m);
+    await settle(9000); await sleep(120);
+    const arrivedId = 't'+n;
+    const editId = kind==='short' ? 't'+(n-1) : 't2';
+    const textBefore = tripTextOf(cardOf(editId));
+    const prepared = await prepareTarget(editId);
+    const beforeCards = cards();
+    const beforeById = new Map(beforeCards.map(function(c){return [c.dataset.truckId,c];}));
+    const st=state.truckStatus[arrivedId]||{};
+    state.truckStatus[arrivedId]={...st,arriveStatus:'09:00',arriveBy:'Оператор А',
+      arriveTimestamp:Date.now()};
+    window.__cardJustArrived={id:arrivedId,time:Date.now()};
+    window.__cardJustLoaded=null;
+    const animStart=now();
+    window.renderLine();
+    const animStarted=!!window.__lineAnimating;
+    await sleep(200);
+    const animRunning=!!window.__lineAnimating;
+    const ownLogs=state.logs.filter(function(l){return l.truckId===editId;});
+    const target=ownLogs[ownLogs.length-1];
+    const tripVolumeBefore=target?target.volume:null;
+    if (target) target.volume = (Number(target.volume)||0) + 1;   // тот же рейс
+    const tripVolumeAfter = target ? target.volume : null;
+    const expectedSum = state.logs.filter(function(l){return l.truckId===editId;})
+      .reduce(function(a,l){return a+(Number(l.volume)||0);},0);
+    const want = function(t){
+      return t.split(' ')[0]===String(m)+'-й' && tripSum(t)===expectedSum;
+    };
+    const scrolls=scrollWatch();
+    const receiveAt=now();
+    let renderError=null;
+    try { renderAll(); } catch(e) { renderError=String(e&&e.message); }
+    const vis=await waitVisible(editId, textBefore, want, 3000);
+    const scrollsDuring=scrolls.state.count; scrolls.stop();
+    // Прокрутки самого измерителя после приёма события: обязаны быть нулём.
+    const measurerScrollsDuring=(window.__measurerScrolls|0)
+      -((prepared&&prepared.measurerScrolls)||0);
+    const delta=vis.at-receiveAt;                // без округления
+    const domDelta=vis.domAt===null?null:vis.domAt-receiveAt;
+    const animatingAtVisible=!!window.__lineAnimating;
+    const settled=await settle(15000);
+    // Идентичность узлов: пересборки списка быть не должно. Заменены могут быть
+    // только две карточки — изменённая и анимируемая (FLIP штатно меняет её
+    // узел); все остальные остаются теми же элементами.
+    const replacedIds=[];
+    beforeById.forEach(function(el,id){ if(!el.isConnected) replacedIds.push(id); });
+    let unchangedKept=0;
+    beforeById.forEach(function(el,id){
+      if(id!==editId && id!==arrivedId && el.isConnected) unchangedKept++;
+    });
+    const final=measure(editId, want);           // только диагностика
+    const perTruck={};
+    state.logs.forEach(function(l){perTruck[l.truckId]=(perTruck[l.truckId]||0)+1;});
+    const maxTrips=Math.max.apply(null,Object.values(perTruck));
+    const ids=cards().map(function(c){return c.dataset.truckId;});
+    const v=vis.check||{};
+    const textAfter=tripTextOf(cardOf(editId));
+    return {kind,n,m,repeat:r,arrivedId,editId,
+      tripVolumeBefore:tripVolumeBefore, tripVolumeAfter:tripVolumeAfter,
+      expectedSum:expectedSum, textBefore:textBefore, textAfter:textAfter,
+      textChanged: !!(textAfter && textAfter!==textBefore),
+      animStarted:animStarted,animRunning:animRunning,
+      receiveAfterAnimStart:receiveAt-animStart,
+      visibleAfterAnimStart:vis.at-animStart,
+      delta:delta, domDelta:domDelta, domAt:vis.domAt, domText:vis.domText,
+      how:vis.how, frames:vis.frames, animatingAtVisible:animatingAtVisible,
+      renderError:renderError, settled:settled,
+      prepared:prepared, scrollsDuring:scrollsDuring,
+      measurerScrollsDuring:measurerScrollsDuring,
+      scrollTargets:scrolls.state.targets,
+      visibleAt:{at:vis.at, id:v.id||null, text:v.text||null,
+        textMatches:v.textMatches===true, fullyInViewport:v.fullyInViewport===true,
+        partlyInViewport:v.partlyInViewport===true, hitTest:v.hitTest===true,
+        hitPoints:v.hitPoints, hitTotal:v.hitTotal, coveredBy:v.coveredBy||null,
+        cssVisible:v.cssVisible===true, rect:v.rect||null,
+        animating:animatingAtVisible, scrollsDuring:scrollsDuring,
+        measurerScrollsDuring:measurerScrollsDuring,
+        appScrolls:scrollsDuring},
+      final:{text:final.text||null, ok:final.ok===true,
+        fullyInViewport:final.fullyInViewport===true},
+      replacedIds:replacedIds, replacedCards:replacedIds.length,
+      unchangedKept:unchangedKept, expectedUnchanged:n-2,
+      finalTrips:perTruck[editId]||0, maxTripsAnyTruck:maxTrips,
+      cards:ids.length, unique:new Set(ids).size===ids.length,
+      limits:actualLimits(),
+      size:{label:n+'x'+m,n,m}};
+  }
+
+  return (async () => {
+    const shortRuns=[], longRuns=[];
+    for (let r=0;r<repeats;r++) shortRuns.push(await one('short',n,m,r));
+    for (let r=0;r<repeats;r++) longRuns.push(await one('long',n,m,r));
+    return {short:shortRuns, long:longRuns};
+  })();
+}"""
 
 class SiteServer:
     """Только собственный loopback и только файлы сборки (allowlist манифеста)."""
@@ -1079,18 +1193,24 @@ def measure(out_dir: Path, repeats: int, expect: dict):
                 data["setup"] = setup
                 visible = {}
                 visible_edit = {}
+                def cell(raw_runs):
+                    vals = [r.get("delta") for r in raw_runs
+                            if _finite(r.get("delta"))]
+                    return {"runs": raw_runs,
+                            "deltaStats": _stats(vals) if vals else None}
+
                 for s in SIZES:
                     raw = page.evaluate(
                         VISIBLE, {"n": s["n"], "m": s["m"], "repeats": repeats})
                     visible[s["label"]] = {
-                        "short": {"runs": raw["short"]},
-                        "long": {"runs": raw["long"]},
+                        "short": cell(raw["short"]),
+                        "long": cell(raw["long"]),
                     }
                     raw_edit = page.evaluate(
                         VISIBLE_EDIT, {"n": s["n"], "m": s["m"], "repeats": repeats})
                     visible_edit[s["label"]] = {
-                        "short": {"runs": raw_edit["short"]},
-                        "long": {"runs": raw_edit["long"]},
+                        "short": cell(raw_edit["short"]),
+                        "long": cell(raw_edit["long"]),
                     }
             finally:
                 browser.close()
@@ -1185,6 +1305,12 @@ def _finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def trip_sum(text):
+    """Сумма объёма из текста «N-й … M м³»: число перед «м³» или None."""
+    hit = re.search(r"(\d+)\s*м³", text if isinstance(text, str) else "")
+    return int(hit.group(1)) if hit else None
+
+
 def _stats(values):
     s = sorted(values)
     n = len(s)
@@ -1217,6 +1343,12 @@ def gate_report(report, expected):
                            expected.get("channel"))
     add("identity_expected", all([exp_v, exp_b, exp_c]),
         "не задано ожидание version/build/channel: %r" % (expected,))
+    rep_exp = report.get("expected") or {}
+    add("report_expected",
+        rep_exp.get("version") == exp_v and rep_exp.get("build") == exp_b
+        and rep_exp.get("channel") == exp_c,
+        "отчёт снят с ожиданием %r, проверяем %r/%r/%r"
+        % (rep_exp, exp_v, exp_b, exp_c))
     add("identity_version", meta.get("version") == exp_v,
         "version=%r, ожидалось %r" % (meta.get("version"), exp_v))
     add("identity_build", meta.get("build") == exp_b,
@@ -1242,6 +1374,83 @@ def gate_report(report, expected):
            (manifest.get("missing") or [])[:3], (manifest.get("mismatches") or [])[:3]))
     add("identity_sw", sw.get("version") == meta.get("build"),
         "sw VERSION=%r" % (sw.get("version"),))
+
+    # --- Отчёт сверяется с файлами поставки и не просрочен ---------------
+    # Требование ревью: SHA страницы и самого измерителя сверяются с файлами,
+    # ожидание — с ТЕКУЩИМИ version/build/channel, а не с тем, что заявлено в
+    # отчёте. Иначе можно предъявить чужой или старый отчёт.
+    def current_files():
+        page_path = REPO / PAGE
+        manifest_path = REPO / MANIFEST
+        ver = json.loads((REPO / VERSION_JSON).read_text(encoding="utf-8"))
+        man = json.loads(manifest_path.read_text(encoding="utf-8"))
+        html = page_path.read_text(encoding="utf-8")
+        meta_v = re.search(r'<meta name="working-test-version" content="([^"]+)"', html)
+        meta_b = re.search(r'<meta name="working-test-build" content="([^"]+)"', html)
+        return {
+            "version": ver.get("version"),
+            "build": ver.get("build"),
+            "channel": man.get("channel"),
+            "page_sha256": sha256_file(page_path),
+            "manifest_sha256": sha256_file(manifest_path),
+            "page_meta_version": meta_v.group(1) if meta_v else None,
+            "page_meta_build": meta_b.group(1) if meta_b else None,
+            "tool_sha256": sha256_file(Path(__file__).resolve()),
+        }
+
+    try:
+        files = current_files()
+    except Exception as exc:  # нет файлов поставки — сравнивать не с чем
+        files = None
+        add("delivery_files", False, "не читаются файлы поставки: %s" % exc)
+    if files is not None:
+        add("expected_is_current",
+            exp_v == files["version"] and exp_b == files["build"]
+            and exp_c == files["channel"],
+            "ожидание %r/%r/%r, текущая поставка %r/%r/%r — проверять можно "
+            "только её" % (exp_v, exp_b, exp_c, files["version"],
+                           files["build"], files["channel"]))
+        add("page_sha_file",
+            isinstance(page.get("sha256"), str)
+            and page["sha256"] == files["page_sha256"],
+            "SHA страницы в отчёте %r, у файла %r"
+            % (page.get("sha256"), files["page_sha256"]))
+        add("page_meta_file",
+            page.get("meta_version") == files["page_meta_version"]
+            and page.get("meta_build") == files["page_meta_build"],
+            "meta страницы в отчёте %r/%r, у файла %r/%r"
+            % (page.get("meta_version"), page.get("meta_build"),
+               files["page_meta_version"], files["page_meta_build"]))
+        add("manifest_sha_file",
+            isinstance(manifest.get("sha256"), str)
+            and manifest["sha256"] == files["manifest_sha256"],
+            "SHA манифеста в отчёте %r, у файла %r"
+            % (manifest.get("sha256"), files["manifest_sha256"]))
+        add("tool_sha_file",
+            isinstance(report.get("tool_sha256"), str)
+            and report["tool_sha256"] == files["tool_sha256"],
+            "SHA измерителя в отчёте %r, у файла %r — отчёт снят другим кодом"
+            % (report.get("tool_sha256"), files["tool_sha256"]))
+        # Срок годности: отчёт подтверждает именно эту сборку и не старше
+        # REPORT_MAX_AGE_DAYS. Просроченный отчёт — отказ, даже если числа в нём
+        # красивые: они уже не про текущую поставку и не про сегодняшнюю машину.
+        generated = report.get("generated_at")
+        gen_ts = None
+        if isinstance(generated, str):
+            try:
+                gen_ts = datetime.fromisoformat(generated.replace("Z", "+00:00"))
+                if gen_ts.tzinfo is None:
+                    gen_ts = gen_ts.replace(tzinfo=timezone.utc)
+            except ValueError:
+                gen_ts = None
+        add("report_time", gen_ts is not None, "generated_at=%r" % (generated,))
+        if gen_ts is not None:
+            age = (datetime.now(timezone.utc) - gen_ts).total_seconds() / 86400.0
+            add("report_not_future", age >= -1.0 / 24.0,
+                "отчёт датирован будущим: %r" % (generated,))
+            add("report_fresh", 0 <= age <= REPORT_MAX_AGE_DAYS,
+                "отчёту %.1f сут, предел %d — нужен новый замер этой же сборки"
+                % (age, REPORT_MAX_AGE_DAYS))
 
     # --- Условия запуска ------------------------------------------------
     env = report.get("environment") or {}
@@ -1318,6 +1527,38 @@ def gate_report(report, expected):
             return None
         return float(value)
 
+    def run_limit(run, where, n, m):
+        """Предел 30×20 проверяется по фактическому состоянию КАЖДОГО повтора.
+
+        Не только по итоговой сводке: 21-й рейс у машины или 31-я машина
+        в любом отдельном прогоне — отказ, даже если сводка «красивая».
+        """
+        lim = (run or {}).get("limits") if isinstance(run, dict) else None
+        ok = (isinstance(lim, dict) and lim.get("withinLimit") is True
+              and _finite(lim.get("machines")) and lim["machines"] == n
+              and _finite(lim.get("maxTripsAnyTruck")) and lim["maxTripsAnyTruck"] == m
+              and m <= 20 and n <= 30)
+        add("run_limit_%s" % where, ok,
+            "предел прогона %r, ожидалось машин %d и рейсов %d (не больше 30/20)"
+            % (lim, n, m))
+        return ok
+
+    def stats_block(values, node, where, key):
+        """Медиана и p90 обязаны быть в отчёте и совпадать с сырыми значениями."""
+        st = _stats(values) if values else None
+        reported = (node or {}).get(key) if isinstance(node, dict) else None
+        if not isinstance(reported, dict):
+            add("stats_%s_%s_present" % (where, key), False,
+                "в отчёте нет блока %s: медиана и p90 не подтверждены сырыми" % key)
+            return st
+        names = ("n", "min", "median", "p90", "max")
+        ok = st is not None and all(
+            _finite(reported.get(k)) and abs(reported.get(k) - st[k]) < 1e-9
+            for k in names)
+        add("stats_%s_%s_consistent" % (where, key), ok,
+            "отчётные %s=%r, по сырым=%r" % (key, reported, st))
+        return st
+
     for s in SIZES:
         label, n, m = s["label"], s["n"], s["m"]
 
@@ -1331,6 +1572,7 @@ def gate_report(report, expected):
             for idx, run in enumerate(runs):
                 where = "sameData_%s_%d" % (label, idx)
                 evidence_ok = size_evidence(run, where, label, n, m) and evidence_ok
+                run_limit(run, where, n, m)
                 v = number(run, "syncMs", where)
                 if v is not None:
                     values.append(v)
@@ -1348,16 +1590,8 @@ def gate_report(report, expected):
                         % ((run or {}).get("oldStillConnected"), n))
             add("size_evidence_sameData_%s" % label, evidence_ok,
                 "в каждом прогоне должно быть доказательство размера %s" % label)
-            st = _stats(values) if values else None
-            # Отчётные stats не должны расходиться с сырыми прогонами.
-            reported = (same_node or {}).get("sync") or {}
-            if st and _finite(reported.get("median")) and _finite(reported.get("p90")):
-                add("stats_consistency_%s" % label,
-                    abs(reported["median"] - st["median"]) < 1e-9
-                    and abs(reported["p90"] - st["p90"]) < 1e-9,
-                    "stats в отчёте med/p90=%r/%r, по сырым=%r/%r"
-                    % (reported.get("median"), reported.get("p90"),
-                       st["median"], st["p90"]))
+            # Отчётные stats обязаны быть и совпадать с сырыми прогонами.
+            st = stats_block(values, same_node, label, "sync")
             if st is None:
                 add("sameData_%s_values" % label, False,
                     "нет числовых значений syncMs для медианы и p90")
@@ -1371,13 +1605,16 @@ def gate_report(report, expected):
                 add("sameData_%s_p90" % label, st["p90"] <= lim_p90,
                     "p90 sync %.6f мс > предела %.6f мс" % (st["p90"], lim_p90))
 
-        # Диагностические сценарии обязаны присутствовать и быть числовыми.
+        # Диагностические сценарии обязаны присутствовать, быть числовыми,
+        # укладываться в предел 30×20 в каждом повторе, а сохранённая
+        # статистика — совпадать с сырыми значениями (median/p90 не выдуманы).
         diagnostics = {
-            "contentChange": ("syncMs", "totalMs"),
-            "reorder": ("syncMs", "lockHeldMs", "secondCallMs"),
-            "schedule": ("latencyMs", "renderSyncMs"),
-            "duringLock": ("scheduleLatencyMs",),
-            "burst": ("innerRenderCalls", "generations"),
+            "contentChange": (("syncMs", "sync"), ("totalMs", "total")),
+            "reorder": (("syncMs", "sync"), ("lockHeldMs", "lock"),
+                        ("secondCallMs", "second")),
+            "schedule": (("latencyMs", "latency"), ("renderSyncMs", "sync")),
+            "duringLock": (("scheduleLatencyMs", "latency"),),
+            "burst": (("innerRenderCalls", None), ("generations", None)),
         }
         for key, fields in diagnostics.items():
             node = measurements.get(key, {}).get(label) if isinstance(measurements.get(key), dict) else None
@@ -1389,16 +1626,108 @@ def gate_report(report, expected):
             if not runs:
                 continue
             evidence_ok = True
+            values = {field: [] for field, _stat in fields}
             for idx, run in enumerate(runs):
                 where = "%s_%s_%d" % (key, label, idx)
                 evidence_ok = size_evidence(run, where, label, n, m) and evidence_ok
-                for field in fields:
-                    number(run, field, where)
+                run_limit(run, where, n, m)
+                for field, _stat in fields:
+                    v = number(run, field, where)
+                    if v is not None:
+                        values[field].append(v)
             add("size_evidence_%s_%s" % (key, label), evidence_ok,
-                "в каждом прогоне %s/%s должно быть доказательство размера"
+                "в каждом повторе %s/%s должно быть доказательство размера"
                 % (key, label))
+            for field, stat in fields:
+                if stat:
+                    stats_block(values[field], node, "%s_%s" % (key, label), stat)
 
-    # --- Видимое обновление во время движения (пункт 12) ----------------
+# --- Видимое обновление во время движения (пункт 12) ----------------
+    # P1 (ревью 647c5105): засчитывается ТОЛЬКО настоящий кадр, в котором
+    # изменённый текст нужной машины целиком в окне, не перекрыт и отрисован.
+    # Поздняя прокрутка после приёма события не засчитывается — она сама провал.
+    limit_vis = BASE["visible_limit_ms"]
+
+    def visibility_run(run, where, label, n, m, expect_id, expect_sum):
+        """Проверки одного прогона видимости. Возвращает delta или None."""
+        size_evidence(run, where, label, n, m)
+        run_limit(run, where, n, m)
+        legacy = run.get("onScreenAtVisible")
+        if isinstance(legacy, dict):
+            # Отчёт старого формата сам признаётся, что в момент видимости
+            # карточка была вне окна. Такой замер недействителен, даже если
+            # после замера её прокрутили и «подтвердили».
+            add("legacy_offscreen_%s" % where,
+                legacy.get("cardInView") is True and legacy.get("tripInView") is True,
+                "в момент видимости карточка/текст были вне окна: %r" % (legacy,))
+        prep = run.get("prepared")
+        if not isinstance(prep, dict):
+            add("prepared_missing_%s" % where, False,
+                "нет блока prepared: позиция пользователя не готовилась до старта")
+        else:
+            pchk = prep.get("check") or {}
+            add("prepared_ok_%s" % where, prep.get("ok") is True,
+                "позиция не подготовлена до старта: %r" % (pchk,))
+            add("prepared_scrolls_%s" % where,
+                isinstance(prep.get("scrollsBefore"), int)
+                and not isinstance(prep.get("scrollsBefore"), bool)
+                and prep["scrollsBefore"] >= 0,
+                "scrollsBefore=%r" % (prep.get("scrollsBefore"),))
+            add("prepared_view_%s" % where,
+                pchk.get("fullyInViewport") is True and pchk.get("hitTest") is True
+                and pchk.get("cssVisible") is True,
+                "до старта карточка не была видна целиком: %r" % (pchk,))
+
+        vat = run.get("visibleAt")
+        if not isinstance(vat, dict):
+            add("visible_at_missing_%s" % where, False,
+                "нет visibleAt: настоящий момент видимости не зафиксирован")
+            vat = {}
+        else:
+            add("visible_at_view_%s" % where, vat.get("fullyInViewport") is True,
+                "текст не был виден целиком в момент видимости: rect=%r, частично=%r"
+                % (vat.get("rect"), vat.get("partlyInViewport")))
+            add("visible_at_hit_%s" % where, vat.get("hitTest") is True,
+                "текст перекрыт: %r (%r из %r точек)"
+                % (vat.get("coveredBy"), vat.get("hitPoints"), vat.get("hitTotal")))
+            add("visible_at_css_%s" % where, vat.get("cssVisible") is True,
+                "текст не отрисован по CSS (display/visibility/opacity)")
+            add("visible_at_machine_%s" % where, vat.get("id") == expect_id,
+                "в момент видимости карточка %r вместо %r"
+                % (vat.get("id"), expect_id))
+            add("visible_at_text_%s" % where,
+                vat.get("textMatches") is True and isinstance(vat.get("text"), str)
+                and _finite(trip_sum(vat.get("text")))
+                and trip_sum(vat["text"]) == expect_sum,
+                "изменённый текст %r, ожидалась сумма объёма %r"
+                % (vat.get("text"), expect_sum))
+            mv = vat.get("measurerScrollsDuring")
+            add("visible_at_scroll_%s" % where,
+                isinstance(mv, int) and not isinstance(mv, bool) and mv == 0,
+                "измеритель прокручивал страницу во время ожидания: %r "
+                "(прокрутки приложения: %r)"
+                % (mv, vat.get("appScrolls")))
+            add("visible_at_anim_%s" % where, vat.get("animating") is True,
+                "анимация не шла в момент видимости")
+        mv = run.get("measurerScrollsDuring")
+        add("scrolls_during_%s" % where,
+            isinstance(mv, int) and not isinstance(mv, bool) and mv == 0,
+            "измеритель прокручивал страницу после приёма события: %r "
+            "(прокрутки приложения: %r)"
+            % (mv, run.get("scrollsDuring")))
+        add("how_%s" % where, run.get("how") == "visible-frame",
+            "момент видимости не найден: how=%r" % (run.get("how"),))
+        add("frames_%s" % where, _finite(run.get("frames")) and run["frames"] >= 2,
+            "подтверждающих кадров %r, нужно не меньше 2" % (run.get("frames"),))
+        add("render_error_%s" % where, run.get("renderError") is None,
+            "ошибка пути снимка: %r" % (run.get("renderError"),))
+        delta = number(run, "delta", where)
+        dom = number(run, "domDelta", where)
+        if delta is not None and dom is not None:
+            add("order_%s" % where, 0 <= dom <= delta + 1e-9,
+                "появление в DOM %r позже видимости %r" % (dom, delta))
+        return delta
+
     visible = report.get("visible") or {}
     for s in SIZES:
         label, n, m = s["label"], s["n"], s["m"]
@@ -1416,38 +1745,27 @@ def gate_report(report, expected):
                 if not isinstance(run, dict):
                     add("shape_%s" % where, False, "прогон не объект: %r" % (run,))
                     continue
-                size_evidence(run, where, label, n, m)
-                v = number(run, "delta", where)
-                if v is not None:
-                    values.append(v)
                 add("anim_started_%s" % where, run.get("animStarted") is True,
-                    "анимация события А не началась: animStarted=%r" % (run.get("animStarted"),))
+                    "анимация события А не началась: animStarted=%r"
+                    % (run.get("animStarted"),))
                 add("anim_running_%s" % where, run.get("animRunning") is True,
                     "анимация не шла к приходу события Б: animRunning=%r"
                     % (run.get("animRunning"),))
-                add("anim_visible_%s" % where, run.get("animatingAtVisible") is True,
-                    "событие стало видно после конца анимации: animatingAtVisible=%r"
-                    % (run.get("animatingAtVisible"),))
                 recv = run.get("receiveAfterAnimStart")
                 add("receive_window_%s" % where, _finite(recv) and 100 <= recv <= 800,
                     "событие Б пришло через %r мс после старта анимации" % (recv,))
                 add("trips_before_%s" % where, run.get("tripsBefore") == m - 1,
                     "до события Б у машины %r рейсов, ожидалось %d"
                     % (run.get("tripsBefore"), m - 1))
-                add("visible_how_%s" % where, run.get("how") == "mutation",
-                    "новый текст не появился в DOM: how=%r" % (run.get("how"),))
-                screen = run.get("screen") or {}
-                add("screen_confirmed_%s" % where, run.get("screenConfirmed") is True,
-                    "видимый текст не подтверждён на экране: screenConfirmed=%r"
-                    % (run.get("screenConfirmed"),))
-                add("screen_machine_%s" % where, screen.get("id") == run.get("otherId"),
-                    "на экране машина %r вместо %r" % (screen.get("id"), run.get("otherId")))
-                trip = screen.get("trip") or ""
-                add("screen_trip_%s" % where, isinstance(trip, str) and trip.split(" ")[0] == "%d-й" % m,
-                    "на экране текст %r вместо «%d-й …»" % (trip, m))
-                add("screen_in_view_%s" % where,
-                    screen.get("cardInView") is True and screen.get("tripInView") is True,
-                    "карточка/текст не в окне: %r" % (screen,))
+                expected_sum = run.get("expectedSum")
+                add("expected_sum_%s" % where,
+                    _finite(expected_sum) and expected_sum == 12 * (m - 1) + 13,
+                    "ожидаемая сумма объёма %r, по данным %d"
+                    % (expected_sum, 12 * (m - 1) + 13))
+                d = visibility_run(run, where, label, n, m,
+                                   run.get("otherId"), expected_sum)
+                if d is not None:
+                    values.append(d)
                 add("final_trips_%s" % where,
                     run.get("finalTrips") == m and _finite(run.get("maxTripsAnyTruck"))
                     and run["maxTripsAnyTruck"] <= 20 and run.get("cards") == n
@@ -1455,24 +1773,17 @@ def gate_report(report, expected):
                     "после анимации: рейсов %r, максимум %r, карточек %r, unique=%r"
                     % (run.get("finalTrips"), run.get("maxTripsAnyTruck"),
                        run.get("cards"), run.get("unique")))
-                add("render_error_%s" % where, run.get("renderError") is None,
-                    "ошибка пути снимка: %r" % (run.get("renderError"),))
-                add("on_screen_recorded_%s" % where,
-                    isinstance(run.get("onScreenAtVisible"), dict)
-                    and "cardInView" in run["onScreenAtVisible"]
-                    and "tripInView" in run["onScreenAtVisible"],
-                    "не записано пересечение карточки с окном в момент видимости")
+            stats_block(values, node, where0, "deltaStats")
             st = _stats(values) if values else None
             if st is None:
-                add("visible_%s_values" % where0, False,
+                add("%s_values" % where0, False,
                     "нет числовых значений delta для медианы и p90")
             else:
-                lim = BASE["visible_limit_ms"]
-                add("visible_%s_median" % where0, st["median"] <= lim,
-                    "медиана видимости %.6f мс > %.1f мс" % (st["median"], lim))
-                add("visible_%s_p90" % where0, st["p90"] <= lim,
+                add("%s_median" % where0, st["median"] <= limit_vis,
+                    "медиана видимости %.6f мс > %.1f мс" % (st["median"], limit_vis))
+                add("%s_p90" % where0, st["p90"] <= limit_vis,
                     "p90 видимости %.6f мс > %.1f мс (максимум %.6f)"
-                    % (st["p90"], lim, st["max"]))
+                    % (st["p90"], limit_vis, st["max"]))
 
     # --- Правка существующего рейса во время анимации (вариант A) --------
     visible_edit = report.get("visibleEdit") or {}
@@ -1492,66 +1803,66 @@ def gate_report(report, expected):
                 if not isinstance(run, dict):
                     add("shape_%s" % where, False, "прогон не объект: %r" % (run,))
                     continue
-                size_evidence(run, where, label, n, m)
-                v = number(run, "delta", where)
-                if v is not None:
-                    values.append(v)
                 add("edit_anim_%s" % where,
-                    run.get("animStarted") is True and run.get("animRunning") is True
-                    and run.get("animatingAtVisible") is True,
-                    "анимация не шла в нужные моменты: %r/%r/%r"
-                    % (run.get("animStarted"), run.get("animRunning"),
-                       run.get("animatingAtVisible")))
+                    run.get("animStarted") is True and run.get("animRunning") is True,
+                    "анимация не шла в нужные моменты: %r/%r"
+                    % (run.get("animStarted"), run.get("animRunning")))
                 recv = run.get("receiveAfterAnimStart")
                 add("edit_receive_window_%s" % where, _finite(recv) and 100 <= recv <= 800,
                     "правка пришла через %r мс после старта анимации" % (recv,))
                 add("edit_volume_%s" % where,
-                    _finite(run.get("volumeBefore")) and _finite(run.get("volumeAfter"))
-                    and run["volumeAfter"] > run["volumeBefore"],
+                    _finite(run.get("tripVolumeBefore"))
+                    and _finite(run.get("tripVolumeAfter"))
+                    and run["tripVolumeAfter"] > run["tripVolumeBefore"],
                     "объём рейса не изменился: %r → %r"
-                    % (run.get("volumeBefore"), run.get("volumeAfter")))
+                    % (run.get("tripVolumeBefore"), run.get("tripVolumeAfter")))
                 add("edit_text_changed_%s" % where, run.get("textChanged") is True,
                     "текст карточки не изменился: %r → %r"
                     % (run.get("textBefore"), run.get("textAfter")))
-                add("edit_how_%s" % where, run.get("how") == "mutation",
-                    "новый текст не появился в DOM: how=%r" % (run.get("how"),))
+                expected_sum = run.get("expectedSum")
+                add("edit_expected_sum_%s" % where,
+                    _finite(expected_sum) and _finite(run.get("tripVolumeBefore"))
+                    and expected_sum == 12 * m + (run["tripVolumeAfter"] - 12),
+                    "ожидаемая сумма объёма %r при рейсе %r"
+                    % (expected_sum, run.get("tripVolumeAfter")))
+                d = visibility_run(run, where, label, n, m,
+                                   run.get("editId"), expected_sum)
+                if d is not None:
+                    values.append(d)
                 add("edit_trips_%s" % where, run.get("finalTrips") == m,
-                    "у машины %r рейсов, ожидалось %d" % (run.get("finalTrips"), m))
+                    "у машины %r рейсов, ожидалось %d"
+                    % (run.get("finalTrips"), m))
                 add("edit_max_trips_%s" % where,
-                    _finite(run.get("maxTripsAnyTruck")) and run["maxTripsAnyTruck"] <= 20,
+                    _finite(run.get("maxTripsAnyTruck"))
+                    and run["maxTripsAnyTruck"] <= 20,
                     "максимум рейсов у машины %r" % (run.get("maxTripsAnyTruck"),))
                 add("edit_cards_%s" % where,
                     run.get("cards") == n and run.get("unique") is True,
                     "карточек %r, unique=%r" % (run.get("cards"), run.get("unique")))
-                # Остальные карточки обязаны остаться теми же элементами:
-                # замена допустима только у изменённой.
+                # Пересборки списка быть не должно: заменены только правящаяся и
+                # анимируемая карточки, остальные n-2 — те же элементы.
                 replaced = run.get("replacedIds")
                 add("edit_identity_%s" % where,
                     run.get("unchangedKept") == n - 2
                     and isinstance(replaced, list)
-                    and all(x in (run.get("editId"), run.get("arrivedId")) for x in replaced),
-                    "сохранено %r из %d карточек (не считая правящейся и анимируемой), "
-                    "заменены %r (правится %r, приезжает %r)"
+                    and all(x in (run.get("editId"), run.get("arrivedId"))
+                            for x in replaced),
+                    "сохранено %r из %d карточек (не считая правящейся и "
+                    "анимируемой), заменены %r (правится %r, приезжает %r)"
                     % (run.get("unchangedKept"), n - 2, replaced,
                        run.get("editId"), run.get("arrivedId")))
-                add("edit_screen_%s" % where, run.get("screenConfirmed") is True,
-                    "видимый текст правки не подтверждён на экране: %r" % (run.get("screen"),))
-                screen = run.get("screen") or {}
-                add("edit_screen_machine_%s" % where, screen.get("id") == run.get("editId"),
-                    "на экране машина %r вместо %r" % (screen.get("id"), run.get("editId")))
-                add("edit_render_error_%s" % where, run.get("renderError") is None,
-                    "ошибка пути снимка: %r" % (run.get("renderError"),))
+            stats_block(values, node, where0, "deltaStats")
             st = _stats(values) if values else None
             if st is None:
-                add("edit_%s_values" % where0, False,
+                add("%s_values" % where0, False,
                     "нет числовых значений delta для медианы и p90")
             else:
-                lim = BASE["visible_limit_ms"]
-                add("edit_%s_median" % where0, st["median"] <= lim,
-                    "медиана видимости правки %.6f мс > %.1f мс" % (st["median"], lim))
-                add("edit_%s_p90" % where0, st["p90"] <= lim,
+                add("%s_median" % where0, st["median"] <= limit_vis,
+                    "медиана видимости правки %.6f мс > %.1f мс"
+                    % (st["median"], limit_vis))
+                add("%s_p90" % where0, st["p90"] <= limit_vis,
                     "p90 видимости правки %.6f мс > %.1f мс (максимум %.6f)"
-                    % (st["p90"], lim, st["max"]))
+                    % (st["p90"], limit_vis, st["max"]))
 
     # --- Ошибки страницы, модулей и внешние запросы ----------------------
     net = report.get("network") or {}
@@ -1573,6 +1884,12 @@ def gate_report(report, expected):
     add("final_animating", final.get("animating") is False,
         "после замера остался замок анимации: %r" % (final.get("animating"),))
 
+    # Подключение гейта: пустой или куцый список проверок — отказ, а не «OK».
+    # Если данные не разобраны и циклы молча пропущены, «все проверки прошли»
+    # означало бы «проверок не было».
+    add("gate_wiring", len(checks) >= MIN_GATE_CHECKS,
+        "проверок %d, минимум %d: гейт не подключён или проверки пропущены"
+        % (len(checks), MIN_GATE_CHECKS))
     ok = all(chk["ok"] for chk in checks)
     return ok, checks
 
@@ -1581,13 +1898,43 @@ def gate_report(report, expected):
 # Самопроверка приёмки (в памяти, без браузера и без сети)
 # ---------------------------------------------------------------------------
 def _load_fixture():
-    if not FIXTURE.exists():
-        raise SystemExit("нет образца отчёта: %s" % FIXTURE)
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+    path = _fixture_path()
+    if not path.exists():
+        raise SystemExit("нет образца отчёта: %s" % path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _delivery_expect():
+    """Ожидание для самопроверки — из ФАЙЛОВ поставки, а не из образца."""
+    ver = json.loads((REPO / VERSION_JSON).read_text(encoding="utf-8"))
+    man = json.loads((REPO / MANIFEST).read_text(encoding="utf-8"))
+    return {"version": ver.get("version"), "build": ver.get("build"),
+            "channel": man.get("channel")}
+
+
+def _normalized(sample):
+    """Образец приводится к текущим файлам поставки.
+
+    Смысл: самопроверка не «верит» подписи внутри образца. Идентичность и SHA
+    берутся из фактических файлов, поэтому отрицательные контроли проверяют
+    именно правила гейта, а не совпадение с образцом. Числа (сырые прогоны и
+    статистика) остаются из образца — их подделать файлами нельзя.
+    """
+    r = copy.deepcopy(sample)
+    r["result_meta"] = actual_identity(REPO)
+    r["tool_sha256"] = sha256_file(Path(__file__).resolve())
+    r["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    r["expected"] = _delivery_expect()
+    return r
 
 
 def _corruptions(sample):
-    """(имя, ожидание, отчёт) — ожидание 'fail' или 'pass'."""
+    """Случаи самопроверки: (имя, ожидание, отчёт, id проверки).
+
+    Ожидание 'pass' или 'fail'. Для 'fail' id — та проверка, которая обязана
+    покраснеть: иначе отрицательный контроль может «сработать» по чужой
+    причине и ничего не докажет.
+    """
     cases = []
 
     def mutate(path, value):
@@ -1606,161 +1953,369 @@ def _corruptions(sample):
         del node[path[-1]]
         return r
 
-    cases.append(("valid", "pass", copy.deepcopy(sample)))
+    def resync(r, size):
+        """Пересчитать сохранённую статистику sameData по сырым значениям."""
+        node = r["measurements"]["sameData"][size]
+        vals = [run["syncMs"] for run in node["runs"] if _finite(run.get("syncMs"))]
+        node["sync"] = _stats(vals) if vals else None
 
-    # Малые превышения каждого порога — ровно за пределом, без округления.
+    def resync_delta(r, block, size, kind):
+        node = r[block][size][kind]
+        vals = [run["delta"] for run in node["runs"] if _finite(run.get("delta"))]
+        node["deltaStats"] = _stats(vals) if vals else None
+
+    cases.append(("valid", "pass", copy.deepcopy(sample), None))
+
+    # --- Пороги медианы и p90 для повтора без изменений ------------------
+    # Значения меняются на 0,0001 выше предела: округление не спасает.
     for size in ("10x10", "30x20"):
         lim_med = BASE["median_limit"][size]
         lim_p90 = BASE["p90_limit"][size]
-        # Медиана: все пять значений за пределом.
         r = copy.deepcopy(sample)
         for run in r["measurements"]["sameData"][size]["runs"]:
             run["syncMs"] = lim_med + 0.0001
-        cases.append(("median_%s_above" % size, "fail", r))
-        # p90: только два верхних значения за пределом (при 5 повторах p90 —
-        # четвёртое значение, медиана при этом остаётся ниже предела).
+        resync(r, size)
+        cases.append(("median_%s_above" % size, "fail", r,
+                      "sameData_%s_median" % size))
         r = copy.deepcopy(sample)
         runs = r["measurements"]["sameData"][size]["runs"]
         for run in runs[-2:]:
             run["syncMs"] = lim_p90 + 0.0001
-        cases.append(("p90_%s_above" % size, "fail", r))
+        resync(r, size)
+        cases.append(("p90_%s_above" % size, "fail", r,
+                      "sameData_%s_p90" % size))
 
-    # Видимое обновление: медиана и p90 отдельно.
+    # --- Сохранённая статистика обязана совпадать с сырыми ---------------
+    cases.append(("stats_median_lie", "fail",
+                  mutate(["measurements", "sameData", "10x10", "sync", "median"], 0.01),
+                  "stats_10x10_sync_consistent"))
+    cases.append(("stats_p90_lie", "fail",
+                  mutate(["measurements", "sameData", "30x20", "sync", "p90"], 0.01),
+                  "stats_30x20_sync_consistent"))
+    cases.append(("stats_missing", "fail",
+                  drop(["measurements", "sameData", "10x10", "sync"]),
+                  "stats_10x10_sync_present"))
+    cases.append(("stats_run_n_lie", "fail",
+                  mutate(["measurements", "contentChange", "30x20", "sync", "n"], 4),
+                  "stats_contentChange_30x20_sync_consistent"))
+    cases.append(("stats_visible_missing", "fail",
+                  drop(["visible", "10x10", "short", "deltaStats"]),
+                  "stats_visible_10x10_short_deltaStats_present"))
+    cases.append(("stats_edit_lie", "fail",
+                  mutate(["visibleEdit", "30x20", "long", "deltaStats", "median"], 0.01),
+                  "stats_edit_30x20_long_deltaStats_consistent"))
+
+    # --- Видимое обновление: медиана и p90 отдельно ----------------------
     for size in ("10x10", "30x20"):
         for kind in ("short", "long"):
             r = copy.deepcopy(sample)
             for run in r["visible"][size][kind]["runs"]:
                 run["delta"] = BASE["visible_limit_ms"] + 0.1
-            cases.append(("visible_median_%s_%s_above" % (size, kind), "fail", r))
+            resync_delta(r, "visible", size, kind)
+            cases.append(("visible_median_%s_%s_above" % (size, kind), "fail", r,
+                          "visible_%s_%s_median" % (size, kind)))
             r = copy.deepcopy(sample)
             runs = r["visible"][size][kind]["runs"]
             for run in runs[-2:]:
                 run["delta"] = BASE["visible_limit_ms"] + 0.1
-            cases.append(("visible_p90_%s_%s_above" % (size, kind), "fail", r))
+            resync_delta(r, "visible", size, kind)
+            cases.append(("visible_p90_%s_%s_above" % (size, kind), "fail", r,
+                          "visible_%s_%s_p90" % (size, kind)))
 
-    # Пропущенные данные и сценарии.
+    # --- Пропущенные данные и сценарии -----------------------------------
     cases.append(("missing_scenario", "fail",
-                  drop(["measurements", "sameData", "10x10"])))
+                  drop(["measurements", "sameData", "10x10"]),
+                  "missing_sameData_10x10"))
     cases.append(("missing_visible_kind", "fail",
-                  drop(["visible", "30x20", "long"])))
+                  drop(["visible", "30x20", "long"]),
+                  "missing_visible_30x20_long"))
     cases.append(("missing_edit_kind", "fail",
-                  drop(["visibleEdit", "30x20", "long"])))
-    cases.append(("missing_run", "fail", mutate(["measurements", "sameData", "30x20", "runs"],
-                                                sample["measurements"]["sameData"]["30x20"]["runs"][:4])))
-    cases.append(("empty_runs", "fail", mutate(["measurements", "sameData", "10x10", "runs"], [])))
+                  drop(["visibleEdit", "30x20", "long"]),
+                  "missing_edit_30x20_long"))
+    cases.append(("missing_run", "fail",
+                  mutate(["measurements", "sameData", "30x20", "runs"],
+                         sample["measurements"]["sameData"]["30x20"]["runs"][:4]),
+                  "runs_sameData_30x20"))
+    cases.append(("empty_runs", "fail",
+                  mutate(["measurements", "sameData", "10x10", "runs"], []),
+                  "runs_sameData_10x10"))
+    cases.append(("empty_report", "fail", {"schema": "perf-renderline/1",
+                                           "base": BASE}, "gate_wiring"))
 
-    # Нечисловые данные.
+    # --- Нечисловые данные ------------------------------------------------
     cases.append(("non_numeric_string", "fail",
-                  mutate(["measurements", "sameData", "10x10", "runs", 0, "syncMs"], "4,6")))
+                  mutate(["measurements", "sameData", "10x10", "runs", 0, "syncMs"], "4,6"),
+                  "non_numeric_sameData_10x10_0_syncMs"))
     cases.append(("non_numeric_none", "fail",
-                  mutate(["measurements", "sameData", "30x20", "runs", 0, "syncMs"], None)))
+                  mutate(["measurements", "sameData", "30x20", "runs", 0, "syncMs"], None),
+                  "non_numeric_sameData_30x20_0_syncMs"))
     cases.append(("non_numeric_bool", "fail",
-                  mutate(["measurements", "sameData", "10x10", "runs", 1, "syncMs"], True)))
+                  mutate(["measurements", "sameData", "10x10", "runs", 1, "syncMs"], True),
+                  "non_numeric_sameData_10x10_1_syncMs"))
     cases.append(("visible_non_numeric", "fail",
-                  mutate(["visible", "10x10", "short", "runs", 0, "delta"], "n/a")))
+                  mutate(["visible", "10x10", "short", "runs", 0, "delta"], "n/a"),
+                  "non_numeric_visible_10x10_short_0_delta"))
 
-    # Нарушенный размер и предел (только метаданные, данные не создаются).
+    # --- Предел 30×20: сводка и КАЖДЫЙ повтор (включая 21-й рейс) --------
     cases.append(("size_violation_machines", "fail",
-                  mutate(["limitsProof", "observedMaxMachines"], 31)))
+                  mutate(["limitsProof", "observedMaxMachines"], 31),
+                  "limits_machines"))
     cases.append(("size_violation_trips", "fail",
-                  mutate(["limitsProof", "observedMaxTripsAnyTruck"], 21)))
+                  mutate(["limitsProof", "observedMaxTripsAnyTruck"], 21),
+                  "limits_trips"))
     cases.append(("limit_flag_false", "fail",
-                  mutate(["limitsProof", "allWithinLimit"], False)))
+                  mutate(["limitsProof", "allWithinLimit"], False),
+                  "limits_flag"))
     cases.append(("run_size_mismatch", "fail",
-                  mutate(["measurements", "sameData", "30x20", "runs", 0, "size", "n"], 31)))
+                  mutate(["measurements", "sameData", "30x20", "runs", 0, "size", "n"], 31),
+                  "size_evidence_sameData_30x20_0"))
+    cases.append(("run_limit_trips_21", "fail",
+                  mutate(["measurements", "sameData", "10x10", "runs", 0,
+                          "limits", "maxTripsAnyTruck"], 21),
+                  "run_limit_sameData_10x10_0"))
+    cases.append(("run_limit_machines_31", "fail",
+                  mutate(["measurements", "burst", "30x20", "runs", 2,
+                          "limits", "machines"], 31),
+                  "run_limit_burst_30x20_2"))
+    cases.append(("run_limit_not_within", "fail",
+                  mutate(["measurements", "reorder", "10x10", "runs", 1,
+                          "limits", "withinLimit"], False),
+                  "run_limit_reorder_10x10_1"))
+    cases.append(("run_limit_missing", "fail",
+                  drop(["measurements", "duringLock", "10x10", "runs", 0, "limits"]),
+                  "run_limit_duringLock_10x10_0"))
+    cases.append(("visible_run_trips_21", "fail",
+                  mutate(["visible", "30x20", "long", "runs", 3,
+                          "limits", "maxTripsAnyTruck"], 21),
+                  "run_limit_visible_30x20_long_3"))
     cases.append(("scenario_trips_over_limit", "fail",
-                  mutate(["limitsProof", "scenarioMatrix", 0, "tripsPerTruck"], 21)))
+                  mutate(["limitsProof", "scenarioMatrix", 0, "tripsPerTruck"], 21),
+                  "limits_matrix_30x20"))
 
-    # Неверная версия / build / канал.
-    cases.append(("wrong_version", "fail", mutate(["result_meta", "version"], "1.17.106")))
-    cases.append(("wrong_build", "fail", mutate(["result_meta", "build"], "e18b04055455bf0a")))
-    cases.append(("wrong_channel", "fail", mutate(["result_meta", "channel"], "working-1.17.106")))
+    # --- Неверная версия / build / канал / подпись -----------------------
+    cases.append(("wrong_version", "fail",
+                  mutate(["result_meta", "version"], "1.17.106"), "identity_version"))
+    cases.append(("wrong_build", "fail",
+                  mutate(["result_meta", "build"], "e18b04055455bf0a"), "identity_build"))
+    cases.append(("wrong_channel", "fail",
+                  mutate(["result_meta", "channel"], "working-1.17.106"), "identity_channel"))
     cases.append(("wrong_page_meta", "fail",
-                  mutate(["result_meta", "page", "meta_build"], "0000000000000000")))
+                  mutate(["result_meta", "page", "meta_build"], "0" * 16),
+                  "identity_page_meta"))
+    cases.append(("report_expected_lie", "fail",
+                  mutate(["expected", "build"], "e18b04055455bf0a"), "report_expected"))
+    cases.append(("page_sha_lie", "fail",
+                  mutate(["result_meta", "page", "sha256"], "0" * 64), "page_sha_file"))
+    cases.append(("manifest_sha_lie", "fail",
+                  mutate(["result_meta", "manifest", "sha256"], "0" * 64),
+                  "manifest_sha_file"))
+    cases.append(("tool_sha_lie", "fail",
+                  mutate(["tool_sha256"], "0" * 64), "tool_sha_file"))
+    # Ожидание, не совпадающее с текущей поставкой (чужой build в аргументах),
+    # обязано отказать: проверять можно только ту сборку, что лежит на диске.
+    cases.append(("expect_wrong_build", "fail", copy.deepcopy(sample),
+                  "expected_is_current", ["--expect-build", "e18b04055455bf0a"]))
 
-    # Анимация не шла / текст не подтверждён на экране — замер недостоверен.
+    # --- Срок годности отчёта ---------------------------------------------
+    cases.append(("report_old", "fail",
+                  mutate(["generated_at"], "2020-01-01T00:00:00+00:00"),
+                  "report_fresh"))
+    cases.append(("report_future", "fail",
+                  mutate(["generated_at"], "2099-01-01T00:00:00+00:00"),
+                  "report_not_future"))
+    cases.append(("report_no_time", "fail",
+                  drop(["generated_at"]), "report_time"))
+
+    # --- Настоящий момент видимости (P1): ложный зачёт недопустим ---------
+    for size in ("10x10", "30x20"):
+        for kind in ("short", "long"):
+            base_where = "visible_%s_%s_0" % (size, kind)
+            node = ["visible", size, kind, "runs", 0]
+            cases.append(("offscreen_at_visible_%s_%s" % (size, kind), "fail",
+                          mutate(node + ["visibleAt", "fullyInViewport"], False),
+                          "visible_at_view_%s" % base_where))
+            cases.append(("covered_at_visible_%s_%s" % (size, kind), "fail",
+                          mutate(node + ["visibleAt", "hitTest"], False),
+                          "visible_at_hit_%s" % base_where))
+            cases.append(("prepared_missing_%s_%s" % (size, kind), "fail",
+                          drop(node + ["prepared"]), "prepared_missing_%s" % base_where))
+            cases.append(("prepared_not_visible_%s_%s" % (size, kind), "fail",
+                          mutate(node + ["prepared", "ok"], False),
+                          "prepared_ok_%s" % base_where))
+
+    node = ["visible", "10x10", "short", "runs", 0]
+    cases.append(("visible_at_missing", "fail", drop(node + ["visibleAt"]),
+                  "visible_at_missing_visible_10x10_short_0"))
+    cases.append(("visible_at_css_hidden", "fail",
+                  mutate(node + ["visibleAt", "cssVisible"], False),
+                  "visible_at_css_visible_10x10_short_0"))
+    cases.append(("visible_at_wrong_machine", "fail",
+                  mutate(node + ["visibleAt", "id"], "t9"),
+                  "visible_at_machine_visible_10x10_short_0"))
+    cases.append(("visible_at_wrong_text", "fail",
+                  mutate(node + ["visibleAt", "text"], "9-й рейс · 5 м³"),
+                  "visible_at_text_visible_10x10_short_0"))
+    cases.append(("visible_scrolled_for_credit", "fail",
+                  mutate(node + ["measurerScrollsDuring"], 1),
+                  "scrolls_during_visible_10x10_short_0"))
+    cases.append(("visible_scrolled_at_moment", "fail",
+                  mutate(node + ["visibleAt", "measurerScrollsDuring"], 1),
+                  "visible_at_scroll_visible_10x10_short_0"))
+    cases.append(("visible_scrolls_no_field", "fail",
+                  drop(node + ["measurerScrollsDuring"]),
+                  "scrolls_during_visible_10x10_short_0"))
+    cases.append(("visible_scrolls_moment_no_field", "fail",
+                  drop(node + ["visibleAt", "measurerScrollsDuring"]),
+                  "visible_at_scroll_visible_10x10_short_0"))
+    cases.append(("visible_scrolls_not_number", "fail",
+                  mutate(node + ["measurerScrollsDuring"], "0"),
+                  "scrolls_during_visible_10x10_short_0"))
+    # Отчёт старого формата сам признаётся, что карточка была вне окна в момент
+    # видимости: зачёт после поздней прокрутки недопустим.
+    cases.append(("legacy_offscreen_claimed", "fail",
+                  mutate(node + ["onScreenAtVisible"],
+                         {"cardInView": False, "tripInView": False,
+                          "id": "t3", "trip": "10-й рейс · 121 м³"}),
+                  "legacy_offscreen_visible_10x10_short_0"))
+    cases.append(("visible_dom_after_visible", "fail",
+                  mutate(node + ["domDelta"], 500.0), "order_visible_10x10_short_0"))
+    cases.append(("visible_no_frames", "fail",
+                  mutate(node + ["frames"], 1), "frames_visible_10x10_short_0"))
     cases.append(("animation_not_running", "fail",
-                  mutate(["visible", "10x10", "short", "runs", 0, "animRunning"], False)))
-    cases.append(("animation_not_visible_at_event", "fail",
-                  mutate(["visible", "30x20", "long", "runs", 0, "animatingAtVisible"], False)))
-    cases.append(("screen_not_confirmed", "fail",
-                  mutate(["visible", "10x10", "short", "runs", 0, "screenConfirmed"], False)))
-    cases.append(("screen_wrong_machine", "fail",
-                  mutate(["visible", "10x10", "short", "runs", 0, "screen", "id"], "t9")))
+                  mutate(node + ["animRunning"], False),
+                  "anim_running_visible_10x10_short_0"))
+    cases.append(("animation_not_at_event", "fail",
+                  mutate(["visible", "30x20", "long", "runs", 0, "visibleAt", "animating"], False),
+                  "visible_at_anim_visible_30x20_long_0"))
     cases.append(("trip_visible_timeout", "fail",
-                  mutate(["visible", "30x20", "long", "runs", 0, "how"], "timeout")))
+                  mutate(["visible", "30x20", "long", "runs", 0, "how"], "timeout"),
+                  "how_visible_30x20_long_0"))
+    cases.append(("render_error", "fail",
+                  mutate(node + ["renderError"], "boom"),
+                  "render_error_visible_10x10_short_0"))
+    cases.append(("final_trips_wrong", "fail",
+                  mutate(node + ["finalTrips"], 3),
+                  "final_trips_visible_10x10_short_0"))
 
-    # Ошибки страницы и внешние запросы — отказ.
-    cases.append(("pageerror", "fail",
-                  mutate(["network", "pageerrors"], [{"error": "boom"}])))
-    cases.append(("external_request", "fail",
-                  mutate(["network", "externalCount"], 1)))
-    cases.append(("module_http_error", "fail",
-                  mutate(["network", "httpErrors"], [{"url": "x", "status": 503}])))
-
-    # Повтор без изменений не должен заменять карточки.
-    cases.append(("same_data_replaced_cards", "fail",
-                  mutate(["measurements", "sameData", "30x20", "runs", 0, "replaced"], 30)))
-
-    # Правка объёма существующего рейса (вариант A): порог и доказательства.
+    # --- Вариант A: правка объёма существующего рейса ---------------------
     for size in ("10x10", "30x20"):
         for kind in ("short", "long"):
             r = copy.deepcopy(sample)
             for run in r["visibleEdit"][size][kind]["runs"]:
                 run["delta"] = BASE["visible_limit_ms"] + 0.1
-            cases.append(("edit_median_%s_%s_above" % (size, kind), "fail", r))
+            resync_delta(r, "visibleEdit", size, kind)
+            cases.append(("edit_median_%s_%s_above" % (size, kind), "fail", r,
+                          "edit_%s_%s_median" % (size, kind)))
             r = copy.deepcopy(sample)
-            for run in r["visibleEdit"][size][kind]["runs"][-2:]:
+            runs = r["visibleEdit"][size][kind]["runs"]
+            for run in runs[-2:]:
                 run["delta"] = BASE["visible_limit_ms"] + 0.1
-            cases.append(("edit_p90_%s_%s_above" % (size, kind), "fail", r))
+            resync_delta(r, "visibleEdit", size, kind)
+            cases.append(("edit_p90_%s_%s_above" % (size, kind), "fail", r,
+                          "edit_%s_%s_p90" % (size, kind)))
     cases.append(("edit_text_not_changed", "fail",
-                  mutate(["visibleEdit", "10x10", "short", "runs", 0, "textChanged"], False)))
+                  mutate(["visibleEdit", "10x10", "short", "runs", 0, "textChanged"], False),
+                  "edit_text_changed_edit_10x10_short_0"))
     cases.append(("edit_volume_same", "fail",
-                  mutate(["visibleEdit", "30x20", "long", "runs", 0, "volumeAfter"], 12)))
-    # Пересборка списка: заменены чужие карточки, а не только изменённая.
+                  mutate(["visibleEdit", "30x20", "long", "runs", 0, "tripVolumeAfter"],
+                         sample["visibleEdit"]["30x20"]["long"]["runs"][0]["tripVolumeBefore"]),
+                  "edit_volume_edit_30x20_long_0"))
     cases.append(("edit_rebuilt_list", "fail",
-                  mutate(["visibleEdit", "30x20", "short", "runs", 0, "replacedIds"], ["t1", "t2"])))
+                  mutate(["visibleEdit", "30x20", "short", "runs", 0, "replacedIds"],
+                         ["t1", "t2"]),
+                  "edit_identity_edit_30x20_short_0"))
     cases.append(("edit_kept_less", "fail",
-                  mutate(["visibleEdit", "10x10", "long", "runs", 0, "unchangedKept"], 5)))
-    cases.append(("edit_screen_wrong_machine", "fail",
-                  mutate(["visibleEdit", "10x10", "short", "runs", 0, "screen", "id"], "t7")))
+                  mutate(["visibleEdit", "10x10", "long", "runs", 0, "unchangedKept"], 5),
+                  "edit_identity_edit_10x10_long_0"))
+    cases.append(("edit_offscreen_at_visible", "fail",
+                  mutate(["visibleEdit", "10x10", "short", "runs", 0,
+                          "visibleAt", "fullyInViewport"], False),
+                  "visible_at_view_edit_10x10_short_0"))
+    cases.append(("edit_wrong_machine_at_visible", "fail",
+                  mutate(["visibleEdit", "10x10", "short", "runs", 0,
+                          "visibleAt", "id"], "t7"),
+                  "visible_at_machine_edit_10x10_short_0"))
+    cases.append(("edit_no_visible_at", "fail",
+                  drop(["visibleEdit", "30x20", "short", "runs", 0, "visibleAt"]),
+                  "visible_at_missing_edit_30x20_short_0"))
     cases.append(("edit_non_numeric", "fail",
-                  mutate(["visibleEdit", "30x20", "short", "runs", 0, "delta"], "n/a")))
+                  mutate(["visibleEdit", "30x20", "short", "runs", 0, "delta"], "n/a"),
+                  "non_numeric_edit_30x20_short_0_delta"))
     cases.append(("edit_anim_not_running", "fail",
-                  mutate(["visibleEdit", "10x10", "long", "runs", 0, "animRunning"], False)))
+                  mutate(["visibleEdit", "10x10", "long", "runs", 0, "animRunning"], False),
+                  "edit_anim_edit_10x10_long_0"))
+
+    # --- Ошибки страницы и внешние запросы --------------------------------
+    cases.append(("pageerror", "fail",
+                  mutate(["network", "pageerrors"], [{"error": "boom"}]),
+                  "net_pageerrors"))
+    cases.append(("external_request", "fail",
+                  mutate(["network", "externalCount"], 1), "net_external"))
+    cases.append(("module_http_error", "fail",
+                  mutate(["network", "httpErrors"], [{"url": "x", "status": 503}]),
+                  "net_http"))
+
+    # --- Повтор без изменений не должен заменять карточки -----------------
+    cases.append(("same_data_replaced_cards", "fail",
+                  mutate(["measurements", "sameData", "30x20", "runs", 0, "replaced"], 30),
+                  "repeat_replaced_sameData_30x20_0"))
 
     return cases
 
 
 def self_test():
-    """Структурная самопроверка приёмки. Только чтение образца и временные файлы."""
-    sample = _load_fixture()
-    expect = {
-        "version": sample["result_meta"]["version"],
-        "build": sample["result_meta"]["build"],
-        "channel": sample["result_meta"]["channel"],
-    }
+    """Самопроверка приёмки: подключение гейта и отрицательные контроли.
+
+    Ожидание (version/build/channel) берётся из файлов поставки, образец
+    приводится к ним же. Поэтому «зелёный» результат не может получиться из
+    того, что гейт поверил подписи внутри образца.
+    """
+    sample = _normalized(_load_fixture())
+    expect = _delivery_expect()
     ok_all = True
     total = 0
     with tempfile.TemporaryDirectory(prefix="perf-renderline-selftest-") as tmp:
-        for name, want, report in _corruptions(sample):
+        cases = _corruptions(sample)
+        if not cases:
+            print("САМОПРОВЕРКА НЕ ПОДКЛЮЧЕНА: список случаев пуст")
+            return 1
+        for case in cases:
+            name, want, report, check_id = case[:4]
+            extra = list(case[4]) if len(case) > 4 else []
             total += 1
             path = Path(tmp) / ("%s.json" % name)
             path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
             argv = [sys.executable, "-B", str(Path(__file__).resolve()),
-                    "--report", str(path), "--expect-version", expect["version"],
-                    "--expect-build", expect["build"], "--expect-channel", expect["channel"]]
+                    "--report", str(path),
+                    "--expect-version", expect["version"],
+                    "--expect-build", expect["build"],
+                    "--expect-channel", expect["channel"]] + extra
             import subprocess
             proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+            out = proc.stdout or ""
             got = "pass" if proc.returncode == 0 else "fail"
             good = got == want
+            why = ""
+            if good and want == "pass":
+                hit = re.search(r"ИТОГ ПРИЁМКИ: OK \((\d+) проверок\)", out)
+                good = bool(hit) and int(hit.group(1)) >= MIN_GATE_CHECKS
+                if not good:
+                    why = "нет содержательного списка проверок (минимум %d)" % MIN_GATE_CHECKS
+            elif good and want == "fail":
+                good = ("ПРОВАЛ [%s]" % check_id) in out
+                if not good:
+                    why = "отказ по чужой причине, нужна проверка %s" % check_id
             if not good:
                 ok_all = False
-            print("%-4s %-34s ожидание=%s получено=%s код=%d"
-                  % ("OK" if good else "RED", name, want, got, proc.returncode))
+            print("%-4s %-38s ожидание=%s получено=%s код=%d%s"
+                  % ("OK" if good else "RED", name, want, got, proc.returncode,
+                     ("  " + why) if why else ""))
             if not good:
-                tail = (proc.stdout or "") + (proc.stderr or "")
+                tail = out + (proc.stderr or "")
                 print("     " + tail.strip().replace("\n", "\n     ")[:1500])
+    if total == 0:
+        print("САМОПРОВЕРКА НЕ ПОДКЛЮЧЕНА: ни одного случая не выполнено")
+        return 1
     print("ИТОГ САМОПРОВЕРКИ: %s (%d случаев)"
           % ("OK" if ok_all else "RED", total))
     return 0 if ok_all else 1
@@ -1796,6 +2351,9 @@ def main(argv=None):
             expect = {"version": ver.get("version"), "build": ver.get("build"),
                       "channel": manifest.get("channel")}
         ok, checks = gate_report(report, expect)
+        if not checks:
+            print("ГЕЙТ НЕ ПОДКЛЮЧЁН: список проверок пуст — отказ")
+            return 1
         for chk in checks:
             if not chk["ok"]:
                 print("ПРОВАЛ [%s]: %s" % (chk["id"], chk["detail"]))
@@ -1826,8 +2384,8 @@ def main(argv=None):
     print("Личность:", report["result_meta"]["version"],
           report["result_meta"]["build"], report["result_meta"]["channel"])
     if not checks:
-        print("ГЕЙТ НЕ ПОДКЛЮЧЁН: отказ при регрессии ещё не проверен (RED-этап)")
-        return 0
+        print("ГЕЙТ НЕ ПОДКЛЮЧЁН: список проверок пуст — отказ")
+        return 1
     for chk in checks:
         if not chk["ok"]:
             print("ПРОВАЛ [%s]: %s" % (chk["id"], chk["detail"]))
